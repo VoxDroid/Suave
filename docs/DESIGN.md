@@ -56,6 +56,18 @@ differs from the screen, and draws back. Going somewhere is the same way towards
 Names, marks and crosses are drawn by the shell above the stage, and follow once the boxes are nearly there. Where everything goes, and
 what is under the pointer, is worked out in `shell/overview/layout.rs`, which asks Windows for nothing.
 
+## The dock
+
+What comes out of an app in the dock is a bulge of the outline on top of the dock, one that goes on to the next icon with the pointer and
+flows back when it has left. Where it is wider than the dock it reaches down to the edge of the screen. Resting on an app shows its windows,
+a right click a menu. The pictures of the windows are live ones on a stage above the shell that lets every click through, there only while
+they are seen. When what is where, and when resting on an icon does what, is in `shell/dock/layout.rs`, which asks Windows for nothing.
+
+The pins are Suave's own list, `dock.txt` beside the settings, taken from Windows' the first time. A pin that leads nowhere for now is left
+out of the dock and kept in the file. The menu lists the files an app had open lately, asked the documented way. The tasks a program writes
+into its list on the taskbar cannot be read back by any documented way, so they are not there. A window that flashes its button, which
+nobody can see any more, is marked on its app until it has been looked at.
+
 ## Without the taskbar
 
 - **Hiding it**: it is told to hide by itself, so that it needs no room, and is made invisible.

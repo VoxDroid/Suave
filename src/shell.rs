@@ -726,7 +726,9 @@ impl Shell {
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + GAP);
             let focus = at_pointer.or(held).filter(|_| s.there.goal > 0.0);
-            s.size.go(focus.map_or(1.0, |x| 1.0 + 0.42 * (-((x - c) / (icon * 2.0)).powi(2)).exp()));
+            // With something standing above them they grow less, or they would reach up into it.
+            let most = if self.dock.up { 0.18 } else { 0.42 };
+            s.size.go(focus.map_or(1.0, |x| 1.0 + most * (-((x - c) / (icon * 2.0)).powi(2)).exp()));
         }
     }
     /// Do what is due, and say whether there is anything to draw.

@@ -10,7 +10,7 @@ const FROM: (f32, f32) = (0.0, 8.0);
 const CROSS: f32 = 22.0;
 
 /// What a picture of a window would take up, for where there is none to be had.
-const MADE_UP: (f32, f32) = (16.0, 10.0);
+const MADE_UP: (f32, f32) = (16.0, 9.0);
 
 impl Shell {
     pub(super) fn draw_bud(&mut self) {
@@ -106,7 +106,7 @@ impl Shell {
             // The live picture lies over this. Where there is none, or not yet, it says whose window it is.
             self.g.fill(picture, 10.0, t.body);
             if self.discreet {
-                let plate = fit(picture.inset(6.0, 6.0), MADE_UP);
+                let plate = fit(picture, MADE_UP);
                 self.g.fill(plate, 8.0, t.higher);
                 self.picture(app, plate.centred(36.0, 36.0));
             } else {
@@ -202,7 +202,8 @@ impl Shell {
         self.round_button(Id::Deed(3), cross, i::CROSS, 11.0, false, true);
         right = cross.x - 8.0;
         let file = self.apps.exe(&app).is_some();
-        let pin = self.deed_words(&app, Act::Pin, 0);
+        // Shorter than in the menu: the name of the app has to stay readable beside them.
+        let pin = if self.pinned(&app) { (i::UNPIN, "Unpin") } else { (i::PIN, "Pin to dock") };
         let all = [(2, (i::FOLDER, "Open folder"), file), (1, (i::SHIELD, "As administrator"), file), (0, pin, true)];
         for (n, (glyph, word), there) in all {
             if !there {

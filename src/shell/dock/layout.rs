@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 /// Air around what is in the bud; below it only a little, for the dock has air of its own.
 pub const EDGE: f32 = 12.0;
-pub const FOOT: f32 = 4.0;
+pub const FOOT: f32 = 8.0;
 /// Between two cards, and inside one around what is on it.
 const GAP: f32 = 8.0;
 pub const PAD: f32 = 8.0;
@@ -15,8 +15,9 @@ const BELOW: f32 = 4.0;
 const PICTURE: f32 = 200.0;
 const SMALLEST: f32 = 112.0;
 const SHAPE: f32 = 0.62;
-/// Too many for pictures are a list of this width.
+/// Too many for pictures are a list of this width, of no more lines than this.
 const LIST: f32 = 320.0;
+const LINES: usize = 12;
 const ENTRY: f32 = 40.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +49,7 @@ pub fn previews(n: usize, wide: f32, deep: f32) -> Previews {
         let cards = (0..n).map(|k| rect(EDGE + k as f32 * (cw + GAP), EDGE, cw, ch)).collect();
         return Previews { cards, wide: 2.0 * EDGE + n as f32 * cw + (n - 1) as f32 * GAP, deep: EDGE + ch + FOOT, list: false, more: 0 };
     }
-    let fit = (((deep - EDGE - FOOT) / ENTRY).floor() as usize).max(1);
+    let fit = (((deep - EDGE - FOOT) / ENTRY).floor() as usize).clamp(1, LINES);
     // The last line says how many are left out.
     let (shown, more) = if n > fit { (fit - 1, n - fit + 1) } else { (n, 0) };
     let cards = (0..shown).map(|k| rect(EDGE, EDGE + k as f32 * ENTRY, LIST - 2.0 * EDGE, ENTRY - 4.0)).collect();
@@ -99,6 +100,7 @@ pub struct Offer {
 pub const MENU: f32 = 300.0;
 const MOST_RECENT: usize = 6;
 const MOST_WINDOWS: usize = 8;
+const FEW: usize = 3;
 
 fn rows(recent: usize, windows: usize, o: &Offer) -> Vec<Row> {
     let mut all = vec![Row::Head];
@@ -121,8 +123,8 @@ fn rows(recent: usize, windows: usize, o: &Offer) -> Vec<Row> {
     }
     all
 }
-/// The lines of the menu, as many as fit within `deep`: the recent files give way first, then the windows, which can also be seen by
-/// resting on the icon. What is done with the app always stays.
+/// The lines of the menu, as many as fit within `deep`: the windows give way first, for they can also be seen by resting on the icon,
+/// down to a few, then the recent files, then the rest of the windows. What is done with the app always stays.
 pub fn menu(o: &Offer, deep: f32) -> Vec<Row> {
     let (mut recent, mut windows) = (o.recent.min(MOST_RECENT), o.windows.min(MOST_WINDOWS));
     loop {
@@ -130,10 +132,10 @@ pub fn menu(o: &Offer, deep: f32) -> Vec<Row> {
         if tall(&all) <= deep || recent + windows == 0 {
             return all;
         }
-        if recent > 0 {
-            recent -= 1;
-        } else {
+        if windows > FEW || recent == 0 {
             windows -= 1;
+        } else {
+            recent -= 1;
         }
     }
 }
@@ -248,7 +250,7 @@ mod tests {
         assert!(!previews(7, 1860.0, 900.0).list && previews(30, 1860.0, 900.0).list);
     }
     #[test]
-    fn a_menu_gives_up_the_files_first_and_keeps_what_can_be_done() {
+    fn a_menu_gives_up_windows_before_files_and_keeps_what_can_be_done() {
         let o = Offer { recent: 20, windows: 3, file: true };
         let all = menu(&o, 2000.0);
         assert_eq!(all.iter().filter(|r| matches!(r, Row::Recent(_))).count(), 6);
@@ -256,8 +258,12 @@ mod tests {
         for act in [Act::New, Act::Admin, Act::Folder, Act::Pin, Act::Close] {
             assert!(all.contains(&Row::Act(act)));
         }
+        let count = |all: &[Row]| (all.iter().filter(|r| matches!(r, Row::Recent(_))).count(), all.iter().filter(|r| matches!(r, Row::Window(_))).count());
+        let many = Offer { windows: 8, ..o };
+        let fits = tall(&menu(&many, 2000.0)) - 100.0;
+        assert_eq!(count(&menu(&many, fits)), (6, 5));
         let short = menu(&o, 420.0);
-        assert!(tall(&short) <= 420.0 && short.iter().any(|r| matches!(r, Row::Window(_))) && !short.contains(&Row::Recent(5)));
+        assert!(tall(&short) <= 420.0 && count(&short).1 == 3 && count(&short).0 < 6, "{:?}", count(&short));
         let none = menu(&o, 100.0);
         assert!(!none.iter().any(|r| matches!(r, Row::Name(_) | Row::Recent(_) | Row::Window(_))) && none.contains(&Row::Act(Act::Close)));
         // An app from the Store that does not run.

@@ -56,6 +56,8 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
 - **Desktops** glide from one to the next while the wallpaper and the bar stand still.
 - **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop.
+- **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or
+  close; pull icons to another place. The pins are Suave's own. An app that flashes for attention is marked on its icon.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
 
@@ -115,7 +117,7 @@ target\release\suave.exe
 
 ## Not there yet
 
-More than one screen, tiling, a menu for a right click in the dock, and names for screen readers.
+More than one screen, tiling, the tasks that programs put into their taskbar list, and names for screen readers.
 
 ## Licence
 

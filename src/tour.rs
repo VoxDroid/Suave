@@ -1050,6 +1050,8 @@ impl Tour {
                 s.over_hand(Ev::Move, from);
                 s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
                 s.over_hand(Ev::Move, to);
+                // As when another takes the pointer: it is no longer held.
+                crate::win::let_go();
                 s.event(Ev::Lost);
             }),
             Check("a pull that is taken away leaves all as it was", |s| docked_order(s, &["Notepad", "File Explorer", "Terminal", "Calculator", "Paint"])),

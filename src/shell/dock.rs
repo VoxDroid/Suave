@@ -22,8 +22,8 @@ const SPEED: f32 = 23.0;
 const PULL: f32 = 6.0;
 /// So long a dock that was away comes up for an app that asks for attention.
 const CALLED: Duration = Duration::from_secs(4);
-/// Around the bud at the sides of the screen, so that its round corners have room.
-const MARGIN: f32 = 24.0;
+/// From the bud to the sides of the screen: enough for a gap that looks meant, with round corners on both of its sides.
+const MARGIN: f32 = 48.0;
 
 /// What the bud holds.
 #[derive(Clone, Debug, PartialEq)]
