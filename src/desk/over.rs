@@ -197,14 +197,16 @@ impl Stage {
     /// Put everything where it is now.
     pub fn put(&self, look: &Look) -> Result<()> {
         let (s, x, y) = look.camera;
-        let wide = (self.area.right - self.area.left) as f32;
+        let (wide, tall) = ((self.area.right - self.area.left) as f32, (self.area.bottom - self.area.top) as f32);
         unsafe {
             self.world.SetTransform2(&scaled(s, x, y))?;
             for (c, r) in self.cards.iter().zip(look.cells) {
                 c.frame.SetOffsetX2(r.x)?;
                 c.frame.SetOffsetY2(r.y)?;
                 c.content.SetTransform2(&scaled(r.w / wide, 0.0, 0.0))?;
-                round_off(&c.clip, r.w, r.h, look.round / s.max(0.01))?;
+                // Exactly as tall as the screen made small, which may be a part of a pixel more than the box: close up, that part is
+                // large enough to be seen.
+                round_off(&c.clip, r.w, r.w / wide * tall, look.round / s.max(0.01))?;
             }
             if let (Some(item), Some(r)) = (&self.held, look.lift) {
                 let k = r.w / (item.at.right - item.at.left).max(1) as f32;

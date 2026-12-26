@@ -54,8 +54,10 @@ pub fn grid(screen: (f32, f32), bar: f32, side: f32, n: usize) -> Grid {
         let down = ((room.1 - rows * LABEL - (rows - 1.0) * GAP) / rows) * aspect;
         across.min(down).min(w * MOST).floor().max(16.0)
     };
-    // Of two that are as large, the one with more in a row.
-    let cols = (1..=n).fold(1, |best, c| if wide(c) >= wide(best) { c } else { best });
+    // Of those that are as large, the one that leaves the fewest places empty, and then the one with more in a row.
+    let empty = |cols: usize| n.div_ceil(cols) * cols - n;
+    let better = |a: usize, b: usize| wide(a).total_cmp(&wide(b)).then(empty(b).cmp(&empty(a))).then(a.cmp(&b));
+    let cols = (1..=n).max_by(|a, b| better(*a, *b)).unwrap_or(1);
     let cw = wide(cols);
     let ch = (cw / aspect).floor();
     let rows = n.div_ceil(cols);

@@ -383,6 +383,9 @@ impl Tour {
                 (0..3).all(|i| s.over_spot(Zone::Desk(i)).0 > 0.0) && s.over_spot(Zone::Desk(3)).0 < 0.0 && s.over_spot(Zone::Add).0 > 0.0
             }),
             Check("every click is for it", |s| s.takes(3.0, s.g.h / 2.0) && s.takes(s.g.w / 2.0, s.g.h - 3.0)),
+            // Saving the picture asked for one more.
+            Wait(300),
+            Check("standing open, nothing runs", |s| !s.restless()),
             Now(|s| point(s, Zone::Window(2, 0))),
             Wait(300),
             Shot("42-over-hover"),
