@@ -2,12 +2,15 @@
 use crate::base::colour::dominant;
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
+use crate::base::release::Version;
+use crate::newer::{Step, DAILY};
 use crate::os::keys::Key;
 use crate::os::media::Track;
 use crate::os::paper;
 use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
 use crate::os::tray::{Icon, Which};
+use crate::os::update::Release;
 use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, BAR};
 use crate::sys::Msg;
@@ -117,6 +120,22 @@ const RIGHT: u16 = 0x27;
 
 fn fits(s: &mut Shell) -> bool {
     s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
+}
+/// A release that is made up, with the notes it might have: none, a few, or more than there is room for.
+fn release(notes: usize) -> Release {
+    let all = [
+        "A list of all shortcuts, one key away",
+        "An overview of every desktop",
+        "Lighter on memory",
+        "Updating from this page, and from the line that installs it, which now also says what is new before it does anything",
+        "A menu for a right click in the dock",
+        "Names for screen readers",
+    ];
+    Release { version: Version([0, 2, 0]), notes: all.iter().cycle().take(notes).map(|n| n.to_string()).collect() }
+}
+/// As if it had come from the thread that asks: on a tour nothing is ever asked.
+fn told(s: &mut Shell, step: Step) {
+    s.message(Msg::Update(step, false));
 }
 
 impl Tour {
@@ -657,6 +676,103 @@ impl Tour {
             Check("asked again it goes away", |s| s.over.is_none()),
             Now(|s| s.wear(true)),
             Wait(600),
+            Round("update"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Dress("dusk"),
+            Wait(1500),
+            Part("about"),
+            Now(|s| {
+                // As the installed copy sees it.
+                s.newer.installed = true;
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(900),
+            Check("the gear leads to the settings", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(600),
+            Shot("30-look"),
+            Check("About can be opened from there", |s| s.poke(&Id::Go(Page::About))),
+            Wait(70),
+            Shot("31-about-mid"),
+            Wait(900),
+            Shot("31-about"),
+            Check("the page is as deep as it says", fits),
+            Check("nothing is asked by itself", |s| !s.prefs.update_daily && s.newer.step == Step::Rest),
+            Check("looking can be asked for", |s| s.poke(&Id::Update) && s.newer.step == Step::Looking),
+            Wait(500),
+            Shot("32-looking"),
+            Check("a second click does not ask twice", |s| !s.poke(&Id::Update)),
+            Now(|s| told(s, Step::Out(release(3)))),
+            Wait(70),
+            Shot("33-out-mid"),
+            Wait(900),
+            Shot("33-out"),
+            Check("a newer one makes the page deeper, as it says", fits),
+            Check("the button updates", |s| s.poke(&Id::Update) && matches!(s.newer.step, Step::Fetching(_, 0))),
+            Now(|s| told(s, Step::Fetching(release(3), 45))),
+            Wait(700),
+            Shot("34-fetching"),
+            Check("while it comes there is nothing to click", |s| !s.spots.iter().any(|p| p.0 == Id::Update) && fits(s)),
+            Now(|s| told(s, Step::Starting(release(3)))),
+            Wait(700),
+            Shot("35-installing"),
+            Now(|s| told(s, Step::Failed(Some(release(3)), "Your virus scanner blocks the new one."))),
+            Wait(700),
+            Shot("36-failed"),
+            Check("what failed can be tried again", |s| fits(s) && s.spots.iter().any(|p| p.0 == Id::Update)),
+            Now(|s| told(s, Step::Out(release(4)))),
+            Wait(800),
+            Shot("37-long-line"),
+            Check("a long line does not make the page deeper", fits),
+            Now(|s| told(s, Step::Out(release(9)))),
+            Wait(800),
+            Shot("37-long"),
+            Check("a long list stays short", fits),
+            Now(|s| told(s, Step::Out(release(0)))),
+            Wait(700),
+            Shot("38-no-notes"),
+            Now(|s| told(s, Step::Newest)),
+            Wait(700),
+            Shot("39-newest"),
+            Check("the day's look can be chosen", |s| s.poke(&Id::Set(DAILY, 0)) && s.prefs.update_daily),
+            Wait(500),
+            Shot("40-daily"),
+            Check("and taken back", |s| s.poke(&Id::Set(DAILY, 0)) && !s.prefs.update_daily),
+            Now(|s| {
+                s.newer.installed = false;
+                told(s, Step::Out(release(2)));
+            }),
+            Wait(700),
+            Shot("41-not-installed"),
+            Now(|s| {
+                s.newer.installed = true;
+                told(s, Step::Out(release(3)));
+                s.dark = false;
+                s.recolour();
+            }),
+            Wait(1200),
+            Shot("42-light-out"),
+            Now(|s| told(s, Step::Fetching(release(3), 62))),
+            Wait(700),
+            Shot("43-light-fetching"),
+            Now(|s| told(s, Step::Out(release(3)))),
+            Wait(500),
+            Check("back leads to the settings", |s| s.poke(&Id::Back) && s.page == Page::Look),
+            Wait(600),
+            Shot("44-light-look"),
+            Check("and from there to everything", |s| s.poke(&Id::Back) && s.page == Page::Main),
+            Wait(600),
+            Shot("45-light-main"),
+            Now(|s| {
+                s.dark = true;
+                s.recolour();
+            }),
+            Wait(1200),
+            Shot("46-main"),
+            Now(|s| {
+                told(s, Step::Rest);
+                s.show(None);
+            }),
+            Wait(500),
             Round("show"),
             Now(|s| {
                 s.staged = true;

@@ -86,6 +86,36 @@ impl Shell {
     /// The music, from the pill outwards: the bass next to it, the treble at the ends.
     /// `room`: from the desktops to the first icon.
     pub(super) fn music(&mut self, room: (f32, f32)) {
+        let shown = self.tuned();
+        if self.prefs.music != crate::prefs::Music::Bars || shown < 0.01 {
+            return;
+        }
+        let a = self.g.alpha;
+        for k in 0..self.levels.len() {
+            let (h, seen) = self.beam(k, shown);
+            self.g.alpha = a * seen;
+            for r in self.stands(k, room).into_iter().flatten() {
+                self.g.fill(r.centred(3.0, h), 1.5, self.theme.accent);
+            }
+        }
+        self.g.alpha = a;
+    }
+    /// How high one bar of the music is, and how visible.
+    fn beam(&self, k: usize, shown: f32) -> (f32, f32) {
+        let far = k as f32 / self.levels.len() as f32;
+        (3.0 + self.levels[k].x * 25.0, smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
+    }
+    /// Its two places at full height, left and right of the pill; none where something else has the room.
+    fn stands(&self, k: usize, room: (f32, f32)) -> [Option<Rect>; 2] {
+        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
+        [-1.0, 1.0].map(|side| {
+            let x = self.g.w / 2.0 + side * (from + k as f32 * BEAT + 1.5);
+            (x >= room.0 && x <= room.1).then(|| rect(x - 1.5, BAR / 2.0 - 14.0, 3.0, 28.0))
+        })
+    }
+    /// Let Windows show the bars as they are now. `up`: how far the whole bar is above its place. Costs next to nothing, and nothing
+    /// at all for bars that have not changed.
+    pub fn sway(&mut self, up: f32) {
         let shown = if self.prefs.music == crate::prefs::Music::Bars { self.tuned() } else { 0.0 };
         let (room, k, accent, veil) = (self.sea, self.g.scale, self.theme.accent, self.veil.0);
         let all: Vec<_> = (0..self.levels.len()).map(|n| (self.beam(n, shown), self.stands(n, room))).collect();

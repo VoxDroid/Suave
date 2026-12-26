@@ -67,6 +67,14 @@ what is under the pointer, is worked out in `shell/overview/layout.rs`, which as
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
 
+## Newer versions
+
+Suave sends nothing by itself. Somebody presses *Look for a new version*, or chooses a look once a day, which is off. The newest version is
+read from where github.com sends `releases/latest`, the changes from the `CHANGELOG.md` of that release. An update is fetched into a new
+folder, compared with the SHA-256 beside it and with the version it names, held open so that nobody can change it, and started with
+`--install`, which puts the old one back if the new one does not start. Only https, only GitHub, never an older version. It is not signed, so
+this trusts whoever can publish a release.
+
 ## Trying it out
 
 `suave --tour <folder>` opens everything once, checks some of it, saves pictures of what it drew and writes down how long every picture took. It

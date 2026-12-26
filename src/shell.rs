@@ -12,6 +12,7 @@ use crate::gfx::Gfx;
 use crate::glass::{plain, Look, Pane};
 use crate::liquid::{Shape, WAVES};
 use crate::motion::{Spring, Swap};
+use crate::newer::{Newer, DAILY};
 use crate::os::keys::Key;
 use crate::os::picture::Picture;
 use crate::os::toast::Toast;
@@ -94,6 +95,8 @@ pub enum Page {
     /// The icons of the notification area that are not in the bar.
     Tray,
     News,
+    /// Which version this is, and the way to a newer one.
+    About,
 }
 
 /// Everything that can be pointed at.
@@ -157,6 +160,8 @@ pub enum Id {
     Half(usize),
     /// Something in the overview of all desktops.
     Over(overview::layout::Zone),
+    /// The button on the About page: look, or update.
+    Update,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,6 +227,7 @@ pub struct Shell {
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
     pub prefs: Prefs,
+    pub newer: Newer,
     save_at: Option<Instant>,
     /// For looking at pictures of it: names of windows are left out.
     pub discreet: bool,
@@ -567,6 +573,7 @@ impl Shell {
             asleep: false,
             locked: false,
             wheel: 0,
+            newer: Default::default(),
             prefs,
         };
         s.beats = beats(s.monitor.id);
@@ -633,6 +640,7 @@ impl Shell {
             self.prefs.save();
         }
         self.whole_tick(now);
+        self.newer_tick(now);
         if self.renew.is_some_and(|t| t <= now) {
             self.renew = None;
             self.rebuild();
@@ -941,6 +949,7 @@ impl Shell {
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look => HEAD + SETS as f32 * SET + FOOT,
+                Page::About => HEAD + self.about_h(),
             }
     }
     pub fn quick_h(&self) -> f32 {
@@ -1239,6 +1248,10 @@ impl Shell {
                 p.glide = !p.glide;
                 // The keys for it are ours or not.
                 self.begin_whole();
+            }
+            DAILY => {
+                p.update_daily = !p.update_daily;
+                self.newer_daily();
             }
             _ => {}
         }
@@ -1908,9 +1921,10 @@ impl Shell {
                 }
                 self.on_key(Key::Choose);
             }
-            Id::Back => self.quick(Page::Main),
+            Id::Back => self.quick(if self.page == Page::About { Page::Look } else { Page::Main }),
             Id::Sheet => self.show(Some(Panel::Sheet)),
             Id::Half(n) => self.sheet_half(n),
+            Id::Update => self.newer_click(),
             Id::Desk(i) => {
                 self.go_to_desk(i);
             }
@@ -2010,6 +2024,7 @@ impl Shell {
                 Page::Net => "ms-settings:network",
                 Page::Blue => "ms-settings:bluetooth",
                 Page::News => "ms-settings:notifications",
+                Page::About => "https://github.com/VoxDroid/Suave",
                 Page::Main | Page::Look | Page::Tray => "ms-settings:",
             }),
             Id::Paper(i) => {
@@ -2055,7 +2070,7 @@ impl Shell {
         self.glass.go(on as u8 as f32);
         self.dirty = true;
     }
-    fn recolour(&mut self) {
+    pub fn recolour(&mut self) {
         let (h, s) = self.prefs.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
         self.from = self.from.mix(&self.to, crate::motion::smooth(self.tint.x));
         self.to = Theme::new(self.dark, h, s);
@@ -2170,6 +2185,7 @@ impl Shell {
                 // Win+Tab is ours from now on.
                 self.begin_whole();
             }
+            Msg::Update(step, quiet) => return self.on_newer(step, quiet),
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),

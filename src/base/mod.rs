@@ -4,5 +4,6 @@ pub mod date;
 pub mod field;
 pub mod find;
 pub mod rect;
+pub mod release;
 pub mod shortcuts;
 pub mod sum;

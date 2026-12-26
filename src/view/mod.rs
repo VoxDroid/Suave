@@ -1,4 +1,5 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
+mod about;
 mod bar;
 mod home;
 mod overview;
@@ -76,6 +77,9 @@ mod i {
         ARROW_RIGHT 0xE72A
         ARROW_UP 0xE74A
         ARROW_DOWN 0xE74B
+        SYNC 0xE895
+        DOWNLOAD 0xE896
+        WARNING 0xE7BA
     }
 }
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

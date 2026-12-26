@@ -3,6 +3,8 @@
 #   irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex
 #
 # Installs, updates or removes it, for you alone and without administrator rights.
+#
+# Without any question, for a script of your own: set $env:SUAVE_DO to 'install', 'update' or 'remove' before that line.
 
 # In a block of its own: it runs only when it has arrived whole, and leaves no variables, functions or settings in your window.
 & {
@@ -11,7 +13,7 @@
     # Windows PowerShell spends most of a download on drawing its progress.
     $ProgressPreference = 'SilentlyContinue'
 
-    $source = 'https://github.com/VoxDroid/Suave/releases/latest/download'
+    $releases = 'https://github.com/VoxDroid/Suave/releases'
     $here = Join-Path $env:LOCALAPPDATA 'Programs\Suave\suave.exe'
 
     function Say([string] $text = '', [string] $colour) {
@@ -62,8 +64,61 @@
         if (-not $p.WaitForExit(60000)) { throw 'Suave does not answer. Please try again.' }
         if ($p.ExitCode -ne 0) { throw 'Not everything worked; the lines above say why.' }
     }
-    # The newest release, checked, in the folder $folder.
-    function Get-Suave([string] $folder) {
+    # Three numbers from "0.2.0" or "0.2.0.0", to be compared as numbers; nothing from anything else.
+    function Number([string] $text) {
+        if ($text -match '^\s*(\d{1,9})\.(\d{1,9})\.(\d{1,9})') { New-Object Version ([int] $Matches[1]), ([int] $Matches[2]), ([int] $Matches[3]) }
+    }
+    function Installed { Number (Get-Item -LiteralPath $here).VersionInfo.ProductVersion }
+    # The newest release, or nothing when GitHub does not say. It sends ".../latest" on to the tag of that release.
+    function Get-Newest {
+        try {
+            $ask = [Net.HttpWebRequest]::Create("$releases/latest")
+            $ask.Method = 'HEAD'
+            $ask.AllowAutoRedirect = $false
+            $ask.Timeout = 15000
+            try { $answer = $ask.GetResponse() } catch { $answer = $_.Exception.GetBaseException().Response }
+            $to = [string] $answer.Headers['Location']
+            $answer.Close()
+            if ($to -like "$releases/tag/v*" -and $to -match '/v(\d{1,9}\.\d{1,9}\.\d{1,9})$') { Number $Matches[1] }
+        } catch { }
+    }
+    # A few lines of what CHANGELOG.md of the release says about the versions after $from. Without them it goes on just as well.
+    function Show-Changes([string] $folder, [Version] $from, [Version] $to) {
+        try {
+            $log = Join-Path $folder 'CHANGELOG.md'
+            Invoke-WebRequest "$releases/download/v$to/CHANGELOG.md" -OutFile $log -UseBasicParsing -TimeoutSec 15
+            $inside = $false
+            $things = @()
+            $said = @()
+            foreach ($line in [IO.File]::ReadAllText($log) -split "`n") {
+                # Nothing in it may steer this window.
+                $line = $line -replace '[\x00-\x1F\x7F-\x9F]' -replace '[`*]'
+                if ($line -match '^## ') {
+                    $inside = $false
+                    if ($line -match '^## +\[?v?(\d+\.\d+\.\d+)') { $v = Number $Matches[1]; $inside = $v -gt $from -and $v -le $to }
+                } elseif ($inside) {
+                    if ($line -match '^\s*- +(.+)') { $things += $Matches[1].Trim() }
+                    elseif ($things -and $line -match '^\s+\S') { $things[-1] += " $($line.Trim())" }
+                    elseif ($line.Trim() -and $line -notmatch '^#') { $said += $line.Trim() }
+                }
+            }
+            if (-not $things) { $things = $said }
+            if (-not $things) { return }
+            Write-Host
+            Say 'What is new:'
+            $things | Select-Object -First 6 | ForEach-Object { Say "  - $_" }
+            if ($things.Count -gt 6) { Say "  and $($things.Count - 6) more, on $releases" }
+        } catch { }
+    }
+    # A new folder for what is fetched, gone again at the end.
+    function New-Folder {
+        $folder = Join-Path ([IO.Path]::GetTempPath()) "suave-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory $folder | Out-Null
+        $folder
+    }
+    # That release, or else the newest one, checked, in the folder $folder.
+    function Get-Suave([string] $folder, [Version] $version) {
+        $source = if ($version) { "$releases/download/v$version" } else { "$releases/latest/download" }
         $exe = Join-Path $folder 'suave.exe'
         try {
             Invoke-WebRequest "$source/suave.exe" -OutFile $exe -UseBasicParsing
@@ -79,6 +134,9 @@
         try { $is = [BitConverter]::ToString($sha.ComputeHash($file)) -replace '-' } finally { $file.Dispose(); $sha.Dispose() }
         if (-not $right -or $is -ne $right) {
             throw 'The download is damaged and was thrown away. Please try again in a minute.'
+        }
+        if ($version -and (Number (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion) -ne $version) {
+            throw 'The download is not the version it says it is, and was thrown away. Nothing was changed.'
         }
         return $exe
     }
@@ -107,30 +165,75 @@
             return
         }
 
-        $there = Test-Path -LiteralPath $here
-        if ($there) {
-            $version = (Get-Item -LiteralPath $here).VersionInfo.ProductVersion
-            Say "Suave $version is installed."
-            Write-Host
-            Say '[U]  Update or repair it'
-            Say '[R]  Remove it and get the taskbar of Windows back'
-            Say '[C]  Cancel'
-        } else {
-            Say 'What it will do:'
-            Say '  - put one program in your own folder, AppData\Local\Programs\Suave'
-            Say '  - hide the taskbar of Windows and take its place, as well as that of the Start menu and of Alt+Tab'
-            Say '  - show notifications itself, in place of the banners of Windows'
-            Say '  - start by itself when you sign in'
-            Say 'What it will not do: change or delete any file of Windows, touch other users, or ask for administrator rights.'
-            Write-Host
-            Say 'How to undo it: run this same line again and press R. That puts everything back as it was.'
-            Say 'If Suave ever fails, it gives the taskbar of Windows back by itself. In safe mode Windows does not start it.'
-            Write-Host
-            Say '[I]  Install Suave'
-            Say '[C]  Cancel'
+        # Set by somebody who wants no questions.
+        $wish = "$env:SUAVE_DO".Trim().ToLowerInvariant()
+        if ($wish -and 'install', 'update', 'remove' -notcontains $wish) {
+            Say "SUAVE_DO is '$env:SUAVE_DO', and it can be 'install', 'update' or 'remove'. Nothing was changed." 'Yellow'
+            return
         }
-        Write-Host
-        $choice = if ($there) { Ask 'Your choice:' 'URC' 'C' } else { Ask 'Your choice:' 'IC' 'C' }
+        if ($wish) { Say "SUAVE_DO is '$wish', so nothing is asked." }
+
+        $there = Test-Path -LiteralPath $here
+        $have = if ($there) { Installed }
+        $new = if ($wish -ne 'remove') { Get-Newest }
+        $newer = $have -and $new -and $new -gt $have
+        # Newer than every release: built by hand, or a release has been taken back.
+        $ahead = $have -and $new -and $new -lt $have
+        if ($there) {
+            if ($newer) {
+                Say "Suave $have is installed, $new is out."
+                $folder = New-Folder
+                Show-Changes $folder $have $new
+            } elseif ($ahead) {
+                Say "Suave $have is installed, which is newer than the newest release, $new."
+            } elseif ($have -and $new) {
+                Say "Suave $have is installed. You have the newest."
+            } else {
+                Say "Suave $have is installed."
+                if ($wish -ne 'remove') { Say 'GitHub did not say which version is the newest.' }
+            }
+        }
+
+        if ($wish) {
+            $choice = switch ($wish) {
+                'remove' { if ($there) { 'R' } }
+                # Never to an older one, and nothing at all where that cannot be known.
+                'update' { if ($newer) { 'U' } }
+                'install' { if (-not $there) { 'I' } elseif ($have -and $new -and -not $ahead) { 'U' } }
+            }
+            if (-not $choice) {
+                if (-not $there) { Say 'Suave is not installed. Nothing was changed.' }
+                else { Say 'Nothing was changed.' }
+                return
+            }
+        } else {
+            if ($there) {
+                Write-Host
+                if ($newer) { Say "[U]  Update to $new" }
+                elseif ($ahead) { Say "[U]  Go back to $new" }
+                elseif ($new) { Say "[U]  Repair it: fetch $new once more" }
+                else { Say '[U]  Update or repair it' }
+                Say '[R]  Remove it and get the taskbar of Windows back'
+                Say '[C]  Cancel'
+            } else {
+                Say 'What it will do:'
+                Say '  - put one program in your own folder, AppData\Local\Programs\Suave'
+                Say '  - hide the taskbar of Windows and take its place, as well as that of the Start menu and of Alt+Tab'
+                Say '  - show notifications itself, in place of the banners of Windows'
+                Say '  - start by itself when you sign in'
+                Say 'What it will not do: change or delete any file of Windows, touch other users, or ask for administrator rights.'
+                Write-Host
+                Say 'How to undo it: run this same line again and press R. That puts everything back as it was.'
+                Say 'If Suave ever fails, it gives the taskbar of Windows back by itself. In safe mode Windows does not start it.'
+                Write-Host
+                Say '[I]  Install Suave'
+                Say '[C]  Cancel'
+            }
+            Write-Host
+            # Enter updates when there is something newer, and changes nothing when there is not.
+            $keys = if (-not $there) { 'IC' } elseif ($new -and -not $newer) { 'CUR' } else { 'URC' }
+            $choice = Ask 'Your choice:' $keys 'C'
+        }
         if ($choice -eq 'C') {
             Say 'Nothing was changed.'
             return
@@ -138,7 +241,7 @@
         $arguments = '--install'
         if ($choice -eq 'R') {
             $arguments = '--uninstall --keep'
-            if ((Ask 'Keep your settings of Suave, in case you come back? [Y]es [N]o' 'YN' 'Y') -eq 'N') { $arguments = '--uninstall' }
+            if (-not $wish -and (Ask 'Keep your settings of Suave, in case you come back? [Y]es [N]o' 'YN' 'Y') -eq 'N') { $arguments = '--uninstall' }
         }
         Write-Host
 
@@ -152,20 +255,21 @@
                 if (-not (Test-Path -LiteralPath $here)) { throw }
                 Say $_.Exception.Message 'Yellow'
                 Say 'Trying again with a fresh copy ...'
-                $folder = Join-Path ([IO.Path]::GetTempPath()) "suave-$([Guid]::NewGuid().ToString('N'))"
-                New-Item -ItemType Directory $folder | Out-Null
+                if (-not $folder) { $folder = New-Folder }
                 Run (Get-Suave $folder) $arguments
             }
         } else {
-            $folder = Join-Path ([IO.Path]::GetTempPath()) "suave-$([Guid]::NewGuid().ToString('N'))"
-            New-Item -ItemType Directory $folder | Out-Null
-            Say 'Fetching the newest Suave from GitHub ...'
+            if (-not $folder) { $folder = New-Folder }
+            Say ("Fetching " + $(if ($new) { "Suave $new" } else { "the newest Suave" }) + " from GitHub ...")
             try {
-                Run (Get-Suave $folder) $arguments
+                Run (Get-Suave $folder $new) $arguments
             } catch [UnauthorizedAccessException] {
                 throw "$($_.Exception.Message) Nothing was changed."
             }
             Write-Host
+            $now = Installed
+            if ($there) { Say "Suave $now runs now. Your settings are as they were." 'Green' }
+            else { Say "Suave $now runs now." 'Green' }
             Say 'To update or remove it, run this same line again.'
         }
     } catch {
