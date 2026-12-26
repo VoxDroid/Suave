@@ -84,6 +84,8 @@ pub struct Planner {
     pub seat: Rect,
     pub top: f32,
     save_at: Option<Instant>,
+    /// Something in it was changed since the start.
+    changed: bool,
     /// The file has been asked for, and it has come: only then is it written. A tour has none.
     wanted: bool,
     pub loaded: bool,
@@ -112,6 +114,7 @@ impl Default for Planner {
             seat: Rect::default(),
             top: 0.0,
             save_at: None,
+            changed: false,
             wanted: false,
             loaded: false,
         }
@@ -319,8 +322,11 @@ impl Shell {
         if self.planner.scroll.goal > most {
             self.planner.scroll.go(most);
         }
-        self.planner.save_at = Some(Instant::now() + WRITE_AFTER);
+        self.save_list_soon();
         self.touch();
+    }
+    fn save_list_soon(&mut self) {
+        (self.planner.changed, self.planner.save_at) = (true, Some(Instant::now() + WRITE_AFTER));
     }
     /// Written by a thread; never on a tour.
     pub fn write_list(&mut self) {
@@ -328,9 +334,9 @@ impl Shell {
             self.sys.write_list(self.planner.list.written());
         }
     }
-    /// Before the end, what has not been written is written now.
+    /// Before the end, once more and at once: a thread that is still writing would be ended half way.
     pub fn planner_close(&mut self) {
-        if self.planner.save_at.take().is_some() && !self.discreet && self.planner.loaded {
+        if self.planner.changed && !self.discreet && self.planner.loaded {
             crate::sys::write_list_now(&self.planner.list.written());
         }
     }
@@ -557,9 +563,9 @@ impl Shell {
         } else if y > top + VIEW && s.goal < most {
             s.go((s.goal + ROW).min(most));
         }
-        let at = (y - hold - top + self.planner.scroll.x).clamp(0.0, (self.planner.list.tasks.len() as f32 - 1.0) * ROW);
+        let at = (y - hold - top + self.planner.scroll.x).min((self.planner.list.tasks.len() as f32 - 1.0) * ROW).max(0.0);
         if self.planner.list.move_to(key, (at / ROW).round() as usize) {
-            self.planner.save_at = Some(Instant::now() + WRITE_AFTER);
+            self.save_list_soon();
         }
         self.planner.reflow();
         if let Some(s) = self.planner.rows.get_mut(&key) {
