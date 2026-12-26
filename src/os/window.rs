@@ -111,9 +111,10 @@ impl Windows {
         }
         shown.iter().filter_map(|s| self.known.iter().find(|k| k.id == *s)).map(Known::window).collect()
     }
-    /// Was it among them, on this desktop or another, when last looked?
-    pub fn knows(&self, id: isize) -> bool {
-        self.known.iter().any(|k| k.id == id)
+    /// The shell says that `id` was hidden or is gone, also of many that never were among these: is it worth a new look? One
+    /// that hangs may go under the name of the picture Windows shows in its place, so it is asked after the others too.
+    pub fn went(&self, id: isize) -> bool {
+        self.known.iter().any(|k| k.id == id || !exists(k.id))
     }
     /// What is known about one window, also one on another desktop.
     pub fn about(&self, id: isize) -> Window {

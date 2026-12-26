@@ -637,6 +637,16 @@ impl Tour {
             Check("and painted while something is out", |s| !s.lent),
             Now(|s| s.show(None)),
             Wait(500),
+            // Without animations a single picture may be all there is, and it must not leave the arcs of Windows lying over ours.
+            Now(|s| {
+                s.still = true;
+                s.show(Some(Panel::Sheet));
+            }),
+            Wait(500),
+            Check("also with animations off nothing of Windows' arcs is left over what is painted", |s| !s.lent && s.lingering == 0),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| s.still = !crate::os::wishes().motion),
             Part("opening search"),
             Now(|s| s.show(Some(Panel::Start))),
             Wait(700),

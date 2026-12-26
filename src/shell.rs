@@ -781,11 +781,14 @@ impl Shell {
         }
         // A sleep may end a little early, and a second one for the rest would be a wake-up for nothing.
         if self.metered() && self.measure_at <= now + Duration::from_millis(20) {
-            self.measure_at = now + PULSE;
+            // After a long while out of sight the processors would be told of as they were all that time: that one only begins anew.
+            let stale = now > self.measure_at + PULSE;
+            self.measure_at = now + if stale { PULSE / 4 } else { PULSE };
             let (cpu, memory) = self.meter.sample();
             // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
             let step = |v: f32| (v * 40.0).round() / 40.0;
-            self.load(step(cpu), step(memory));
+            let cpu = if stale { self.cpu.goal } else { step(cpu) };
+            self.load(cpu, step(memory));
         }
         self.whole_tick(now);
         self.newer_tick(now);
@@ -915,7 +918,12 @@ impl Shell {
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
-        self.unpainted || self.ticking > 1 || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving()) || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+        // Arcs that Windows still shows go after a picture or two more, also when nothing else would ask for one.
+        let arcs = !self.lent && self.lingering > 0;
+        arcs || self.unpainted
+            || self.ticking > 1
+            || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving())
+            || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
     }
     /// Is there anything else to draw than that, and than a clock or a title turning over in its place?
     pub fn busy(&self) -> bool {
@@ -2611,7 +2619,7 @@ impl Shell {
                 return;
             }
             Msg::Windows(Change::Flash(h)) => return self.called(h),
-            Msg::Windows(Change::Went(h)) if !self.windows.knows(h) => return,
+            Msg::Windows(Change::Went(h)) if !self.windows.went(h) => return,
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
                 // second one is for the registry and Explorer, which follow later still.
