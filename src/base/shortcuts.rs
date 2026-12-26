@@ -39,10 +39,7 @@ pub const SUAVE: &[Group] = &[
             ("Esc", "Close what is open"),
         ],
     ),
-    everywhere(
-        "Dock and desktops",
-        &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")],
-    ),
+    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")]),
     everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before")]),
     within(CHOOSING, &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")]),
     everywhere("Volume keys", &[("VolUp | VolDown", "Louder, quieter"), ("Mute", "Sound off and on")]),
@@ -58,10 +55,7 @@ pub const SUAVE: &[Group] = &[
             ("RightClick", "All desktops, on the dots"),
         ],
     ),
-    within(
-        "In all desktops",
-        &[("Arrows | Tab", "Choose a desktop or window"), ("Enter | Esc", "Go there, or go back"), ("Del", "Close that window")],
-    ),
+    within("In all desktops", &[("Arrows | Tab", "Choose a desktop or window"), ("Del", "Close that window")]),
     within(
         "In search",
         &[
@@ -76,6 +70,8 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl V", "Paste"),
         ],
     ),
+    within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task, in To do")]),
+    within("In the session screen", &[("LeftRight", "Choose, then Enter")]),
     within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
 ];
 
