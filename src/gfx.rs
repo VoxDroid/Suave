@@ -91,10 +91,13 @@ const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31:
 fn corner(w: f32, h: f32, radius: f32, round: f32) -> f32 {
     let half = (w.min(h) / 2.0).max(0.0);
     let r = radius.min(half).max(0.0);
-    let circle = (w - h).abs() < 1.0 && r >= half - 0.5;
-    if round == 1.0 || circle || w.min(h) <= 8.0 {
+    if round == 1.0 || w.min(h) <= 8.0 {
         return r;
     }
+    // Buttons turn from circles into boxes and dots stretch into pills while one looks, so what is nearly a circle is nearly spared.
+    let square = 1.0 - ((w - h).abs() / half).min(1.0);
+    let full = ((r / half - 0.6) / 0.4).clamp(0.0, 1.0);
+    let round = round + (1.0 - round) * square * full;
     (r * round).clamp(r.min(3.0), half)
 }
 fn quad(r: Rect) -> D2D_RECT_F {
@@ -618,5 +621,16 @@ mod tests {
         assert_eq!(corner(16.0, 4.0, 2.0, 0.55), 2.0, "a mark");
         assert_eq!(corner(100.0, 40.0, 4.0, 0.55), 3.0, "never sharp");
         assert_eq!(corner(100.0, 40.0, 0.0, 1.45), 0.0, "what has no corners stays so");
+    }
+    #[test]
+    fn corners_never_jump_while_something_changes_its_form() {
+        for round in [0.55, 0.65, 1.25, 1.45] {
+            // A round button that is pressed gets the corners of a box, and a dot becomes a pill.
+            let pressed = (0..=70).map(|k| corner(34.0, 34.0, 17.0 - k as f32 / 10.0, round));
+            let stretched = (0..=300).map(|k| corner(28.0 + k as f32 / 10.0, 28.0, 14.0, round));
+            for all in [pressed.collect::<Vec<_>>(), stretched.collect()] {
+                assert!(all.windows(2).all(|p| (p[0] - p[1]).abs() < 0.4 && p[1] <= p[0] + 0.001), "{round}: {all:?}");
+            }
+        }
     }
 }
