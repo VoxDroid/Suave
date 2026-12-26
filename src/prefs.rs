@@ -323,8 +323,11 @@ impl Prefs {
         let all = toml::Table::try_from(self).unwrap_or_default();
         toml::to_string(&toml::Table::from_iter(all.into_iter().filter(|(k, _)| LOOK.contains(&k.as_str())))).unwrap_or_default()
     }
-    /// These with the look from such a file. What it does not say is as it was made, not as it is now.
-    pub fn with_look(&self, s: &str) -> Prefs {
+    /// These with the look from such a file; None if there is none in it. What it does not say is as it was made, not as it is now.
+    pub fn with_look(&self, s: &str) -> Option<Prefs> {
+        if !s.parse::<toml::Table>().is_ok_and(|t| t.keys().any(|k| LOOK.contains(&k.as_str()))) {
+            return None;
+        }
         let usual = toml::Table::try_from(Prefs::default()).unwrap_or_default();
         let mut base = toml::Table::try_from(self).unwrap_or_default();
         for k in LOOK {
@@ -335,7 +338,7 @@ impl Prefs {
             };
         }
         let base: Prefs = base.try_into().unwrap_or_default();
-        base.onto(s, Some(&LOOK))
+        Some(base.onto(s, Some(&LOOK)))
     }
     fn file() -> PathBuf {
         crate::os::home().join("suave.toml")
@@ -430,14 +433,18 @@ mod tests {
         let text = p.look_text();
         assert!(!text.contains("own") && !text.contains("engine") && !text.contains("update"), "{text}");
         let here = Prefs { engine: Engine::Kagi, update_daily: true, vivid: 0.5, ..Default::default() };
-        let back = here.with_look(&text);
+        let back = here.with_look(&text).unwrap();
         assert_eq!((back.material, back.hue, back.vivid, back.network, back.icons), (p.material, p.hue, p.vivid, p.network, p.icons));
         assert_eq!((back.engine, back.update_daily), (Engine::Kagi, true));
         // A look with the colour of the wallpaper takes an own one away.
-        assert_eq!(p.with_look(&Prefs::default().look_text()).hue, None);
+        assert_eq!(p.with_look(&Prefs::default().look_text()).unwrap().hue, None);
         // Nothing else comes out of such a file, whatever stands in it.
-        assert_eq!(here.with_look("own = 'https://bad.example/%s'\nweb = false").own, "");
-        assert!(here.with_look("web = false").web);
+        let sly = here.with_look("hue = 9\nown = 'https://bad.example/%s'\nweb = false").unwrap();
+        assert_eq!((sly.hue, sly.own.as_str(), sly.web), (Some(9), "", true));
+        // A file that is broken, or about something else, takes nothing away.
+        for bad in ["", "hue = = 3", "web = false", "\u{0}\u{1}"] {
+            assert_eq!(here.with_look(bad), None, "{bad:?}");
+        }
     }
     #[test]
     fn presets_change_the_look_and_nothing_else() {

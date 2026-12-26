@@ -62,7 +62,7 @@ impl Shell {
         self.toggle(Opt::Daily, x + w, y, self.prefs.update_daily);
         self.spot(&Id::Set(Opt::Daily, 0), rect(x, y, w, SET));
         y += SET;
-        self.g.text("It asks github.com which version is the newest", rect(x, y, w, TIP), 12.0, 500, t.dim, Centre);
+        self.g.text("It asks github.com which version is the newest", rect(x + 4.0, y, w - 8.0, TIP), 12.0, 500, t.dim, Left);
         y += TIP;
         y = self.foot(p, 5, "Project page", x, y, w);
         self.part(p, 6, from);

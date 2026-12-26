@@ -114,6 +114,26 @@ mod tests {
         }
     }
     #[test]
+    fn the_clearest_glass_can_be_read_over_anything() {
+        use crate::glass::{CLEAREST, DARK, LIGHT};
+        for (dark, pane) in [(true, DARK), (false, LIGHT)] {
+            for h in (0..360).step_by(15) {
+                for s in [0.2, 1.0, crate::prefs::VIVID.1] {
+                    let t = Theme::new(dark, h as f32, s);
+                    for behind in [Colour::BLACK, Colour::WHITE] {
+                        // What the glass makes of it, and the thinnest body on top.
+                        let toned = Colour::BLACK.mix(Colour::WHITE, behind.r * pane.range + pane.floor);
+                        let ground = toned.mix(t.body, CLEAREST);
+                        let raised = ground.mix(Colour::WHITE, pane.raised);
+                        for (a, b, least) in [(t.text, ground, 5.5), (t.text, raised, 5.0), (t.dim, ground, 3.0)] {
+                            assert!(a.contrast(b) >= least, "{dark} {h} {s} {behind:?}: {:.2} < {least}", a.contrast(b));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn a_hue_survives_the_way_there_and_back() {
         for h in [20.0, 140.0, 260.0] {
             assert!((hue(oklch(0.7, 0.1, h)) - h).abs() < 1.0);

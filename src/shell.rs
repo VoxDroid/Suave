@@ -842,7 +842,9 @@ impl Shell {
     fn is_quiet(&self) -> bool {
         // As a liquid the music moves the edge of everything, and in the panel it is seen a second time.
         let small = self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
-        !self.busy() && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
+        // The song and the switcher come down over what stands in the bar: painted by itself, it would lie on top of them.
+        let over = self.song_in.x > 0.0 || self.switch_in.x > 0.0;
+        !self.busy() && !over && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
     }
     /// Let `dt` seconds pass for the bars of the music alone.
     pub fn hum(&mut self, dt: f32) {
@@ -1069,7 +1071,9 @@ impl Shell {
         self.quick_in.go(quick);
         self.start_in.go(start);
         self.song_in.go(song as u8 as f32);
-        let hover = self.hot == Some(Id::Island);
+        // On a small screen the settings reach below the clock, and nothing else can hang from the bar there.
+        let free = quick == 0.0 || self.g.w - self.prefs.frame - self.page.wide() - 60.0 > (self.g.w + self.island_w) / 2.0 + 12.0;
+        let hover = self.hot == Some(Id::Island) && free;
         let (w, d) = if choosing {
             (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H - BAR)
         } else if home > 0.0 {
@@ -2158,6 +2162,22 @@ impl Shell {
         self.tint.set(0.0);
         self.tint.go(1.0);
         self.night.go(self.dark as u8 as f32);
+        self.dirty = true;
+    }
+    /// The colour under a hand that pulls at it. A change begun anew at every step would not get anywhere until the hand rests, so
+    /// only a leap is one; for small steps the end of the change moves along with the hand.
+    pub fn follow(&mut self, leap: bool) {
+        if leap && !self.tint.moving() {
+            return self.recolour();
+        }
+        let (h, s) = self.colouring();
+        self.to = Theme::new(self.dark, h, s);
+        if !self.tint.moving() {
+            // As good as there. Whatever else goes by the colour, like the glass, hears of it this way.
+            self.from = self.to;
+            self.tint.set(0.98);
+            self.tint.go(1.0);
+        }
         self.dirty = true;
     }
     /// Nobody looks: the display is off, or the session is locked.

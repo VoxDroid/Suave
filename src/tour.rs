@@ -16,6 +16,7 @@ use crate::settings::Opt;
 use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, BAR, SETTINGS_W};
 use crate::sys::Msg;
+use crate::theme::Theme;
 use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -808,6 +809,16 @@ impl Tour {
             Check("a light one", |s| s.poke(&Id::Preset(3)) && !s.dark),
             Wait(1200),
             Shot("71-preset-bloom"),
+            Check("a broken file of a look changes nothing", |s| {
+                // Only where a tour was told to write.
+                if std::env::var_os("SUAVE_HOME").is_none() {
+                    return true;
+                }
+                let was = s.prefs.clone();
+                let _ = std::fs::write(Prefs::look_file(), "hue = = 3");
+                s.load_look();
+                s.prefs == was && s.settings.said.is_some_and(|w| w.starts_with("There is no look"))
+            }),
             Check("the look can be saved", |s| s.poke(&Id::SaveLook) && s.settings.saved),
             Check("as it was made again", |s| s.poke(&Id::Preset(0)) && s.prefs == Prefs::default()),
             Wait(1200),
@@ -821,6 +832,30 @@ impl Tour {
             Check("the line of colours gives an own one", |s| pull(s, Id::Hue, 0.4) && s.prefs.hue.is_some_and(|h| (130..160).contains(&h))),
             Wait(900),
             Shot("73-own-colour"),
+            Check("the colour goes along with the hand that pulls", |s| {
+                let Some((_, a, b)) = s.tracks.iter().find(|t| t.0 == Id::Hue).cloned() else { return false };
+                let Some(y) = s.spots.iter().find(|p| p.0 == Id::Hue).map(|p| p.1.cy()) else { return false };
+                let k = s.monitor.scale;
+                let at = |v: f32| (((a + (b - a) * v) * k) as i32, (y * k) as i32);
+                let far = |s: &Shell| {
+                    let (h, vivid) = s.colouring();
+                    let (is, to) = (s.theme.accent, Theme::new(s.dark, h, vivid).accent);
+                    (is.r - to.r).abs().max((is.g - to.g).abs()).max((is.b - to.b).abs())
+                };
+                let (x, y0) = at(0.4);
+                s.event(Ev::Move(x, y0));
+                s.event(Ev::Press(Button::Left, x, y0));
+                let mut worst = 0.0f32;
+                for step in 1..=60 {
+                    let (x, y) = at(0.4 + step as f32 * 0.005);
+                    s.event(Ev::Move(x, y));
+                    s.advance(0.008);
+                    worst = worst.max(far(s));
+                }
+                let (x, y) = at(0.7);
+                s.event(Ev::Release(Button::Left, x, y));
+                worst < 0.02 && s.prefs.hue.is_some_and(|h| (249..=253).contains(&h))
+            }),
             Check("strength can be pulled", |s| pull(s, Id::Slide(Opt::Vivid), 1.0) && s.prefs.vivid > 1.6),
             Wait(900),
             Shot("74-vivid"),
@@ -882,6 +917,26 @@ impl Tour {
             Wait(3000),
             Part("settings"),
             Shot("80-seconds"),
+            // What comes down over the clock is not painted over by it.
+            Music(true),
+            Now(|s| {
+                if let Some(t) = s.track.clone() {
+                    s.message(Msg::Track(Some(Track { title: "Another one".into(), ..t })));
+                }
+            }),
+            Wait(2400),
+            Check("a song is shown", |s| s.song_in.x == 1.0),
+            Check("and the clock does not paint over it", |s| !s.quiet),
+            Shot("80-song-over-seconds"),
+            Wait(1800),
+            Music(false),
+            Wait(900),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(2400),
+            Check("nor over the switcher", |s| s.whole.switch.is_none() || !s.quiet),
+            Now(|s| s.on_key(Key::Cancel)),
+            Wait(900),
+            Check("and then it is only the clock again", |s| s.quiet || s.busy()),
             Now(|s| {
                 as_made(s);
                 s.sys.measure(false);
@@ -1073,6 +1128,19 @@ impl Tour {
             Shot("99-small-look-end"),
             Check("to its end", |s| (s.page_up.x - (s.page_h(s.page) - s.quick_h())).abs() < 0.5),
             Check("the list stays where it was", |s| s.spots.iter().any(|p| p.0 == Id::Go(Page::Bar) && p.1.h > 30.0)),
+            Check("nothing hangs from the clock where the settings reach below it", |s| {
+                let k = s.monitor.scale;
+                s.event(Ev::Move((s.g.w / 2.0 * k) as i32, (20.0 * k) as i32));
+                s.hot == Some(Id::Island) && s.pill_d.goal == 0.0
+            }),
+            Wait(300),
+            Check("but it does beside the narrow panel", |s| {
+                s.poke(&Id::Back);
+                let k = s.monitor.scale;
+                s.event(Ev::Move((s.g.w / 2.0 * k) as i32, (20.0 * k) as i32));
+                s.pill_d.goal > 0.0
+            }),
+            Now(|s| s.mouse = None),
             Now(|s| {
                 s.show(None);
                 (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);

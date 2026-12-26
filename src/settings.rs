@@ -3,7 +3,7 @@
 use crate::base::field::{Field, To};
 use crate::os::clip;
 use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music, Prefs, OWN_LONGEST};
-use crate::shell::Shell;
+use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Something that can be chosen.
@@ -73,6 +73,15 @@ pub fn pace_word(p: f32) -> &'static str {
         p if p < 2.4 => "Brisk",
         _ => "Instant",
     }
+}
+
+/// Is it far from one colour to the other?
+fn leap(a: &Prefs, b: &Prefs) -> bool {
+    let far = match (a.hue, b.hue) {
+        (Some(a), Some(b)) => a.abs_diff(b).min(360 - a.abs_diff(b)) > 20,
+        (a, b) => a != b,
+    };
+    far || (a.vivid - b.vivid).abs() > 0.3
 }
 
 fn along((low, high): (f32, f32), v: f32) -> f32 {
@@ -169,6 +178,12 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
     }
 }
 
+/// As much of it as fits into so many bytes, in whole letters.
+fn within(s: &str, most: usize) -> &str {
+    let end = (0..=most.min(s.len())).rev().find(|k| s.is_char_boundary(*k)).unwrap_or(0);
+    &s[..end]
+}
+
 /// What the settings keep while they are open.
 #[derive(Default)]
 pub struct Settings {
@@ -203,7 +218,17 @@ impl Shell {
             self.dark = self.wanted_dark();
         }
         if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) {
-            self.recolour();
+            match self.down {
+                Some(Id::Hue | Id::Slide(_)) => self.follow(leap(was, &p)),
+                _ => self.recolour(),
+            }
+        }
+        if p.title && !was.title {
+            // Nobody has listened to the titles in the meantime.
+            self.look_soon(0);
+        }
+        if !p.banners {
+            self.whole.now = None;
         }
         if p.material != was.material {
             self.choose_glass();
@@ -268,8 +293,11 @@ impl Shell {
             self.settings.said = Some("The saved look could not be read");
             return;
         };
-        let was = self.prefs.clone();
-        self.prefs = self.prefs.with_look(&text);
+        let Some(look) = self.prefs.with_look(&text) else {
+            self.settings.said = Some("There is no look in look.toml");
+            return;
+        };
+        let was = std::mem::replace(&mut self.prefs, look);
         self.settings.said = Some("Your saved look is back");
         self.apply(&was);
     }
@@ -279,18 +307,26 @@ impl Shell {
         self.settings.typing = false;
         self.apply(&was);
     }
-    /// The page about the look or about the search is turned to.
+    /// One of the pages is turned to.
     pub fn settings_open(&mut self) {
         self.settings.typing = false;
         self.settings.said = None;
         self.settings.address = Field::new(&self.prefs.own);
-        self.settings.saved = Prefs::look_file().is_file();
+        // Only the page that offers to load it has to know.
+        if self.page == Page::Look {
+            self.settings.saved = Prefs::look_file().is_file();
+        }
     }
 
     // ---------------------------------------------------------------- the address of one's own
 
     fn address_changed(&mut self) {
-        let new: String = self.settings.address.text.trim().chars().take(OWN_LONGEST).collect();
+        // Somebody may paste a book. What is shown is what counts, so the field ends where the setting does.
+        let text = &self.settings.address.text;
+        if text.len() > OWN_LONGEST {
+            self.settings.address = Field::new(within(text, OWN_LONGEST));
+        }
+        let new = self.settings.address.text.trim().to_string();
         if new != self.prefs.own {
             self.prefs.own = new;
             self.kept_chosen();
@@ -363,6 +399,21 @@ mod tests {
         }
         assert_eq!((pace_at(0.0), pace_at(0.5), pace_at(1.0)), (prefs::PACE.0, 1.0, prefs::PACE.1));
         assert_eq!([0.55, 1.0, 1.6, 3.0].map(pace_word), ["Calm", "Quick", "Brisk", "Instant"]);
+    }
+    #[test]
+    fn a_small_step_of_the_hand_is_no_leap() {
+        let of = |hue, vivid| Prefs { hue, vivid, ..Default::default() };
+        assert!(!leap(&of(Some(5), 1.0), &of(Some(355), 1.0)));
+        assert!(leap(&of(Some(5), 1.0), &of(Some(180), 1.0)));
+        assert!(leap(&of(None, 1.0), &of(Some(5), 1.0)));
+        assert!(!leap(&of(None, 1.0), &of(None, 1.05)) && leap(&of(None, 1.0), &of(None, 1.7)));
+    }
+    #[test]
+    fn a_long_address_is_cut_between_letters() {
+        assert_eq!(within("https", 300), "https");
+        assert_eq!(within("aäb", 2), "a");
+        assert_eq!(within("aäb", 3), "aä");
+        assert_eq!(within(&"ü".repeat(400), OWN_LONGEST).len(), OWN_LONGEST);
     }
     #[test]
     fn what_is_chosen_is_what_is_shown() {

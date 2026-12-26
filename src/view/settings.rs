@@ -280,7 +280,7 @@ impl Shell {
         let (light, chroma) = if self.dark { (0.80, 0.115) } else { (0.62, 0.13) };
         let chroma = chroma * self.prefs.vivid.min(1.2);
         // Pieces of plain colour side by side; there are enough of them to read as one line.
-        const PIECES: usize = 36;
+        const PIECES: usize = 128;
         let piece = line.w / PIECES as f32;
         self.g.clip(line, 10.0);
         self.g.crisp(true);
