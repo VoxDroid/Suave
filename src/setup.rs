@@ -11,7 +11,7 @@ use crate::os::{self, reg, taskbar};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{w, Owned, BOOL, BSTR, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -33,6 +33,9 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const LEAVE: PCWSTR = w!("Suave.Leave");
 /// The class of the window by which one copy of Suave finds the other, wherever it was started from. win.rs makes it.
 const EARS: PCWSTR = w!("Suave.Ears");
+/// `suave --update` waits to hear how it went and says so here: that one process is not ended with the others.
+pub const WAITS: &str = "SUAVE_WAITS";
+static SPARED: OnceLock<u32> = OnceLock::new();
 
 /// Everything the installer touches, so that a test can put it somewhere else.
 struct Places {
@@ -131,6 +134,11 @@ pub fn install() -> Result<(), String> {
         return Err("Suave needs Windows 11.".into());
     }
     right_person()?;
+    if let Some(waiting) = std::env::var(WAITS).ok().and_then(|p| p.parse().ok()) {
+        let _ = SPARED.set(waiting);
+        // Whatever is started from here is not to hand it on.
+        std::env::remove_var(WAITS);
+    }
     let from = std::env::current_exe().map_err(|e| format!("Suave cannot find its own file: {e}"))?;
     install_from(&from, &Places::real()?)
 }
@@ -176,7 +184,10 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     if let Err(e) = done {
         return Err(go_back(p, was_there, e));
     }
-    let _ = std::fs::remove_file(&old);
+    // One that still runs from it (`suave --update`, waiting) can be moved but not deleted.
+    if std::fs::remove_file(&old).is_err() && old.exists() {
+        move_out(&old, [Some(std::env::temp_dir()), p.exe.parent().and_then(Path::parent).map(Path::to_owned)].into_iter().flatten());
+    }
     say("  Suave is ready.");
     Ok(())
 }
@@ -413,7 +424,7 @@ fn running(folder: &Path) -> Vec<u32> {
         let mut more = Process32FirstW(*list, &mut p).is_ok();
         while more {
             // The name first: that spares looking at all the others.
-            let ours = p.th32ProcessID != GetCurrentProcessId() && os::text(&p.szExeFile).to_lowercase().starts_with("suave");
+            let ours = p.th32ProcessID != GetCurrentProcessId() && SPARED.get() != Some(&p.th32ProcessID) && os::text(&p.szExeFile).to_lowercase().starts_with("suave");
             if ours && taskbar::program(p.th32ProcessID).is_some_and(|e| e.parent().is_some_and(|f| same(f, folder))) {
                 all.push(p.th32ProcessID);
             }
@@ -658,6 +669,30 @@ mod tests {
         t.places.restore = || Err("busy".into());
         let e = install_from(&t.from("broken.exe"), &t.places).unwrap_err();
         assert!(e.contains("busy") && !e.contains("as it was"), "{e}");
+    }
+    /// As with `suave --update`: the process that waits runs from the file that is replaced.
+    #[test]
+    fn one_that_waits_for_the_installer_is_spared_and_its_file_moved() {
+        let _one = alone();
+        let t = Trial::new("waiting");
+        let folder = t.places.exe.parent().unwrap();
+        create_dir_all(folder).unwrap();
+        // A program of Windows that does nothing for a while, under our name.
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("PING.EXE"), &t.places.exe).unwrap();
+        let mut waiting = std::process::Command::new(&t.places.exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let seen = running(folder).contains(&waiting.id());
+        let _ = SPARED.set(waiting.id());
+        let spared = !running(folder).contains(&waiting.id());
+        let done = install_from(&t.from("two.exe"), &t.places);
+        let _ = waiting.kill();
+        let _ = waiting.wait();
+        let moved = std::env::temp_dir().join(format!("suave-removed-{}.tmp", std::process::id()));
+        assert!(moved.exists());
+        let _ = std::fs::remove_file(moved);
+        assert!(seen && spared && done.is_ok(), "{seen} {spared} {done:?}");
+        assert_eq!(t.there().as_deref(), Some("two"));
+        t.clean();
     }
     /// Asks the real Task Scheduler for a task that cannot be.
     #[test]

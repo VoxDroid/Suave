@@ -36,6 +36,7 @@ const HELP: &str = "suave [what]
   --install       take the place of the taskbar and the Start menu of Windows, for good
   --uninstall [--keep]
                   give them back and remove Suave and its settings; --keep leaves the settings
+  --update        fetch the newest version from GitHub and put it in the place of the installed one
   --quit          end the copy that runs
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
@@ -78,6 +79,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h" | "/?") => return println!("{HELP}"),
+        Some("--update") => std::process::exit(os::update::command()),
         _ => {}
     }
     if let Some(code) = setup::answer(&std::env::args().collect::<Vec<_>>()) {

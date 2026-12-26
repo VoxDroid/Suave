@@ -1,6 +1,6 @@
 /// Loaded when they are first used and not at the start. The guard uses none of them while it waits, and is half the size for it.
 const LATER: &str = "advapi32 api-ms-win-shcore-scaling-l1-1-1 bcrypt combase comctl32 crypt32 d2d1 d3d11 dcomp dwmapi dwrite dxgi gdi32 iphlpapi \
-                     mmdevapi ole32 oleaut32 powrprof propsys psapi shcore shell32 shlwapi user32 uxtheme version winmm wlanapi wtsapi32";
+                     mmdevapi ole32 oleaut32 powrprof propsys psapi shcore shell32 shlwapi user32 uxtheme version winhttp winmm wlanapi wtsapi32";
 
 fn main() {
     println!("cargo:rerun-if-changed=res");

@@ -17,6 +17,7 @@ pub mod sound;
 pub mod taskbar;
 pub mod toast;
 pub mod tray;
+pub mod update;
 pub mod ways;
 pub mod window;
 
