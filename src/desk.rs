@@ -2,6 +2,7 @@
 //! while it does, so it is told to switch at once, behind a stage on which only the windows glide.
 //! The overview of all desktops has a stage of its own, in `desk/over.rs`, made of the same things.
 pub mod over;
+pub mod peek;
 use crate::motion::Spring;
 use crate::os::reg::{self, Root};
 use crate::os::{earn_focus, hwnd, id, spawn};
@@ -504,12 +505,13 @@ struct Kit {
     dev: IDCompositionDesktopDevice,
     _target: IDCompositionTarget,
     root: IDCompositionVisual3,
-    shades: [IDCompositionSurface; 2],
+    /// None for a stage that shows no window where it really is, which needs no shadows.
+    shades: Option<[IDCompositionSurface; 2]>,
     reach: f32,
 }
 impl Kit {
     /// `area` in pixels: left, top, width, height. The window is not shown yet.
-    fn new(area: (i32, i32, i32, i32), scale: f32, gpu: &ID3D11Device) -> Result<Kit> {
+    fn new(area: (i32, i32, i32, i32), scale: f32, gpu: &ID3D11Device, shadows: bool) -> Result<Kit> {
         let (x, y, w, h) = area;
         unsafe {
             let shared = shared().ok_or(E_NOINTERFACE)?;
@@ -533,7 +535,7 @@ impl Kit {
                 root.SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER)?;
                 target.SetRoot(&root)?;
                 let [a, b] = &SHADES;
-                let shades = [shade(gpu, &dev, a, scale)?, shade(gpu, &dev, b, scale)?];
+                let shades = if shadows { Some([shade(gpu, &dev, a, scale)?, shade(gpu, &dev, b, scale)?]) } else { None };
                 Ok((dev, target, root, shades))
             })();
             let (dev, _target, root, shades) = made.inspect_err(|_| drop(DestroyWindow(win)))?;
@@ -572,8 +574,8 @@ impl Kit {
             let card = self.dev.CreateVisual()?;
             card.SetOffsetX2((w.at.left - from.0) as f32)?;
             card.SetOffsetY2((w.at.top - from.1) as f32)?;
-            if w.shade {
-                self.surround(&card, &self.shades[w.active as usize], size.cx as f32, size.cy as f32)?;
+            if let (true, Some(shades)) = (w.shade, &self.shades) {
+                self.surround(&card, &shades[w.active as usize], size.cx as f32, size.cy as f32)?;
             }
             let cut = self.dev.CreateVisual()?;
             cut.SetClip(&self.rounded(size.cx as f32, size.cy as f32, w.round)?)?;
@@ -682,7 +684,7 @@ impl Slide {
             to: 0,
             reply: None,
             desks: None,
-            kit: Kit::new(area, scale, gpu)?,
+            kit: Kit::new(area, scale, gpu, true)?,
         })
     }
     /// Glide to that desktop, also in the middle of another movement. `false` if it cannot be done; nothing has happened then.

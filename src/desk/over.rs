@@ -80,7 +80,7 @@ impl Stage {
     /// `area` in pixels: left, top, width, height. Nothing is seen before `show`.
     pub fn new(area: (i32, i32, i32, i32), scale: f32, gpu: &ID3D11Device, body: Colour) -> Result<Stage> {
         let (x, y, w, h) = area;
-        let kit = Kit::new(area, scale, gpu)?;
+        let kit = Kit::new(area, scale, gpu, true)?;
         unsafe {
             let (back, world, lift) = (kit.dev.CreateVisual()?, kit.dev.CreateVisual()?, kit.dev.CreateVisual()?);
             back.SetTransform2(&Matrix3x2 { M11: w as f32 / DOT as f32, M12: 0.0, M21: 0.0, M22: h as f32 / DOT as f32, M31: 0.0, M32: 0.0 })?;
