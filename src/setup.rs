@@ -454,9 +454,9 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
             unsafe { WaitForSingleObject(**h, until.saturating_duration_since(Instant::now()).as_millis() as u32) };
         }
     };
-    let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
     // Held until the end: as long as somebody holds one, Windows gives its number to nobody else.
     let held = open(PROCESS_SYNCHRONIZE);
+    let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
     wait(&held);
     let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
     for h in &rest {
