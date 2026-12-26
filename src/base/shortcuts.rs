@@ -39,7 +39,10 @@ pub const SUAVE: &[Group] = &[
             ("Esc", "Close what is open"),
         ],
     ),
-    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one")]),
+    everywhere(
+        "Dock and desktops",
+        &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")],
+    ),
     everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before")]),
     within(CHOOSING, &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")]),
     everywhere("Volume keys", &[("VolUp | VolDown", "Louder, quieter"), ("Mute", "Sound off and on")]),
@@ -52,7 +55,12 @@ pub const SUAVE: &[Group] = &[
             ("Wheel", "Brightness, on its slider"),
             ("RightClick", "New window, on a dock app"),
             ("Click", "Minimise, on the app in front"),
+            ("RightClick", "All desktops, on the dots"),
         ],
+    ),
+    within(
+        "In all desktops",
+        &[("Arrows | Tab", "Choose a desktop or window"), ("Enter | Esc", "Go there, or go back"), ("Del", "Close that window")],
     ),
     within(
         "In search",
@@ -99,7 +107,7 @@ pub const WINDOWS: &[Group] = &[
             ("Ctrl Alt Tab", "Switcher of Windows that stays"),
         ],
     ),
-    everywhere("Desktops", &[("Win Tab", "Task view"), ("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
+    everywhere("Desktops", &[("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
     everywhere(
         "Open",
         &[
@@ -424,7 +432,7 @@ pub fn columns(tall: &[f32], n: usize, gap: f32) -> (Vec<usize>, f32) {
 mod tests {
     use super::*;
     use crate::os::keys::tests::{Desk, ALL};
-    use crate::os::keys::Key;
+    use crate::os::keys::{Key, Take};
     use std::collections::HashSet;
     use std::mem::discriminant;
 
@@ -489,7 +497,7 @@ mod tests {
         }
         all.iter()
             .map(|chord| {
-                let mut hands = Desk::new(ALL);
+                let mut hands = Desk::new(Take { overview: true, ..ALL });
                 if group == CHOOSING {
                     hands.keys(&[0x12, 0x09, -0x09]);
                 }
@@ -541,7 +549,8 @@ mod tests {
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
             Some(Key::App(_)) => Key::Desk(-1),
             Some(Key::Desk(-1)) => Key::Desk(1),
-            Some(Key::Desk(_)) => Key::Next,
+            Some(Key::Desk(_)) => Key::Overview,
+            Some(Key::Overview) => Key::Next,
             Some(Key::Next) => Key::Back,
             Some(Key::Back) => Key::Step(1, 0),
             Some(Key::Step(..)) => Key::Choose,
