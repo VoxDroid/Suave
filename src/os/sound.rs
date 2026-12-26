@@ -738,7 +738,12 @@ mod tests {
         for _ in 0..1000 {
             n.now();
         }
-        std::thread::sleep(Duration::from_millis(200));
+        // A busy computer may take its time. Then a moment more, for those that should not come.
+        let begun = Instant::now();
+        while ran.load(SeqCst) < 2 && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
         let ran = ran.load(SeqCst);
         assert!((2..1001).contains(&ran), "{ran}");
     }

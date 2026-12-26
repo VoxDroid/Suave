@@ -120,10 +120,14 @@ pub(crate) fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
+/// Is this Windows older than 11?
+pub fn too_old() -> bool {
+    let build = reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
+    build.and_then(|b| b.parse().ok()).is_some_and(|b: u32| b < 22000)
+}
 /// Says on the console, in plain words, what it does.
 pub fn install() -> Result<(), String> {
-    let build = reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
-    if build.and_then(|b| b.parse().ok()).is_some_and(|b: u32| b < 22000) {
+    if too_old() {
         return Err("Suave needs Windows 11.".into());
     }
     right_person()?;
@@ -340,7 +344,7 @@ fn task_text(user: &str, exe: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Starts Suave when you sign in. "suave.exe --uninstall" removes this.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Starts Suave when you sign in. "suave.exe --uninstall --keep" removes this and leaves your settings.</Description></RegistrationInfo>
   <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="Me"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -680,10 +684,13 @@ mod tests {
     fn folders_with_odd_letters_do_not_break_the_task() {
         let s = task_text("S-1-5-21-1", Path::new(r"C:\Users\Tom & Ann\suave.exe"));
         assert!(s.contains(r"<UserId>S-1-5-21-1</UserId>") && s.contains(r"<Command>C:\Users\Tom &amp; Ann\suave.exe</Command>"));
+        // Whoever follows its description does not lose their settings.
+        assert!(s.contains("--uninstall --keep"));
     }
     #[test]
     fn windows_knows_who_we_are() {
-        assert!(me().unwrap().starts_with("S-1-5-"));
+        // S-1-5-21-... for accounts of this computer or a domain, S-1-12-1-... for those of work or school in the cloud.
+        assert!(me().unwrap().starts_with("S-1-"));
     }
     /// With the real Task Scheduler: a task that would do nothing, for a moment.
     #[test]

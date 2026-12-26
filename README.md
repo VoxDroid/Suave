@@ -24,8 +24,15 @@ To remove it and have Windows back as it was:
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
 ```
 
-Just want a look? Download `suave.exe` from the [releases](https://github.com/VoxDroid/Suave/releases) and start it. It then runs
-beside the taskbar, and `suave --quit` ends it.
+Suave is not signed yet, so Smart App Control blocks it where that is turned on.
+
+Just want a look? Download `suave.exe` from the [releases](https://github.com/VoxDroid/Suave/releases) and start it. Windows warns you
+about a program it does not know: choose *More info*, then *Run anyway*. Suave then runs beside the taskbar, and
+<kbd>Alt</kbd>+<kbd>Space</kbd> opens its search. This line in PowerShell ends it, with the folder you saved it in:
+
+```powershell
+& "$HOME\Downloads\suave.exe" --quit
+```
 
 ## What is in it
 
@@ -54,6 +61,9 @@ beside the taskbar, and `suave --quit` ends it.
 | <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
+
+If another program has <kbd>Alt</kbd>+<kbd>Space</kbd>, it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>. While Suave only runs beside the
+taskbar, that is its only key, and the others do what they always did.
 
 ## Light
 
@@ -88,7 +98,7 @@ cargo test
 target\release\suave.exe
 ```
 
-`suave --help` lists the rest. How it works, and why, is in [docs/DESIGN.md](docs/DESIGN.md).
+`target\release\suave.exe --help` lists the rest. How it works, and why, is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Not there yet
 

@@ -23,7 +23,12 @@
         while ($true) {
             try {
                 $k = [Console]::ReadKey($true)
-                $c = switch ($k.Key) { 'Enter' { $keys[0] } 'Escape' { $escape } default { $k.KeyChar } }
+                $c = switch ($k.Key) {
+                    'Enter' { $keys[0] }
+                    'Escape' { $escape }
+                    # The key and not only its letter, which is another one on a Russian, Greek or Turkish keyboard.
+                    default { if ($keys.Contains([string] $k.Key)) { [string] $k.Key } else { $k.KeyChar } }
+                }
             } catch {
                 # A window without a keyboard of its own, such as the ISE.
                 $line = "$(Read-Host)".Trim()
@@ -40,7 +45,20 @@
     function Run([string] $exe, [string] $arguments) {
         $how = New-Object System.Diagnostics.ProcessStartInfo $exe, $arguments
         $how.UseShellExecute = $false
-        $p = [System.Diagnostics.Process]::Start($how)
+        try {
+            $p = [System.Diagnostics.Process]::Start($how)
+        } catch {
+            # The numbers by which Windows says that somebody forbids it. A kind of error of its own: a fresh copy would fare no better.
+            $why = switch ($_.Exception.GetBaseException().NativeErrorCode) {
+                { $_ -in 4551, 4556, 4557, 4558, 4559 } {
+                    'Smart App Control, or a rule of your organisation, blocks programs without a known signature. See Windows Security > App & browser control.'
+                }
+                1260 { 'A rule of your organisation does not allow it.' }
+                { $_ -in 225, 226 } { 'Your virus scanner has blocked it. Its log says why.' }
+            }
+            if ($why) { throw (New-Object UnauthorizedAccessException "Windows did not let Suave start. $why") }
+            throw
+        }
         if (-not $p.WaitForExit(60000)) { throw 'Suave does not answer. Please try again.' }
         if ($p.ExitCode -ne 0) { throw 'Not everything worked; the lines above say why.' }
     }
@@ -51,13 +69,24 @@
             Invoke-WebRequest "$source/suave.exe" -OutFile $exe -UseBasicParsing
             Invoke-WebRequest "$source/suave.exe.sha256" -OutFile "$exe.sha256" -UseBasicParsing
         } catch {
+            if ([int] $_.Exception.Response.StatusCode -eq 404) { throw 'There is no finished release of Suave to fetch at the moment. Please try again later.' }
             throw "Suave could not be fetched from GitHub: $($_.Exception.Message)"
         }
         $right = [regex]::Match([IO.File]::ReadAllText("$exe.sha256"), '\b[0-9A-Fa-f]{64}\b').Value
-        if (-not $right -or (Get-FileHash $exe -Algorithm SHA256).Hash -ne $right) {
+        # Not Get-FileHash: a Windows PowerShell that was started from PowerShell 7 does not find it.
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $file = [IO.File]::OpenRead($exe)
+        try { $is = [BitConverter]::ToString($sha.ComputeHash($file)) -replace '-' } finally { $file.Dispose(); $sha.Dispose() }
+        if (-not $right -or $is -ne $right) {
             throw 'The download is damaged and was thrown away. Please try again in a minute.'
         }
         return $exe
+    }
+
+    # Hardly anything below works there, not even tidying up.
+    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+        Say 'This computer only runs scripts and programs that its organisation has approved, so Suave cannot be installed or removed from here. Nothing was changed.' 'Yellow'
+        return
     }
 
     $folder = $null
@@ -116,6 +145,8 @@
         if ($choice -eq 'R') {
             try {
                 Run $here $arguments
+            } catch [UnauthorizedAccessException] {
+                throw
             } catch {
                 # Gone but for something that a fresh copy could not do either?
                 if (-not (Test-Path -LiteralPath $here)) { throw }
@@ -129,7 +160,11 @@
             $folder = Join-Path ([IO.Path]::GetTempPath()) "suave-$([Guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory $folder | Out-Null
             Say 'Fetching the newest Suave from GitHub ...'
-            Run (Get-Suave $folder) $arguments
+            try {
+                Run (Get-Suave $folder) $arguments
+            } catch [UnauthorizedAccessException] {
+                throw "$($_.Exception.Message) Nothing was changed."
+            }
             Write-Host
             Say 'To update or remove it, run this same line again.'
         }

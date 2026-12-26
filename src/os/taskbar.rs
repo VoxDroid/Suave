@@ -641,7 +641,9 @@ mod tests {
     }
     #[test]
     fn a_busy_explorer_is_asked_until_it_has_listened() {
-        let f = Fake::new(Duration::from_millis(2500));
+        // Well over the two questions of a second each that go unanswered, for slow computers, and below the five seconds after
+        // which Windows takes a window for hung.
+        let f = Fake::new(Duration::from_millis(4000));
         let bars = || vec![f.hwnd()];
         assert!(f.glassy());
         // Too little patience, and it says so.

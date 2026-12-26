@@ -23,15 +23,18 @@ use os::taskbar;
 use shell::Shell;
 use std::time::{Duration, Instant};
 use tour::Tour;
-use windows::core::Result;
+use windows::core::{w, Result, HSTRING};
+use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_SETFOREGROUND};
 
 const HELP: &str = "suave [what]
   (nothing)       start; or open the search of the copy that runs already
   --install       take the place of the taskbar and the Start menu of Windows, for good
-  --uninstall     give them back and remove Suave
+  --uninstall [--keep]
+                  give them back and remove Suave and its settings; --keep leaves the settings
   --quit          end the copy that runs
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
@@ -58,11 +61,16 @@ fn main() {
     if args.first().is_some_and(|a| a == taskbar::GUARD) {
         return taskbar::guard(&args[1..]);
     }
-    // Started from a console, we want to be heard there.
-    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    // Started from a console, we want to be heard there. Access is denied to those who have one already.
+    let heard = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.map_or_else(|e| e.code() == E_ACCESSDENIED, |_| true);
     let done = |r: std::result::Result<(), String>| {
         if let Err(e) = r {
             eprintln!("{e}");
+            // A double-click. Not the installed copy, nor one with a guard: with a box open they would pass for one that runs.
+            if !heard && args.is_empty() && !setup::installed() {
+                let why = if setup::too_old() { "\n\nSuave needs Windows 11." } else { "" };
+                unsafe { MessageBoxW(None, &HSTRING::from(format!("{e}{why}")), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND) };
+            }
             std::process::exit(1);
         }
     };
