@@ -252,6 +252,8 @@ impl Shell {
                 self.unhide();
                 self.quick(Page::News);
             }
+            // Nothing to show yet.
+            Key::Sheet => {}
             Key::App(n) => {
                 if let Some(id) = self.tasks.get(n).map(|t| t.id.clone()) {
                     self.act(Id::Dock(id));

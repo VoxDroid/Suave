@@ -22,6 +22,8 @@ pub enum Key {
     Quick,
     /// Win+N
     News,
+    /// Win+/, whichever key types the "/": the sheet of all shortcuts.
+    Sheet,
     /// Win+1 to 9, counted from 0.
     App(usize),
     /// Win+Ctrl+Left and Right: -1 or 1
@@ -44,7 +46,7 @@ pub enum Key {
 /// Which of them to take; the others go to Windows untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Take {
-    /// Win alone, Win+S/Q/A/N and Win+digits.
+    /// Win alone, Win+S/Q/A/N, Win+/ and Win+digits.
     pub win: bool,
     pub desks: bool,
     pub tab: bool,
@@ -89,6 +91,8 @@ struct Machine {
     win: Option<bool>,
     /// Alt+Tab is going on.
     tabbing: bool,
+    /// The key that types "/" on the keyboard in use, and whether it takes Shift there. Zero: not asked, as on an American one.
+    slash: (u16, bool),
 }
 impl Machine {
     fn set(&mut self, take: Take) {
@@ -191,7 +195,13 @@ impl Machine {
                 _ => {}
             }
         }
+        // "/" has a key of its own on few keyboards: on German ones it is Shift+7, where Win+7 alone stays the seventh app. The one of
+        // the number pad is the same everywhere.
+        let (slash, shifted) = if self.slash.0 == 0 { (VK_OEM_2.0, false) } else { self.slash };
         let key = match VIRTUAL_KEY(vk) {
+            _ if take.win && (vk == VK_DIVIDE.0 || vk == slash && (!shifted || held(SHIFT))) => {
+                return (win() && !held(CTRL) && !held(ALT)).then_some(Key::Sheet);
+            }
             VK_TAB if take.tab => {
                 // Ctrl+Alt+Tab and Win+Tab are something else, and AltGr is Ctrl+Alt.
                 let ours = self.tabbing || held(ALT) && !held(CTRL) && !win();
@@ -266,6 +276,21 @@ fn live<T>(f: impl FnOnce(&mut Live) -> T) -> Option<T> {
 fn held(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) < 0 }
 }
+/// What `VkKeyScanExW` says about a sign: the key, and in the high byte what has to be held, 1 for Shift. A sign that is not there, or
+/// only with Ctrl or AltGr, which go with other things here: as on an American keyboard. So too where it is a digit or a letter without
+/// Shift, as on the Thai 2: Win with those keeps its own meaning.
+fn key_of(found: i16) -> (u16, bool) {
+    let (vk, shift) = (found as u16 & 0xFF, found >> 8);
+    match shift {
+        0 if !(0x30..=0x5A).contains(&vk) => (vk, false),
+        1 => (vk, true),
+        _ => (0, false),
+    }
+}
+/// Where "/" is for the window in front. Cheap enough for a hook: nothing here waits for anybody.
+fn layout_slash() -> (u16, bool) {
+    unsafe { key_of(VkKeyScanExW(u16::from(b'/'), GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)))) }
+}
 /// Windows has an opinion about that for its own notifications. Asked only when there is something to take.
 fn game() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
@@ -279,7 +304,10 @@ fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
     if !k.flags.contains(LLKHF_INJECTED) && unsafe { GetTickCount() }.wrapping_sub(k.time) as i32 > 250 {
         let _ = unsafe { PostThreadMessageW(GetCurrentThreadId(), RENEW, WPARAM(0), LPARAM(0)) };
     }
+    // Asked when Win goes down, so that it is there for whatever follows.
+    let slash = (matches!(k.vkCode as u16, LWIN | RWIN) && !k.flags.contains(LLKHF_UP)).then(layout_slash);
     let Some((a, post)) = live(|l| {
+        l.machine.slash = slash.unwrap_or(l.machine.slash);
         let a = l.machine.stroke(k.vkCode as u16 & 0xFF, k.flags.contains(LLKHF_UP), k.time, &held, &game);
         (a, a.post.iter().any(Option::is_some).then(|| l.post.clone()))
     }) else {
@@ -423,13 +451,13 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    const ALL: Take = Take { win: true, desks: true, tab: true, volume: true };
+    pub const ALL: Take = Take { win: true, desks: true, tab: true, volume: true };
     const LSHIFT: u16 = VK_LSHIFT.0;
     const LCTRL: u16 = VK_LCONTROL.0;
     const TAB: u16 = VK_TAB.0;
@@ -439,7 +467,7 @@ mod tests {
 
     /// As much of Windows as matters here: which keys it takes to be down, and what it does when Win or Alt was pressed alone.
     #[derive(Default)]
-    struct Desk {
+    pub struct Desk {
         machine: Machine,
         down: BTreeSet<u16>,
         /// Pressed, and nothing after it.
@@ -451,7 +479,7 @@ mod tests {
         now: u32,
     }
     impl Desk {
-        fn new(take: Take) -> Desk {
+        pub fn new(take: Take) -> Desk {
             Desk { machine: Machine { take, ..Default::default() }, ..Default::default() }
         }
         fn held(down: &BTreeSet<u16>, vk: u16) -> bool {
@@ -483,7 +511,7 @@ mod tests {
             a
         }
         /// Positive: pressed, negative: released.
-        fn keys(&mut self, keys: &[i32]) -> Vec<Key> {
+        pub fn keys(&mut self, keys: &[i32]) -> Vec<Key> {
             for k in keys {
                 self.key(k.unsigned_abs() as u16, *k < 0);
             }
@@ -529,6 +557,33 @@ mod tests {
         assert_eq!(d.keys(&[W, 83, -83, 78, -78, -W]), [Key::Search, Key::News]);
         assert_eq!(d.keys(&[W, C, LEFT, -LEFT, RIGHT, -RIGHT, -C, -W]), [Key::Desk(-1), Key::Desk(1)]);
         assert_eq!(d.opened, []);
+    }
+    #[test]
+    fn win_slash_wherever_the_slash_is() {
+        const OEM_2: i32 = 0xBF;
+        const SEVEN: i32 = 0x37;
+        const DIVIDE: i32 = VK_DIVIDE.0 as i32;
+        let mut d = Desk::new(ALL);
+        // American: the key itself, with Shift as well, which makes it a question mark; held down it is once.
+        assert_eq!(d.keys(&[W, OEM_2, OEM_2, OEM_2, -OEM_2, -W]), [Key::Sheet]);
+        assert_eq!(d.keys(&[W, SH, OEM_2, -OEM_2, -SH, -W, W, DIVIDE, -DIVIDE, -W]), [Key::Sheet, Key::Sheet]);
+        assert_eq!(d.keys(&[OEM_2, -OEM_2, C, W, OEM_2, -OEM_2, -W, -C, W, A, OEM_2, -OEM_2, -A, -W]), []);
+        // German: Shift+7. Without Shift it stays the seventh app, and the American key is the "#" there.
+        d.machine.slash = (SEVEN as u16, true);
+        assert_eq!(d.keys(&[W, SH, SEVEN, -SEVEN, -SH, -W]), [Key::Sheet]);
+        assert_eq!(d.keys(&[W, SEVEN, -SEVEN, -W]), [Key::App(6)]);
+        assert_eq!(d.keys(&[W, OEM_2, -OEM_2, -W, SH, SEVEN, -SEVEN, -SH]), []);
+        assert_eq!(d.keys(&[W, DIVIDE, -DIVIDE, -W]), [Key::Sheet]);
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        // A game keeps it, and so does Windows where the Windows key is not ours.
+        d.game = true;
+        assert_eq!(d.keys(&[W, DIVIDE, -DIVIDE, -W]), []);
+        assert_eq!(Desk::new(Take { win: false, ..ALL }).keys(&[W, OEM_2, -OEM_2, -W]), []);
+    }
+    #[test]
+    fn where_the_layout_has_the_slash() {
+        // American, German, a layout without one, one that wants AltGr for it, and the Thai one, where it is the 2 by itself.
+        assert_eq!([0x00BF, 0x0137, -1, 0x0638, 0x0032].map(key_of), [(0xBF, false), (0x37, true), (0, false), (0, false), (0, false)]);
     }
     #[test]
     fn the_switcher() {
@@ -591,7 +646,7 @@ mod tests {
     }
     #[test]
     fn whatever_is_pressed_everything_comes_up_again() {
-        const KEYS: [u16; 22] = [LWIN, RWIN, LALT, RALT, LSHIFT, LCTRL, TAB, S, E, 0x41, 0x4E, 0x31, 0x39, 0x25, 0x27, 0x26, 0x1B, 0x2E, 0x57, UP, 0xAD, 0x4C];
+        const KEYS: [u16; 23] = [LWIN, RWIN, LALT, RALT, LSHIFT, LCTRL, TAB, S, E, 0x41, 0x4E, 0x31, 0x39, 0x25, 0x27, 0x26, 0x1B, 0x2E, 0x57, UP, 0xAD, 0x4C, 0xBF];
         for seed in 0..3000 {
             let mut dice = Dice(seed);
             let mut d = Desk::new(ALL);
