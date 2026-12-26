@@ -451,9 +451,9 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
         return Ok(());
     }
     let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
-    // Two seconds for all of them together.
-    let wait = |all: &[Owned<HANDLE>]| {
-        let until = Instant::now() + Duration::from_secs(2);
+    // So many seconds for all of them together.
+    let wait = |all: &[Owned<HANDLE>], most: u64| {
+        let until = Instant::now() + Duration::from_secs(most);
         for h in all {
             unsafe { WaitForSingleObject(**h, until.saturating_duration_since(Instant::now()).as_millis() as u32) };
         }
@@ -461,12 +461,13 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     // Held until the end: as long as somebody holds one, Windows gives its number to nobody else.
     let held = open(PROCESS_SYNCHRONIZE);
     let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
-    wait(&held);
+    wait(&held, 2);
     let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
     for h in &rest {
         let _ = unsafe { TerminateProcess(**h, 0) };
     }
-    wait(&rest);
+    // They do nothing any more, but a busy graphics driver can take its time to let go of them.
+    wait(&held, 15);
     if copies().is_empty() {
         return Ok(());
     }
