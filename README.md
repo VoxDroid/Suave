@@ -11,13 +11,19 @@ until there is room for it, and flows back when you are done. Everything takes i
 
 ## Install
 
-Open PowerShell and paste this line. It asks before it does anything, needs no administrator rights, and is also how you update.
+Open PowerShell and paste this line. It asks before it does anything and needs no administrator rights.
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex
 ```
 
 From then on Suave starts when you sign in, and the taskbar and Start menu of Windows stay away. There is no button to leave it by accident.
+The same line updates. It says which version you have, which one is out and what is new, keeps your settings and starts Suave
+again. In a script of your own, `$env:SUAVE_DO = 'update'` (or `'install'`, `'remove'`) before the line does it without questions.
+
+Suave can also update itself: in its settings, **About**, *Look for a new version*, then *Update*. `suave.exe --update` does the
+same on the console. What it fetches is checked against the SHA-256 of the release before it is started.
+
 To remove it and have Windows back as it was:
 
 ```powershell
@@ -77,7 +83,9 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 | Memory | about 70 MB, of which 47 MB belong to the graphics driver |
 | The guard | 1 MB |
 
-No browser engine, no service, no account. Suave sends nothing anywhere: it only opens your browser when you ask it to search the web.
+No browser engine, no service, no account. By itself Suave sends nothing anywhere. It opens your browser when you ask it to
+search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on
+(it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.
 
 ## Your taskbar always comes back
 
