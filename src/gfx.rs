@@ -351,6 +351,11 @@ impl Gfx {
     pub fn straight(&mut self) {
         self.place(SAME);
     }
+    /// Where a box that is drawn now comes to stand.
+    pub fn screen(&self, r: Rect) -> Rect {
+        let m = &self.local;
+        Rect { x: r.x * m.M11 + m.M31, y: r.y * m.M22 + m.M32, w: r.w * m.M11, h: r.h * m.M22 }
+    }
     fn ink(&self, c: Colour) -> &ID2D1SolidColorBrush {
         unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a * self.alpha }) };
         &self.brush

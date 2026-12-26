@@ -1,0 +1,649 @@
+//! What the dock does besides starting apps. Resting on one lets live pictures of its windows swell out above it, and a right click
+//! brings a menu there; both are one bulge of the outline, which goes on to the next icon when the pointer does. Icons can be pulled to
+//! another place, the pins are Suave's own, and an app that asks for attention is marked. Where all of it goes is in `layout`.
+pub mod layout;
+
+use super::{Id, Panel, Shell, BAR, GAP};
+use crate::base::pins;
+use crate::base::rect::{rect, Rect};
+use crate::desk::peek::Peek;
+use crate::motion::Spring;
+use crate::os::jump::{self, Jump};
+use crate::os::{self, apps, window};
+use crate::row::App;
+use crate::win;
+use layout::{Act, Hover, Offer, Previews, Row};
+use std::time::{Duration, Instant};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// As quick as the other panels.
+const SPEED: f32 = 23.0;
+/// Further than this sideways, a press on an icon is a pull.
+const PULL: f32 = 6.0;
+/// So long a dock that was away comes up for an app that asks for attention.
+const CALLED: Duration = Duration::from_secs(4);
+/// Around the bud at the sides of the screen, so that its round corners have room.
+const MARGIN: f32 = 24.0;
+
+/// What the bud holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub app: String,
+    /// The menu, or else the pictures of its windows.
+    pub menu: bool,
+}
+
+/// An icon in the hand.
+pub struct Drag {
+    pub app: String,
+    down: f32,
+    /// From the middle of the icon to where it was taken.
+    pub grab: f32,
+    pub on: bool,
+    /// How it all was: every move is worked out from there.
+    was: (Vec<String>, Vec<App>),
+}
+
+pub struct Docking {
+    pub hover: Hover,
+    /// Also while it flows back.
+    pub shown: Option<Shown>,
+    /// What gives way to it, and how far.
+    pub was: Option<Shown>,
+    pub turn: Spring,
+    /// How far the contents have come.
+    pub come: Spring,
+    /// The middle of the bud, how wide it is and how far it stands above the dock.
+    pub x: Spring,
+    pub w: Spring,
+    pub h: Spring,
+    /// Is it meant to be out?
+    pub up: bool,
+    /// The line of the menu the arrow keys are on.
+    pub sel: Option<usize>,
+    /// The recent files of one app.
+    pub jumps: Option<(String, Vec<Jump>)>,
+    /// Windows that ask for attention, and their apps.
+    pub calls: Vec<(isize, String)>,
+    pub call_until: Option<Instant>,
+    pub drag: Option<Drag>,
+    /// The app whose deeds stand where the search field is, and the one that did last, for the way out.
+    pub deeds: Option<String>,
+    pub deeds_of: String,
+    pub deeds_in: Spring,
+    /// Suave's own pins, once there are any; `Catalogue::pins` is what of them can be shown.
+    pub pins: Option<Vec<String>>,
+    /// The live pictures, while they are seen.
+    pub stage: Option<Peek>,
+    /// The windows the stage has pictures of.
+    filled: Vec<isize>,
+}
+impl Default for Docking {
+    fn default() -> Self {
+        let px = || Spring::px(0.0, SPEED);
+        Docking {
+            hover: Hover::Idle,
+            shown: None,
+            was: None,
+            turn: Spring::unit(1.0, 20.0),
+            come: Spring::unit(0.0, SPEED),
+            x: px(),
+            w: px(),
+            h: px(),
+            up: false,
+            sel: None,
+            jumps: None,
+            calls: vec![],
+            call_until: None,
+            drag: None,
+            deeds: None,
+            deeds_of: String::new(),
+            deeds_in: Spring::unit(0.0, 28.0),
+            pins: None,
+            stage: None,
+            filled: vec![],
+        }
+    }
+}
+impl Docking {
+    pub fn springs(&self) -> [&Spring; 6] {
+        [&self.turn, &self.come, &self.x, &self.w, &self.h, &self.deeds_in]
+    }
+    pub fn springs_mut(&mut self) -> [&mut Spring; 6] {
+        [&mut self.turn, &mut self.come, &mut self.x, &mut self.w, &mut self.h, &mut self.deeds_in]
+    }
+    pub fn calling(&self, app: &str) -> Option<isize> {
+        self.calls.iter().find(|c| c.1 == app).map(|c| c.0)
+    }
+}
+
+impl Shell {
+    // ---------------------------------------------------------------- where things are
+
+    /// The middle of every place in the dock and the size of its icon, as they are right now.
+    pub fn dock_places(&self) -> Vec<(f32, f32)> {
+        let icon = self.icon();
+        let mut x = self.g.w / 2.0 - (self.dock_w - 32.0) / 2.0;
+        self.slots
+            .iter()
+            .map(|s| {
+                let size = s.size.x * icon * s.there.x;
+                let c = x + size / 2.0 + s.shift.x;
+                x += size + GAP * s.there.x;
+                (c, size)
+            })
+            .collect()
+    }
+    /// The middle of every place in the dock when nothing grows and nothing moves.
+    pub fn dock_rests(&self) -> Vec<f32> {
+        let icon = self.icon();
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
+        let mut at = (self.g.w - rest) / 2.0;
+        self.slots
+            .iter()
+            .map(|s| {
+                let c = at + icon / 2.0;
+                at += s.there.goal * (icon + GAP);
+                c
+            })
+            .collect()
+    }
+    /// The lower edge of the bud: the upper edge of the dock.
+    pub fn dock_top(&self) -> f32 {
+        self.g.h - self.side.x - self.dock_d.x
+    }
+    /// How large the bud may be.
+    pub fn bud_room(&self) -> (f32, f32) {
+        (self.g.w - 2.0 * (self.prefs.frame + MARGIN), self.g.h - BAR - self.prefs.frame - self.dock_h() - 16.0)
+    }
+    /// The bud as it is.
+    pub fn bud_box(&self) -> Rect {
+        let d = &self.dock;
+        rect(d.x.x - d.w.x / 2.0, self.dock_top() - d.h.x, d.w.x, d.h.x)
+    }
+    /// The bud as it is going to be.
+    pub fn bud_goal(&self) -> Rect {
+        let d = &self.dock;
+        rect(d.x.goal - d.w.goal / 2.0, self.g.h - self.side.goal - self.dock_h() - d.h.goal, d.w.goal, d.h.goal)
+    }
+    pub fn bud_windows(&self, app: &str) -> Vec<isize> {
+        self.tasks.iter().find(|t| t.id == app).map_or_else(Vec::new, |t| t.windows.clone())
+    }
+    pub fn bud_previews(&self, app: &str) -> Previews {
+        let (wide, deep) = self.bud_room();
+        layout::previews(self.bud_windows(app).len(), wide, deep)
+    }
+    pub fn bud_rows(&self, app: &str) -> Vec<Row> {
+        let recent = self.dock.jumps.as_ref().filter(|j| j.0 == app).map_or(0, |j| j.1.len());
+        let offer = Offer { recent, windows: self.bud_windows(app).len(), file: self.apps.exe(app).is_some() };
+        layout::menu(&offer, self.bud_room().1)
+    }
+    /// How wide and deep the bud is for this.
+    pub fn bud_size(&self, s: &Shown) -> (f32, f32) {
+        if s.menu {
+            (layout::MENU, layout::tall(&self.bud_rows(&s.app)))
+        } else {
+            let p = self.bud_previews(&s.app);
+            (p.wide, p.deep)
+        }
+    }
+
+    // ---------------------------------------------------------------- in and out
+
+    /// Send the bud where it belongs now.
+    pub fn bud_aim(&mut self) {
+        let slim = self.icon() + 16.0;
+        if self.dock.up {
+            let Some(shown) = self.dock.shown.clone() else { return };
+            let slot = self.slots.iter().position(|s| s.id == shown.app && s.there.goal > 0.0);
+            let gone = !shown.menu && self.bud_windows(&shown.app).is_empty();
+            let Some(slot) = slot.filter(|_| !gone) else { return self.bud_close() };
+            let (w, h) = self.bud_size(&shown);
+            let at = self.dock_places().get(slot).map_or(self.g.w / 2.0, |p| p.0);
+            let (low, high) = (self.prefs.frame + MARGIN + w / 2.0, self.g.w - self.prefs.frame - MARGIN - w / 2.0);
+            let x = if low < high { at.clamp(low, high) } else { self.g.w / 2.0 };
+            let d = &mut self.dock;
+            d.x.go(x.round());
+            d.w.go(w);
+            d.h.go(h);
+            d.come.go(1.0);
+        } else {
+            let d = &mut self.dock;
+            d.come.go(0.0);
+            d.h.go(0.0);
+            d.w.go(slim);
+        }
+    }
+    /// Let this come out of the dock, or turn what is out into it.
+    pub fn bud_open(&mut self, app: &str, menu: bool) {
+        let next = Shown { app: app.into(), menu };
+        if self.dock.up && self.dock.shown.as_ref() == Some(&next) {
+            return;
+        }
+        let out = self.dock.h.x > 1.0;
+        let at = self.slots.iter().position(|s| s.id == app).and_then(|i| self.dock_places().get(i).map(|p| p.0));
+        let slim = self.icon() + 16.0;
+        let d = &mut self.dock;
+        if out && d.shown.as_ref() != Some(&next) {
+            d.was = d.shown.take();
+            d.turn.set(0.0);
+            d.turn.go(1.0);
+        } else if !out {
+            // It begins as narrow as the icon it comes from.
+            d.x.set(at.unwrap_or(self.g.w / 2.0));
+            d.w.set(slim);
+            d.h.set(0.0);
+            d.turn.set(1.0);
+            d.was = None;
+        }
+        d.shown = Some(next);
+        d.sel = None;
+        d.up = true;
+        self.touch();
+        self.bud_aim();
+        self.settle();
+    }
+    pub fn bud_close(&mut self) {
+        if !self.dock.up {
+            return;
+        }
+        self.dock.up = false;
+        self.dock.sel = None;
+        self.touch();
+        self.bud_aim();
+        self.settle();
+        // A menu that has nothing to stand on is no panel.
+        if self.open == Some(Panel::Menu) {
+            self.turn(None, true);
+        }
+    }
+    /// Gone for good: nothing of it stays in memory.
+    pub fn bud_rest(&mut self) {
+        let d = &mut self.dock;
+        if d.turn.x >= 1.0 {
+            d.was = None;
+        }
+        if d.deeds.is_none() && d.deeds_in.x == 0.0 {
+            d.deeds_of.clear();
+        }
+        if !d.up && d.shown.is_some() && d.h.x == 0.0 && d.come.x == 0.0 {
+            (d.shown, d.was, d.jumps) = (None, None, None);
+            self.bud_dark();
+        }
+    }
+    /// The live pictures go at once.
+    pub fn bud_dark(&mut self) {
+        self.dock.stage = None;
+        self.dock.filled.clear();
+    }
+    /// Everything of the dock that comes out goes back in without a movement.
+    pub fn bud_drop(&mut self) {
+        if self.open == Some(Panel::Menu) {
+            self.open = None;
+        }
+        let d = &mut self.dock;
+        (d.shown, d.was, d.jumps, d.up, d.drag, d.hover) = (None, None, None, false, None, Hover::Idle);
+        d.h.set(0.0);
+        d.come.set(0.0);
+        self.bud_dark();
+    }
+
+    /// Put the pictures where the cards were drawn. `shots`: window, box on the screen, and how visible.
+    pub fn bud_pictures(&mut self, shots: &[(isize, Rect, f32)]) {
+        // What is made up for a tour has no windows behind it.
+        if self.discreet || shots.is_empty() {
+            return self.bud_dark();
+        }
+        if self.dock.stage.is_none() {
+            let Ok(stage) = Peek::new(self.stage, self.monitor.scale, self.g.device()) else { return };
+            stage.show(self.input);
+            self.dock.stage = Some(stage);
+            self.dock.filled.clear();
+        }
+        let want: Vec<isize> = shots.iter().map(|s| s.0).collect();
+        let k = self.monitor.scale;
+        let px = |r: Rect| rect((r.x * k).round(), (r.y * k).round(), (r.w * k).round(), (r.h * k).round());
+        let places: Vec<(isize, Rect, f32)> = shots.iter().map(|s| (s.0, px(s.1), s.2)).collect();
+        let within = px(self.bud_box());
+        let Some(stage) = &mut self.dock.stage else { return };
+        if self.dock.filled != want {
+            stage.fill(&want);
+            self.dock.filled = want;
+        }
+        let _ = stage.put(&places, within);
+    }
+
+    // ---------------------------------------------------------------- the pointer and the clock
+
+    /// Is the pointer on what has come out?
+    pub fn on_bud(&self) -> bool {
+        let Some((x, y)) = self.mouse else { return false };
+        let b = self.bud_goal();
+        self.dock.up && x >= b.x - 8.0 && x < b.right() + 8.0 && y >= b.y - 8.0 && y < self.g.h - self.side.x - self.dock_h() + 4.0
+    }
+    /// Resting on an icon, or gone from it.
+    pub fn bud_hover(&mut self) {
+        // A menu has the dock to itself, and so has every panel.
+        if self.open.is_some() || self.over.is_some() || self.whole.switch.is_some() || self.dock.drag.as_ref().is_some_and(|d| d.on) {
+            if self.dock.up && !self.dock.shown.as_ref().is_some_and(|s| s.menu) {
+                self.bud_close();
+            }
+            self.dock.hover = Hover::Idle;
+            return;
+        }
+        let over = match &self.hot {
+            Some(Id::Dock(app)) if self.mouse.is_some() => Some((app.clone(), !self.bud_windows(app).is_empty())),
+            _ => None,
+        };
+        let inside = self.on_bud();
+        let next = self.dock.hover.next(over.as_ref().map(|o| (o.0.as_str(), o.1)), inside, Instant::now());
+        self.dock.hover = next;
+        match self.dock.hover.open().map(str::to_owned) {
+            Some(app) => self.bud_open(&app, false),
+            None => {
+                if self.dock.shown.as_ref().is_some_and(|s| !s.menu) {
+                    self.bud_close();
+                }
+            }
+        }
+    }
+    /// What `tick` does for the dock.
+    pub fn dock_tick(&mut self, now: Instant) {
+        if self.dock.hover.due().is_some_and(|t| t <= now) {
+            self.bud_hover();
+        }
+        if self.dock.call_until.is_some_and(|t| t <= now) {
+            self.dock.call_until = None;
+            self.settle();
+        }
+    }
+
+    // ---------------------------------------------------------------- pulling icons about
+
+    pub fn dock_press(&mut self, app: &str) {
+        let Some((x, _)) = self.mouse else { return };
+        let Some(i) = self.slots.iter().position(|s| s.id == app) else { return };
+        let at = self.dock_places().get(i).map_or(x, |p| p.0);
+        let was = (self.own_pins(), self.tasks.clone());
+        self.dock.drag = Some(Drag { app: app.into(), down: x, grab: x - at, on: false, was });
+    }
+    /// The button is still held and the pointer moves.
+    pub fn dock_pull(&mut self) {
+        let Some((x, _)) = self.mouse else { return };
+        let Some(d) = &mut self.dock.drag else { return };
+        if !d.on {
+            if (x - d.down).abs() <= PULL {
+                return;
+            }
+            d.on = true;
+            self.dock.hover = Hover::Shut(d.app.clone());
+            self.bud_close();
+            self.swell();
+        }
+        let Some(d) = &self.dock.drag else { return };
+        let (app, grab, was) = (d.app.clone(), d.grab, d.was.clone());
+        let rests = self.dock_rests();
+        let others: Vec<f32> = self.slots.iter().zip(rests).filter(|(s, _)| s.there.goal > 0.0 && s.id != app).map(|(_, c)| c).collect();
+        let to = layout::drop_place(&others, x - grab);
+        let shown: Vec<String> = was.1.iter().map(|t| t.id.clone()).collect();
+        let (order, new) = pins::moved(&was.0, &shown, &app, to);
+        let tasks: Vec<App> = order.iter().filter_map(|id| self.tasks.iter().find(|t| t.id == *id).cloned()).collect();
+        if tasks.len() == self.tasks.len() {
+            self.arrange(tasks, new);
+        }
+        self.touch();
+    }
+    /// Another order, and the icons glide to it.
+    fn arrange(&mut self, tasks: Vec<App>, pins: Vec<String>) {
+        if tasks == self.tasks && pins == self.own_pins() {
+            return;
+        }
+        let before: Vec<(String, f32)> = self.slots.iter().map(|s| s.id.clone()).zip(self.dock_places().into_iter().map(|p| p.0)).collect();
+        self.dock.pins = Some(pins);
+        self.show_pins();
+        self.make_room(&tasks);
+        self.tasks = tasks;
+        let after = self.dock_places();
+        for (slot, now) in self.slots.iter_mut().zip(after) {
+            if let Some(old) = before.iter().find(|b| b.0 == slot.id) {
+                slot.shift.set(slot.shift.x + old.1 - now.0);
+                slot.shift.go(0.0);
+            }
+        }
+        self.touch();
+    }
+    /// The button came up. `true`: it was a pull, and no click.
+    pub fn dock_drop(&mut self) -> bool {
+        let Some(d) = self.dock.drag.take() else { return false };
+        if !d.on {
+            return false;
+        }
+        // It glides from the hand into its place.
+        if let (Some((x, _)), Some(i)) = (self.mouse, self.slots.iter().position(|s| s.id == d.app)) {
+            let rest = self.dock_rests().get(i).copied().unwrap_or(x);
+            self.slots[i].shift.set((x - d.grab - rest).clamp(-self.dock_w / 2.0, self.dock_w / 2.0));
+            self.slots[i].shift.go(0.0);
+        }
+        self.keep_pins();
+        self.swell();
+        self.touch();
+        self.settle();
+        true
+    }
+    /// Somebody took the pointer away: all as it was.
+    pub fn dock_let_go(&mut self) {
+        let Some(d) = self.dock.drag.take() else { return };
+        if d.on {
+            let (pins, tasks) = d.was;
+            self.arrange(tasks, pins);
+            self.settle();
+        }
+    }
+
+    // ---------------------------------------------------------------- pins
+
+    pub fn own_pins(&self) -> Vec<String> {
+        self.dock.pins.clone().unwrap_or_else(|| self.apps.pins.clone())
+    }
+    /// What of Suave's pins can be shown stands in for those of Windows everywhere.
+    pub fn show_pins(&mut self) {
+        if let Some(own) = &self.dock.pins {
+            self.apps.pins = own.iter().filter(|p| !pins::has(&self.apps.gone, p)).cloned().collect();
+        }
+    }
+    pub fn pinned(&self, app: &str) -> bool {
+        pins::has(&self.apps.pins, app)
+    }
+    fn keep_pins(&self) {
+        // A tour writes nothing down about what is made up.
+        if let (false, Some(own)) = (self.discreet, &self.dock.pins) {
+            apps::save_pins(own);
+        }
+    }
+    pub fn pin(&mut self, app: &str, on: bool) {
+        self.dock.pins = Some(pins::pinned(&self.own_pins(), app, on));
+        self.apps.gone.retain(|g| !pins::same(g, app));
+        self.show_pins();
+        self.keep_pins();
+        self.relay();
+        self.dock_w = self.dock_room();
+        self.settle();
+        self.touch();
+    }
+
+    // ---------------------------------------------------------------- the menu and the clicks
+
+    /// A right click on an icon; on the same one again it closes.
+    pub fn dock_menu(&mut self, app: &str) {
+        if self.open == Some(Panel::Menu) && self.dock.shown.as_ref().is_some_and(|s| s.app == app) {
+            return self.show(None);
+        }
+        if self.hidden || self.leaving.is_some() {
+            return;
+        }
+        if self.dock.jumps.as_ref().is_none_or(|j| j.0 != app) {
+            self.dock.jumps = None;
+            self.sys.jumps(app);
+        }
+        self.dock.hover = Hover::Idle;
+        self.turn(Some(Panel::Menu), true);
+        self.bud_open(app, true);
+    }
+    pub fn dock_key(&mut self, k: VIRTUAL_KEY) {
+        let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
+        let rows = self.bud_rows(&app);
+        match k {
+            VK_UP => self.dock.sel = layout::step(&rows, self.dock.sel, -1),
+            VK_DOWN | VK_TAB => self.dock.sel = layout::step(&rows, self.dock.sel, if k == VK_TAB && win::held(VK_SHIFT) { -1 } else { 1 }),
+            VK_RETURN => {
+                if let Some(i) = self.dock.sel {
+                    return self.bud_row(i);
+                }
+            }
+            _ => {}
+        }
+        self.touch();
+    }
+    /// A line of the menu was chosen.
+    pub fn bud_row(&mut self, i: usize) {
+        let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
+        let Some(row) = self.bud_rows(&app).get(i).copied() else { return };
+        let exe = self.apps.exe(&app).map(str::to_owned);
+        match row {
+            Row::Recent(n) => {
+                let Some(j) = self.dock.jumps.as_ref().and_then(|j| j.1.get(n)).cloned() else { return };
+                // Whatever is started may only come to the front while the keyboard is still ours to give.
+                self.turn(None, false);
+                if !self.discreet {
+                    os::spawn("open", move || jump::start(&app, exe.as_deref(), &j));
+                }
+            }
+            Row::Window(n) => {
+                if let Some(h) = self.bud_windows(&app).get(n).copied() {
+                    self.go_to_window(h);
+                }
+            }
+            Row::Act(act) => self.dock_do(&app, act, exe),
+            _ => {}
+        }
+    }
+    fn dock_do(&mut self, app: &str, act: Act, exe: Option<String>) {
+        match act {
+            Act::New => {
+                self.turn(None, false);
+                if !self.discreet {
+                    self.launch(app);
+                }
+            }
+            Act::Admin => {
+                self.turn(None, false);
+                let app = app.to_owned();
+                if !self.discreet {
+                    window::allow();
+                    os::spawn("launch", move || {
+                        apps::launch_as_admin(&app);
+                    });
+                }
+            }
+            Act::Folder => {
+                self.turn(None, false);
+                if let (Some(exe), false) = (exe, self.discreet) {
+                    window::allow();
+                    os::spawn("open", move || apps::show_in_folder(&exe));
+                }
+            }
+            Act::Pin => {
+                let on = !self.pinned(app);
+                self.turn(None, true);
+                self.pin(app, on);
+            }
+            Act::Close => {
+                let all = self.bud_windows(app);
+                self.turn(None, true);
+                all.into_iter().for_each(|h| self.close_one(h));
+            }
+        }
+    }
+    /// The card or line of a window was clicked.
+    pub fn go_to_window(&mut self, h: isize) {
+        if let Some(app) = self.dock.shown.as_ref().map(|s| s.app.clone()) {
+            self.dock.hover = Hover::Shut(app);
+        }
+        if self.open == Some(Panel::Menu) {
+            self.turn(None, false);
+        }
+        self.bud_close();
+        self.dock.calls.retain(|c| c.0 != h);
+        if !self.discreet {
+            window::show(h);
+            self.look_soon(120);
+        }
+    }
+    /// Its cross.
+    pub fn close_one(&mut self, h: isize) {
+        if self.discreet {
+            self.wins.retain(|w| w.id != h);
+            self.relay();
+            self.settle();
+        } else {
+            window::close(h);
+            // It may ask first; what Windows says in a moment counts.
+            self.look_soon(150);
+            self.look_soon(700);
+        }
+        self.touch();
+    }
+
+    // ---------------------------------------------------------------- the deeds in the search
+
+    /// A right click on an app in the search: what can be done with it stands where the field is.
+    pub fn deeds(&mut self, app: Option<String>) {
+        if let Some(a) = &app {
+            self.dock.deeds_of.clone_from(a);
+        }
+        self.dock.deeds = app;
+        self.dock.deeds_in.go(self.dock.deeds.is_some() as u8 as f32);
+        self.touch();
+    }
+    pub fn deed(&mut self, n: usize) {
+        let Some(app) = self.dock.deeds.clone() else { return };
+        let exe = self.apps.exe(&app).map(str::to_owned);
+        self.deeds(None);
+        match n {
+            0 => self.pin(&app, !self.pinned(&app)),
+            1 => self.dock_do(&app, Act::Admin, exe),
+            2 => self.dock_do(&app, Act::Folder, exe),
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- attention
+
+    /// A window flashes its button, which nobody sees any more.
+    pub fn called(&mut self, h: isize) {
+        let h = window::lead(h);
+        if h == 0 || h == self.front || h == self.before || self.dock.calls.iter().any(|c| c.0 == h) {
+            return;
+        }
+        let about = self.wins.iter().find(|w| w.id == h).cloned().unwrap_or_else(|| self.windows.about(h));
+        let app = self.apps.owner(&about.app, &about.exe);
+        if !self.slots.iter().any(|s| s.id == app) {
+            return;
+        }
+        self.dock.calls.push((h, app));
+        if self.dock_d.goal == 0.0 {
+            self.dock.call_until = Some(Instant::now() + CALLED);
+        }
+        self.touch();
+        self.settle();
+    }
+    /// Whoever was looked at, or has gone, asks no more.
+    pub fn calm(&mut self) {
+        let (front, before, made_up) = (self.front, self.before, self.discreet);
+        let n = self.dock.calls.len();
+        self.dock.calls.retain(|c| c.0 != front && c.0 != before && (made_up || window::exists(c.0)));
+        if n != self.dock.calls.len() {
+            self.touch();
+        }
+    }
+}

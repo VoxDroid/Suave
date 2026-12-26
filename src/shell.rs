@@ -1,4 +1,5 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
+pub mod dock;
 pub mod overview;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
@@ -26,6 +27,7 @@ use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::whole::{Whole, NEWS, SWITCH_H};
 use crate::win::{self, Button, Ev};
+use dock::layout::Hover;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::Result;
@@ -83,6 +85,8 @@ pub enum Panel {
     Start,
     /// All shortcuts, under the bar.
     Sheet,
+    /// The menu of an app, above the dock.
+    Menu,
 }
 /// What quick settings show: everything at a glance, or one thing in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +124,12 @@ pub enum Id {
     Clear,
     Switch(usize),
     Dock(String),
+    /// A window in what swells out of the dock, and the cross on it.
+    Card(isize),
+    CardClose(isize),
+    /// A line of the menu there, and one of the deeds in the search.
+    Row(usize),
+    Deed(usize),
     Previous,
     Play,
     Next,
@@ -204,6 +214,8 @@ pub struct Slot {
     pub id: String,
     pub there: Spring,
     pub size: Spring,
+    /// How far from its place it still is, after it or another was pulled elsewhere.
+    pub shift: Spring,
     /// Where in the row it was.
     at: usize,
 }
@@ -291,6 +303,7 @@ pub struct Shell {
     last_at: Option<(f32, f32)>,
     pub slots: Vec<Slot>,
     pub near: bool,
+    pub dock: dock::Docking,
     region: Vec<(i32, i32, i32, i32)>,
 
     windows: Windows,
@@ -494,6 +507,7 @@ impl Shell {
             last_at: None,
             slots: vec![],
             near: false,
+            dock: Default::default(),
             region: vec![],
             windows: Windows::default(),
             wins: vec![],
@@ -610,7 +624,9 @@ impl Shell {
             .chain(self.save_at)
             .chain(self.leaving)
             .chain(self.whole.due())
-            .chain(self.hand_back);
+            .chain(self.hand_back)
+            .chain(self.dock.hover.due())
+            .chain(self.dock.call_until);
         for t in times {
             left = left.min(t.saturating_duration_since(now));
         }
@@ -643,6 +659,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.newer_tick(now);
+        self.dock_tick(now);
         if self.renew.is_some_and(|t| t <= now) {
             self.renew = None;
             self.rebuild();
@@ -694,15 +711,22 @@ impl Shell {
         self.open == Some(Panel::Home) && self.track.as_ref().is_some_and(|t| t.playing)
     }
     /// The icons of the dock grow towards the pointer.
-    fn swell(&mut self) {
-        let near = self.near && self.open != Some(Panel::Start);
+    pub fn swell(&mut self) {
+        // In the hand nothing grows.
+        let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on);
+        let near = self.near && !pulled && self.open != Some(Panel::Start);
         let icon = self.icon();
+        // While something stands above an icon, the icons stay as they were when the pointer went up to it.
+        let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| s.app.clone());
+        let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
+        let at_pointer = self.mouse.filter(|_| near).map(|m| m.0);
         let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
         let mut at = (self.g.w - rest) / 2.0;
         for s in &mut self.slots {
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + GAP);
-            s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + 0.42 * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
+            let focus = at_pointer.or(held).filter(|_| s.there.goal > 0.0);
+            s.size.go(focus.map_or(1.0, |x| 1.0 + 0.42 * (-((x - c) / (icon * 2.0)).powi(2)).exp()));
         }
     }
     /// Do what is due, and say whether there is anything to draw.
@@ -757,7 +781,8 @@ impl Shell {
             || !self.still && self.starting.is_some()
             || own
                 .into_iter()
-                .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size]))
+                .chain(self.dock.springs())
+                .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
                 .chain(self.swaps.values().map(|s| &s.t))
                 .chain([&self.music_in])
                 .chain(self.mark.iter().flatten())
@@ -841,7 +866,8 @@ impl Shell {
         ];
         for s in springs
             .into_iter()
-            .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size]))
+            .chain(self.dock.springs_mut())
+            .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
             .chain(self.mark.iter_mut().flatten())
             .chain(self.anims.values_mut())
@@ -866,6 +892,11 @@ impl Shell {
             let _ = self.g.back.set(Look::Solid);
         }
         self.dock_w = self.dock_room();
+        // It follows its icon while the icons grow and move.
+        if self.dock.up {
+            self.bud_aim();
+        }
+        self.bud_rest();
         if self.open != Some(Panel::Quick) && self.quick_in.x < 0.01 && self.page != Page::Main {
             // Nothing of the page is seen any more.
             (self.page, self.page_was) = (Page::Main, Page::Main);
@@ -910,7 +941,7 @@ impl Shell {
     pub fn dock_h(&self) -> f32 {
         self.icon() + 22.0
     }
-    fn dock_room(&self) -> f32 {
+    pub fn dock_room(&self) -> f32 {
         self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + GAP)).sum::<f32>() - GAP + 32.0
     }
     pub fn shape(&self) -> Shape {
@@ -938,6 +969,7 @@ impl Shell {
             pill: (self.pill_wide(), self.pill_d.x),
             quick: (self.quick_w.x, self.quick_d.x),
             dock: (w, sd.max(dd)),
+            bud: (self.dock.x.x - self.dock.w.x / 2.0, self.dock.x.x + self.dock.w.x / 2.0, self.dock.h.x),
             level: (self.level_d.x, LEVEL.1),
         }
     }
@@ -1039,7 +1071,8 @@ impl Shell {
         let low = sheet > 0.0 && BAR + self.sheet_h() > self.g.h - self.prefs.frame - self.dock_h() - 8.0;
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
-        let dock = start == 0.0 && !low && !over && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
+        let held = self.dock.up || self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.call_until.is_some();
+        let dock = start == 0.0 && !low && !over && !self.tasks.is_empty() && (self.near || wanted || held) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay.
         self.side.go(if !over && self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
@@ -1056,6 +1089,7 @@ impl Shell {
         if self.page_up.goal > most {
             self.page_up.go(most);
         }
+        self.bud_aim();
         self.reach();
     }
     /// Take the mouse where something can be clicked, and nowhere else.
@@ -1088,6 +1122,10 @@ impl Shell {
         }
         if self.open == Some(Panel::Quick) {
             v.push((w - side - QUICK_W, 0.0, w, BAR + self.quick_h()));
+        }
+        if self.dock.up {
+            let b = self.bud_goal();
+            v.push((b.x, b.y - 4.0, b.right(), h - side - self.dock_h() + 8.0));
         }
         if self.over_up() {
             // Every click is for it, also beside the miniatures.
@@ -1125,7 +1163,7 @@ impl Shell {
         self.turn(p, true);
     }
     /// `back`: if everything closes, the window from before gets the keyboard again.
-    fn turn(&mut self, p: Option<Panel>, back: bool) {
+    pub fn turn(&mut self, p: Option<Panel>, back: bool) {
         let was = self.open;
         self.hand_back = None;
         if was == Some(Panel::Start) && self.icons.len() > 600 {
@@ -1136,6 +1174,11 @@ impl Shell {
         }
         self.open = p;
         self.seek = None;
+        self.deeds(None);
+        // A menu goes with its panel, and the pictures of windows make way for whatever else comes out.
+        if was == Some(Panel::Menu) && p != was || p.is_some() && p != Some(Panel::Menu) {
+            self.bud_close();
+        }
         if was == Some(Panel::Quick) && p != was {
             // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
             let _ = self.sys.sound.send(sound::Cmd::Watch(false));
@@ -1165,7 +1208,7 @@ impl Shell {
             }
             Some(Panel::Home) => self.month = 0,
             Some(Panel::Sheet) => self.sheet_open(),
-            None => {}
+            Some(Panel::Menu) | None => {}
         }
         if p.is_some() && !self.discreet {
             win::focus(self.input);
@@ -1288,19 +1331,8 @@ impl Shell {
         self.wins = wins;
         self.dirty |= before != self.before || title != self.title() || self.whole.switch.is_some();
         self.whole.compare(&self.wins);
-        let open: Vec<(String, isize)> = self.wins.iter().map(|w| (self.apps.owner(&w.app, &w.exe), w.id)).collect();
-        let tasks = row(&self.apps.pins, &open, &self.tasks);
-        if let Some((id, _)) = &self.starting {
-            if tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
-                self.starting = None;
-            }
-        }
-        self.make_room(&tasks);
-        self.dirty |= tasks != self.tasks;
-        self.tasks = tasks;
-        for id in self.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>() {
-            self.want(&id);
-        }
+        self.relay();
+        self.calm();
         // The registry follows a moment after a switch, and on the way we know better.
         let (n, now) = desk::noted_now();
         self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).unwrap_or(now)));
@@ -1317,6 +1349,7 @@ impl Shell {
             self.dirty = true;
             if full {
                 self.open = None;
+                self.bud_drop();
             }
             self.hear();
             win::show(self.show, !full);
@@ -1325,6 +1358,22 @@ impl Shell {
         self.dock_w = self.dock_room();
         self.settle();
     }
+    /// Which apps stand in the dock, from the windows there are and the pins.
+    pub fn relay(&mut self) {
+        let open: Vec<(String, isize)> = self.wins.iter().map(|w| (self.apps.owner(&w.app, &w.exe), w.id)).collect();
+        let tasks = row(&self.apps.pins, &open, &self.tasks);
+        if let Some((id, _)) = &self.starting {
+            if tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+                self.starting = None;
+            }
+        }
+        self.make_room(&tasks);
+        self.dirty |= tasks != self.tasks;
+        self.tasks = tasks;
+        for id in self.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>() {
+            self.want(&id);
+        }
+    }
     /// Places for the apps there are now; those that have gone keep theirs until it has closed.
     pub fn make_room(&mut self, tasks: &[App]) {
         let first = self.slots.is_empty();
@@ -1332,7 +1381,10 @@ impl Shell {
         for t in tasks {
             let mut s = match old.iter().position(|s| s.id == t.id) {
                 Some(i) => old.remove(i),
-                None => Slot { id: t.id.clone(), there: Spring::unit(first as u8 as f32, 18.0), size: Spring::unit(1.0, speed::TOUCH), at: 0 },
+                None => {
+                    let (there, size) = (Spring::unit(first as u8 as f32, 18.0), Spring::unit(1.0, speed::TOUCH));
+                    Slot { id: t.id.clone(), there, size, shift: Spring::px(0.0, speed::SHAPE), at: 0 }
+                }
             };
             s.there.go(1.0);
             self.slots.push(s);
@@ -1353,6 +1405,10 @@ impl Shell {
         }
         let on = d.1 > self.desks.1;
         self.desks = d;
+        // The windows that were shown are on the other desktop now.
+        if self.dock.up && self.open != Some(Panel::Menu) {
+            self.bud_close();
+        }
         self.dirty = true;
         // The end that leads is the quicker one, so the mark stretches on its way.
         if on != (self.lead.x >= self.trail.x) {
@@ -1585,6 +1641,7 @@ impl Shell {
                 if !win::holds(self.input) {
                     self.down = None;
                     self.dirty = true;
+                    self.dock_let_go();
                 }
             }
             Ev::Press(b, x, y) => {
@@ -1593,7 +1650,10 @@ impl Shell {
                 self.dirty = true;
                 win::hold(self.input);
                 if b == Button::Left {
-                    self.drag();
+                    match self.down.clone() {
+                        Some(Id::Dock(app)) => self.dock_press(&app),
+                        _ => self.drag(),
+                    }
                 }
             }
             Ev::Release(b, x, y) => {
@@ -1602,6 +1662,13 @@ impl Shell {
                 let was = self.down.take();
                 win::let_go();
                 self.dirty = true;
+                if self.dock_drop() {
+                    return;
+                }
+                // Deeds close with a click elsewhere, which then does nothing else.
+                if self.dock.deeds.is_some() && !matches!(hit, Some(Id::Deed(_))) && !matches!((b, &hit), (Button::Right, Some(Id::Hit(_)))) {
+                    return self.deeds(None);
+                }
                 if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
                     if let Some(t) = &mut self.track {
                         (t.position, t.at) = (v as f64 * t.length, Instant::now());
@@ -1610,7 +1677,21 @@ impl Shell {
                 } else if let Some(id) = was.clone().filter(|_| was == hit) {
                     match (b, id) {
                         (Button::Left, id) if !matches!(id, Id::Tray(_)) => self.act(id),
-                        (_, Id::Dock(id)) => self.launch(&id),
+                        (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
+                        // The middle button: one more window.
+                        (_, Id::Dock(id)) => {
+                            self.dock.hover = Hover::Shut(id.clone());
+                            self.bud_close();
+                            self.launch(&id);
+                        }
+                        (Button::Middle, Id::Card(h) | Id::CardClose(h)) => self.close_one(h),
+                        (Button::Right, Id::Hit(i)) => {
+                            if let Some(What::App(app)) = self.hits.get(i).map(|h| h.what.clone()) {
+                                self.sel = Some(i);
+                                self.deeds(Some(app));
+                            }
+                        }
+                        (Button::Right, Id::Card(_) | Id::CardClose(_) | Id::Row(_)) => {}
                         (Button::Right | Button::Middle, Id::Desk(_) | Id::NewDesk) => self.overview(),
                         (b, Id::Tray(i)) => self.click_tray(i, b),
                         _ => {}
@@ -1659,6 +1740,7 @@ impl Shell {
             Ev::Char(c) => {
                 self.sheet_type(c);
                 if self.open == Some(Panel::Start) && !c.is_control() {
+                    self.deeds(None);
                     self.query.insert(&c.to_string());
                     self.find();
                 }
@@ -1689,12 +1771,14 @@ impl Shell {
             Ev::Power => self.choose_glass(),
             Ev::Asleep(on) => {
                 self.over_drop();
+                self.bud_drop();
                 self.asleep = on;
                 self.dirty = true;
                 self.hear();
             }
             Ev::Locked(on) => {
                 self.over_drop();
+                self.bud_drop();
                 self.locked = on;
                 self.dirty = true;
                 self.hear();
@@ -1712,6 +1796,7 @@ impl Shell {
             Some(Panel::Quick) => x > w - self.prefs.frame - QUICK_W && y > BAR && y < BAR + self.quick_h(),
             Some(Panel::Start) => (x - w / 2.0).abs() < START_W / 2.0 && y > h - self.prefs.frame - self.start_h(),
             Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
+            Some(Panel::Menu) => self.on_bud(),
             None => false,
         }
     }
@@ -1727,6 +1812,9 @@ impl Shell {
         // While music plays nobody else asks for this.
         self.swell();
         if self.down.is_some() && at.is_some() {
+            if matches!(self.down, Some(Id::Dock(_))) {
+                return self.dock_pull();
+            }
             return self.drag();
         }
         let hot = self.under();
@@ -1749,6 +1837,11 @@ impl Shell {
             self.near = near;
             self.swell();
             self.settle();
+        }
+        self.bud_hover();
+        // The arrows and the pointer choose the same line.
+        if let (true, Some(Id::Row(i))) = (moved, &self.hot) {
+            self.dock.sel = Some(*i);
         }
     }
     /// The button is held on something that can be pulled.
@@ -1835,8 +1928,14 @@ impl Shell {
     fn key(&mut self, k: VIRTUAL_KEY) {
         // AltGr comes as Ctrl and Alt together, and makes letters.
         let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
+        if k == VK_ESCAPE && self.dock.deeds.is_some() {
+            return self.deeds(None);
+        }
         if k == VK_ESCAPE {
             return self.show(None);
+        }
+        if self.open == Some(Panel::Menu) {
+            return self.dock_key(k);
         }
         if self.open == Some(Panel::Sheet) {
             return self.sheet_key(k, ctrl, shift);
@@ -1844,6 +1943,8 @@ impl Shell {
         if self.open != Some(Panel::Start) {
             return;
         }
+        // The keys are for the search again.
+        self.deeds(None);
         let step = if self.grid { COLUMNS as i32 } else { 1 };
         // In the list the best answer is at the bottom, next to the field.
         let down = if self.grid { step } else { -step };
@@ -1947,7 +2048,21 @@ impl Shell {
             Id::NewDesk => {
                 self.new_desk();
             }
+            Id::Card(h) => self.go_to_window(h),
+            Id::CardClose(h) => self.close_one(h),
+            Id::Row(i) => self.bud_row(i),
+            Id::Deed(n) => self.deed(n),
             Id::Dock(id) => {
+                if self.open == Some(Panel::Menu) {
+                    self.turn(None, false);
+                }
+                // What was to be seen above it has been acted on.
+                self.dock.hover = Hover::Shut(id.clone());
+                self.bud_close();
+                // One that asks for attention: to the window that asks, wherever that is.
+                if let Some(h) = self.dock.calling(&id) {
+                    return self.go_to_window(h);
+                }
                 let Some(t) = self.tasks.iter().find(|t| t.id == id).cloned() else { return };
                 // A click on the app in front puts it away; with several windows it goes through them.
                 let small = self.wins.iter().any(|w| w.id == self.before && w.minimised);
@@ -2120,12 +2235,15 @@ impl Shell {
                 if let Some(w) = self.wins.iter_mut().find(|w| w.id == self.before) {
                     w.title = now;
                 }
+                // The cards of the dock say it too.
+                self.dirty |= self.dock.up;
                 if was != self.title() {
                     // One more than there are pictures: the next one counts it down before it is painted.
                     (self.unpainted, self.titling) = (true, crate::gfx::TURNS + 1);
                 }
                 return;
             }
+            Msg::Windows(Change::Flash(h)) => return self.called(h),
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
                 // second one is for the registry and Explorer, which follow later still.
@@ -2142,8 +2260,15 @@ impl Shell {
                 }
                 return;
             }
-            Msg::Apps(c) => {
+            Msg::Apps(mut c) => {
+                // Suave's pins; the first time, those of Windows are taken for them.
+                let first = self.dock.pins.is_none() && c.own.is_none();
+                self.dock.pins = self.dock.pins.take().or(c.own.take()).or_else(|| Some(c.pins.clone()).filter(|p| !p.is_empty()));
                 self.apps = c;
+                self.show_pins();
+                if let (true, false, Some(pins)) = (first, self.discreet, &self.dock.pins) {
+                    apps::save_pins(pins);
+                }
                 self.look();
                 for id in self.apps.pins.clone() {
                     self.want(&id);
@@ -2195,6 +2320,15 @@ impl Shell {
                     self.louder();
                 }
                 self.settle();
+            }
+            Msg::Jumps(app, found) => {
+                // Only for the menu that asked, if it is still out.
+                if self.dock.shown.as_ref().is_some_and(|s| s.menu && s.app == app) {
+                    self.dock.jumps = Some((app, found));
+                    let files: Vec<String> = self.dock.jumps.iter().flat_map(|j| &j.1).map(|j| j.target.clone()).filter(|p| !apps::remote(p)).collect();
+                    files.iter().for_each(|f| self.want(f));
+                    self.settle();
+                }
             }
             Msg::Desks(d) => {
                 self.links = Some(d);
@@ -2333,6 +2467,7 @@ impl Shell {
         self.cover_was = None;
         self.slide = None;
         self.over = None;
+        self.bud_drop();
         self.whole.paint(&g);
         self.g = g;
         self.choose_glass();
@@ -2367,6 +2502,7 @@ impl Shell {
     /// Give the edge back before leaving.
     pub fn close(&mut self) {
         self.over = None;
+        self.bud_dark();
         if self.save_at.take().is_some() {
             self.prefs.save();
         }

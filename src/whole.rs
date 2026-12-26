@@ -315,6 +315,7 @@ impl Shell {
     /// The first press goes to the window before this one, every other one step on, and around at the ends.
     fn switch(&mut self, by: i32) {
         self.over_drop();
+        self.bud_close();
         if self.whole.switch.is_none() {
             let all = self.stack();
             if all.is_empty() {
