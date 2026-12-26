@@ -764,6 +764,10 @@ impl Shell {
     fn tick(&mut self) {
         let now = Instant::now();
         let local = os::now();
+        // While only the bars of the music and the arcs of the rings move, no picture tells that the graphics card has gone.
+        if !self.lost && self.g.lost() {
+            self.rebuild_soon(100);
+        }
         // With a panel open, or in a new hour, more than the clock can be new.
         if local / 3600 != self.now / 3600 || local / 60 != self.now / 60 && (self.open.is_some() || self.hidden || self.unseen()) {
             self.dirty = true;

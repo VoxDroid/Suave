@@ -485,6 +485,11 @@ impl Gfx {
         unsafe {
             self.dc.EndDraw(None, None)?;
             let sent = t.elapsed();
+            if self.parts.is_empty() {
+                // The picture at hand is an older one, and without a part it would be shown whole.
+                self.hold()?;
+                return Ok([sent.as_secs_f32() * 1000.0, 0.0]);
+            }
             let all: Vec<Area> = self.parts.iter().map(|p| Area { l: p.left, t: p.top, r: p.right, b: p.bottom }).collect();
             self.hand_over(&all)?;
             for a in &all {
@@ -528,19 +533,25 @@ impl Gfx {
         self.loose.iter().for_each(|a| add(&mut all, a.both(&screen)));
         all
     }
+    /// Nothing to see, so nothing to hand over.
+    fn hold(&mut self) -> Result<()> {
+        // Nothing else would tell that the graphics card has gone.
+        unsafe { self.d3d.GetDeviceRemovedReason()? };
+        // The beat of the screen is waited for in place of the handing over; a moment before one that takes next to no time, but
+        // without a compositor it takes none at all.
+        let t = std::time::Instant::now();
+        if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_micros() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.held = true;
+        Ok(())
+    }
     /// Paint what was written down, as far as the picture at hand lacks it, and hand it over.
     fn render(&mut self) -> Result<[f32; 2]> {
         let t = std::time::Instant::now();
         let changed = self.changes();
         if changed.is_empty() {
-            // Nothing is handed over, so nothing else would tell that the graphics card has gone.
-            unsafe { self.d3d.GetDeviceRemovedReason()? };
-            // Nothing to see, so nothing to paint. The beat of the screen is waited for in place of the handing over; a moment before
-            // one that takes next to no time, but without a compositor it takes none at all.
-            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_micros() < 30 {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            self.held = true;
+            self.hold()?;
             return Ok([0.0, 0.0]);
         }
         let mut areas = changed.clone();
