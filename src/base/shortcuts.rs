@@ -70,7 +70,6 @@ pub const SUAVE: &[Group] = &[
             ("RightClick", "Pin, on an app in search"),
         ],
     ),
-    within("In all desktops", &[("Arrows | Tab", "Choose a desktop or window"), ("Del", "Close that window")]),
     within(
         "In search",
         &[
@@ -562,8 +561,7 @@ mod tests {
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
             Some(Key::App(_)) => Key::Desk(-1),
             Some(Key::Desk(-1)) => Key::Desk(1),
-            Some(Key::Desk(_)) => Key::Overview,
-            Some(Key::Overview) => Key::Next,
+            Some(Key::Desk(_)) => Key::Next,
             Some(Key::Next) => Key::Back,
             Some(Key::Back) => Key::Step(1, 0),
             Some(Key::Step(..)) => Key::Choose,

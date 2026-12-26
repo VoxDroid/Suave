@@ -504,6 +504,11 @@ fn aside(stage: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     (stage.0 + far, stage.1, stage.2, stage.3)
 }
 
+/// What turns over in the bar and moves nothing around it. It is painted by itself.
+fn alone(key: &str) -> bool {
+    matches!(key, "clock" | "date" | "title")
+}
+
 impl Shell {
     /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
     pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
@@ -741,9 +746,10 @@ impl Shell {
     fn tick(&mut self) {
         let now = Instant::now();
         let local = os::now();
-        if local / 60 != self.now / 60 {
+        // With a panel open, or in a new hour, more than the clock can be new.
+        if local / 3600 != self.now / 3600 || local / 60 != self.now / 60 && (self.open.is_some() || self.hidden || self.unseen()) {
             self.dirty = true;
-        } else if local != self.now && self.counting() {
+        } else if local / 60 != self.now / 60 || local != self.now && self.counting() {
             // Only the clock is new: one more than there are pictures, as the next one counts it down before it is painted.
             (self.unpainted, self.ticking) = (true, crate::gfx::TURNS + 1);
         }
@@ -849,9 +855,9 @@ impl Shell {
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
-        self.unpainted || self.ticking > 1 || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+        self.unpainted || self.ticking > 1 || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving()) || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
     }
-    /// Is there anything else to draw than that?
+    /// Is there anything else to draw than that, and than a clock or a title turning over in its place?
     pub fn busy(&self) -> bool {
         let own = [
             &self.tint,
@@ -899,7 +905,7 @@ impl Shell {
                 .into_iter()
                 .chain(self.dock.springs())
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
-                .chain(self.swaps.values().map(|s| &s.t))
+                .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
                 .chain([&self.music_in])
                 .chain(self.mark.iter().flatten())
                 .chain(self.anims.values())
@@ -932,8 +938,11 @@ impl Shell {
         let dt = if self.still { 2.0 } else { dt };
         self.quiet = self.is_quiet();
         self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
-        self.titling = self.titling.saturating_sub(1);
-        self.ticking = self.ticking.saturating_sub(1);
+        // While one of them turns over, and until every picture that takes a turn has it as it is.
+        let turns = |keys: &[&str]| keys.iter().any(|k| self.swaps.get(k).is_some_and(|s| s.t.moving()));
+        let (title, clock_turns) = (turns(&["title"]), turns(&["clock", "date"]));
+        self.titling = if title { crate::gfx::TURNS } else { self.titling.saturating_sub(1) };
+        self.ticking = if clock_turns { crate::gfx::TURNS } else { self.ticking.saturating_sub(1) };
         self.planner.ticking = self.planner.ticking.saturating_sub(1);
         self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();

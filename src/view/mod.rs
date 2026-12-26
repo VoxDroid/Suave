@@ -165,13 +165,13 @@ impl Shell {
             self.headline();
             self.g.done();
         }
-        // The seconds of the clock, or of a timer, which has a place of its own in the pill.
+        // The clock, or a timer, which has a place of its own in the pill.
         let timed = self.planner.ticking > 0 && self.planner.drawn.0.is_some();
-        let seconds = self.prefs.seconds && self.ticking > 0;
-        if seconds || timed {
+        let clock = self.ticking > 0;
+        if clock || timed {
             let r = self.clock_box;
             let spots = self.spots.len();
-            self.g.only(if seconds { rect(r.x, 7.0, r.w, 30.0) } else { self.planner.seat }, body, &pane, glass);
+            self.g.only(if clock { rect(r.x, 7.0, r.w, 30.0) } else { self.planner.seat }, body, &pane, glass);
             self.island();
             self.g.done();
             self.spots.truncate(spots);

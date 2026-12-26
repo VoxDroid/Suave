@@ -605,6 +605,19 @@ impl Tour {
             Wait(9000),
             Part("idle"),
             Wait(10000),
+            // A new minute turns over in its place, and nothing else is painted for it.
+            Part("a new minute"),
+            Now(|s| {
+                let last = s.now / 60 % 60 == 59;
+                s.now += if last { -60 } else { 60 };
+                if let Some(w) = s.swaps.get_mut("clock") {
+                    w.now = w.now.chars().map(|c| if c.is_ascii_digit() { '7' } else { c }).collect();
+                }
+            }),
+            Wait(120),
+            Check("a new minute is painted by itself", |s| s.quiet && s.ticking > 0 && !s.busy() && s.restless()),
+            Wait(900),
+            Check("and then nothing is", |s| s.ticking <= 1 && !s.busy()),
             // And how quick is it when somebody comes back?
             Part("opening quick"),
             Now(|s| s.show(Some(Panel::Quick))),
@@ -1065,7 +1078,8 @@ impl Tour {
             Wait(2400),
             Check("nor over the switcher", |s| s.whole.switch.is_none() || !s.quiet),
             Now(|s| s.on_key(Key::Cancel)),
-            Wait(900),
+            // Until it has gone, and one more second has passed.
+            Wait(1900),
             Check("and then it is only the clock again", |s| s.quiet || s.busy()),
             Now(|s| {
                 as_made(s);
