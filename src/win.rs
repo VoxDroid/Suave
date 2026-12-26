@@ -5,11 +5,13 @@ use crate::os::{earn_focus, hwnd, id, taskbar, toast};
 use crate::setup::LEAVE;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use windows::core::{w, Error, Result, BOOL, PCWSTR};
+use windows::core::{w, Error, Result, BOOL, GUID, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -43,6 +45,10 @@ pub enum Ev {
     Display,
     /// Power has come, gone or run low, or the session has another screen.
     Power,
+    /// The display went off, or is on again.
+    Asleep(bool),
+    /// The session was locked, or is ours again.
+    Locked(bool),
     /// Explorer has started anew.
     Explorer,
     /// Another copy was started and asks us to show ourselves.
@@ -56,6 +62,8 @@ pub enum Ev {
 const WAKE: u32 = WM_APP + 0x51;
 const SHOW: u32 = WAKE + 1;
 const QUIT: u32 = WAKE + 2;
+/// Tells whether the display is on (GUID_CONSOLE_DISPLAY_STATE).
+const DISPLAY: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 /// The class of everything that can be seen, and of the one window that only listens.
 const FACE: PCWSTR = w!("Suave.Face");
 const EARS: PCWSTR = w!("Suave.Ears");
@@ -130,9 +138,19 @@ impl Desk {
             WM_SETTINGCHANGE if ears => Ev::Settings,
             WM_DISPLAYCHANGE | WM_DPICHANGED if ears => Ev::Display,
             WM_POWERBROADCAST if ears => {
-                self.say(Ev::Power);
+                if w as u32 != PBT_POWERSETTINGCHANGE {
+                    self.say(Ev::Power);
+                } else if let Some(s) = unsafe { (l as *const POWERBROADCAST_SETTING).as_ref() }.filter(|s| s.PowerSetting == DISPLAY) {
+                    // 1 is on and 2 is dimmed.
+                    self.say(Ev::Asleep(s.Data[0] == 0));
+                }
                 return Some(1);
             }
+            WM_WTSSESSION_CHANGE if ears => match w as u32 {
+                WTS_SESSION_LOCK => Ev::Locked(true),
+                WTS_SESSION_UNLOCK => Ev::Locked(false),
+                _ => Ev::Power,
+            },
             _ if ears && m == self.reborn && m != 0 => Ev::Explorer,
             _ if ears && m == self.leave && m != 0 => Ev::Quit,
             _ => return None,
@@ -206,6 +224,11 @@ pub fn begin() -> Result<isize> {
         d.reborn = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         d.leave = unsafe { RegisterWindowMessageW(LEAVE) };
     });
+    // Not essential: without them we draw for nobody at times.
+    unsafe {
+        let _ = RegisterPowerSettingNotification(HANDLE(ears as _), &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = WTSRegisterSessionNotification(hwnd(ears), NOTIFY_FOR_THIS_SESSION);
+    }
     Ok(ears)
 }
 /// Alt+Space opens the search, or Ctrl+Alt+Space where another program was first.

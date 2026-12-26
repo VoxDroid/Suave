@@ -55,14 +55,15 @@ impl Shell {
         let new = std::mem::replace(&mut self.titled, self.before) != self.before;
         self.turning("title", &title, new, rect(pill.right() + 16.0, 0.0, (c - self.island_w / 2.0 - pill.right() - waves).clamp(60.0, 420.0), BAR), 13.0, 500, t.dim, Left);
 
-        self.music();
         self.island();
-        self.status();
+        let end = self.status();
+        self.music((pill.right() + 76.0, end - 6.0));
         self.whole();
     }
 
     /// The music, from the pill outwards: the bass next to it, the treble at the ends.
-    fn music(&mut self) {
+    /// `room`: from the desktops to the first icon.
+    fn music(&mut self, room: (f32, f32)) {
         let shown = self.music_in.x * (1.0 - self.home_in.x.max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0);
         if self.prefs.music != crate::prefs::Music::Bars || shown < 0.01 {
             return;
@@ -76,6 +77,9 @@ impl Shell {
             self.g.alpha = a * smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8);
             for side in [-1.0, 1.0] {
                 let x = c + side * (from + k as f32 * BEAT + 1.5);
+                if x < room.0 || x > room.1 {
+                    continue;
+                }
                 self.g.fill(rect(x - 1.5, BAR / 2.0 - h / 2.0, 3.0, h), 1.5, self.theme.accent);
             }
         }
@@ -125,7 +129,8 @@ impl Shell {
         self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
     }
 
-    fn status(&mut self) {
+    /// Says where it begins.
+    fn status(&mut self) -> f32 {
         let t = self.theme;
         let n = &self.net;
         let net = if !n.online {
@@ -186,7 +191,14 @@ impl Shell {
             }
             self.spot(&Id::Load, rect(x, 0.0, 64.0, BAR));
         }
-        self.draw_tray(left - 6.0);
+        // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
+        let free = left - 6.0 - (self.g.w + self.island_w.max(200.0)) / 2.0 - 12.0;
+        let room = Some(((free / super::whole::TRAY).max(0.0) as usize).saturating_sub(1));
+        if self.whole.room != room {
+            self.whole.room = room;
+            self.settle();
+        }
+        self.draw_tray(left - 6.0)
     }
     /// A ring that fills up, around a small picture of what it is about.
     fn gauge(&mut self, c: (f32, f32), v: f32, glyph: char) {

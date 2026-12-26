@@ -13,6 +13,7 @@ use crate::motion::{Spring, Swap};
 use crate::os::keys::Key;
 use crate::os::picture::Picture;
 use crate::os::toast::Toast;
+use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
 use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
@@ -101,13 +102,13 @@ pub enum Id {
     Status(Page),
     /// How busy the computer is.
     Load,
-    /// By its place in the list.
-    Tray(usize),
+    /// By whose it is and not by its place: that may be another's by the time the button comes up.
+    Tray(Which),
     /// The notification that has just come, and the cross on it.
     News,
     Hush,
-    Note(usize),
-    NoteOff(usize),
+    Note(u32),
+    NoteOff(u32),
     Clear,
     Switch(usize),
     Dock(String),
@@ -345,6 +346,10 @@ pub struct Shell {
     pub leaf_end: (Page, f32),
     dirty: bool,
     still: bool,
+    asleep: bool,
+    locked: bool,
+    /// What the wheel has turned since its last whole click.
+    wheel: i32,
     /// The screen or the graphics card changed; start over then. Until then there is nothing to draw on.
     renew: Option<Instant>,
     lost: bool,
@@ -501,6 +506,9 @@ impl Shell {
             renew: None,
             lost: false,
             hand_back: None,
+            asleep: false,
+            locked: false,
+            wheel: 0,
             prefs,
         };
         s.read_clock();
@@ -635,11 +643,11 @@ impl Shell {
             &self.scroll,
         ];
         !self.hidden
+            && !self.unseen()
             && !self.lost
             && (self.dirty
                 || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
-                || self.waving()
-                || self.starting.is_some()
+                || !self.still && (self.waving() || self.starting.is_some())
                 || own
                     .into_iter()
                     .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size]))
@@ -652,11 +660,15 @@ impl Shell {
     }
     /// Let `dt` seconds pass.
     pub fn advance(&mut self, dt: f32) {
-        // Told to show no animations: everything is there at once.
+        // Told to show no animations: everything is there at once, and what would go on for ever stands still.
+        let clock = if self.still { 0.0 } else { dt };
         let dt = if self.still { 2.0 } else { dt };
+        let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
-        if let Some(s) = &mut self.slide {
-            s.step(dt);
+        let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
+        if landed {
+            // Only now may we step aside for a film over there.
+            self.look_soon(0);
         }
         let pace = match self.prefs.pace {
             Pace::Calm => 0.68,
@@ -710,12 +722,12 @@ impl Shell {
             s.step(dt);
         }
         if self.waving() {
-            self.wave += dt * 5.0;
+            self.wave += clock * 5.0;
         }
-        self.wander = if self.starting.is_some() { self.wander + dt } else { 0.0 };
+        self.wander = if self.starting.is_some() { self.wander + clock } else { 0.0 };
         self.slots.retain(|s| s.there.goal > 0.0 || s.there.moving());
         self.theme = self.from.mix(&self.to, crate::motion::smooth(self.tint.x)).on_glass(&self.pane(), self.glass.x);
-        if self.g.back.look() == Look::Glass && (self.night.moving() || self.tint.moving()) {
+        if toning && self.g.back.look() == Look::Glass {
             let _ = self.g.back.tone(self.night.x, self.theme.accent);
         }
         if self.glass.goal == 0.0 && !self.glass.moving() && self.g.back.look() == Look::Glass {
@@ -723,6 +735,11 @@ impl Shell {
             let _ = self.g.back.set(Look::Solid);
         }
         self.dock_w = self.dock_room();
+        if self.open != Some(Panel::Quick) && self.quick_in.x < 0.01 && self.page != Page::Main {
+            // Nothing of the page is seen any more.
+            (self.page, self.page_was) = (Page::Main, Page::Main);
+            self.page_up.set(0.0);
+        }
         // What has come to rest and may never be seen again.
         if self.anims.len() > 500 {
             self.anims.retain(|_, s| s.moving());
@@ -747,12 +764,17 @@ impl Shell {
 
     // ---------------------------------------------------------------- shape
 
+    /// As large as was chosen, or as there is room for.
     pub fn icon(&self) -> f32 {
-        match self.prefs.icons {
+        let wish: f32 = match self.prefs.icons {
             Size::Small => 36.0,
             Size::Medium => 44.0,
             Size::Large => 54.0,
-        }
+        };
+        let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
+        // Some air at both ends, and room for those that grow under the pointer.
+        let room = self.g.w - 2.0 * self.prefs.frame - 122.0;
+        wish.min((room / n - GAP).floor()).max(16.0)
     }
     pub fn dock_h(&self) -> f32 {
         self.icon() + 22.0
@@ -766,11 +788,13 @@ impl Shell {
         let share = (sd / 80.0).clamp(0.0, 1.0);
         let w = crate::motion::lerp(self.dock_w, self.start_w.x, share);
         let mut waves = [0.0; WAVES];
-        if self.prefs.music == Music::Liquid && self.open != Some(Panel::Home) {
+        if self.prefs.music == Music::Liquid {
+            // They sink as the pill grows.
+            let calm = (1.0 - self.home_in.x * 2.5).max(0.0);
             for (i, w) in waves.iter_mut().enumerate() {
                 let far = i as f32 / WAVES as f32;
                 let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
-                *w = loud * 26.0 * (1.0 - far * far) * self.music_in.x;
+                *w = loud * 26.0 * (1.0 - far * far) * self.music_in.x * calm;
             }
         }
         let flow = crate::motion::smooth(self.bar_in.x);
@@ -879,6 +903,11 @@ impl Shell {
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay.
         self.side.go(if self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
+        // A page that got shorter has less to scroll.
+        let most = (self.page_h(self.page) - self.quick_h()).max(0.0);
+        if self.page_up.goal > most {
+            self.page_up.go(most);
+        }
         self.reach();
     }
     /// Take the mouse where something can be clicked, and nowhere else.
@@ -954,8 +983,10 @@ impl Shell {
         }
         self.open = p;
         self.seek = None;
-        if p != Some(Panel::Quick) {
-            self.look_at(Page::Main);
+        if was == Some(Panel::Quick) && p != was {
+            // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
+            let _ = self.sys.sound.send(sound::Cmd::Watch(false));
+            let _ = self.sys.net.send(net::Cmd::Watch(false));
         }
         self.song = None;
         self.armed = None;
@@ -964,10 +995,15 @@ impl Shell {
                 self.query = Field::default();
                 self.scroll.set(0.0);
                 self.mark = None;
-                self.start_w.x = self.dock_w.max(200.0);
+                if self.start_d.x < 1.0 {
+                    self.start_w.set(self.dock_w.max(200.0));
+                }
                 self.find();
             }
             Some(Panel::Quick) => {
+                // It would lie across the panel.
+                self.level_until = None;
+                self.level_d.go(0.0);
                 let _ = self.sys.light.send(light::Cmd::Look);
                 if !self.papers_asked {
                     self.papers_asked = true;
@@ -992,10 +1028,10 @@ impl Shell {
 
     /// Turn to a page. What only that page shows is only then asked for.
     fn look_at(&mut self, p: Page) {
-        if p == self.page {
+        let seen = self.open == Some(Panel::Quick);
+        if seen && p == self.page {
             return;
         }
-        let seen = self.open == Some(Panel::Quick);
         self.page_was = self.page;
         self.page = p;
         self.page_in.set(if seen { 0.0 } else { 1.0 });
@@ -1006,6 +1042,7 @@ impl Shell {
         let _ = self.sys.net.send(net::Cmd::Watch(matches!(p, Page::Net | Page::Blue)));
         if p == Page::News {
             self.whole.unseen = 0;
+            self.whole.now = None;
         }
     }
     /// Open quick settings at a page, or close them if that page is what is shown.
@@ -1060,7 +1097,11 @@ impl Shell {
                 p.meters = !p.meters;
                 self.sys.measure(p.meters);
             }
-            9 => p.glide = !p.glide,
+            9 => {
+                p.glide = !p.glide;
+                // The keys for it are ours or not.
+                self.begin_whole();
+            }
             _ => {}
         }
         self.chosen();
@@ -1082,6 +1123,7 @@ impl Shell {
         // Most of what Windows reports changes nothing that is shown.
         self.dirty |= wins != self.wins || before != self.before;
         self.wins = wins;
+        self.whole.compare(&self.wins);
         let open: Vec<(String, isize)> = self.wins.iter().map(|w| (self.apps.owner(&w.app, &w.exe), w.id)).collect();
         let tasks = row(&self.apps.pins, &open, &self.tasks);
         if let Some((id, _)) = &self.starting {
@@ -1098,7 +1140,8 @@ impl Shell {
         // The registry follows a moment after a switch, and on the way we know better.
         let (n, now) = desk::noted_now();
         self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).unwrap_or(now)));
-        let full = !self.discreet && self.open.is_none() && self.whole.switch.is_none() && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
+        let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
+        let full = !gliding && !self.discreet && self.open.is_none() && self.whole.switch.is_none() && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
         if full != self.hidden {
             self.hidden = full;
             self.dirty = true;
@@ -1155,6 +1198,16 @@ impl Shell {
         if to >= n || to == now {
             return;
         }
+        if self.still && self.prefs.glide {
+            if let Some(d) = &self.links {
+                // No animations are wished: there at once.
+                drop(d.switch(to));
+                self.on_desk((n, to));
+                self.look_soon(120);
+                self.look_soon(450);
+                return;
+            }
+        }
         if self.prefs.glide && self.slide.is_none() && self.links.is_some() {
             self.slide = Slide::new(self.stage, self.monitor.scale, self.show, self.g.device()).ok();
         }
@@ -1163,6 +1216,8 @@ impl Shell {
             _ => false,
         };
         if gliding {
+            // Coming from a film we were hidden, and nobody would move the stage.
+            self.unhide();
             // The stage goes below what was put on top just now, and so must stay what feels the pointer.
             win::raise(self.input);
             self.on_desk((n, to));
@@ -1241,10 +1296,30 @@ impl Shell {
             } else {
                 self.files.clear();
             }
+            // Until the new answer is there, those of the old ones that would be in it as well.
+            let words = q.to_lowercase();
+            self.files.retain(|f| {
+                let name = f.title.to_lowercase();
+                words.split_whitespace().all(|w| name.contains(w))
+            });
             self.rank(&q);
         }
         self.scroll.go(0.0);
         self.settle();
+    }
+    /// Answers that come later must not take away what somebody has moved to or is just clicking on. The best one stays the best one.
+    fn keeping(&mut self, change: impl FnOnce(&mut Shell)) {
+        let first = if self.grid { 0 } else { 1 };
+        let at = |s: &Shell, i: usize| s.hits.get(i).map(|h| h.what.clone());
+        let on = self.sel.filter(|i| *i >= first).and_then(|i| at(self, i));
+        let held = if let Some(Id::Hit(i)) = self.down { Some((i, at(self, i))) } else { None };
+        change(self);
+        if let Some(i) = on.and_then(|w| self.hits.iter().position(|h| h.what == w)) {
+            self.sel = Some(i);
+        }
+        if held.is_some_and(|(i, was)| at(self, i) != was) {
+            self.down = None;
+        }
     }
     /// Best first.
     fn rank(&mut self, q: &str) {
@@ -1359,14 +1434,26 @@ impl Shell {
             }
             Ev::Wheel(d, x, y) => {
                 self.mouse = Some(at(x, y));
+                // One click of a wheel is 120. Touchpads send many small pieces of it: some things follow each of them, others
+                // wait until they make a whole one.
+                let part = d as f32 / 120.0;
+                if self.wheel.signum() != d.signum() {
+                    self.wheel = 0;
+                }
+                self.wheel += d;
+                let clicks = self.wheel / 120;
+                self.wheel -= clicks * 120;
                 match self.under() {
-                    Some(Id::Status(Page::Sound) | Id::Volume | Id::Mute) => self.volume((self.sound.out.volume + if d > 0 { 0.04 } else { -0.04 }).clamp(0.0, 1.0)),
-                    Some(Id::Month | Id::MonthOn | Id::MonthBack) => self.turn_month(if d < 0 { 1 } else { -1 }),
-                    Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + if d > 0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0)),
+                    Some(Id::Status(Page::Sound) | Id::Volume | Id::Mute) => self.volume_by(part * 0.04),
+                    Some(Id::Month | Id::MonthOn | Id::MonthBack) => {
+                        if clicks != 0 {
+                            self.turn_month(-clicks);
+                        }
+                    }
+                    Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Desk(_) | Id::NewDesk) => {
                         let (n, now) = self.desks;
-                        let to = if d < 0 { (now + 1).min(n - 1) } else { now.saturating_sub(1) };
-                        self.go_to_desk(to);
+                        self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
                     }
                     _ if self.open == Some(Panel::Start) && self.grid => {
                         self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
@@ -1414,6 +1501,16 @@ impl Shell {
             // They come in threes, and the taskbar needs a moment to find its place.
             Ev::Display | Ev::Explorer => self.rebuild_soon(400),
             Ev::Power => self.choose_glass(),
+            Ev::Asleep(on) => {
+                self.asleep = on;
+                self.dirty = true;
+                self.hear();
+            }
+            Ev::Locked(on) => {
+                self.locked = on;
+                self.dirty = true;
+                self.hear();
+            }
             Ev::Quit => self.leave(),
             Ev::End => self.quit = true,
         }
@@ -1496,6 +1593,22 @@ impl Shell {
         self.louder();
         self.dirty = true;
     }
+    /// Louder or quieter by this much. Only louder brings back a sound that was switched off.
+    pub fn volume_by(&mut self, by: f32) {
+        let was = self.sound.out.volume;
+        let v = (was + by).clamp(0.0, 1.0);
+        if by > 0.0 {
+            self.sound.out.muted = false;
+            return self.volume(v);
+        }
+        self.sound.out.volume = v;
+        self.shown_volume.go(v);
+        if v < was {
+            let _ = self.sys.sound.send(sound::Cmd::Step(v - was));
+        }
+        self.louder();
+        self.dirty = true;
+    }
     fn brightness(&mut self, v: f32) {
         self.light = Some(v);
         self.shown_light.go(v);
@@ -1527,7 +1640,8 @@ impl Shell {
     }
 
     fn key(&mut self, k: VIRTUAL_KEY) {
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        // AltGr comes as Ctrl and Alt together, and makes letters.
+        let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
         if k == VK_ESCAPE {
             return self.show(None);
         }
@@ -1609,14 +1723,14 @@ impl Shell {
                 self.whole.now = None;
                 self.settle();
             }
-            Id::Note(i) => {
-                if let Some(t) = self.whole.news.get(i).cloned() {
+            Id::Note(id) => {
+                if let Some(t) = self.whole.news.iter().find(|t| t.id == id).cloned() {
                     self.show(None);
                     self.answer(&t);
                 }
             }
-            Id::NoteOff(i) => {
-                if let Some(t) = self.whole.news.get(i).cloned() {
+            Id::NoteOff(id) => {
+                if let Some(t) = self.whole.news.iter().find(|t| t.id == id).cloned() {
                     self.put_away(&t);
                 }
             }
@@ -1637,11 +1751,16 @@ impl Shell {
             Id::Dock(id) => {
                 let Some(t) = self.tasks.iter().find(|t| t.id == id).cloned() else { return };
                 // A click on the app in front puts it away; with several windows it goes through them.
-                match t.windows.iter().position(|w| *w == self.before) {
-                    Some(_) if t.windows.len() > 1 => window::show(*t.windows.last().unwrap()),
-                    Some(_) if !self.wins.iter().any(|w| w.id == self.before && w.minimised) => window::minimise(self.before),
-                    _ if t.windows.is_empty() => self.launch(&id),
-                    _ => window::show(t.windows[0]),
+                let small = self.wins.iter().any(|w| w.id == self.before && w.minimised);
+                match t.windows.iter().position(|w| *w == self.before).filter(|_| !small) {
+                    Some(k) if t.windows.len() > 1 => window::show(t.windows[(k + 1) % t.windows.len()]),
+                    Some(_) => window::minimise(self.before),
+                    None if t.windows.is_empty() => self.launch(&id),
+                    None => {
+                        // Coming from another app: the one that was used last.
+                        let last = self.stack().iter().map(|w| w.id).find(|w| t.windows.contains(w)).unwrap_or(t.windows[0]);
+                        window::show(last);
+                    }
                 }
                 self.look_soon(120);
             }
@@ -1776,10 +1895,14 @@ impl Shell {
         self.night.go(self.dark as u8 as f32);
         self.dirty = true;
     }
+    /// Nobody looks: the display is off, or the session is locked.
+    fn unseen(&self) -> bool {
+        (self.asleep || self.locked) && !self.discreet
+    }
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
-        let on = playing && !self.hidden && (self.prefs.music != Music::Off || self.open == Some(Panel::Home));
+        let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || self.open == Some(Panel::Home));
         self.music_in.go(on as u8 as f32);
         if on != self.listening {
             self.listening = on;
@@ -1815,7 +1938,9 @@ impl Shell {
                     self.want(&id);
                 }
                 if self.open == Some(Panel::Start) {
-                    self.find();
+                    let up = self.scroll.goal;
+                    self.keeping(Shell::find);
+                    self.scroll.go(up.min(self.most_scroll()));
                 }
             }
             Msg::Icon(id, p) => {
@@ -1826,8 +1951,19 @@ impl Shell {
                 // While the hand is on it, the hand knows better than an answer that is on its way.
                 match self.down {
                     Some(Id::Volume) => s.out.volume = self.sound.out.volume,
-                    Some(Id::Mic) => s.mic = self.sound.mic.clone(),
-                    Some(Id::App(_)) => return,
+                    Some(Id::Mic) => (s.mic.volume, s.mic.muted) = (self.sound.mic.volume, self.sound.mic.muted),
+                    Some(Id::App(i)) => {
+                        let mine = self.sound.voices.get(i).cloned();
+                        match mine.and_then(|m| Some((s.voices.iter().position(|v| v.exe == m.exe)?, m))) {
+                            // Under the hand, it also keeps its place.
+                            Some((k, m)) => {
+                                let v = s.voices.remove(k);
+                                s.voices.insert(i.min(s.voices.len()), sound::Voice { volume: m.volume, muted: m.muted, ..v });
+                            }
+                            // The program is gone, and so is what was held.
+                            None => self.down = None,
+                        }
+                    }
                     _ => {}
                 }
                 for a in &s.voices {
@@ -1874,6 +2010,9 @@ impl Shell {
                     self.cover = t.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| self.g.bitmap(c));
                 }
                 self.track = t;
+                if self.track.is_none() {
+                    self.song = None;
+                }
                 if new && self.open.is_none() {
                     self.song = Some(Song { until: Instant::now() + Duration::from_millis(3200) });
                 }
@@ -1914,7 +2053,7 @@ impl Shell {
                 if n == self.search && !self.grid {
                     self.files = v.into_iter().map(|f| Hit { note: if f.folder { "Folder" } else { "File" }.into(), title: f.name, what: What::File(f.path) }).collect();
                     let q = self.query.text.trim().to_string();
-                    self.rank(&q);
+                    self.keeping(|s| s.rank(&q));
                     self.settle();
                 }
             }
@@ -1978,7 +2117,10 @@ impl Shell {
         self.monitor = m;
         self.stage = stage;
         self.region.clear();
-        self.open = None;
+        if self.open.is_some() {
+            self.turn(None, false);
+            self.hand_back = None;
+        }
         self.hidden = false;
         self.dirty = true;
         self.hear();

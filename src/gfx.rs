@@ -469,7 +469,7 @@ impl Gfx {
         self.texts.get(&key)
     }
     pub fn width(&mut self, s: &str, size: f32, weight: u32) -> f32 {
-        self.lay(s, size, weight, 4000.0, false).map_or(0.0, |t| t.w)
+        self.lay(s, size, weight, 20_000.0, false).map_or(0.0, |t| t.w)
     }
     /// One line of text. The middle of its capital letters is the middle of the box, whatever the size, so that a
     /// large and a small text side by side both look centred. What does not fit ends in dots.

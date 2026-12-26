@@ -19,7 +19,7 @@ const READ: Duration = Duration::from_millis(5200);
 const GLANCE: Duration = Duration::from_millis(110);
 pub const NEWS: (f32, f32) = (384.0, 92.0);
 pub const SWITCH_H: f32 = 142.0;
-const CELL: (f32, f32) = (60.0, 92.0);
+const CELL: f32 = 92.0;
 
 /// The windows that can be switched to, and the one that would be chosen now.
 pub struct Switch {
@@ -34,7 +34,9 @@ pub struct Whole {
     pub on: bool,
     pub tray: Vec<Icon>,
     pub pictures: HashMap<Which, ID2D1Bitmap1>,
-    pub pressed: Option<(usize, Instant)>,
+    pub pressed: Option<(Which, Instant)>,
+    /// How many icons the bar has room for, once it has been drawn.
+    pub room: Option<usize>,
     pub placed: Vec<(Which, (i32, i32, i32, i32))>,
     pub news: Vec<Toast>,
     pub senders: HashMap<String, ID2D1Bitmap1>,
@@ -61,9 +63,27 @@ impl Whole {
         self.pictures = self.tray.iter().filter_map(|i| Some((i.which.clone(), g.bitmap(i.picture.as_ref()?)?))).collect();
         self.senders = self.news.iter().filter_map(|t| Some((t.source.clone(), g.bitmap(t.icon.as_ref()?)?))).collect();
     }
-    /// The icons that stand in the bar, or those behind the arrow, by their place in the list.
+    /// The icons that stand in the bar, or those behind the arrow, by their place in the list. Those that were chosen for the bar but
+    /// find no room there are behind the arrow too.
     pub fn icons(&self, chosen: bool) -> Vec<usize> {
-        (0..self.tray.len()).filter(|i| !self.tray[*i].hidden && self.tray[*i].chosen == chosen).collect()
+        let (mut bar, others): (Vec<usize>, Vec<usize>) = (0..self.tray.len()).filter(|i| !self.tray[*i].hidden).partition(|i| self.tray[*i].chosen);
+        let over = bar.split_off(bar.len().min(self.room.unwrap_or(usize::MAX)));
+        if chosen {
+            bar
+        } else {
+            over.into_iter().chain(others).collect()
+        }
+    }
+    /// Windows that have gone can no longer be switched to.
+    pub fn compare(&mut self, wins: &[Window]) {
+        if let Some(s) = &mut self.switch {
+            let at = s.all.get(s.at).map(|w| w.id);
+            s.all.retain(|w| wins.iter().any(|n| n.id == w.id));
+            s.at = s.all.iter().position(|w| Some(w.id) == at).unwrap_or(s.at.min(s.all.len().saturating_sub(1)));
+            if s.all.is_empty() {
+                self.switch = None;
+            }
+        }
     }
 }
 
@@ -84,7 +104,7 @@ impl Shell {
 
     /// How wide the switcher is, and one place in it.
     pub fn switch_w(&self, n: usize) -> (f32, f32) {
-        let cell = ((self.g.w - 160.0) / n.max(1) as f32).clamp(CELL.0, CELL.1);
+        let cell = ((self.g.w - 160.0) / n.max(1) as f32).min(CELL);
         ((cell * n as f32 + 40.0).max(260.0), cell)
     }
 
@@ -93,7 +113,7 @@ impl Shell {
             self.touch();
         }
         if self.whole.now.as_ref().is_some_and(|n| n.1 <= now) {
-            if self.hot == Some(Id::News) {
+            if matches!(self.hot, Some(Id::News | Id::Hush)) {
                 self.whole.now.as_mut().unwrap().1 = now + READ / 3;
             } else {
                 self.whole.now = None;
@@ -169,22 +189,23 @@ impl Shell {
     pub fn clear_news(&mut self) {
         let _ = self.sys.toast.send(toast::Cmd::Clear);
         self.whole.news.clear();
+        self.whole.now = None;
         self.settle();
     }
 
     /// A click on an icon of the notification area goes to the program it belongs to, which opens its own menu or window.
-    pub fn click_tray(&mut self, i: usize, b: Button) {
-        let Some(icon) = self.whole.tray.get(i) else { return };
+    pub fn click_tray(&mut self, which: Which, b: Button) {
+        let Some(icon) = self.whole.tray.iter().find(|i| i.which == which) else { return };
         let soon = Duration::from_millis(unsafe { GetDoubleClickTime() }.into());
-        let again = self.whole.pressed.is_some_and(|(k, t)| k == i && t.elapsed() < soon);
+        let again = self.whole.pressed.as_ref().is_some_and(|(k, t)| *k == which && t.elapsed() < soon);
         let c = match b {
             Button::Left if again => Click::Double,
             Button::Left => Click::Left,
             Button::Right => Click::Right,
             Button::Middle => Click::Middle,
         };
-        self.whole.pressed = (c == Click::Left).then(|| (i, Instant::now()));
-        let Some(r) = self.spots.iter().find(|s| s.0 == Id::Tray(i)).map(|s| s.1) else { return };
+        self.whole.pressed = (c == Click::Left).then(|| (which.clone(), Instant::now()));
+        let Some(r) = self.spots.iter().find(|s| matches!(&s.0, Id::Tray(w) if *w == which)).map(|s| s.1) else { return };
         let k = self.monitor.scale;
         window::allow();
         let at = (self.stage.0 + (r.cx() * k) as i32, self.stage.1 + (r.bottom().max(BAR) * k) as i32);
@@ -207,7 +228,7 @@ impl Shell {
             .spots
             .iter()
             .filter_map(|(id, r)| match id {
-                Id::Tray(i) => Some((self.whole.tray.get(*i)?.which.clone(), (px(r.x, x), px(r.y, y), px(r.right(), x), px(r.bottom(), y)))),
+                Id::Tray(w) => Some((w.clone(), (px(r.x, x), px(r.y, y), px(r.right(), x), px(r.bottom(), y)))),
                 _ => None,
             })
             .collect();
@@ -255,6 +276,8 @@ impl Shell {
             Key::Cancel => {
                 self.whole.switch = None;
                 self.settle();
+                // Back behind the film, if there is one.
+                self.look_soon(60);
             }
             Key::Close => {
                 if let Some(s) = &mut self.whole.switch {
@@ -279,8 +302,10 @@ impl Shell {
         self.touch();
     }
     fn step_volume(&mut self, by: f32) {
-        self.volume(((self.sound.out.volume + by) * 50.0).round().clamp(0.0, 50.0) / 50.0);
-        self.louder();
+        // On whole steps, wherever it was. A step that rounding would swallow still counts as one upwards.
+        let was = self.sound.out.volume;
+        let to = ((was + by) * 50.0).round().clamp(0.0, 50.0) / 50.0;
+        self.volume_by(if by > 0.0 { (to - was).max(f32::EPSILON) } else { (to - was).min(0.0) });
     }
     /// The first press goes to the window before this one, every other one step on, and around at the ends.
     fn switch(&mut self, by: i32) {
@@ -290,7 +315,7 @@ impl Shell {
                 return;
             }
             // Nothing in front of us means that the first in the list is not the one we came from.
-            let from = if all[0].id == window::front() { 0 } else { by.min(0) - (by > 0) as i32 };
+            let from = if all[0].id == window::lead(window::front()) { 0 } else { -((by > 0) as i32) };
             for id in all.iter().map(|w| self.apps.owner(&w.app, &w.exe)).collect::<Vec<_>>() {
                 self.want(&id);
             }
@@ -308,5 +333,23 @@ impl Shell {
             self.unhide();
             self.settle();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn tray(chosen: &[bool]) -> Whole {
+        let icon = |(n, c): (usize, &bool)| Icon { which: Which::Window(n as isize, 0), tip: String::new(), picture: None, exe: String::new(), hidden: false, chosen: *c };
+        Whole { tray: chosen.iter().enumerate().map(icon).collect(), ..Default::default() }
+    }
+    #[test]
+    fn what_finds_no_room_in_the_bar_is_behind_the_arrow() {
+        let mut w = tray(&[true, false, true, true, false]);
+        assert_eq!((w.icons(true), w.icons(false)), (vec![0, 2, 3], vec![1, 4]));
+        w.room = Some(1);
+        assert_eq!((w.icons(true), w.icons(false)), (vec![0], vec![2, 3, 1, 4]));
+        w.room = Some(0);
+        assert_eq!((w.icons(true).len(), w.icons(false).len()), (0, 5));
     }
 }

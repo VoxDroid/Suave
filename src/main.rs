@@ -144,8 +144,8 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
             win::doze(s.patience().min(tour.as_ref().map_or(u32::MAX, Tour::patience)).min(tidying));
             continue;
         }
-        // The meters in the bar move now and then, and that is no reason.
-        if s.open.is_some() || s.pill_d.x > 1.0 || s.dock_d.x > 1.0 {
+        // The meters in the bar move now and then, and a dock that just stands there is no reason either.
+        if s.open.is_some() || s.near || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d].iter().any(|d| d.moving()) {
             tidy = Some(woke + LULL);
         }
         // One wait for every picture and no more: the screen hands out one permission at a time.

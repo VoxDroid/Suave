@@ -88,10 +88,13 @@ pub fn outline(s: &Shape) -> Vec<Corner> {
         let q = lean(d);
         p.extend([at(c - w - q, t, 30.0), at(c - w + q, t + d, 32.0), at(c + w - q, t + d, 32.0), at(c + w + q, t, 30.0)]);
     }
-    // Where a panel hangs from the bar there is no edge that could swing.
-    if s.quick.1 <= LEAST || c + reach < r - s.quick.0 - 40.0 {
-        p.extend(sea.iter().map(|q| at(c + q.0, q.1, 60.0)));
-    }
+    // Where a panel hangs from the bar there is no edge that could swing, and next to it the crests sink as it grows.
+    let end = if s.quick.1 > LEAST { r - s.quick.0 - 40.0 } else { f32::MAX };
+    let sunk = (s.quick.1 / 40.0).min(1.0);
+    p.extend(sea.iter().filter(|q| c + q.0 < end).map(|q| {
+        let near = ((end - c - q.0) / STEP).clamp(0.0, 1.0);
+        at(c + q.0, t + (q.1 - t) * (1.0 - sunk * (1.0 - near)), 60.0)
+    }));
     let (w, d) = s.quick;
     if d > LEAST {
         let q = lean(d);
@@ -168,9 +171,13 @@ mod tests {
     /// How sharply the line turns, at worst, over any six pixels of it.
     #[test]
     fn nothing_is_ever_sharp() {
-        for k in 1..=130 {
+        let calm = [0.0; WAVES];
+        let loud = [20.0; WAVES];
+        for (k, w, waves) in (1..=130).flat_map(|k| [(k, 1920.0, calm), (k, 1920.0, loud), (k, 1536.0, loud), (k, 1280.0, loud)]) {
             let d = k as f32 * 2.0;
-            let s = Shape { pill: (300.0 + d, d), quick: (210.0 + d, d), dock: (500.0, d), level: (d.min(62.0), 250.0), ..shape() };
+            // While the sea is up the pill rests.
+            let pill = if waves == calm { (300.0 + d, d) } else { (300.0, 0.0) };
+            let s = Shape { w, waves, pill, quick: (210.0 + d, d), dock: (500.0, d), level: (d.min(62.0), 250.0), ..shape() };
             let mut line = vec![];
             for b in soften(&outline(&s)) {
                 for i in 0..=40 {

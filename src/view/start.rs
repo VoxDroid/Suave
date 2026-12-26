@@ -72,18 +72,23 @@ impl Shell {
         self.g.icon(i::SEARCH, (field.x + 27.0, field.cy()), 17.0, t.dim);
         let text = rect(field.x + 52.0, field.y, field.w - 76.0, field.h);
         let q = self.query.clone();
+        let caret = self.g.width(q.before(q.caret), 17.0, 500);
+        // What is longer than the field moves along with the caret.
+        let off = (caret - text.w + 4.0).max(0.0);
         if q.is_empty() {
             self.g.text("Search apps and files, or type a sum", text.moved(5.0, 0.0), 17.0, 500, t.dim, Left);
         } else {
+            self.g.clip(Rect { x: text.x - 2.0, w: text.w + 4.0, ..text }, 0.0);
             let (a, b) = q.range();
             if a != b {
-                let (l, r) = (self.g.width(&q.before(a), 17.0, 500), self.g.width(&q.before(b), 17.0, 500));
-                self.g.fill(rect(text.x + l, field.y + 14.0, r - l, 26.0), 7.0, t.held);
+                let (l, r) = (self.g.width(q.before(a), 17.0, 500), self.g.width(q.before(b), 17.0, 500));
+                self.g.fill(rect(text.x + l - off, field.y + 14.0, r - l, 26.0), 7.0, t.held);
             }
-            self.g.text(&q.text, text, 17.0, 500, t.text, Left);
+            let all = self.g.width(&q.text, 17.0, 500) + 4.0;
+            self.g.text(&q.text, Rect { x: text.x - off, w: all.max(text.w), ..text }, 17.0, 500, t.text, Left);
+            self.g.unclip();
         }
-        let caret = self.g.width(&q.before(q.caret), 17.0, 500).min(text.w).round();
-        self.g.fill(rect(text.x + caret, field.y + 17.0, 2.0, 20.0), 1.0, t.accent);
+        self.g.fill(rect(text.x + (caret - off).round(), field.y + 17.0, 2.0, 20.0), 1.0, t.accent);
         self.spot(&Id::Field, field);
 
         self.part(p, 1, from);

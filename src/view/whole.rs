@@ -21,11 +21,10 @@ fn ago(secs: i64) -> String {
 
 impl Shell {
     fn tray_icon(&mut self, i: usize, c: (f32, f32), size: f32) {
-        let id = Id::Tray(i);
-        let (hot, down) = self.feel(&id);
+        let which = self.whole.tray[i].which.clone();
+        let (hot, down) = self.feel(&Id::Tray(which.clone()));
         let s = size * (1.0 + hot * 0.06 - down * 0.12);
         let r = rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s);
-        let which = self.whole.tray[i].which.clone();
         match self.whole.pictures.get(&which) {
             Some(b) => self.g.image(b, r),
             None => self.g.fill(r, s * 0.3, self.theme.higher),
@@ -39,10 +38,11 @@ impl Shell {
         for i in shown.into_iter().rev() {
             x -= TRAY;
             let r = rect(x, 6.0, TRAY, 32.0);
-            let (hot, _) = self.feel(&Id::Tray(i));
+            let id = Id::Tray(self.whole.tray[i].which.clone());
+            let (hot, _) = self.feel(&id);
             self.g.fill(r, 11.0, t.raised.faint(hot));
             self.tray_icon(i, r.middle(), 16.0);
-            self.spot(&Id::Tray(i), rect(x, 0.0, TRAY, BAR));
+            self.spot(&id, rect(x, 0.0, TRAY, BAR));
         }
         if !others.is_empty() {
             x -= TRAY;
@@ -65,14 +65,15 @@ impl Shell {
         for (k, i) in all.iter().enumerate() {
             self.part(p, 1 + k / PER_ROW, (0.0, -6.0));
             let r = rect(x + (k % PER_ROW) as f32 * step, y + (k / PER_ROW) as f32 * TILE, step, TILE);
-            let (hot, down) = self.feel(&Id::Tray(*i));
+            let id = Id::Tray(self.whole.tray[*i].which.clone());
+            let (hot, down) = self.feel(&id);
             self.g.fill(r.centred(48.0 - down * 2.0, 48.0 - down * 2.0), 16.0, t.raised.faint(hot));
             self.tray_icon(*i, r.middle(), 24.0);
-            self.spot(&Id::Tray(*i), r);
+            self.spot(&id, r);
         }
         let rows = all.len().div_ceil(PER_ROW).max(1) as f32 * TILE;
         let tip = match &self.hot {
-            Some(Id::Tray(i)) => self.whole.tray.get(*i).map(|i| i.tip.lines().next().unwrap_or_default().to_string()).unwrap_or_default(),
+            Some(Id::Tray(w)) => self.whole.tray.iter().find(|i| i.which == *w).map(|i| i.tip.lines().next().unwrap_or_default().to_string()).unwrap_or_default(),
             _ => String::new(),
         };
         self.part(p, 3, (0.0, -6.0));
@@ -160,12 +161,12 @@ impl Shell {
         for (k, n) in all.iter().enumerate() {
             self.part(p, 1 + k, (0.0, -6.0));
             let r = rect(x, y, w, NOTE - 8.0);
-            let id = Id::Note(k);
+            let id = Id::Note(n.id);
             let (hot, down) = self.feel(&id);
             self.g.fill(r.inset(down * 1.5, down * 1.5), 22.0, t.raised.mix(t.higher, hot * 0.6));
             self.toast(n, r, 1);
             self.spot(&id, r);
-            self.cross(Id::NoteOff(k), (r.right() - 18.0, r.y + 19.0), hot);
+            self.cross(Id::NoteOff(n.id), (r.right() - 18.0, r.y + 19.0), hot);
             y += NOTE;
         }
         y
