@@ -39,7 +39,19 @@ pub const SUAVE: &[Group] = &[
             ("Esc", "Close what is open"),
         ],
     ),
-    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one")]),
+    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")]),
+    within(
+        "In all desktops",
+        &[
+            ("Arrows | Wheel", "Choose a desktop"),
+            ("Tab | Shift Tab", "Choose a window on it"),
+            ("Enter | Click", "Go there"),
+            ("Del | MiddleClick", "Close that window"),
+            ("Click", "Cross or plus: desktops"),
+            ("A-Z", "Search"),
+            ("Esc | RightClick", "Go back"),
+        ],
+    ),
     everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before")]),
     within(CHOOSING, &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")]),
     everywhere("Volume keys", &[("VolUp | VolDown", "Louder, quieter"), ("Mute", "Sound off and on")]),
@@ -51,6 +63,7 @@ pub const SUAVE: &[Group] = &[
             ("Wheel", "Month, on the calendar"),
             ("Wheel", "Brightness, on its slider"),
             ("RightClick", "New window, on a dock app"),
+            ("RightClick", "All desktops, on the dots"),
             ("Click", "Minimise, on the app in front"),
         ],
     ),
@@ -99,7 +112,7 @@ pub const WINDOWS: &[Group] = &[
             ("Ctrl Alt Tab", "Switcher of Windows that stays"),
         ],
     ),
-    everywhere("Desktops", &[("Win Tab", "Task view"), ("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
+    everywhere("Desktops", &[("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
     everywhere(
         "Open",
         &[
@@ -310,6 +323,7 @@ pub fn caps(token: &'static str) -> Option<([Cap; 4], usize)> {
         "VolUp" => one(Word("Vol +")),
         "VolDown" => one(Word("Vol \u{2212}")),
         "RightClick" => one(Word("Right click")),
+        "MiddleClick" => one(Word("Middle click")),
         "1-9" => one(Word("1 \u{2013} 9")),
         "A-Z" => one(Word("A \u{2013} Z")),
         "Ctrl" | "Alt" | "Shift" | "Tab" | "Esc" | "Enter" | "Space" | "Del" | "Ins" | "Home" | "End" | "PgUp" | "PgDn" | "PrtScn" | "Pause" => one(Word(token)),
@@ -424,7 +438,7 @@ pub fn columns(tall: &[f32], n: usize, gap: f32) -> (Vec<usize>, f32) {
 mod tests {
     use super::*;
     use crate::os::keys::tests::{Desk, ALL};
-    use crate::os::keys::Key;
+    use crate::os::keys::{Key, Take};
     use std::collections::HashSet;
     use std::mem::discriminant;
 
@@ -472,7 +486,7 @@ mod tests {
             "Minus" => vec![0xBD],
             "." => vec![0xBE],
             "/" => vec![0xBF],
-            "Click" | "RightClick" | "Wheel" => vec![],
+            "Click" | "RightClick" | "MiddleClick" | "Wheel" => vec![],
             f if f.len() > 1 && f.starts_with('F') => vec![0x6F + f[1..].parse::<u16>().unwrap()],
             one if one.len() == 1 => vec![one.as_bytes()[0].into()],
             other => panic!("no code for {other}"),
@@ -489,7 +503,7 @@ mod tests {
         }
         all.iter()
             .map(|chord| {
-                let mut hands = Desk::new(ALL);
+                let mut hands = Desk::new(Take { overview: true, ..ALL });
                 if group == CHOOSING {
                     hands.keys(&[0x12, 0x09, -0x09]);
                 }
@@ -537,7 +551,8 @@ mod tests {
             Some(Key::Search) => Key::Quick,
             Some(Key::Quick) => Key::News,
             Some(Key::News) => Key::Sheet,
-            Some(Key::Sheet) => Key::App(0),
+            Some(Key::Sheet) => Key::Overview,
+            Some(Key::Overview) => Key::App(0),
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
             Some(Key::App(_)) => Key::Desk(-1),
             Some(Key::Desk(-1)) => Key::Desk(1),
