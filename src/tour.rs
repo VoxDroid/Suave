@@ -771,10 +771,13 @@ impl Tour {
             Check("enough pictures were compared", |s| s.g.exact.compared > 250),
             // Nothing at all for a while: how much does that cost?
             Round("idle"),
+            // As in earnest: Windows shows what it can show by itself.
+            Now(|s| s.humming_only = true),
             Until(|s| !s.apps.apps.is_empty()),
             Wait(9000),
             Part("idle"),
             Wait(10000),
+            Check("the arcs of the rings are left to Windows at rest", |s| s.lent || s.g.back.arcs.is_none()),
             // A new minute turns over in its place, and nothing else is painted for it.
             Part("a new minute"),
             Now(|s| {
@@ -792,8 +795,19 @@ impl Tour {
             Part("opening quick"),
             Now(|s| s.show(Some(Panel::Quick))),
             Wait(700),
+            Check("and painted while something is out", |s| !s.lent),
             Now(|s| s.show(None)),
             Wait(500),
+            // Without animations a single picture may be all there is, and it must not leave the arcs of Windows lying over ours.
+            Now(|s| {
+                s.still = true;
+                s.show(Some(Panel::Sheet));
+            }),
+            Wait(500),
+            Check("also with animations off nothing of Windows' arcs is left over what is painted", |s| !s.lent && s.lingering == 0),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| s.still = !crate::os::wishes().motion),
             Part("opening search"),
             Now(|s| s.show(Some(Panel::Start))),
             Wait(700),

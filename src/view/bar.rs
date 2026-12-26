@@ -7,6 +7,11 @@ use std::f32::consts::TAU;
 const SEAT: f32 = 34.0;
 /// One bar of the music, with the air beside it.
 const BEAT: f32 = 6.0;
+/// The arc of a ring: how far out, and how thick.
+const ARC: f32 = 10.5;
+const THICK: f32 = 2.5;
+/// Pictures until what Windows shows over ours can go.
+const LINGER: u32 = 3;
 
 impl Shell {
     /// `up`: how far it still is above its place.
@@ -322,19 +327,65 @@ impl Shell {
     pub(super) fn meters(&mut self, x: f32) {
         let (hot, _) = self.feel(&Id::Load);
         self.g.fill(rect(x, 5.0, self.rings_wide(), 34.0), 17.0, self.theme.raised.faint(hot));
-        let both = [(self.prefs.meters, self.cpu.x, i::CHIP), (self.prefs.memory, self.memory.x, i::MEMORY)];
-        for (k, (_, v, glyph)) in both.into_iter().filter(|b| b.0).enumerate() {
+        let glyphs = [(self.prefs.meters, self.cpu.x, i::CHIP), (self.prefs.memory, self.memory.x, i::MEMORY)];
+        for (k, (_, v, glyph)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
             self.gauge((x + 17.0 + k as f32 * 30.0, 22.0), v, glyph);
         }
+        self.inked = !self.lent;
     }
     /// A ring that fills up, around a small picture of what it is about.
     fn gauge(&mut self, c: (f32, f32), v: f32, glyph: char) {
-        const R: f32 = 10.5;
         let t = self.theme;
-        self.g.ring(rect(c.0 - R, c.1 - R, R * 2.0, R * 2.0), R, 2.5, t.higher);
-        let steps = (v.clamp(0.0, 1.0) * 48.0).ceil() as usize;
-        let p: Vec<(f32, f32)> = (0..=steps).map(|k| (k as f32 / 48.0).min(v) * TAU).map(|a| (c.0 + a.sin() * R, c.1 - a.cos() * R)).collect();
-        self.g.line(&p, 2.5, t.accent);
+        self.g.ring(rect(c.0 - ARC, c.1 - ARC, ARC * 2.0, ARC * 2.0), ARC, THICK, t.higher);
+        if !self.lent {
+            let steps = (v.clamp(0.0, 1.0) * 48.0).ceil() as usize;
+            let p: Vec<(f32, f32)> = (0..=steps).map(|k| (k as f32 / 48.0).min(v) * TAU).map(|a| (c.0 + a.sin() * ARC, c.1 - a.cos() * ARC)).collect();
+            self.g.line(&p, THICK, t.accent);
+        }
         self.g.icon(glyph, c, 10.0, t.dim);
+    }
+    /// May Windows draw the arcs? What it draws for us lies on top of the picture, so only while nothing is over that end of
+    /// the bar, and while the arcs stand still in the pictures.
+    pub fn lends(&self) -> bool {
+        let out = [&self.level_d, &self.home_in, &self.song_in, &self.quick_in, &self.start_in, &self.switch_in, &self.news_in, &self.sheet.coming, &self.ending.coming];
+        self.beams()
+            && self.g.back.arcs.is_some()
+            && self.open.is_none()
+            && self.over.is_none()
+            && self.down.is_none()
+            && self.bar_in.x == 1.0
+            && !self.cpu.moving()
+            && !self.memory.moving()
+            && out.into_iter().all(|s| s.x == 0.0 && !s.moving())
+    }
+    /// Tell Windows how the arcs stand, while it is the one that draws them. `glide`: from where they are, not at once.
+    /// Costs nothing for arcs that have not changed.
+    pub fn arcs(&mut self, glide: bool) {
+        if !self.lent {
+            return;
+        }
+        let speed = if glide && !self.still { RING * self.prefs.pace } else { 0.0 };
+        let (x, k, accent) = (self.rings, self.g.scale, self.theme.accent);
+        let all = [(self.prefs.meters, self.cpu.goal), (self.prefs.memory, self.memory.goal)];
+        let Some(arcs) = &self.g.back.arcs else { return };
+        let mut seat = 0;
+        for (n, (shown, v)) in all.into_iter().enumerate() {
+            let c = ((x + 17.0 + seat as f32 * 30.0) * k, 22.0 * k);
+            seat += shown as usize;
+            let _ = arcs.set(n, c, ARC * k, THICK * k, if shown { v } else { 0.0 }, speed);
+        }
+        let _ = arcs.colour(accent);
+    }
+    /// After a picture. Where we draw the arcs ourselves again, those of Windows stay as they are until such a picture is
+    /// surely on the screen: the same arc twice cannot be seen, none at all can.
+    pub(super) fn lend(&mut self) {
+        self.arcs(false);
+        let on = if self.lent { LINGER } else { self.lingering.saturating_sub(1) };
+        if (on > 0) != (self.lingering > 0) {
+            if let Some(a) = &self.g.back.arcs {
+                let _ = a.show(on > 0);
+            }
+        }
+        self.lingering = on;
     }
 }

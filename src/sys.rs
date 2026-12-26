@@ -3,11 +3,12 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, jump, keys, light, load, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,8 +27,6 @@ pub enum Msg {
     /// Found files, and the number of the search they belong to.
     Files(u64, Vec<files::File>),
     Bands([f32; ear::BANDS]),
-    /// How busy the processors are and how full the memory is.
-    Load(f32, f32),
     /// The connection to the desktops, once it is there.
     Desks(Desks),
     Tray(Vec<tray::Icon>),
@@ -138,7 +137,6 @@ pub fn list_settled() -> bool {
 const HANDS: usize = 3;
 /// Two letters typed faster than this are one question.
 const PAUSE: Duration = Duration::from_millis(60);
-const PULSE: Duration = Duration::from_secs(2);
 
 pub struct Services {
     pub sound: Sender<sound::Cmd>,
@@ -148,7 +146,8 @@ pub struct Services {
     pub toast: Sender<toast::Cmd>,
     icons: Sender<(String, i32)>,
     questions: Sender<(u64, String)>,
-    pulse: Sender<bool>,
+    /// Are the rings in the bar? Then the shell asks about the load itself, while they can be seen.
+    pulse: Cell<bool>,
     link: Link,
     discreet: bool,
 }
@@ -186,24 +185,6 @@ impl Services {
                 l.tell(Msg::Files(q.0, files::search(&q.1, 4)));
             }
         });
-        let (pulse, wish) = channel::<bool>();
-        link.later("load", move |l| {
-            let mut meter = load::Meter::default();
-            while let Ok(on) = wish.recv() {
-                let mut on = on;
-                while on {
-                    let (cpu, memory) = meter.sample();
-                    // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
-                    let step = |v: f32| (v * 40.0).round() / 40.0;
-                    l.tell(Msg::Load(step(cpu), step(memory)));
-                    match wish.recv_timeout(PULSE) {
-                        Ok(v) => on = v,
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-            }
-        });
         let me = Services {
             sound: sound::start(link.post(Msg::Sound)),
             // A tour brings its own music, and nobody's notifications are shown on it.
@@ -213,7 +194,7 @@ impl Services {
             toast: if discreet { channel().0 } else { toast::start(link.post(Msg::Toast)) },
             icons,
             questions,
-            pulse,
+            pulse: Cell::new(false),
             link,
             discreet,
         };
@@ -268,7 +249,10 @@ impl Services {
         keys::take(what, self.link.post(Msg::Key));
     }
     pub fn measure(&self, on: bool) {
-        let _ = self.pulse.send(on);
+        self.pulse.set(on);
+    }
+    pub fn measuring(&self) -> bool {
+        self.pulse.get()
     }
     pub fn listen(&self, on: bool) {
         if on && !self.discreet {

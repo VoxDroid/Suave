@@ -8,7 +8,7 @@ use crate::liquid::Bend;
 use std::cell::{Cell, OnceCell};
 use std::f32::consts::TAU;
 use windows::core::*;
-use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Foundation::{IPropertyValue, PropertyValue, TimeSpan};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
 use windows::System::DispatcherQueueController;
 use windows::System::Power::{EnergySaverStatus, PowerManager};
@@ -195,6 +195,11 @@ impl IGraphicsEffectD2D1Interop_Impl for Node_Impl {
     }
 }
 
+fn colour(c: Colour) -> Color {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) }
+}
+
 /// The bars of the music as things of their own above the picture. Windows moves them: we only say how high they are, and the graphics
 /// card is not asked for a new picture as long as nothing else changes.
 pub struct Bars {
@@ -215,8 +220,7 @@ impl Bars {
         Ok(Bars { all, ink: c.CreateColorBrush()?, each: vec![] })
     }
     pub fn colour(&self, c: Colour) -> Result<()> {
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.ink.SetColor(Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) })
+        self.ink.SetColor(colour(c))
     }
     /// One of them: its box at full height in pixels, how much of that height it has now, and how visible it is.
     pub fn set(&mut self, k: usize, at: Rect, high: f32, seen: f32) -> Result<()> {
@@ -256,9 +260,95 @@ impl Bars {
     }
 }
 
+/// The arcs of the two rings in the bar, drawn by Windows for the same reason as the bars: a new load is a word to it and
+/// not a picture of ours, also while the arc is on its way.
+pub struct Arcs {
+    all: ShapeVisual,
+    ink: CompositionColorBrush,
+    /// Told last.
+    inked: Cell<Option<Colour>>,
+    each: [Curve; 2],
+    /// What a way that glides is made of.
+    straight: LinearEasingFunction,
+}
+struct Curve {
+    ring: CompositionEllipseGeometry,
+    stroke: CompositionSpriteShape,
+    /// Told last: where, how large and how full.
+    told: Cell<(f32, f32, f32)>,
+}
+impl Arcs {
+    fn new(c: &Compositor) -> Result<Arcs> {
+        let all = c.CreateShapeVisual()?;
+        all.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        all.SetIsVisible(false)?;
+        let ink = c.CreateColorBrush()?;
+        let one = || -> Result<Curve> {
+            let ring = c.CreateEllipseGeometry()?;
+            ring.SetTrimEnd(0.0)?;
+            let stroke = c.CreateSpriteShapeWithGeometry(&ring)?;
+            stroke.SetStrokeBrush(&ink)?;
+            stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+            stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+            all.Shapes()?.Append(&stroke)?;
+            Ok(Curve { ring, stroke, told: Cell::new((0.0, 0.0, 0.0)) })
+        };
+        let each = [one()?, one()?];
+        Ok(Arcs { all, ink, inked: Cell::new(None), each, straight: c.CreateLinearEasingFunction()? })
+    }
+    pub fn show(&self, on: bool) -> Result<()> {
+        self.all.SetIsVisible(on)
+    }
+    pub fn colour(&self, c: Colour) -> Result<()> {
+        if self.inked.replace(Some(c)) == Some(c) {
+            return Ok(());
+        }
+        self.ink.SetColor(colour(c))
+    }
+    /// One of them, in pixels: its middle, how far out and how thick, and how much of the way around it goes, from the top.
+    /// `speed`: that of a spring of ours that it is to move like, or 0 to be there at once.
+    pub fn set(&self, k: usize, at: (f32, f32), radius: f32, width: f32, full: f32, speed: f32) -> Result<()> {
+        let a = &self.each[k];
+        let full = full.clamp(0.0, 1.0);
+        let new = (at.0, radius, full);
+        let old = a.told.replace(new);
+        if (old.0, old.1) != (new.0, new.1) {
+            let at = Vector2 { X: at.0, Y: at.1 };
+            a.ring.SetCenter(at)?;
+            a.ring.SetRadius(Vector2 { X: radius, Y: radius })?;
+            a.stroke.SetStrokeThickness(width)?;
+        }
+        // An arc that goes nowhere is not drawn at all, so there is no dot to hide.
+        if old.2 == full {
+            Ok(())
+        } else if speed > 0.0 {
+            a.ring.StartAnimation(h!("TrimEnd"), &self.way(old.2, full, speed)?)
+        } else {
+            a.ring.StopAnimation(h!("TrimEnd"))?;
+            a.ring.SetTrimEnd(full)
+        }
+    }
+    /// The way a spring of ours would go, as points along it. The springs of Windows take their own time.
+    fn way(&self, from: f32, to: f32, speed: f32) -> Result<ScalarKeyFrameAnimation> {
+        const STEPS: u32 = 16;
+        // As far as this it goes visibly.
+        let time = 7.5 / speed;
+        let way = self.all.Compositor()?.CreateScalarKeyFrameAnimation()?;
+        way.SetDuration(TimeSpan { Duration: (time * 1e7) as i64 })?;
+        for k in 0..=STEPS {
+            let at = k as f32 / STEPS as f32;
+            let gone = at * time * speed;
+            let left = if k == STEPS { 0.0 } else { (1.0 + gone) * (-gone).exp() };
+            way.InsertKeyFrameWithEasingFunction(at, to + (from - to) * left, &self.straight)?;
+        }
+        Ok(way)
+    }
+}
+
 pub struct Backing {
     /// None if this Windows cannot; they are painted then like everything else.
     pub bars: Option<Bars>,
+    pub arcs: Option<Arcs>,
     _compositor: Compositor,
     _target: DesktopWindowTarget,
     sprite: SpriteVisual,
@@ -291,9 +381,10 @@ impl Backing {
             root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&sprite)?;
             let bars = Bars::new(&compositor).and_then(|b| root.Children()?.InsertAtTop(&b.all).map(|_| b)).ok();
+            let arcs = Arcs::new(&compositor).and_then(|a| root.Children()?.InsertAtTop(&a.all).map(|_| a)).ok();
             target.SetRoot(&root)?;
             let glass = make(&compositor, &picture).ok();
-            Ok(Backing { bars, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
+            Ok(Backing { bars, arcs, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
         }
     }
 

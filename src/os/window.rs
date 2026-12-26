@@ -111,6 +111,11 @@ impl Windows {
         }
         shown.iter().filter_map(|s| self.known.iter().find(|k| k.id == *s)).map(Known::window).collect()
     }
+    /// The shell says that `id` was hidden or is gone, also of many that never were among these: is it worth a new look? One
+    /// that hangs may go under the name of the picture Windows shows in its place, so it is asked after the others too.
+    pub fn went(&self, id: isize) -> bool {
+        self.known.iter().any(|k| k.id == id || !exists(k.id))
+    }
     /// What is known about one window, also one on another desktop.
     pub fn about(&self, id: isize) -> Window {
         if let Some(k) = self.known.iter().find(|k| k.id == id) {
@@ -297,6 +302,8 @@ pub enum Change {
     Front,
     /// Windows came, went, were minimised, cloaked or shown.
     List,
+    /// This one was hidden or is gone, if it was ever one of those in the list: Windows says so of many that never were.
+    Went(isize),
     Moved,
     /// Of the window in front.
     Title,
@@ -332,8 +339,8 @@ impl Watch {
             Change::List => 1,
             Change::Moved => 2,
             Change::Title => 3,
-            // Which window it is would be lost by waiting, and it does not come often.
-            Change::Flash(_) => return (self.post)(c),
+            // Which window it is would be lost by waiting. Flashes do not come often, and the others cost next to nothing.
+            Change::Flash(_) | Change::Went(_) => return (self.post)(c),
         };
         let pace = Duration::from_millis(PACE[k]);
         let since = self.last[k].get().map_or(pace, |t| t.elapsed());
@@ -408,11 +415,14 @@ impl Watch {
             _ => {
                 self.tell(Change::List);
                 if matches!(what, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED) {
-                    // By then it has found its name, its app id and the program in its frame, of which nobody tells.
-                    unsafe { SetTimer(Some(self.own), SETTLED, 400, None) };
+                    self.came();
                 }
             }
         }
+    }
+    fn came(&self) {
+        // By then it has found its name, its app id and the program in its frame, of which nobody tells.
+        unsafe { SetTimer(Some(self.own), SETTLED, 400, None) };
     }
 }
 const QUIET: u32 = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -427,6 +437,9 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, what: u32, h: HWND, object: i3
     }
 }
 unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    /// HSHELL_WINDOWCREATED and HSHELL_WINDOWDESTROYED: one that belongs on a taskbar is shown, or is hidden or gone.
+    const CAME: usize = 1;
+    const WENT: usize = 2;
     /// HSHELL_REDRAW, HSHELL_WINDOWREPLACED and HSHELL_WINDOWREPLACING: a new title; a program hangs, or does so no more.
     const RETITLED: usize = 6;
     const REPLACED: [usize; 2] = [13, 14];
@@ -443,6 +456,11 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     }
     if m == *SHELL.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) }) {
         watching(|w| match wp.0 {
+            CAME => {
+                w.tell(Change::List);
+                w.came();
+            }
+            WENT => w.tell(Change::Went(lp.0)),
             // Some programs write their progress into their title many times a second. Only the one in front is seen.
             RETITLED if [front(), w.theirs.get()].iter().any(|f| lp.0 == *f || lp.0 == lead(*f)) => w.tell(Change::Title),
             n if REPLACED.contains(&n) => w.tell(Change::List),
@@ -466,16 +484,19 @@ pub fn watch(post: Post<Change>) {
         let Ok(own) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(ours), None) else { return };
         let watch = Watch { post, own, last: Default::default(), due: Default::default(), place: Default::default(), moves: Default::default(), theirs: Cell::new(front()) };
         WATCH.with(|w| _ = w.set(watch));
-        // Titles come from here: the event for them is sent for every control of every program.
-        let _ = RegisterShellHookWindow(own);
+        // Titles come from here: the event for them is sent for every control of every program. So do the windows that come and
+        // go, for the same reason: the event for that is also sent for every caret that blinks and every tooltip.
+        let told = RegisterShellHookWindow(own).as_bool();
         for (from, to) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         ] {
             SetWinEventHook(from, to, None, Some(event), 0, 0, QUIET);
+        }
+        if !told {
+            SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, None, Some(event), 0, 0, QUIET);
         }
         watching(|w| w.follow(GetForegroundWindow()));
         let mut m = MSG::default();

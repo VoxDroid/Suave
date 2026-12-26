@@ -141,6 +141,7 @@ impl Shell {
         self.draw_quick();
         self.draw_start();
         self.draw_level();
+        self.lend();
         self.say_places();
         self.g.straight();
         self.g.alpha = 1.0;
@@ -182,6 +183,7 @@ impl Shell {
             self.meters(self.rings);
             self.g.done();
         }
+        self.lend();
     }
 
     fn spot(&mut self, id: &Id, r: Rect) {
