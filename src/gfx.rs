@@ -7,7 +7,7 @@ use crate::base::rect::Rect;
 use crate::glass::{reshaped, Backing, Frame, Pane};
 use crate::liquid::Bend;
 use crate::os::picture::Picture;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::thread::JoinHandle;
@@ -38,6 +38,28 @@ struct Text {
     middle: f32,
     /// Where its ink is, from where the layout is put: left, top, right, bottom.
     ink: [f32; 4],
+    /// The number of the whole picture it was last wanted for.
+    seen: u32,
+}
+
+/// A picture kept in memory, and on the graphics card only from when it is first drawn until things come to rest. There a
+/// small one takes far more than its size, and on many computers all of it counts twice.
+pub struct Kept {
+    picture: Picture,
+    card: OnceCell<ID2D1Bitmap1>,
+}
+impl Kept {
+    pub fn new(picture: Picture) -> Option<Kept> {
+        whole(&picture).then(|| Kept { picture, card: OnceCell::new() })
+    }
+    /// It goes to the card again when it is next drawn.
+    pub fn let_go(&mut self) {
+        self.card.take();
+    }
+}
+
+fn whole(p: &Picture) -> bool {
+    p.w > 0 && p.bgra.len() >= (p.w * p.h * 4) as usize
 }
 
 /// One thing that is drawn. Two that are equal, in the same place of two pictures, give the same pixels.
@@ -159,6 +181,8 @@ pub struct Gfx {
     even: Option<IDWriteTypography>,
     formats: HashMap<(bool, u32, u32), IDWriteTextFormat>,
     texts: HashMap<(String, u32, u32, u32), Text>,
+    /// Counts the whole pictures, to tell which lines of text are still shown.
+    pictures: u32,
     pub scale: f32,
     /// The size in units, not pixels.
     pub w: f32,
@@ -212,6 +236,8 @@ pub struct Exact {
 }
 /// Pictures that take turns.
 pub const TURNS: u32 = 3;
+/// So many lines of text are kept laid out before those out of sight are let go.
+const LINES: usize = 160;
 
 const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
 const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
@@ -360,6 +386,7 @@ impl Gfx {
                 even,
                 formats: HashMap::new(),
                 texts: HashMap::new(),
+                pictures: 0,
                 scale,
                 w: w as f32 / scale,
                 h: h as f32 / scale,
@@ -403,10 +430,13 @@ impl Gfx {
     }
     /// `alike`: nothing differs from the one before but what could also be painted with `only`.
     pub fn begin(&mut self, alike: bool) {
-        if self.texts.len() + self.blocks.len() > 700 {
-            self.texts.clear();
-            self.blocks.clear();
+        // Each line kept laid out takes some kilobytes, and clocks and titles bring new ones all day. Those of the last picture
+        // stay; the rest are only kept while they are few.
+        if self.texts.len() + self.blocks.len() > LINES {
+            self.texts.retain(|_, t| t.seen == self.pictures);
+            self.blocks.retain(|_, t| t.seen == self.pictures);
         }
+        self.pictures = self.pictures.wrapping_add(1);
         (self.like, self.writing, self.hard) = (alike, true, false);
         self.alpha = 1.0;
         self.parts.clear();
@@ -691,8 +721,13 @@ impl Gfx {
         Ok(strays)
     }
     /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
-    /// afterwards takes no longer than others.
-    pub fn rest(&self) {
+    /// afterwards takes a millisecond or two longer at most.
+    pub fn rest(&mut self) {
+        // Every line of text that was ever shown is kept laid out, and each takes some kilobytes. Laying out the few of a picture
+        // again is quickly done.
+        self.texts.clear();
+        self.texts.shrink_to_fit();
+        self.blocks.clear();
         unsafe {
             if let Ok(d) = self.dc.GetDevice() {
                 d.ClearResources(0);
@@ -915,9 +950,15 @@ impl Gfx {
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap1> {
         let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
-        (p.bgra.len() >= (p.w * p.h * 4) as usize && p.w > 0)
-            .then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() })
-            .flatten()
+        whole(p).then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() }).flatten()
+    }
+    /// The one of a kept picture that is on the card, put there now if it is not.
+    pub fn kept<'a>(&self, k: &'a Kept) -> Option<&'a ID2D1Bitmap1> {
+        // A failure is not remembered: the card may have room again for the next picture.
+        if k.card.get().is_none() {
+            let _ = k.card.set(self.bitmap(&k.picture)?);
+        }
+        k.card.get()
     }
     pub fn image(&mut self, b: &ID2D1Bitmap1, r: Rect) {
         self.emit(Op::Image { b: b.clone(), r, a: self.alpha }, r);
@@ -1050,9 +1091,11 @@ impl Gfx {
             }
             let middle = if icon { m.height / 2.0 } else { line[0].baseline - self.cut(size).capital * size / 2.0 };
             let ink = ink(&layout, room.max(1.0), 400.0);
-            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle, ink });
+            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle, ink, seen: 0 });
         }
-        self.texts.get(&key)
+        let t = self.texts.get_mut(&key)?;
+        t.seen = self.pictures;
+        Some(t)
     }
     pub fn width(&mut self, s: &str, size: f32, weight: u32) -> f32 {
         self.lay(s, size, weight, 20_000.0, false).map_or(0.0, |t| t.w)
@@ -1084,9 +1127,10 @@ impl Gfx {
             let Ok(layout) = made else { return };
             let _ = unsafe { layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP) };
             let ink = ink(&layout, r.w.max(1.0), r.h);
-            self.blocks.insert(key.clone(), Text { layout, w: r.w, h: r.h, middle: 0.0, ink });
+            self.blocks.insert(key.clone(), Text { layout, w: r.w, h: r.h, middle: 0.0, ink, seen: 0 });
         }
-        let Some(t) = self.blocks.get(&key) else { return };
+        let Some(t) = self.blocks.get_mut(&key) else { return };
+        t.seen = self.pictures;
         let (layout, ink) = (t.layout.clone(), t.ink);
         self.put(layout, ink, r.x, r.y, c);
     }

@@ -293,7 +293,9 @@ impl Shell {
             for (k, g) in grow.iter().enumerate() {
                 let r = rect(at, y, unit * g, 68.0);
                 let on = self.paper_on(k);
-                self.g.cover(&self.papers[k].1, r.inset(on * 5.0, on * 5.0), lerp(24.0, 13.0, on));
+                if let Some(b) = self.g.kept(&self.papers[k].1) {
+                    self.g.cover(b, r.inset(on * 5.0, on * 5.0), lerp(24.0, 13.0, on));
+                }
                 if on > 0.01 {
                     self.g.ring(r.inset(1.25, 1.25), 17.0, 2.5, t.accent.faint(on));
                 }

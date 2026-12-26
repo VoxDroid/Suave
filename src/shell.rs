@@ -11,7 +11,7 @@ use crate::base::{clockwork, todo};
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
 use crate::ending::Ending;
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, Kept};
 use crate::glass::{plain, Look, Pane, CLEAREST, FROSTED};
 use crate::liquid::{Shape, WAVES};
 use crate::motion::{lerp, Spring, Swap};
@@ -388,7 +388,7 @@ pub struct Shell {
     pub tasks: Vec<App>,
     pub starting: Option<(String, Instant)>,
     pub apps: apps::Catalogue,
-    pub icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    pub icons: HashMap<String, Option<Kept>>,
     asked: HashSet<String>,
     pub desks: (usize, usize),
     links: Option<Desks>,
@@ -418,7 +418,7 @@ pub struct Shell {
     pub memory: Spring,
     pub awake: bool,
     listening: bool,
-    pub papers: Vec<(String, ID2D1Bitmap1)>,
+    pub papers: Vec<(String, Kept)>,
     pub paper: String,
     pub papers_asked: bool,
 
@@ -1055,6 +1055,15 @@ impl Shell {
     }
     pub fn touch(&mut self) {
         self.dirty = true;
+    }
+    /// Things have come to rest: what only stands by to be quick again goes.
+    pub fn tidy(&mut self) {
+        // Somebody who stops typing for a moment has not left: what an open panel shows stays on the card.
+        if self.open.is_none() {
+            self.icons.values_mut().flatten().for_each(Kept::let_go);
+            self.papers.iter_mut().for_each(|p| p.1.let_go());
+        }
+        self.g.rest();
     }
 
     // ---------------------------------------------------------------- shape
@@ -2589,8 +2598,7 @@ impl Shell {
                 }
             }
             Msg::Icon(id, p) => {
-                let b = p.and_then(|p| self.g.bitmap(&p));
-                self.icons.insert(id, b);
+                self.icons.insert(id, p.and_then(Kept::new));
             }
             Msg::Sound(mut s) => {
                 // While the hand is on it, the hand knows better than an answer that is on its way.
@@ -2720,7 +2728,7 @@ impl Shell {
                 }
             }
             Msg::Choice(f, p) => {
-                if let Some(b) = self.g.bitmap(&p).filter(|_| !self.papers.iter().any(|p| p.0 == f)) {
+                if let Some(b) = Kept::new(p).filter(|_| !self.papers.iter().any(|p| p.0 == f)) {
                     self.papers.push((f, b));
                 }
                 self.settle();

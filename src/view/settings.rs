@@ -268,8 +268,8 @@ impl Shell {
         let c = (x + 18.0, y + SET / 2.0);
         let s = 24.0 + hot * 2.0 - down * 2.0;
         let dot = rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s);
-        match self.papers.iter().find(|q| q.0.eq_ignore_ascii_case(&self.paper)) {
-            Some(b) => self.g.cover(&b.1, dot, s / 2.0),
+        match self.papers.iter().find(|q| q.0.eq_ignore_ascii_case(&self.paper)).and_then(|q| self.g.kept(&q.1)) {
+            Some(b) => self.g.cover(b, dot, s / 2.0),
             None => self.g.fill(dot, s / 2.0, oklch(0.6, 0.1, self.hue)),
         }
         self.g.ring(rect(c.0 - 15.0, c.1 - 15.0, 30.0, 30.0), 15.0, 2.0, t.accent.faint(from_paper));

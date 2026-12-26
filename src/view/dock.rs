@@ -154,8 +154,8 @@ impl Shell {
                 Row::Gap => {}
                 Row::Recent(n) => {
                     let Some(j) = self.dock.jumps.as_ref().filter(|j| j.0 == app).and_then(|j| j.1.get(n)).cloned() else { continue };
-                    match self.icons.get(&j.target) {
-                        Some(Some(b)) => self.g.image(b, rect(glyph_at.0 - 9.0, glyph_at.1 - 9.0, 18.0, 18.0)),
+                    match self.icons.get(&j.target).and_then(Option::as_ref).and_then(|k| self.g.kept(k)) {
+                        Some(b) => self.g.image(b, rect(glyph_at.0 - 9.0, glyph_at.1 - 9.0, 18.0, 18.0)),
                         _ => self.g.icon(i::FILE, glyph_at, 15.0, t.dim),
                     }
                     self.g.text(&j.name, words, 13.5, 500, t.text, Left);

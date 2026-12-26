@@ -219,7 +219,7 @@ impl Shell {
         self.apps.name(id).map(str::to_owned).or_else(|| self.called.get(id).cloned()).unwrap_or_else(|| stem(id))
     }
     fn picture(&mut self, id: &str, r: Rect) {
-        if let Some(Some(b)) = self.icons.get(id) {
+        if let Some(b) = self.icons.get(id).and_then(Option::as_ref).and_then(|k| self.g.kept(k)) {
             return self.g.image(b, r);
         }
         let t = self.theme;
