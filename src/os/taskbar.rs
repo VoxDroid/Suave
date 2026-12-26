@@ -399,6 +399,15 @@ pub fn hidden() -> bool {
     // Ours may not have written it down yet.
     WATCH.lock().unwrap_or_else(PoisonError::into_inner).is_some() || Note::read().is_some_and(|n| !n.back)
 }
+/// Does a bar of Explorer still hold room for itself on this screen? Seen from where it lies, without asking Explorer, who may be busy.
+pub fn in_the_way(room: (i32, i32, i32, i32)) -> bool {
+    let (l, t, r, b) = (room.0, room.1, room.0 + room.2, room.1 + room.3);
+    main_bar().is_some_and(|bar| {
+        let (at, _) = place_of(bar);
+        // One that hides by itself reaches into the room, if only by two pixels.
+        at.left >= r || at.right <= l || at.top >= b || at.bottom <= t
+    })
+}
 /// Wait until Explorer has done what it was told, at most this long.
 pub fn settle(most: Duration) {
     let (until, away) = (Instant::now() + most, hidden());

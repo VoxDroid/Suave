@@ -375,6 +375,8 @@ pub struct Shell {
     renew: Option<Instant>,
     /// When to see whether the room for windows is still what we think it is.
     recheck: Option<Instant>,
+    /// How many times more to wait for the old taskbar with that.
+    patient: u32,
     lost: bool,
     /// Something was started from the search. If nothing comes of it, the keyboard goes back then.
     hand_back: Option<Instant>,
@@ -538,7 +540,8 @@ impl Shell {
             still: !os::wishes().motion,
             renew: None,
             // By then the taskbar has gone, and whatever else takes room is where it stays.
-            recheck: whole.then(|| Instant::now() + Duration::from_millis(1600)),
+            recheck: whole.then(|| Instant::now() + Duration::from_millis(900)),
+            patient: 12,
             lost: false,
             hand_back: None,
             quiet: false,
@@ -632,11 +635,17 @@ impl Shell {
         }
         if self.recheck.is_some_and(|t| t <= now) {
             self.recheck = None;
-            // Our own strip is no news.
-            let bar = (BAR * self.monitor.scale) as i32;
-            let (x, y, w, h) = self.stage;
-            if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
-                self.rebuild_soon(0);
+            if self.whole.on && self.patient > 0 && os::room(self.monitor.id).is_some_and(taskbar::in_the_way) {
+                // Explorer is slow today. Measured now, its old bar would count as somebody else's.
+                self.patient -= 1;
+                self.recheck = Some(now + Duration::from_millis(500));
+            } else {
+                // Our own strip is no news.
+                let bar = (BAR * self.monitor.scale) as i32;
+                let (x, y, w, h) = self.stage;
+                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
+                    self.rebuild_soon(0);
+                }
             }
         }
         if self.look_again.iter().any(|t| *t <= now) {
@@ -664,9 +673,8 @@ impl Shell {
     pub fn waving(&self) -> bool {
         self.open == Some(Panel::Home) && self.track.as_ref().is_some_and(|t| t.playing)
     }
-    /// Do what is due, and say whether there is anything to draw.
-    pub fn restless(&mut self) -> bool {
-        self.tick();
+    /// The icons of the dock grow towards the pointer.
+    fn swell(&mut self) {
         let near = self.near && self.open != Some(Panel::Start);
         let icon = self.icon();
         let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
@@ -676,6 +684,11 @@ impl Shell {
             at += s.there.goal * (icon + GAP);
             s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + 0.42 * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
         }
+    }
+    /// Do what is due, and say whether there is anything to draw.
+    pub fn restless(&mut self) -> bool {
+        self.tick();
+        self.swell();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
@@ -1591,7 +1604,8 @@ impl Shell {
                 self.choose_glass();
                 self.sys.look_at_paper();
                 // The Windows taskbar may have moved.
-                self.recheck = self.recheck.max(Some(Instant::now() + Duration::from_millis(400)));
+                // Not put off again and again by somebody who tells everybody about something all the time.
+                self.recheck.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
             }
             // They come in threes, and the taskbar needs a moment to find its place.
             Ev::Display | Ev::Explorer => self.rebuild_soon(400),
@@ -1630,6 +1644,8 @@ impl Shell {
         let moved = at.is_some() && at != self.last_at;
         self.last_at = at.or(self.last_at);
         self.mouse = at;
+        // While music plays nobody else asks for this.
+        self.swell();
         if self.down.is_some() && at.is_some() {
             return self.drag();
         }
@@ -1651,6 +1667,7 @@ impl Shell {
         let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| y > self.g.h - deep && (x - self.g.w / 2.0).abs() < self.dock_w.max(200.0) / 2.0 + 45.0);
         if near != self.near {
             self.near = near;
+            self.swell();
             self.settle();
         }
     }

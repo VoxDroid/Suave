@@ -326,6 +326,26 @@ impl Tour {
             Part("hum"),
             Wait(9000),
             Shot("26-hum"),
+            // The dock follows the hand all the same.
+            Now(|s| {
+                s.near = true;
+                s.settle();
+            }),
+            Wait(700),
+            Now(|s| {
+                let k = s.monitor.scale;
+                s.event(Ev::Move((s.g.w / 2.0 * k) as i32, ((s.g.h - 40.0) * k) as i32));
+            }),
+            Wait(700),
+            Check("icons grow under the pointer while music plays", |s| s.slots.iter().any(|i| i.size.goal > 1.2)),
+            Now(|s| {
+                let k = s.monitor.scale;
+                s.event(Ev::Move((s.g.w / 2.0 * k) as i32 + 9, ((s.g.h - 40.0) * k) as i32));
+            }),
+            Check("and they follow a small step at once", |s| s.busy()),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(700),
+            Check("and shrink again when it leaves", |s| s.slots.iter().all(|i| i.size.x == 1.0)),
             // Nothing at all for a while: how much does that cost?
             Round("idle"),
             Until(|s| !s.apps.apps.is_empty()),

@@ -110,6 +110,16 @@ fn main() {
     done(run(tour, said("--over"), said("--whole") || setup::installed()).map_err(|e| format!("Suave could not start: {e}")));
 }
 
+/// Wait for so many beats of the screen. Now and then there are none, when the compositor starts anew or the screen changes, and then
+/// nobody else would slow us down.
+fn beat(n: u32) {
+    let begun = Instant::now();
+    let fine = (0..n).all(|_| unsafe { DwmFlush() }.is_ok());
+    if !fine || begun.elapsed() < Duration::from_millis(1) {
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
 fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     win::go_first();
     gfx::wake();
@@ -163,7 +173,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         }
         if swaying && !s.due() {
             // The compositor's clock is the only one needed here.
-            (0..s.beats).for_each(|_| drop(unsafe { DwmFlush() }));
+            beat(s.beats);
             let now = Instant::now();
             s.hum(last.map_or(FIRST, |l| (now - l).as_secs_f32().min(LONGEST)));
             if let Some(t) = &mut tour {
@@ -175,7 +185,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         if s.beats > 1 && last.is_some() && !s.busy() {
             // Bars and rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
             // wait below is over at once then: the screen has long taken the picture before.
-            (0..s.beats).for_each(|_| drop(unsafe { DwmFlush() }));
+            beat(s.beats);
         }
         // One wait for every picture and no more: the screen hands out one permission at a time.
         s.g.wait();
@@ -197,6 +207,9 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
                 if s.g.lost() || gfx::gone(&e) {
                     s.rebuild_soon(100);
                 } else {
+                    // What was to be shown has not been: all of it once more.
+                    s.touch();
+                    s.g.spoilt();
                     // Not again at once, or a fault that stays would keep the processor busy.
                     std::thread::sleep(Duration::from_millis(50));
                 }

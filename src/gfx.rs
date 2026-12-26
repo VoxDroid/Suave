@@ -124,7 +124,8 @@ impl Gfx {
     pub fn new(window: HWND, w: i32, h: i32, scale: f32) -> Result<Gfx> {
         unsafe {
             let d3d = match EARLY.with(|e| e.borrow_mut().take()).and_then(|e| e.join().ok()) {
-                Some(Ok(d)) => d,
+                // It may have gone again already, when the driver starts anew.
+                Some(Ok(d)) if d.GetDeviceRemovedReason().is_ok() => d,
                 _ => device()?,
             };
             let dxgi: IDXGIDevice = d3d.cast()?;
@@ -250,6 +251,10 @@ impl Gfx {
             self.dc.Clear(None);
         }
         self.place(SAME);
+    }
+    /// The last picture did not come out, so none is known to be right.
+    pub fn spoilt(&mut self) {
+        self.alike = 0;
     }
     /// Is every picture that takes a turn the same by now?
     pub fn settled(&self) -> bool {
