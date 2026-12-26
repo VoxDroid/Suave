@@ -49,6 +49,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
 - **Desktops** glide from one to the next while the wallpaper and the bar stand still.
+- **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
 
@@ -60,6 +61,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd> | Quick settings, notifications |
 | <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
+| <kbd>Win</kbd>+<kbd>Tab</kbd>, or a right click on the desktops | All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
 
 If another program has <kbd>Alt</kbd>+<kbd>Space</kbd>, it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>. While Suave only runs beside the
@@ -102,7 +104,7 @@ target\release\suave.exe
 
 ## Not there yet
 
-More than one screen, tiling, an overview of all desktops, a menu for a right click in the dock, and names for screen readers.
+More than one screen, tiling, a menu for a right click in the dock, and names for screen readers.
 
 ## Licence
 

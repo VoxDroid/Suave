@@ -21,7 +21,7 @@ os/       one file for each thing asked of Windows: windows, apps, sound, networ
 gfx       the graphics card, text, and the picture that is shown          glass   what is behind a pane of glass
 liquid    the one shape: where the edge runs, and how round it is         motion  springs
 view/     what the bar and each panel look like                           shell   what there is, and what a click does
-whole     what is only needed when there is no other shell                desk    gliding from one desktop to the next
+whole     what is only needed when there is no other shell                desk    the desktops of Windows, and the two stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
 setup     installing and removing                                         sys     the threads, and the one line back to the shell
 ```
@@ -47,6 +47,14 @@ have the same width, small text uses the cut of the typeface that was drawn for 
 Windows moves the whole picture when it changes desktops, and everything on it blinks. Suave puts a stage in front, lets Windows change behind
 it, and moves live pictures of the windows itself. The wallpaper and the bar stand still. This uses calls that are not documented; if a new
 Windows changes them, Suave notices and leaves the change to Windows.
+
+## All desktops at once
+
+The overview is a stage of its own below the shell, there only while it is seen. Each desktop on it is a box of live pictures, of the
+wallpaper and of every window, made small as one. A camera moves over them: it starts so close to the desktop that is shown that nothing
+differs from the screen, and draws back. Going somewhere is the same way towards another box, behind which Windows changes the desktop.
+Names, marks and crosses are drawn by the shell above the stage, and follow once the boxes are nearly there. Where everything goes, and
+what is under the pointer, is worked out in `shell/overview/layout.rs`, which asks Windows for nothing.
 
 ## Without the taskbar
 
