@@ -55,6 +55,8 @@ pub struct Prefs {
     pub meters: bool,
     /// Suave glides from desktop to desktop itself; Windows would take the bar along.
     pub glide: bool,
+    /// Ask GitHub once a day for a newer version. Only for those who choose it: by itself Suave sends nothing.
+    pub update_daily: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -70,6 +72,7 @@ impl Default for Prefs {
             date: true,
             meters: true,
             glide: true,
+            update_daily: false,
         }
     }
 }

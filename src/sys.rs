@@ -1,6 +1,7 @@
 //! Everything that is asked on other threads, and the one line on which the answers come back.
 use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
+use crate::newer::Step;
 use crate::os::picture::{self, Picture};
 use crate::os::{apps, files, keys, light, load, media, net, paper, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
@@ -30,6 +31,8 @@ pub enum Msg {
     Tray(Vec<tray::Icon>),
     Toast(toast::Event),
     Key(keys::Key),
+    /// How the look for a newer version goes, and whether nobody had asked for it just now.
+    Update(Step, bool),
 }
 
 /// The way back to the thread that draws.
@@ -150,6 +153,12 @@ impl Services {
         let _ = me.light.send(light::Cmd::Look);
         me.look_at_paper();
         me
+    }
+    /// Ask or fetch from GitHub, on a thread that ends with it. Never on a tour.
+    pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
+        if !self.discreet {
+            self.link.later("update", work);
+        }
     }
     pub fn icon(&self, id: &str, px: i32) {
         let _ = self.icons.send((id.to_owned(), px));

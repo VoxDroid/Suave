@@ -6,7 +6,7 @@ use crate::theme::oklch;
 
 /// Where the pages lie beside each other; the way they slide follows from that.
 fn rank(p: Page) -> i32 {
-    [Page::Main, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News, Page::Look].iter().position(|q| *q == p).unwrap_or(0) as i32
+    [Page::Main, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News, Page::Look, Page::About].iter().position(|q| *q == p).unwrap_or(0) as i32
 }
 const FROM: (f32, f32) = (0.0, -6.0);
 
@@ -59,6 +59,7 @@ impl Shell {
             Page::Look => self.leaf_look(p, x, y, w),
             Page::Tray => self.leaf_tray(p, x, y, w),
             Page::News => self.leaf_news(p, x, y, w),
+            Page::About => self.leaf_about(p, x, y, w),
         };
         debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5, "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
         self.leaf_end = (page, end - y + TOP + END);
@@ -108,7 +109,7 @@ impl Shell {
             self.spot(&id, r);
         }
     }
-    fn foot(&mut self, p: f32, n: usize, words: &str, x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn foot(&mut self, p: f32, n: usize, words: &str, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         self.part(p, n, FROM);
         let r = rect(x, y + 12.0, w, FOOT - 12.0);
@@ -175,7 +176,7 @@ impl Shell {
             self.spot(&id, b.inset(0.0, -5.0));
         }
     }
-    fn toggle(&mut self, line: usize, right: f32, y: f32, on: bool) {
+    pub(super) fn toggle(&mut self, line: usize, right: f32, y: f32, on: bool) {
         let t = self.theme;
         let id = Id::Set(line, 0);
         let (hot, down) = self.feel(&id);
@@ -246,6 +247,7 @@ impl Shell {
         self.small_tile(Id::Glass, c[1], self.prefs.material == Material::Glass, i::GLASS);
         self.small_tile(Id::Awake, c[2], self.awake, i::AWAKE);
         self.small_tile(Id::Go(Page::Look), c[3], false, i::GEAR);
+        self.news_dot((c[3].cx() + 12.0, c[3].cy() - 10.0));
         y += 64.0;
 
         self.part(p, 2, FROM);
@@ -415,6 +417,7 @@ impl Shell {
         let t = self.theme;
         let mut y = self.head(p, "Suave", x, y, w);
         let right = x + w;
+        self.about_pill(right, y - HEAD + 2.0);
         let words = ["Material", "Colour", "Music", "Movement", "Frame", "Dock", "Dock icons", "Clock", "Processor and memory", "Suave moves the desktops"];
         for (n, word) in words.into_iter().enumerate() {
             self.part(p, 1 + n / 2, FROM);
@@ -441,6 +444,24 @@ impl Shell {
             y += SET;
         }
         self.foot(p, 6, "All Windows settings", x, y, w)
+    }
+    /// Beside the name of the settings: what version this is, and whether there is a newer one.
+    fn about_pill(&mut self, right: f32, y: f32) {
+        let t = self.theme;
+        let id = Id::Go(Page::About);
+        let (hot, down) = self.feel(&id);
+        let wide = self.g.width("About", 13.0, 600).ceil() + 28.0;
+        let r = rect(right - wide, y, wide, 32.0);
+        self.g.fill(r.inset(down, down), 16.0, t.raised.mix(t.higher, hot));
+        self.g.text("About", r, 13.0, 600, t.text, Centre);
+        self.news_dot((r.right() - 5.0, r.y + 5.0));
+        self.spot(&id, r);
+    }
+    /// A small mark on the way to the About page while a newer version is known.
+    fn news_dot(&mut self, at: (f32, f32)) {
+        if self.newer.step.release().is_some() {
+            self.g.fill(rect(at.0 - 4.0, at.1 - 4.0, 8.0, 8.0), 4.0, self.theme.accent);
+        }
     }
     /// The wallpaper's own colour first, then some to choose from.
     fn hues(&mut self, line: usize, right: f32, y: f32) {
