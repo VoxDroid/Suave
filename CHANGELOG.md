@@ -12,6 +12,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - A to-do list, a timer and a stopwatch beside the calendar
 - A session screen behind the power button
 - A colour picker in quick settings
+- **Lighter once more**: music costs less than half of 0.1.2, nothing is painted at rest, and only what changes is painted at all
+- Memory comes back while music plays too, and the program needs less of the graphics card
 - Update from the About page or `suave --update`
 - The install line now says what is new
 - It can look for a new version once a day

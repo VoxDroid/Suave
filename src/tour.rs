@@ -77,9 +77,12 @@ fn parts_are_whole(s: &mut Shell) -> bool {
         t.position = t.length;
     }
     s.rest();
-    s.levels.iter_mut().for_each(|l| l.set(0.2));
     s.touch();
-    (0..6).for_each(|_| next(s));
+    // Each a little different, for one that is the same is not handed over and does not count.
+    (0..6).for_each(|n| {
+        s.levels.iter_mut().for_each(|l| l.set(0.2 + 0.02 * n as f32));
+        next(s);
+    });
     s.levels.iter_mut().enumerate().for_each(|(k, l)| l.set(0.3 + 0.02 * k as f32));
     let in_parts = s.quiet && s.g.settled();
     (0..3).for_each(|_| next(s));
@@ -90,10 +93,9 @@ fn parts_are_whole(s: &mut Shell) -> bool {
             s.copy().ok()
         })
         .collect();
-    (0..6).for_each(|_| {
-        s.touch();
-        next(s);
-    });
+    s.touch();
+    s.g.spoilt();
+    next(s);
     let Ok(whole) = s.copy() else { return false };
     // An edge that was drawn through the rounded cut of the panel may be a shade off.
     let same = |p: &Picture| p.bgra.iter().zip(&whole.bgra).all(|(a, b)| a.abs_diff(*b) <= 4);
