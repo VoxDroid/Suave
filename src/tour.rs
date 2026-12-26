@@ -1,15 +1,17 @@
 //! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
 use crate::base::colour::dominant;
 use crate::base::field::Field;
+use crate::base::rect::{rect, Rect};
 use crate::os::keys::Key;
 use crate::os::media::Track;
 use crate::os::paper;
 use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
 use crate::os::tray::{Icon, Which};
+use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, BAR};
 use crate::sys::Msg;
-use crate::win::Ev;
+use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -57,6 +59,49 @@ fn ask(s: &mut Shell, q: &str) {
 fn note(id: u32, title: &str, body: &str) -> Toast {
     Toast { id, app: "Messages".into(), source: String::new(), title: title.into(), body: body.into(), icon: None, at: crate::os::now() - id as i64 * 400 }
 }
+/// Windows that nobody has, on so many desktops, for the overview. The front one first.
+fn made_up(s: &Shell, desks: usize) -> Vec<Win> {
+    let app = |n: &str| s.apps.apps.iter().find(|a| a.name == n).map_or_else(|| n.to_string(), |a| a.id.clone());
+    let (w, h) = (s.g.w, s.g.h);
+    let win = |n: isize, desk: usize, name: &str, title: &str, x: f32, y: f32, wide: f32, tall: f32| -> Win {
+        let at: Rect = rect((x * w).round(), (y * h).round(), (wide * w).round(), (tall * h).round());
+        Win { h: n, desk: Some(desk), at, title: title.into(), app: app(name) }
+    };
+    let mut all = vec![
+        win(3, 0, "Calculator", "Calculator", 0.66, 0.46, 0.2, 0.46),
+        win(1, 0, "Notepad", "What to take to the lake on Sunday, and who brings what of it - Notepad", 0.01, 0.06, 0.48, 0.92),
+        win(2, 0, "File Explorer", "Pictures", 0.51, 0.06, 0.48, 0.7),
+        win(4, 1, "Terminal", "Terminal", 0.0, 0.04, 1.0, 0.96),
+        win(5, 2, "Paint", "A map.png - Paint", 0.1, 0.12, 0.58, 0.68),
+        win(6, 2, "Settings", "Settings", 0.42, 0.28, 0.48, 0.66),
+    ];
+    // More of the same for the others, one to three on each, and some desktops with none.
+    for d in 3..desks {
+        for k in 0..(d % 4) {
+            let (n, at) = (d as isize * 10 + k as isize, 0.04 + 0.2 * k as f32);
+            all.push(win(n, d, ["Photos", "Notepad", "Paint"][k], "One more", at, 0.08 + at * 0.5, 0.5, 0.6));
+        }
+    }
+    all.retain(|x| x.desk.is_some_and(|d| d < desks));
+    all
+}
+fn many(s: &mut Shell, desks: usize) {
+    let w = made_up(s, desks);
+    s.overview_made_up(desks, 0, w);
+}
+fn point(s: &mut Shell, z: Zone) {
+    let at = s.over_spot(z);
+    s.over_hand(Ev::Move, at);
+}
+fn key(s: &mut Shell, k: u16) {
+    s.event(Ev::Key(k));
+}
+const ENTER: u16 = 0x0D;
+const ESCAPE: u16 = 0x1B;
+const TAB: u16 = 0x09;
+const LEFT: u16 = 0x25;
+const RIGHT: u16 = 0x27;
+
 fn fits(s: &mut Shell) -> bool {
     s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
 }
@@ -314,6 +359,139 @@ impl Tour {
             Check("it is back after the screen changed", |s| s.takes(s.g.w / 2.0, 20.0) && s.poke(&Id::Logo) && s.open == Some(Panel::Start)),
             Now(|s| s.show(None)),
             Wait(500),
+            Round("overview"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                s.wear(true);
+            }),
+            Dress("dusk"),
+            Wait(1500),
+            Part("overview"),
+            Now(|s| many(s, 3)),
+            Wait(70),
+            Shot("40-over-mid"),
+            Wait(900),
+            Shot("41-over"),
+            Check("three desktops and the button for one more", |s| {
+                (0..3).all(|i| s.over_spot(Zone::Desk(i)).0 > 0.0) && s.over_spot(Zone::Desk(3)).0 < 0.0 && s.over_spot(Zone::Add).0 > 0.0
+            }),
+            Check("every click is for it", |s| s.takes(3.0, s.g.h / 2.0) && s.takes(s.g.w / 2.0, s.g.h - 3.0)),
+            Now(|s| point(s, Zone::Window(2, 0))),
+            Wait(300),
+            Shot("42-over-hover"),
+            Check("the cross closes the window", |s| s.poke(&Id::Over(Zone::Close(2, 0))) && s.over.as_ref().is_some_and(|o| o.wins.iter().all(|w| w.h != 2))),
+            Wait(200),
+            Check("the middle button closes one too", |s| {
+                let at = s.over_spot(Zone::Window(3, 0));
+                s.over_hand(|x, y| Ev::Press(Button::Middle, x, y), at);
+                s.over_hand(|x, y| Ev::Release(Button::Middle, x, y), at);
+                s.over.as_ref().is_some_and(|o| o.wins.iter().all(|w| w.h != 3))
+            }),
+            Wait(200),
+            Now(|s| {
+                let (from, to) = (s.over_spot(Zone::Window(1, 0)), s.over_spot(Zone::Desk(2)));
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
+                s.over_hand(Ev::Move, ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
+                s.over_hand(Ev::Move, (to.0, to.1 - 60.0));
+            }),
+            Wait(300),
+            Shot("43-over-drag"),
+            Now(|s| {
+                let to = s.over_spot(Zone::Desk(2));
+                s.over_hand(|x, y| Ev::Release(Button::Left, x, y), (to.0, to.1 - 60.0));
+            }),
+            Wait(60),
+            Shot("44-over-falling"),
+            Wait(600),
+            Shot("44-over-dropped"),
+            Check("a pulled window is on the other desktop", |s| s.over.as_ref().is_some_and(|o| o.wins[0].h == 1 && o.wins[0].desk == Some(2))),
+            Check("the button makes a desktop", |s| s.poke(&Id::Over(Zone::Add)) && s.over.as_ref().is_some_and(|o| o.desks == 4) && s.desks.0 == 4),
+            Wait(60),
+            Shot("45-over-added-mid"),
+            Wait(600),
+            Shot("45-over-added"),
+            Now(|s| point(s, Zone::Desk(3))),
+            Wait(250),
+            Shot("45-over-cross"),
+            Check("its cross removes a desktop", |s| s.poke(&Id::Over(Zone::Remove(3))) && s.over.as_ref().is_some_and(|o| o.desks == 3)),
+            Wait(600),
+            Check("arrows choose a desktop", |s| {
+                key(s, LEFT);
+                s.over.as_ref().is_some_and(|o| o.sel == 1)
+            }),
+            Wait(200),
+            Shot("46-over-chosen"),
+            Now(|s| key(s, ENTER)),
+            Wait(70),
+            Shot("46-over-into"),
+            Wait(700),
+            Check("Enter goes there and nothing is left", |s| s.over.is_none() && s.desks.1 == 1 && !s.takes(3.0, s.g.h / 2.0)),
+            Check("the middle button on the desktops opens it", |s| {
+                let Some(r) = s.spots.iter().find(|p| p.0 == Id::Desk(0)).map(|p| p.1) else { return false };
+                s.over_hand(|x, y| Ev::Press(Button::Middle, x, y), r.middle());
+                s.over_hand(|x, y| Ev::Release(Button::Middle, x, y), r.middle());
+                s.over_up()
+            }),
+            Now(|s| {
+                s.over_drop();
+                many(s, 3);
+            }),
+            Wait(800),
+            Check("typing starts the search", |s| {
+                s.event(Ev::Char('n'));
+                s.open == Some(Panel::Start) && s.query.text == "n" && s.over_up()
+            }),
+            Wait(700),
+            Shot("47-over-search"),
+            Check("Escape goes back to the desktops", |s| {
+                key(s, ESCAPE);
+                s.open.is_none() && s.over_up()
+            }),
+            Wait(500),
+            Check("and once more leaves", |s| {
+                key(s, ESCAPE);
+                !s.over_up()
+            }),
+            Wait(700),
+            Check("and then nothing is left", |s| s.over.is_none() && !s.takes(3.0, s.g.h / 2.0) && !s.restless()),
+            Now(|s| many(s, 11)),
+            Wait(900),
+            Now(|s| {
+                key(s, RIGHT);
+                key(s, RIGHT);
+                key(s, TAB);
+            }),
+            Wait(300),
+            Shot("48-over-many"),
+            Check("Tab picks a window of the chosen desktop", |s| s.over.as_ref().is_some_and(|o| o.sel == 2 && o.pick.is_some())),
+            Now(|s| s.over_drop()),
+            Now(|s| s.overview_made_up(1, 0, vec![])),
+            Wait(900),
+            Shot("49-over-empty"),
+            Now(|s| {
+                s.over_drop();
+                s.wear(false);
+            }),
+            Wait(900),
+            Now(|s| many(s, 3)),
+            Wait(80),
+            Shot("50-over-light-mid"),
+            Wait(900),
+            Now(|s| point(s, Zone::Window(1, 0))),
+            Wait(300),
+            Shot("50-over-light"),
+            Now(|s| s.overview()),
+            Wait(700),
+            Check("asked again it goes away", |s| s.over.is_none()),
+            Now(|s| s.wear(true)),
+            Wait(600),
             Round("show"),
             Now(|s| {
                 s.staged = true;
