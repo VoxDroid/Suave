@@ -242,6 +242,13 @@ impl Shell {
         d.shown = Some(next);
         d.sel = None;
         d.up = true;
+        // Only the title of the window in front is heard of as it changes; the others are asked for now.
+        if !self.discreet {
+            let windows = self.bud_windows(app);
+            for w in self.wins.iter_mut().filter(|w| windows.contains(&w.id)) {
+                w.title = window::caption(w.id);
+            }
+        }
         self.touch();
         self.bud_aim();
         self.settle();
