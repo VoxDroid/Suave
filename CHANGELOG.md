@@ -12,7 +12,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 - **Music costs a third of what it did.** Windows moves the bars itself now, and the graphics card is not asked at all.
 - **Rest is rest.** Changes that nobody can see, such as titles of windows in the background, no longer make a new picture.
-- **Up sooner**, without waiting for the old taskbar to leave.
+- **Up twice as soon.** The bar no longer waits for the old taskbar to leave, nor for its guard to start.
 - The program says who made it, in its properties and in the Task Manager.
 
 ## 0.1.1
