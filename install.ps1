@@ -255,7 +255,7 @@
                 if (-not (Test-Path -LiteralPath $here)) { throw }
                 Say $_.Exception.Message 'Yellow'
                 Say 'Trying again with a fresh copy ...'
-                $folder = New-Folder
+                if (-not $folder) { $folder = New-Folder }
                 Run (Get-Suave $folder) $arguments
             }
         } else {
