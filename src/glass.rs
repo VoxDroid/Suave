@@ -315,8 +315,10 @@ impl Bars {
 }
 
 pub struct Backing {
-    /// None if this Windows cannot; they are painted then like everything else.
-    pub bars: Option<Bars>,
+    /// The bars, once there has been music to show, and until then what is needed to make them. Neither if this Windows cannot;
+    /// they are painted then like everything else.
+    bars: Option<Bars>,
+    unmade: Option<(HWND, IDXGISwapChain1, f32)>,
     _compositor: Compositor,
     _target: DesktopWindowTarget,
     sprite: SpriteVisual,
@@ -349,13 +351,28 @@ impl Backing {
             let root = compositor.CreateContainerVisual()?;
             root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&sprite)?;
-            let bars = Bars::new(window, swap, scale).ok();
+            let unmade = Some((window, swap.clone(), scale));
             target.SetRoot(&root)?;
             let glass = make(&compositor, &picture).ok();
-            Ok(Backing { bars, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
+            Ok(Backing { bars: None, unmade, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
         }
     }
 
+    /// Can Windows be left to show the bars? Not known to be otherwise until it has been tried.
+    pub fn beams(&self) -> bool {
+        self.bars.is_some() || self.unmade.is_some()
+    }
+    /// Has there been anything for them to show?
+    pub fn lit(&self) -> bool {
+        self.bars.is_some()
+    }
+    /// The bars, made the first time they are asked for: a few milliseconds that the start has no use for.
+    pub fn bars(&mut self) -> Option<&mut Bars> {
+        if let Some((window, swap, scale)) = self.unmade.take() {
+            self.bars = Bars::new(window, &swap, scale).ok();
+        }
+        self.bars.as_mut()
+    }
     pub fn look(&self) -> Look {
         self.look.get()
     }
