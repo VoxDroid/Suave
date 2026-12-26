@@ -39,7 +39,7 @@ pub const SUAVE: &[Group] = &[
             ("Esc", "Close what is open"),
         ],
     ),
-    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one")]),
+    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")]),
     everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before")]),
     within(CHOOSING, &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")]),
     everywhere("Volume keys", &[("VolUp | VolDown", "Louder, quieter"), ("Mute", "Sound off and on")]),
@@ -50,8 +50,11 @@ pub const SUAVE: &[Group] = &[
             ("Wheel", "Desktop, on the dots"),
             ("Wheel", "Month, on the calendar"),
             ("Wheel", "Brightness, on its slider"),
-            ("RightClick", "New window, on a dock app"),
+            ("RightClick", "Menu of a dock app"),
+            ("MiddleClick", "New window, on a dock app"),
             ("Click", "Minimise, on the app in front"),
+            ("Drag", "Move an app in the dock"),
+            ("RightClick", "Pin, on an app in search"),
         ],
     ),
     within(
@@ -99,7 +102,7 @@ pub const WINDOWS: &[Group] = &[
             ("Ctrl Alt Tab", "Switcher of Windows that stays"),
         ],
     ),
-    everywhere("Desktops", &[("Win Tab", "Task view"), ("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
+    everywhere("Desktops", &[("Win Ctrl D", "New desktop"), ("Win Ctrl F4", "Close this desktop")]),
     everywhere(
         "Open",
         &[
@@ -310,10 +313,11 @@ pub fn caps(token: &'static str) -> Option<([Cap; 4], usize)> {
         "VolUp" => one(Word("Vol +")),
         "VolDown" => one(Word("Vol \u{2212}")),
         "RightClick" => one(Word("Right click")),
+        "MiddleClick" => one(Word("Middle click")),
         "1-9" => one(Word("1 \u{2013} 9")),
         "A-Z" => one(Word("A \u{2013} Z")),
         "Ctrl" | "Alt" | "Shift" | "Tab" | "Esc" | "Enter" | "Space" | "Del" | "Ins" | "Home" | "End" | "PgUp" | "PgDn" | "PrtScn" | "Pause" => one(Word(token)),
-        "Copilot" | "Mute" | "Click" | "Wheel" => one(Word(token)),
+        "Copilot" | "Mute" | "Click" | "Wheel" | "Drag" => one(Word(token)),
         "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "F9" | "F10" | "F11" | "F12" => one(Word(token)),
         _ if token.len() == 1 && token.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"/.,;".contains(&b)) => one(Word(token)),
         _ => None,
@@ -424,7 +428,7 @@ pub fn columns(tall: &[f32], n: usize, gap: f32) -> (Vec<usize>, f32) {
 mod tests {
     use super::*;
     use crate::os::keys::tests::{Desk, ALL};
-    use crate::os::keys::Key;
+    use crate::os::keys::{Key, Take};
     use std::collections::HashSet;
     use std::mem::discriminant;
 
@@ -472,7 +476,7 @@ mod tests {
             "Minus" => vec![0xBD],
             "." => vec![0xBE],
             "/" => vec![0xBF],
-            "Click" | "RightClick" | "Wheel" => vec![],
+            "Click" | "RightClick" | "MiddleClick" | "Drag" | "Wheel" => vec![],
             f if f.len() > 1 && f.starts_with('F') => vec![0x6F + f[1..].parse::<u16>().unwrap()],
             one if one.len() == 1 => vec![one.as_bytes()[0].into()],
             other => panic!("no code for {other}"),
@@ -489,7 +493,7 @@ mod tests {
         }
         all.iter()
             .map(|chord| {
-                let mut hands = Desk::new(ALL);
+                let mut hands = Desk::new(Take { overview: true, ..ALL });
                 if group == CHOOSING {
                     hands.keys(&[0x12, 0x09, -0x09]);
                 }
@@ -541,7 +545,8 @@ mod tests {
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
             Some(Key::App(_)) => Key::Desk(-1),
             Some(Key::Desk(-1)) => Key::Desk(1),
-            Some(Key::Desk(_)) => Key::Next,
+            Some(Key::Desk(_)) => Key::Overview,
+            Some(Key::Overview) => Key::Next,
             Some(Key::Next) => Key::Back,
             Some(Key::Back) => Key::Step(1, 0),
             Some(Key::Step(..)) => Key::Choose,
