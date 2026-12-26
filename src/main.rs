@@ -32,7 +32,7 @@ use tour::Tour;
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Console::{AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
@@ -158,6 +158,9 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     let mut s = Shell::new(link, whole, !over && tour.is_none(), tour.is_some())?;
     if tour.is_none() {
         win::hotkey(ears);
+        // Whatever there was to say to whom started us has been said. Windows ends everybody who still belongs to a console when its
+        // window is closed, and that is what people do with the one they have just installed Suave from.
+        let _ = unsafe { FreeConsole() };
     }
     os::trace("shell");
     let mut last: Option<Instant> = None;

@@ -16,6 +16,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - Memory comes back while music plays too, and the program needs less of the graphics card
 - Update from the About page or `suave --update`
 - The install line now says what is new
+- Closing the window Suave was installed from no longer ends it for a moment
 - It can look for a new version once a day
 
 ## 0.1.2
