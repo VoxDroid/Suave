@@ -59,6 +59,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | <kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Alt</kbd>+<kbd>Space</kbd> | Search |
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd> | Quick settings, notifications |
 | <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
+| <kbd>Win</kbd>+<kbd>/</kbd> | Every shortcut, of Suave and of Windows; type to find one. Also in quick settings |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
 
