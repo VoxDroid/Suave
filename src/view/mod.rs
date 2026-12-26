@@ -123,7 +123,7 @@ impl Shell {
         // Around the overview the frame and what is in it are one surface, without a shadow between them.
         let open = self.over.as_ref().map_or(0.0, |o| o.openness(self.g.w) * o.alpha);
         let pane = Pane { shade: pane.shade * smooth(self.bar_in.x) * (1.0 - open), ..pane };
-        self.g.liquid(soften(&outline(&shape)), self.theme.body, &pane, self.glass.x)?;
+        self.g.liquid(soften(&outline(&shape)), self.theme.body, &pane, self.glass.x);
         self.draw_overview();
         // What stands in the bar comes down with it.
         let flow = smooth(self.bar_in.x);

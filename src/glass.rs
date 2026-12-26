@@ -2,6 +2,7 @@
 //! what is behind the window, blurred by Windows and toned here so that text stays readable on it. The glass
 //! takes its shape from the picture itself, so it can never lag behind.
 use crate::base::colour::Colour;
+use crate::base::damage::{differ, Area};
 use crate::base::rect::Rect;
 use crate::liquid::Bend;
 use std::cell::{Cell, OnceCell};
@@ -394,6 +395,8 @@ pub struct Frame {
 }
 /// How soft the shadow is.
 const SOFT: f32 = 7.0;
+/// Further than this from the edge, neither shadow nor light nor the line of the edge is seen, or changes when the edge does.
+const REACH: f32 = 32.0;
 const HALF: f32 = 0.5;
 
 impl Frame {
@@ -439,44 +442,67 @@ impl Frame {
             Ok(Frame { size: (w as f32 / scale, h as f32 / scale), scale, small, shadow, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge })
         }
     }
-    /// Has to be the first thing in an empty picture. `glass` is 0 for an opaque body and 1 for one on glass.
-    pub fn draw(&mut self, dc: &ID2D1DeviceContext, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) -> Result<()> {
+    /// Make what a picture of this shape needs. Before anything is clipped, as it draws elsewhere on the way. `glass` is 0 for an
+    /// opaque body and 1 for one on glass.
+    pub fn ready(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], glass: f32) -> Result<()> {
         unsafe {
             let dc1: ID2D1DeviceContext1 = dc.cast()?;
             if self.body.is_none() || self.last != opening {
-                self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, &opening)?, 0.1 / self.scale)?);
-                self.edge.trace(dc, &opening, 1.0 / self.scale)?;
-                self.last = opening;
+                self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, opening)?, 0.1 / self.scale)?);
+                self.edge.trace(dc, opening, 1.0 / self.scale)?;
+                self.last = opening.to_vec();
                 self.lit = false;
                 self.soften(&dc1)?;
             }
-        }
-        unsafe {
-            let dc1: ID2D1DeviceContext1 = dc.cast()?;
-            let (Some(shape), lit) = (&self.body, glass > 0.0) else { return Ok(()) };
-            if lit && !self.lit {
+            if glass > 0.0 && !self.lit {
                 paint(dc, &self.light, 1.0, || {
                     dc.DrawImage(&self.invert.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
                     Ok(())
                 })?;
                 self.lit = true;
             }
+        }
+        Ok(())
+    }
+    /// The frame of the shape made ready, into the box `at` that is clipped to and empty. It has to be the first thing there.
+    pub fn draw(&self, dc: &ID2D1DeviceContext, at: Rect, body: Colour, pane: &Pane, glass: f32) -> Result<()> {
+        let back = D2D1_COLOR_F { r: body.r, g: body.g, b: body.b, a: 1.0 + (pane.body - 1.0) * glass };
+        // Away from the edge there is one colour, or nothing.
+        if self.clear_of(at) {
+            if !holds(&self.last, at.middle()) {
+                unsafe { dc.Clear(Some(&back)) };
+            }
+            return Ok(());
+        }
+        unsafe {
+            let dc1: ID2D1DeviceContext1 = dc.cast()?;
+            let (Some(shape), lit) = (&self.body, glass > 0.0) else { return Ok(()) };
             // Half of it lies under the body, so at the edge it is half as strong as in the picture of it.
             let all = D2D_RECT_F { left: 0.0, top: 0.0, right: self.size.0, bottom: self.size.1 };
             dc.DrawBitmap(&self.shadow, Some(&all), pane.shade * 2.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
             // The body takes the place of the shadow instead of lying on it, or the shadow would shine through the glass.
-            self.ink.SetColor(&D2D1_COLOR_F { r: body.r, g: body.g, b: body.b, a: 1.0 + (pane.body - 1.0) * glass });
+            self.ink.SetColor(&back);
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
             dc1.DrawGeometryRealization(shape, &self.ink);
             if lit {
                 dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
                 self.glow.SetOpacity(pane.glow * 2.0 * glass);
                 dc1.DrawGeometryRealization(shape, &self.glow);
-                self.edge.draw(dc, pane.rim * glass, 1.0 / self.scale)?;
+                self.edge.draw(dc, at.inset(-2.0, -2.0), pane.rim * glass, 1.0 / self.scale)?;
             }
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
             Ok(())
         }
+    }
+    /// Is this box so far from the edge that neither shadow nor light reaches it?
+    fn clear_of(&self, at: Rect) -> bool {
+        let at = at.inset(-REACH, -REACH);
+        let mut before = self.last.last().map_or((0.0, 0.0), |b| b.to);
+        self.last.iter().all(|b| {
+            let (l, t, r, b2) = around(&[before, b.from, b.c1, b.c2, b.to]);
+            before = b.to;
+            r < at.x || l > at.right() || b2 < at.y || t > at.bottom()
+        })
     }
     /// The inside of the body, for a box that touches no edge of it: one colour, and the light that comes in from the edge.
     pub fn inside(&self, dc: &ID2D1DeviceContext, at: Rect, body: Colour, pane: &Pane, glass: f32) {
@@ -527,6 +553,44 @@ impl Frame {
         }
     }
 }
+/// The box around some points: left, top, right, bottom.
+fn around(p: &[(f32, f32)]) -> (f32, f32, f32, f32) {
+    p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)))
+}
+/// Is this point inside the closed line? By how often a line from it to the right crosses it; curves are taken as a few straight pieces.
+fn holds(line: &[Bend], at: (f32, f32)) -> bool {
+    let Some(mut before) = line.last().map(|b| b.to) else { return false };
+    let mut inside = false;
+    let mut to = |p: (f32, f32)| {
+        let q = std::mem::replace(&mut before, p);
+        if (q.1 > at.1) != (p.1 > at.1) && at.0 < q.0 + (at.1 - q.1) / (p.1 - q.1) * (p.0 - q.0) {
+            inside = !inside;
+        }
+    };
+    for b in line {
+        to(b.from);
+        for i in 1..=8 {
+            let (t, u) = (i as f32 / 8.0, 1.0 - i as f32 / 8.0);
+            let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+            to((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
+        }
+    }
+    inside
+}
+/// Where the picture of the frame changes when the edge goes from `old` to `new`: a box, in pixels, around each stretch that differs,
+/// old and new together, so that everything between the two is in it.
+pub fn reshaped(old: &[Bend], new: &[Bend], scale: f32, mut mark: impl FnMut(Area)) {
+    // Each bend with where the straight piece before it begins.
+    let pieces = |line: &[Bend]| -> Vec<((f32, f32), Bend)> {
+        let mut before = line.last().map_or((0.0, 0.0), |b| b.to);
+        line.iter().map(|b| (std::mem::replace(&mut before, b.to), *b)).collect()
+    };
+    differ(&pieces(old), &pieces(new), |a, b| {
+        let all: Vec<_> = a.iter().chain(b).flat_map(|(q, b)| [*q, b.from, b.c1, b.c2, b.to]).collect();
+        let (l, t, r, b) = around(&all);
+        mark(Area::over(l * scale, t * scale, r * scale, b * scale, REACH * scale));
+    });
+}
 /// Draw into another bitmap for a moment.
 unsafe fn paint(dc: &ID2D1DeviceContext, on: &ID2D1Bitmap1, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<()> {
     unsafe {
@@ -548,8 +612,8 @@ struct Edge {
     /// The light for every direction once around. One brush serves every piece, laid anew for each: the directions never
     /// stop changing while the edge moves, so brushes kept for them would pile up on the graphics card.
     around: ID2D1LinearGradientBrush,
-    /// The pieces of the shape there is now, each with where its light begins and ends.
-    pieces: Vec<Piece>,
+    /// The pieces of the shape there is now, each with where its light begins and ends, and the box it is in.
+    pieces: Vec<((f32, f32, f32, f32), Piece)>,
 }
 enum Piece {
     Straight((f32, f32), (f32, f32), Lay),
@@ -592,7 +656,7 @@ impl Edge {
         for (i, b) in opening.iter().enumerate() {
             let before = opening[(i + opening.len() - 1) % opening.len()].to;
             if let Some(n) = way(before, b.from) {
-                self.pieces.push(Piece::Straight(before, b.from, lay(before, b.from, n, n)));
+                self.pieces.push((around(&[before, b.from]), Piece::Straight(before, b.from, lay(before, b.from, n, n))));
             }
             if let (Some(n), Some(m)) = (way(b.from, b.c1), way(b.c2, b.to)) {
                 unsafe {
@@ -602,17 +666,17 @@ impl Edge {
                     s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
                     s.EndFigure(D2D1_FIGURE_END_OPEN);
                     s.Close()?;
-                    self.pieces.push(Piece::Round(g, lay(b.from, b.to, n, m)));
+                    self.pieces.push((around(&[b.from, b.c1, b.c2, b.to]), Piece::Round(g, lay(b.from, b.to, n, m))));
                 }
             }
         }
         Ok(())
     }
-    /// Meant to be added to what is there: that way the pieces meet without a gap.
-    fn draw(&self, dc: &ID2D1DeviceContext, strength: f32, width: f32) -> Result<()> {
+    /// Meant to be added to what is there: that way the pieces meet without a gap. Only what reaches into `at`.
+    fn draw(&self, dc: &ID2D1DeviceContext, at: Rect, strength: f32, width: f32) -> Result<()> {
         unsafe {
             self.around.SetOpacity(strength);
-            for p in &self.pieces {
+            for (_, p) in self.pieces.iter().filter(|(q, _)| q.2 >= at.x && q.0 <= at.right() && q.3 >= at.y && q.1 <= at.bottom()) {
                 match p {
                     Piece::Straight(a, b, l) => dc.DrawLine(pt(*a), pt(*b), self.lit(l), width, None),
                     Piece::Round(g, l) => dc.DrawGeometry(g, self.lit(l), width, None),

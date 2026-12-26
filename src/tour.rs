@@ -151,6 +151,30 @@ fn middle(s: &Shell, id: &Id) -> (f32, f32) {
 fn hand(s: &mut Shell, e: fn(i32, i32) -> Ev, at: (f32, f32)) {
     s.over_hand(e, at);
 }
+/// The pointer over one of the things that can be clicked.
+fn rest_over(s: &mut Shell, id: Id) {
+    let at = mid(s, &id);
+    s.over_hand(Ev::Move, at);
+}
+/// The wheel, turned over the middle of what is open.
+fn wheel(s: &mut Shell, by: i32) {
+    let k = s.monitor.scale;
+    let at = match s.open {
+        Some(Panel::Quick) => (s.g.w - 200.0, 400.0),
+        _ => (s.g.w / 2.0, s.g.h - 300.0),
+    };
+    s.event(Ev::Wheel(by, (at.0 * k) as i32, (at.1 * k) as i32));
+}
+/// Whether every picture that was compared came out the same. Direct2D clips the shapes themselves, so under a clip a soft edge
+/// comes out a shade another way now and then, on a pixel or two of a corner more than a shade. What is left behind from an earlier
+/// picture is hundreds of pixels.
+fn exact(s: &mut Shell) -> bool {
+    let e = &s.g.exact;
+    if e.on {
+        println!("exact: {} pictures compared, {} differ, by {} of 255 at most; most pixels of one off by more than 3: {}", e.compared, e.differed, e.worst, e.far);
+    }
+    e.far <= 2
+}
 /// Windows that nobody has, for the question of what may be lost.
 fn windows(titles: &[(&str, &str)], s: &mut Shell) {
     let app = |s: &Shell, n: &str| s.apps.apps.iter().find(|a| a.name == n).map_or_else(|| n.to_string(), |a| a.id.clone());
@@ -608,6 +632,113 @@ impl Tour {
             Now(|s| s.event(Ev::Leave)),
             Wait(700),
             Check("and shrink again when it leaves", |s| s.slots.iter().all(|i| i.size.x == 1.0)),
+            // Every picture from here on is painted once more as a whole, and the two have to be the same in every pixel.
+            Round("exact"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(1500),
+            Part("exact"),
+            Now(|s| {
+                s.g.exact.on = true;
+                s.touch();
+            }),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(500),
+            Now(|s| rest_over(s, Id::Hit(2))),
+            Wait(250),
+            Now(|s| rest_over(s, Id::Hit(8))),
+            Wait(250),
+            Now(|s| wheel(s, -240)),
+            Wait(400),
+            Now(|s| write(s, "se")),
+            Wait(300),
+            Now(|s| key(s, 0x26)),
+            Wait(200),
+            Now(|s| s.show(None)),
+            Wait(60),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(500),
+            Now(|s| rest_over(s, Id::Dark)),
+            Wait(250),
+            Now(|s| s.shown_volume.go(0.8)),
+            Wait(300),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Sound));
+            }),
+            Wait(500),
+            Now(|s| {
+                s.poke(&Id::Back);
+            }),
+            Wait(400),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(500),
+            Now(|s| rest_over(s, Id::Preset(1))),
+            Wait(250),
+            Now(|s| wheel(s, -600)),
+            Wait(300),
+            Now(|s| s.show(None)),
+            Wait(80),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(500),
+            Now(|s| {
+                s.poke(&Id::MonthOn);
+            }),
+            Wait(300),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(500),
+            Now(|s| write(s, "desk")),
+            Wait(300),
+            Now(|s| wheel(s, -600)),
+            Wait(300),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Now(|s| {
+                s.near = true;
+                s.settle();
+            }),
+            Wait(400),
+            Now(|s| s.over_hand(Ev::Move, (s.g.w / 2.0 - 90.0, s.g.h - 40.0))),
+            Wait(150),
+            Now(|s| s.over_hand(Ev::Move, (s.g.w / 2.0 - 30.0, s.g.h - 40.0))),
+            Wait(900),
+            Now(|s| s.over_hand(Ev::Move, (s.g.w / 2.0 + 60.0, s.g.h - 40.0))),
+            Wait(600),
+            Now(|s| {
+                s.near = false;
+                s.event(Ev::Leave);
+            }),
+            Wait(500),
+            Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))),
+            Wait(500),
+            Now(|s| {
+                s.poke(&Id::Hush);
+            }),
+            Wait(500),
+            Now(|s| many(s, 3)),
+            Wait(900),
+            Now(|s| key(s, 0x1B)),
+            Wait(600),
+            Now(|s| lit(s, false)),
+            Wait(500),
+            Now(|s| rest_over(s, Id::Logo)),
+            Wait(300),
+            Now(|s| lit(s, true)),
+            Wait(500),
+            Music(true),
+            Wait(900),
+            Now(|s| rest_over(s, Id::Status(Page::Main))),
+            Wait(400),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Now(|s| s.prefs.music = crate::prefs::Music::Liquid),
+            Wait(900),
+            Now(|s| s.prefs.music = crate::prefs::Music::Bars),
+            Music(false),
+            Wait(900),
+            Check("enough pictures were compared", |s| s.g.exact.compared > 400),
             // Nothing at all for a while: how much does that cost?
             Round("idle"),
             Until(|s| !s.apps.apps.is_empty()),
@@ -2275,6 +2406,7 @@ impl Tour {
                 only.map_or(!["show", "hum", "idle"].contains(&round), |o| o == round)
             })
             .collect();
+        steps.push(Check("what was painted in parts is what painting it whole gives", exact));
         steps.push(Now(|s| s.quit = true));
         Self {
             dir: dir.into(),

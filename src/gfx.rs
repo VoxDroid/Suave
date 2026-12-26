@@ -1,8 +1,10 @@
 //! Drawing on the graphics card, straight into a transparent window that covers the screen. Nothing is
 //! drawn while nothing moves; while something does, one picture is made for every refresh of the screen.
+//! A picture is first written down as a list. Set beside the list of the one before, that says what differs, and only that is painted.
 use crate::base::colour::Colour;
+use crate::base::damage::{add, differ, Area};
 use crate::base::rect::Rect;
-use crate::glass::{Backing, Frame, Pane};
+use crate::glass::{reshaped, Backing, Frame, Pane};
 use crate::liquid::Bend;
 use crate::os::picture::Picture;
 use std::cell::RefCell;
@@ -34,6 +36,97 @@ struct Text {
     h: f32,
     /// From the top of the layout to the middle of its capital letters.
     middle: f32,
+    /// Where its ink is, from where the layout is put: left, top, right, bottom.
+    ink: [f32; 4],
+}
+
+/// One thing that is drawn. Two that are equal, in the same place of two pictures, give the same pixels.
+#[derive(PartialEq)]
+enum Op {
+    Fill {
+        r: Rect,
+        q: f32,
+        c: Colour,
+    },
+    Ring {
+        r: Rect,
+        q: f32,
+        width: f32,
+        c: Colour,
+    },
+    Line {
+        p: Vec<(f32, f32)>,
+        width: f32,
+        c: Colour,
+    },
+    Mark {
+        r: Rect,
+        c: Colour,
+    },
+    Image {
+        b: ID2D1Bitmap1,
+        r: Rect,
+        a: f32,
+    },
+    Cover {
+        b: ID2D1Bitmap1,
+        r: Rect,
+        q: f32,
+        a: f32,
+    },
+    Text {
+        layout: IDWriteTextLayout,
+        x: f32,
+        y: f32,
+        c: Colour,
+    },
+    /// `how`: as `FREE`, `CUT` or `LAYER`, which is only known once what is inside has been said.
+    Clip {
+        r: Rect,
+        q: f32,
+        soft: f32,
+        how: u8,
+    },
+    Unclip {
+        how: u8,
+    },
+}
+/// Nothing inside reaches the edge of the box, so there is nothing to clip.
+const FREE: u8 = 0;
+/// Something reaches over a straight part of the edge: a plain cut will do.
+const CUT: u8 = 1;
+/// Something reaches into a round corner, or fades out: it takes a layer of its own, which costs.
+const LAYER: u8 = 2;
+
+#[derive(PartialEq)]
+struct Item {
+    op: Op,
+    /// Sized by and moved by.
+    m: (f32, f32, f32),
+    crisp: bool,
+    /// Which boxes it is clipped to.
+    under: u64,
+    /// The pixels it can reach.
+    at: Area,
+}
+
+/// A box that is clipped to, while what is in it is being said.
+struct Open {
+    item: usize,
+    /// Left, top, right, bottom and how round, in pixels.
+    edge: [f32; 4],
+    q: f32,
+    how: u8,
+    under: u64,
+}
+
+/// What everything else lies on.
+#[derive(PartialEq)]
+struct Ground {
+    opening: Vec<Bend>,
+    body: Colour,
+    pane: Pane,
+    glass: f32,
 }
 
 /// One cut of the typeface, made for sizes up to `most`, and how high its capitals are for every unit of size.
@@ -76,11 +169,46 @@ pub struct Gfx {
     pub corners: f32,
     local: Matrix3x2,
     frame: Frame,
+    /// Is what is drawn written down, to be painted at the end? Not while only parts are painted, which happens at once.
+    writing: bool,
+    list: Vec<Item>,
+    ground: Option<Ground>,
+    open: Vec<Open>,
+    hard: bool,
+    /// The list and the ground of the last picture that was handed over, if they can be relied on.
+    was: Vec<Item>,
+    ground_was: Option<Ground>,
+    known: bool,
+    /// What changed in the two pictures before: the one that is painted next still lacks it.
+    stale: [Vec<Area>; 2],
+    /// Parts painted since `was` was written.
+    loose: Vec<Area>,
+    /// Waited for the screen and then had nothing to hand over: no need to wait again.
+    held: bool,
+    size: (i32, i32),
+    /// Lines of text that wrap, kept for as long as the others.
+    blocks: HashMap<(String, u32, u32, u32, u32), Text>,
+    #[cfg(feature = "tour")]
+    pub exact: Exact,
     /// How many whole pictures in a row were the same but for the parts that `only` paints. The screen takes turns with a few of
     /// them, and a part can only be painted into one that is right everywhere else.
     alike: u32,
+    /// The picture being made is one of those.
+    like: bool,
     /// The parts painted into this picture, in pixels. None: all of it.
     parts: Vec<RECT>,
+}
+/// For the tour: is every picture that was partly painted the same as one painted whole?
+#[cfg(feature = "tour")]
+#[derive(Default)]
+pub struct Exact {
+    pub on: bool,
+    pub compared: u32,
+    /// Pictures with a pixel that differs, and by how much at most; the most pixels of one picture that differ by more than 3.
+    pub differed: u32,
+    pub worst: u8,
+    pub far: u32,
+    whole: Option<ID2D1Bitmap1>,
 }
 /// Pictures that take turns.
 pub const TURNS: u32 = 3;
@@ -239,7 +367,23 @@ impl Gfx {
                 corners: 1.0,
                 local: SAME,
                 frame,
+                writing: false,
+                list: vec![],
+                ground: None,
+                open: vec![],
+                hard: false,
+                was: vec![],
+                ground_was: None,
+                known: false,
+                stale: Default::default(),
+                loose: vec![],
+                held: false,
+                size: (w, h),
+                blocks: HashMap::new(),
+                #[cfg(feature = "tour")]
+                exact: Exact { on: std::env::var_os("SUAVE_EXACT").is_some(), ..Default::default() },
                 alike: 0,
+                like: false,
                 parts: vec![],
             })
         }
@@ -250,28 +394,30 @@ impl Gfx {
     }
     /// Wait until the screen is ready for another picture. Drawing right after that keeps what is
     /// shown as close as possible to what the hand just did.
-    pub fn wait(&self) {
-        unsafe {
-            WaitForSingleObject(self.ready, 100);
+    pub fn wait(&mut self) {
+        if !std::mem::take(&mut self.held) {
+            unsafe {
+                WaitForSingleObject(self.ready, 100);
+            }
         }
     }
     /// `alike`: nothing differs from the one before but what could also be painted with `only`.
     pub fn begin(&mut self, alike: bool) {
-        if self.texts.len() > 700 {
+        if self.texts.len() + self.blocks.len() > 700 {
             self.texts.clear();
+            self.blocks.clear();
         }
-        self.alike = if alike { self.alike + 1 } else { 1 };
+        (self.like, self.writing, self.hard) = (alike, true, false);
         self.alpha = 1.0;
         self.parts.clear();
-        unsafe {
-            self.dc.BeginDraw();
-            self.dc.Clear(None);
-        }
-        self.place(SAME);
+        self.list.clear();
+        self.open.clear();
+        self.ground = None;
+        self.local = SAME;
     }
     /// The last picture did not come out, so none is known to be right.
     pub fn spoilt(&mut self) {
-        self.alike = 0;
+        (self.alike, self.known) = (0, false);
     }
     /// Is every picture that takes a turn the same by now?
     pub fn settled(&self) -> bool {
@@ -279,6 +425,7 @@ impl Gfx {
     }
     /// Begin a picture that stays as it is but for some parts.
     pub fn begin_parts(&mut self) {
+        self.writing = false;
         self.alpha = 1.0;
         self.parts.clear();
         unsafe { self.dc.BeginDraw() };
@@ -300,20 +447,178 @@ impl Gfx {
         unsafe { self.dc.PopAxisAlignedClip() };
     }
     /// Hand the picture over. Says how long the drawing took to be sent, and the handing over itself.
-    pub fn end(&self) -> Result<[f32; 2]> {
+    pub fn end(&mut self) -> Result<[f32; 2]> {
+        if std::mem::take(&mut self.writing) {
+            return self.render();
+        }
         let t = std::time::Instant::now();
         unsafe {
             self.dc.EndDraw(None, None)?;
             let sent = t.elapsed();
-            if self.parts.is_empty() {
-                self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-            } else {
-                // Windows has less to do as well when it knows where something has changed.
-                let what = DXGI_PRESENT_PARAMETERS { DirtyRectsCount: self.parts.len() as u32, pDirtyRects: self.parts.as_ptr() as *mut _, ..Default::default() };
-                self.swap.Present1(1, DXGI_PRESENT(0), &what).ok()?;
+            let all: Vec<Area> = self.parts.iter().map(|p| Area { l: p.left, t: p.top, r: p.right, b: p.bottom }).collect();
+            self.hand_over(&all)?;
+            for a in &all {
+                add(&mut self.loose, *a);
             }
+            self.passed(all);
             Ok([sent.as_secs_f32() * 1000.0, (t.elapsed() - sent).as_secs_f32() * 1000.0])
         }
+    }
+    /// Show what is painted. `changed`: where it differs from what is shown; all over if nothing is said.
+    fn hand_over(&self, changed: &[Area]) -> Result<()> {
+        unsafe {
+            if changed.is_empty() || changed == [self.screen_area()] {
+                return self.swap.Present(1, DXGI_PRESENT(0)).ok();
+            }
+            // Windows has less to do as well when it knows where something has changed.
+            let mut rects: Vec<RECT> = changed.iter().map(|a| RECT { left: a.l, top: a.t, right: a.r, bottom: a.b }).collect();
+            let what = DXGI_PRESENT_PARAMETERS { DirtyRectsCount: rects.len() as u32, pDirtyRects: rects.as_mut_ptr(), ..Default::default() };
+            self.swap.Present1(1, DXGI_PRESENT(0), &what).ok()
+        }
+    }
+    /// One more picture has been handed over, which differed from the one before in these places.
+    fn passed(&mut self, changed: Vec<Area>) {
+        self.stale[1] = std::mem::replace(&mut self.stale[0], changed);
+    }
+    fn screen_area(&self) -> Area {
+        Area { l: 0, t: 0, r: self.size.0, b: self.size.1 }
+    }
+    /// Where the list and the ground differ from those of the picture that is shown.
+    fn changes(&self) -> Vec<Area> {
+        let screen = self.screen_area();
+        let mut all = vec![];
+        let (Some(now), Some(was), true) = (&self.ground, &self.ground_was, self.known) else { return vec![screen] };
+        if (now.body, now.pane, now.glass) != (was.body, was.pane, was.glass) {
+            return vec![screen];
+        }
+        if now.opening != was.opening {
+            reshaped(&was.opening, &now.opening, self.scale, |a| add(&mut all, a.both(&screen)));
+        }
+        differ(&self.was, &self.list, |a, b| a.iter().chain(b).for_each(|i| add(&mut all, i.at.both(&screen))));
+        self.loose.iter().for_each(|a| add(&mut all, *a));
+        all
+    }
+    /// Paint what was written down, as far as the picture at hand lacks it, and hand it over.
+    fn render(&mut self) -> Result<[f32; 2]> {
+        let t = std::time::Instant::now();
+        let changed = self.changes();
+        if changed.is_empty() {
+            // Nothing to see, so nothing to paint. The beat of the screen is waited for in place of the handing over.
+            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_millis() < 1 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            self.held = true;
+            return Ok([0.0, 0.0]);
+        }
+        let mut areas = changed.clone();
+        self.stale.iter().flatten().for_each(|a| add(&mut areas, *a));
+        // Nearly all of it is as quick in one.
+        if areas.iter().map(Area::size).sum::<i64>() > self.screen_area().size() * 3 / 4 {
+            areas = vec![self.screen_area()];
+        }
+        // Not known again before all is out.
+        self.known = false;
+        let ground = self.ground.take().ok_or_else(Error::empty)?;
+        unsafe {
+            self.dc.BeginDraw();
+            let painted = self.frame.ready(&self.dc, &ground.opening, ground.glass).map(|_| areas.iter().try_for_each(|a| self.paint_in(&ground, *a)));
+            let ended = self.dc.EndDraw(None, None);
+            painted??;
+            ended?;
+        }
+        let sent = t.elapsed();
+        #[cfg(feature = "tour")]
+        self.compare(&ground)?;
+        self.hand_over(&changed)?;
+        self.passed(changed);
+        self.loose.clear();
+        std::mem::swap(&mut self.was, &mut self.list);
+        (self.ground_was, self.known) = (Some(ground), true);
+        self.alike = if self.like { self.alike + 1 } else { 1 };
+        Ok([sent.as_secs_f32() * 1000.0, (t.elapsed() - sent).as_secs_f32() * 1000.0])
+    }
+    /// Everything that reaches into this box of pixels.
+    unsafe fn paint_in(&self, ground: &Ground, a: Area) -> Result<()> {
+        unsafe {
+            let k = self.scale;
+            let px = D2D_RECT_F { left: a.l as f32, top: a.t as f32, right: a.r as f32, bottom: a.b as f32 };
+            self.dc.SetTransform(&SAME);
+            self.dc.PushAxisAlignedClip(&px, D2D1_ANTIALIAS_MODE_ALIASED);
+            self.dc.Clear(None);
+            self.dc.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: 0.0, M32: 0.0 });
+            let at = Rect { x: px.left / k, y: px.top / k, w: (px.right - px.left) / k, h: (px.bottom - px.top) / k };
+            let drawn = self.frame.draw(&self.dc, at, ground.body, &ground.pane, ground.glass);
+            self.replay(a);
+            self.dc.SetTransform(&SAME);
+            self.dc.PopAxisAlignedClip();
+            drawn
+        }
+    }
+    fn replay(&self, a: Area) {
+        let (mut skipping, mut placed, mut hard) = (0, None, false);
+        for i in &self.list {
+            match i.op {
+                Op::Clip { .. } if skipping > 0 || !i.at.meets(&a) => skipping += 1,
+                Op::Unclip { .. } if skipping > 0 => skipping -= 1,
+                Op::Unclip { how } => unsafe {
+                    match how {
+                        CUT => self.dc.PopAxisAlignedClip(),
+                        LAYER => self.dc.PopLayer(),
+                        _ => {}
+                    }
+                },
+                Op::Clip { .. } | Op::Fill { .. } | Op::Ring { .. } | Op::Line { .. } | Op::Mark { .. } | Op::Image { .. } | Op::Cover { .. } | Op::Text { .. } => {
+                    if skipping > 0 || !i.at.meets(&a) {
+                        continue;
+                    }
+                    if placed != Some(i.m) {
+                        placed = Some(i.m);
+                        self.transform(i.m);
+                    }
+                    if hard != i.crisp {
+                        hard = i.crisp;
+                        self.edges(hard);
+                    }
+                    self.paint(&i.op, i.m.0);
+                }
+            }
+        }
+        if hard {
+            self.edges(false);
+        }
+    }
+    #[cfg(feature = "tour")]
+    fn compare(&mut self, ground: &Ground) -> Result<()> {
+        if !self.exact.on {
+            return Ok(());
+        }
+        let painted = self.copy()?;
+        unsafe {
+            if self.exact.whole.is_none() {
+                let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
+                self.exact.whole = Some(self.dc.CreateBitmap(self.target.GetPixelSize(), None, 0, &props)?);
+            }
+            let whole = self.exact.whole.clone().ok_or_else(Error::empty)?;
+            self.dc.SetTarget(&whole);
+            self.dc.BeginDraw();
+            let done = self.paint_in(ground, self.screen_area());
+            let ended = self.dc.EndDraw(None, None);
+            self.dc.SetTarget(&self.target);
+            done?;
+            ended?;
+            let right = self.read(&whole)?;
+            let (mut far, mut worst) = (0, 0);
+            for (a, b) in painted.bgra.chunks_exact(4).zip(right.bgra.chunks_exact(4)) {
+                let off = (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap_or(0);
+                far += (off > 3) as u32;
+                worst = worst.max(off);
+            }
+            self.exact.compared += 1;
+            self.exact.differed += (worst > 0) as u32;
+            self.exact.far = self.exact.far.max(far);
+            self.exact.worst = self.exact.worst.max(worst);
+        }
+        Ok(())
     }
     /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
     /// afterwards takes no longer than others.
@@ -333,8 +638,12 @@ impl Gfx {
     /// What was drawn last, for looking at it.
     #[cfg(feature = "tour")]
     pub fn copy(&self) -> Result<Picture> {
+        self.read(&self.target)
+    }
+    #[cfg(feature = "tour")]
+    fn read(&self, from: &ID2D1Bitmap1) -> Result<Picture> {
         unsafe {
-            let size = self.target.GetPixelSize();
+            let size = from.GetPixelSize();
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: FORMAT,
                 dpiX: 96.0,
@@ -343,7 +652,7 @@ impl Gfx {
                 ..Default::default()
             };
             let b = self.dc.CreateBitmap(size, None, 0, &props)?;
-            b.CopyFromBitmap(None, &self.target, None)?;
+            b.CopyFromBitmap(None, from, None)?;
             let m = b.Map(D2D1_MAP_OPTIONS_READ)?;
             let mut bgra = Vec::with_capacity((size.width * size.height * 4) as usize);
             for y in 0..size.height as usize {
@@ -359,8 +668,13 @@ impl Gfx {
 
     fn place(&mut self, m: Matrix3x2) {
         self.local = m;
+        if !self.writing {
+            self.transform((m.M11, m.M31, m.M32));
+        }
+    }
+    fn transform(&self, (by, x, y): (f32, f32, f32)) {
         let s = self.scale;
-        unsafe { self.dc.SetTransform(&Matrix3x2 { M11: m.M11 * s, M12: m.M12 * s, M21: m.M21 * s, M22: m.M22 * s, M31: m.M31 * s, M32: m.M32 * s }) };
+        unsafe { self.dc.SetTransform(&Matrix3x2 { M11: by * s, M12: 0.0, M21: 0.0, M22: by * s, M31: x * s, M32: y * s }) };
     }
     /// Until `straight`, everything is moved by `d` and sized by `k` around `c`.
     pub fn shifted(&mut self, c: (f32, f32), k: f32, d: (f32, f32)) {
@@ -374,18 +688,105 @@ impl Gfx {
         let m = &self.local;
         Rect { x: r.x * m.M11 + m.M31, y: r.y * m.M22 + m.M32, w: r.w * m.M11, h: r.h * m.M22 }
     }
+    /// The edges of a box drawn now, in pixels.
+    fn pixels(&self, r: Rect) -> [f32; 4] {
+        let (r, k) = (self.screen(r), self.scale);
+        [r.x * k, r.y * k, r.right() * k, r.bottom() * k]
+    }
+    fn item(&self, op: Op, under: u64, at: Area) -> Item {
+        Item { op, m: (self.local.M11, self.local.M31, self.local.M32), crisp: self.hard, under, at }
+    }
+    /// The pixels of `edge` that nothing clips away.
+    fn seen(&self, edge: [f32; 4]) -> Area {
+        let at = Area::over(edge[0], edge[1], edge[2], edge[3], 1.0);
+        self.open.iter().fold(at, |a, o| a.both(&Area::over(o.edge[0], o.edge[1], o.edge[2], o.edge[3], 1.0)))
+    }
+    /// Draw something that stays within `within`: now, or when the picture is handed over.
+    fn emit(&mut self, op: Op, within: Rect) {
+        if !self.writing {
+            return self.paint(&op, self.local.M11);
+        }
+        let e = self.pixels(within);
+        for o in &mut self.open {
+            let [l, t, r, b] = o.edge;
+            if e[0] < l - 0.01 || e[1] < t - 0.01 || e[2] > r + 0.01 || e[3] > b + 0.01 {
+                o.how = o.how.max(CUT);
+            }
+            if (e[0] < l + o.q || e[2] > r - o.q) && (e[1] < t + o.q || e[3] > b - o.q) && o.q > 0.5 {
+                o.how = LAYER;
+            }
+        }
+        let item = self.item(op, self.open.last().map_or(0, |o| o.under), self.seen(e));
+        self.list.push(item);
+    }
     fn ink(&self, c: Colour) -> &ID2D1SolidColorBrush {
-        unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a * self.alpha }) };
+        unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a }) };
         &self.brush
     }
-
-    pub fn fill(&self, r: Rect, radius: f32, c: Colour) {
-        let q = corner(r.w, r.h, radius, self.corners);
-        unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, self.ink(c)) };
+    fn faded(&self, c: Colour) -> Colour {
+        Colour { a: c.a * self.alpha, ..c }
     }
-    pub fn ring(&self, r: Rect, radius: f32, width: f32, c: Colour) {
-        let radius = corner(r.w, r.h, radius, self.corners);
-        unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: radius, radiusY: radius }, self.ink(c), width, None) };
+    /// `by`: how large it is drawn.
+    fn paint(&self, op: &Op, by: f32) {
+        unsafe {
+            match op {
+                Op::Fill { r, q, c } => self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(*r), radiusX: *q, radiusY: *q }, self.ink(*c)),
+                Op::Ring { r, q, width, c } => self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(*r), radiusX: *q, radiusY: *q }, self.ink(*c), *width, None),
+                Op::Line { p, width, c } => {
+                    let draw = || -> Result<()> {
+                        let g = self.factory.CreatePathGeometry()?;
+                        let s = g.Open()?;
+                        s.BeginFigure(pt(p[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+                        s.AddLines(&p[1..].iter().map(|q| pt(*q)).collect::<Vec<_>>());
+                        s.EndFigure(D2D1_FIGURE_END_OPEN);
+                        s.Close()?;
+                        self.dc.DrawGeometry(&g, self.ink(*c), *width, &self.round);
+                        Ok(())
+                    };
+                    let _ = draw();
+                }
+                Op::Mark { r, c } => {
+                    if let Ok(g) = self.trace(&crate::liquid::mark(*r)) {
+                        self.dc.FillGeometry(&g, self.ink(*c), None);
+                    }
+                }
+                Op::Image { b, r, a } => {
+                    // Up to a third of its size, a few samples are as good to look at as the best there is, for a fraction of the work.
+                    let down = b.GetPixelSize().width as f32 / (r.w * by * self.scale).max(1.0);
+                    let how = if (0.99..=3.0).contains(&down) { D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+                    self.dc.DrawBitmap(b, Some(&quad(*r)), *a, how, None, None);
+                }
+                Op::Cover { b, r, q, a } => {
+                    let draw = || -> Result<()> {
+                        let s = b.GetSize();
+                        let k = (r.w / s.width).max(r.h / s.height);
+                        let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r.x + (r.w - s.width * k) / 2.0, M32: r.y + (r.h - s.height * k) / 2.0 };
+                        let how = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                            interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                        };
+                        let brush = self.dc.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: *a, transform: m }))?;
+                        self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(*r), radiusX: *q, radiusY: *q }, &brush);
+                        Ok(())
+                    };
+                    let _ = draw();
+                }
+                Op::Text { layout, x, y, c } => self.dc.DrawTextLayout(pt((*x, *y)), layout, self.ink(*c), D2D1_DRAW_TEXT_OPTIONS_NONE),
+                Op::Clip { r, how: CUT, .. } => self.dc.PushAxisAlignedClip(&quad(*r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
+                Op::Clip { r, q, soft, how: LAYER } => self.layer(*r, *q, *soft),
+                Op::Clip { .. } | Op::Unclip { .. } => {}
+            }
+        }
+    }
+
+    pub fn fill(&mut self, r: Rect, radius: f32, c: Colour) {
+        let q = corner(r.w, r.h, radius, self.corners);
+        self.emit(Op::Fill { r, q, c: self.faded(c) }, r);
+    }
+    pub fn ring(&mut self, r: Rect, radius: f32, width: f32, c: Colour) {
+        let q = corner(r.w, r.h, radius, self.corners);
+        self.emit(Op::Ring { r, q, width, c: self.faded(c) }, r.inset(-width / 2.0, -width / 2.0));
     }
     fn trace(&self, bends: &[Bend]) -> Result<ID2D1PathGeometry1> {
         unsafe {
@@ -403,40 +804,23 @@ impl Gfx {
             Ok(g)
         }
     }
-    /// The frame: everything but the opening, and its soft shadow on what is inside. On glass its edge catches the light. This has
-    /// to be the first thing in a picture.
-    pub fn liquid(&mut self, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) -> Result<()> {
-        self.frame.draw(&self.dc, opening, body, pane, glass)
+    /// The frame: everything but the opening, and its soft shadow on what is inside. On glass its edge catches the light. It lies
+    /// under all else, and is said once in every picture.
+    pub fn liquid(&mut self, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) {
+        self.ground = Some(Ground { opening, body, pane: *pane, glass });
     }
     /// A line through points, with round ends.
-    pub fn line(&self, p: &[(f32, f32)], width: f32, c: Colour) {
+    pub fn line(&mut self, p: &[(f32, f32)], width: f32, c: Colour) {
         if p.len() < 2 {
             return;
         }
-        let draw = || -> Result<()> {
-            unsafe {
-                let g = self.factory.CreatePathGeometry()?;
-                let s = g.Open()?;
-                s.BeginFigure(pt(p[0]), D2D1_FIGURE_BEGIN_HOLLOW);
-                s.AddLines(&p[1..].iter().map(|q| pt(*q)).collect::<Vec<_>>());
-                s.EndFigure(D2D1_FIGURE_END_OPEN);
-                s.Close()?;
-                self.dc.DrawGeometry(&g, self.ink(c), width, &self.round);
-                Ok(())
-            }
-        };
-        let _ = draw();
+        let (x0, y0, x1, y1) = p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
+        let within = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }.inset(-width / 2.0, -width / 2.0);
+        self.emit(Op::Line { p: p.to_vec(), width, c: self.faded(c) }, within);
     }
     /// The mark of the program, in a square: what two panels growing out of a frame leave open.
-    pub fn mark(&self, r: Rect, c: Colour) {
-        let draw = || -> Result<()> {
-            unsafe {
-                let g = self.trace(&crate::liquid::mark(r))?;
-                self.dc.FillGeometry(&g, self.ink(c), None);
-                Ok(())
-            }
-        };
-        let _ = draw();
+    pub fn mark(&mut self, r: Rect, c: Colour) {
+        self.emit(Op::Mark { r, c: self.faded(c) }, r);
     }
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap1> {
@@ -445,41 +829,58 @@ impl Gfx {
             .then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() })
             .flatten()
     }
-    pub fn image(&self, b: &ID2D1Bitmap1, r: Rect) {
-        unsafe { self.dc.DrawBitmap(b, Some(&quad(r)), self.alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
+    pub fn image(&mut self, b: &ID2D1Bitmap1, r: Rect) {
+        self.emit(Op::Image { b: b.clone(), r, a: self.alpha }, r);
     }
     /// A picture that fills the box and is cut to its round corners.
-    pub fn cover(&self, b: &ID2D1Bitmap1, r: Rect, radius: f32) {
-        let draw = || -> Result<()> {
-            unsafe {
-                let s = b.GetSize();
-                let k = (r.w / s.width).max(r.h / s.height);
-                let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r.x + (r.w - s.width * k) / 2.0, M32: r.y + (r.h - s.height * k) / 2.0 };
-                let how = D2D1_BITMAP_BRUSH_PROPERTIES1 {
-                    extendModeX: D2D1_EXTEND_MODE_CLAMP,
-                    extendModeY: D2D1_EXTEND_MODE_CLAMP,
-                    interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                };
-                let brush = self.dc.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: self.alpha, transform: m }))?;
-                let q = corner(r.w, r.h, radius, self.corners);
-                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, &brush);
-                Ok(())
-            }
-        };
-        let _ = draw();
+    pub fn cover(&mut self, b: &ID2D1Bitmap1, r: Rect, radius: f32) {
+        let q = corner(r.w, r.h, radius, self.corners);
+        self.emit(Op::Cover { b: b.clone(), r, q, a: self.alpha }, r);
     }
 
     /// Boxes that lie side by side have to meet without a seam, which two soft edges would leave. `false` puts the soft ones back.
-    pub fn crisp(&self, on: bool) {
-        unsafe { self.dc.SetAntialiasMode(if on { D2D1_ANTIALIAS_MODE_ALIASED } else { D2D1_ANTIALIAS_MODE_PER_PRIMITIVE }) };
+    pub fn crisp(&mut self, on: bool) {
+        self.hard = on;
+        if !self.writing {
+            self.edges(on);
+        }
+    }
+    fn edges(&self, hard: bool) {
+        unsafe { self.dc.SetAntialiasMode(if hard { D2D1_ANTIALIAS_MODE_ALIASED } else { D2D1_ANTIALIAS_MODE_PER_PRIMITIVE }) };
     }
     /// Until `unclip`, nothing is drawn outside this box.
-    pub fn clip(&self, r: Rect, radius: f32) {
+    pub fn clip(&mut self, r: Rect, radius: f32) {
         self.clip_soft(r, radius, 0.0);
     }
     /// The same, but at the lower end it fades out over `soft`.
-    pub fn clip_soft(&self, r: Rect, radius: f32, soft: f32) {
-        let radius = corner(r.w, r.h, radius, self.corners);
+    pub fn clip_soft(&mut self, r: Rect, radius: f32, soft: f32) {
+        let q = corner(r.w, r.h, radius, self.corners);
+        if !self.writing {
+            return self.layer(r, q, soft);
+        }
+        let edge = self.pixels(r);
+        let (at, outer) = (self.seen(edge), self.open.last().map_or(0, |o| o.under));
+        let under = [r.x, r.y, r.w, r.h, q, soft, self.local.M11, self.local.M31, self.local.M32]
+            .iter()
+            .fold(outer ^ 0xcbf2_9ce4_8422_2325, |h, v| (h ^ v.to_bits() as u64).wrapping_mul(0x0100_0000_01b3));
+        let item = self.item(Op::Clip { r, q, soft, how: FREE }, outer, at);
+        let round = q * self.local.M11 * self.scale;
+        self.open.push(Open { item: self.list.len(), edge, q: round, how: if soft > 0.5 { LAYER } else { FREE }, under });
+        self.list.push(item);
+    }
+    pub fn unclip(&mut self) {
+        if !self.writing {
+            return unsafe { self.dc.PopLayer() };
+        }
+        let Some(o) = self.open.pop() else { return };
+        let at = self.list[o.item].at;
+        if let Op::Clip { how, .. } = &mut self.list[o.item].op {
+            *how = o.how;
+        }
+        let item = self.item(Op::Unclip { how: o.how }, self.open.last().map_or(0, |o| o.under), at);
+        self.list.push(item);
+    }
+    fn layer(&self, r: Rect, radius: f32, soft: f32) {
         let fade = (soft > 0.5).then(|| self.fade(r.bottom() - soft, r.bottom()).ok()).flatten();
         unsafe {
             let mask = self
@@ -510,10 +911,6 @@ impl Gfx {
             self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: pt((0.0, from)), endPoint: pt((0.0, to)) }, None, &stops)
         }
     }
-    pub fn unclip(&self) {
-        unsafe { self.dc.PopLayer() };
-    }
-
     fn cut(&self, size: f32) -> &Cut {
         self.cuts.iter().find(|c| size <= c.most).unwrap_or(&self.cuts[self.cuts.len() - 1])
     }
@@ -562,7 +959,8 @@ impl Gfx {
                 let _ = layout.GetLineMetrics(Some(&mut line), &mut n);
             }
             let middle = if icon { m.height / 2.0 } else { line[0].baseline - self.cut(size).capital * size / 2.0 };
-            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle });
+            let ink = ink(&layout, room.max(1.0), 400.0);
+            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle, ink });
         }
         self.texts.get(&key)
     }
@@ -576,38 +974,50 @@ impl Gfx {
             return;
         }
         let Some(t) = self.lay(s, size, weight, r.w, false) else { return };
-        let (layout, w, middle) = (t.layout.clone(), t.w.min(r.w), t.middle);
+        let (layout, w, middle, ink) = (t.layout.clone(), t.w.min(r.w), t.middle, t.ink);
         let x = match align {
             Align::Left => r.x,
             Align::Centre => r.x + (r.w - w) / 2.0,
             Align::Right => r.x + r.w - w,
         };
-        self.put(&layout, x, r.y + r.h / 2.0 - middle, c);
+        self.put(layout, ink, x, r.y + r.h / 2.0 - middle, c);
     }
     /// Several lines, from the top of the box down. What does not fit ends in dots.
     pub fn lines(&mut self, s: &str, r: Rect, size: f32, weight: u32, c: Colour) {
         if s.is_empty() || self.alpha < 0.004 {
             return;
         }
-        let Some(f) = self.format(false, size, weight) else { return };
-        let made = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, r.w.max(1.0), r.h) };
-        if let Ok(l) = made {
-            let _ = unsafe { l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP) };
-            self.put(&l, r.x, r.y, c);
+        let key = (s.to_string(), (size * 4.0) as u32, weight, (r.w * 2.0) as u32, (r.h * 2.0) as u32);
+        if !self.blocks.contains_key(&key) {
+            let Some(f) = self.format(false, size, weight) else { return };
+            let made = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, r.w.max(1.0), r.h) };
+            let Ok(layout) = made else { return };
+            let _ = unsafe { layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP) };
+            let ink = ink(&layout, r.w.max(1.0), r.h);
+            self.blocks.insert(key.clone(), Text { layout, w: r.w, h: r.h, middle: 0.0, ink });
         }
+        let Some(t) = self.blocks.get(&key) else { return };
+        let (layout, ink) = (t.layout.clone(), t.ink);
+        self.put(layout, ink, r.x, r.y, c);
     }
     pub fn icon(&mut self, i: char, c: (f32, f32), size: f32, col: Colour) {
         let mut b = [0u8; 4];
         let Some(t) = self.lay(i.encode_utf8(&mut b), size, 400, 200.0, true) else { return };
-        let (layout, w, h) = (t.layout.clone(), t.w, t.h);
-        self.put(&layout, c.0 - w / 2.0, c.1 - h / 2.0, col);
+        let (layout, w, h, ink) = (t.layout.clone(), t.w, t.h, t.ink);
+        self.put(layout, ink, c.0 - w / 2.0, c.1 - h / 2.0, col);
     }
-    fn put(&self, layout: &IDWriteTextLayout, x: f32, y: f32, c: Colour) {
+    fn put(&mut self, layout: IDWriteTextLayout, ink: [f32; 4], x: f32, y: f32, c: Colour) {
         // On whole pixels while nothing is scaled, so that small text is crisp.
         let s = self.scale;
         let (x, y) = if self.local.M11 == 1.0 { ((x * s).round() / s, (y * s).round() / s) } else { (x, y) };
-        unsafe { self.dc.DrawTextLayout(pt((x, y)), layout, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
+        let within = Rect { x: x + ink[0], y: y + ink[1], w: ink[2] - ink[0], h: ink[3] - ink[1] };
+        self.emit(Op::Text { layout, x, y, c: self.faded(c) }, within);
     }
+}
+/// Where the ink of a layout this wide and high is, from where it is put.
+fn ink(layout: &IDWriteTextLayout, w: f32, h: f32) -> [f32; 4] {
+    // How far it hangs over each side of the room it was given. Ellipses and overhanging letters are in it.
+    unsafe { layout.GetOverhangMetrics() }.map_or([-20.0, -20.0, w + 20.0, h + 20.0], |o| [-o.left, -o.top, w + o.right, h + o.bottom])
 }
 impl Drop for Gfx {
     fn drop(&mut self) {
