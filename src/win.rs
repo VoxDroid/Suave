@@ -14,6 +14,7 @@ use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROAD
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,8 @@ fn window(class: PCWSTR, style: WINDOW_EX_STYLE, title: PCWSTR, (x, y, w, h): (i
 }
 /// Before anything else here, once.
 pub fn begin() -> Result<isize> {
+    // By this Windows knows that everything of ours belongs together, wherever the file lies.
+    let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("VoxDroid.Suave")) };
     let arrow = unsafe { LoadCursorW(None, IDC_ARROW)? };
     let icon = unsafe { LoadIconW(Some(module()?), PCWSTR(1 as _)) }.unwrap_or_default();
     for name in [FACE, EARS] {

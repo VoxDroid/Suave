@@ -17,7 +17,19 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
     let mut r = winresource::WindowsResource::new();
-    r.set_icon("res/icon.ico").set_manifest_file("res/suave.manifest").set("ProductName", "Suave").set("FileDescription", "Suave");
+    r.set_icon("res/icon.ico").set_manifest_file("res/suave.manifest").set_language(0x0409);
+    // What the Task Manager and the properties of the file say. The description is the name it goes by there.
+    for (what, is) in [
+        ("FileDescription", "Suave"),
+        ("ProductName", "Suave"),
+        ("CompanyName", "VoxDroid"),
+        ("LegalCopyright", "Copyright \u{a9} 2026 VoxDroid. Free software under the GNU GPL, version 3."),
+        ("InternalName", "suave"),
+        ("OriginalFilename", "suave.exe"),
+        ("Comments", "A liquid shell for Windows 11. https://github.com/VoxDroid/Suave"),
+    ] {
+        r.set(what, is);
+    }
     if let Err(e) = r.compile() {
         println!("cargo:warning=no icon and no manifest: {e}");
     }
