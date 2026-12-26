@@ -1,0 +1,164 @@
+//! Suave: a liquid shell for Windows 11. The bar, the dock and every panel are one shape around the screen.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod base;
+mod desk;
+mod ear;
+mod gfx;
+mod glass;
+mod liquid;
+mod motion;
+mod os;
+mod prefs;
+mod row;
+mod setup;
+mod shell;
+mod sys;
+mod theme;
+mod tour;
+mod view;
+mod whole;
+mod win;
+
+use os::taskbar;
+use shell::Shell;
+use std::time::{Duration, Instant};
+use tour::Tour;
+use windows::core::Result;
+use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
+
+const HELP: &str = "suave [what]
+  (nothing)       start; or open the search of the copy that runs already
+  --install       take the place of the taskbar and the Start menu of Windows, for good
+  --uninstall     give them back and remove Suave
+  --quit          end the copy that runs
+  --over          start without making room for the bar
+  --whole         take the place of the taskbar for as long as it runs
+  --tour <folder> [panels | pages | music | whole | motion | film | hands]
+                  show everything, or one round of it, save pictures, time every frame, and end
+  --tour <folder> show <folder of wallpapers>
+                  the pictures for the project page: nothing in them is from this computer
+  --version";
+
+/// After a pause the first picture is one small step on, not as many as the pause was long.
+const FIRST: f32 = 1.0 / 240.0;
+/// Longer than this and a movement would seem to jump; better a moment late.
+const LONGEST: f32 = 0.034;
+/// Still for so long, it is worth tidying up.
+const LULL: Duration = Duration::from_secs(3);
+
+fn main() {
+    // Before anything else: this program may lie among downloads, and what lies beside it there is not to be loaded in place of Windows' own.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let said = |a: &str| args.iter().any(|b| b == a);
+    if args.first().is_some_and(|a| a == taskbar::GUARD) {
+        return taskbar::guard(&args[1..]);
+    }
+    // Started from a console, we want to be heard there.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    let done = |r: std::result::Result<(), String>| {
+        if let Err(e) = r {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "-h" | "/?") => return println!("{HELP}"),
+        _ => {}
+    }
+    if let Some(code) = setup::answer(&std::env::args().collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
+    let tour = args.iter().position(|a| a == "--tour").and_then(|i| Some(Tour::new(args.get(i + 1)?, args.get(i + 2).map(String::as_str), args.get(i + 3).map(String::as_str))));
+    // A tour takes nothing away from the copy that runs.
+    if let (Some(other), None) = (win::other(), &tour) {
+        return win::ask_other(other, said("--quit"));
+    }
+    if said("--quit") {
+        return;
+    }
+    done(run(tour, said("--over"), said("--whole") || setup::installed()).map_err(|e| format!("Suave could not start: {e}")));
+}
+
+fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+    win::go_first();
+    let ears = win::begin()?;
+    let (link, post) = sys::Link::new(ears);
+    let mut s = Shell::new(link, whole && tour.is_none(), !over && tour.is_none(), tour.is_some())?;
+    if tour.is_none() {
+        win::hotkey(ears);
+    }
+    if s.whole.on {
+        // If we fall over, somebody has to pick us up, or give the taskbar back.
+        taskbar::watch_over();
+    }
+    let mut last: Option<Instant> = None;
+    // The first time when the icons have come.
+    let mut tidy = Some(Instant::now() + 2 * LULL);
+    loop {
+        let woke = Instant::now();
+        win::pump();
+        while let Some(e) = win::next() {
+            s.event(e);
+        }
+        for m in post.try_iter() {
+            s.message(m);
+        }
+        if let Some(t) = &mut tour {
+            t.step(&mut s);
+        }
+        let heard = woke.elapsed();
+        if s.quit {
+            break;
+        }
+        if !s.restless() {
+            last = None;
+            if tidy.is_some_and(|t| woke >= t) {
+                tidy = None;
+                s.g.rest();
+            }
+            let tidying = tidy.map_or(u32::MAX, |t| (t - woke).as_millis() as u32 + 1);
+            win::doze(s.patience().min(tour.as_ref().map_or(u32::MAX, Tour::patience)).min(tidying));
+            continue;
+        }
+        // The meters in the bar move now and then, and that is no reason.
+        if s.open.is_some() || s.pill_d.x > 1.0 || s.dock_d.x > 1.0 {
+            tidy = Some(woke + LULL);
+        }
+        // One wait for every picture and no more: the screen hands out one permission at a time.
+        s.g.wait();
+        let now = Instant::now();
+        s.advance(last.map_or(FIRST, |l| (now - l).as_secs_f32().min(LONGEST)));
+        let drawn = s.draw();
+        let painted = now.elapsed();
+        // What was begun has to be ended, also when something went wrong on the way.
+        let shown = s.g.end();
+        match drawn.and(shown) {
+            Ok(sent) => {
+                if let Some(t) = &mut tour {
+                    t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, painted.as_secs_f32() * 1000.0, sent[0], sent[1]]);
+                }
+                last = Some(now);
+            }
+            Err(e) => {
+                last = None;
+                if s.g.lost() || gfx::gone(&e) {
+                    s.rebuild_soon(100);
+                } else {
+                    // Not again at once, or a fault that stays would keep the processor busy.
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    if let Some(t) = tour {
+        t.report();
+    }
+    s.close();
+    taskbar::goodbye();
+    Ok(())
+}

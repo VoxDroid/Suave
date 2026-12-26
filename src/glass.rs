@@ -1,0 +1,552 @@
+//! What stands between the picture and the screen. The picture is either shown as it is, or lies on glass:
+//! what is behind the window, blurred by Windows and toned here so that text stays readable on it. The glass
+//! takes its shape from the picture itself, so it can never lag behind.
+use crate::base::colour::Colour;
+use crate::liquid::Bend;
+use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
+use windows::core::*;
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
+use windows::System::DispatcherQueueController;
+use windows::System::Power::{EnergySaverStatus, PowerManager};
+use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG, E_NOTIMPL, HWND};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
+use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::Graphics::Direct2D::*;
+use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::*;
+use windows_numerics::{Matrix3x2, Vector2};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    Solid,
+    Glass,
+}
+
+/// How the glass looks in one of the two modes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    /// How much of the colour of the body lies on the glass.
+    pub body: f32,
+    /// What is behind keeps this much of its range and starts at this brightness. The bend favours what lies
+    /// between black and white, which is where the colours are.
+    pub range: f32,
+    pub floor: f32,
+    pub bend: f32,
+    /// The line along the edge where it faces the light, and the faint light that enters there.
+    pub rim: f32,
+    pub glow: f32,
+    /// The shadow inside the opening, where it is deepest.
+    pub shade: f32,
+    /// How much white makes a field, and a button in it. Opaque ones would be lumps in the glass.
+    pub raised: f32,
+    pub higher: f32,
+}
+pub const DARK: Pane = Pane { body: 0.56, range: 0.45, floor: 0.02, bend: 0.8, rim: 0.48, glow: 0.035, shade: 0.20, raised: 0.05, higher: 0.10 };
+pub const LIGHT: Pane = Pane { body: 0.56, range: 0.40, floor: 0.60, bend: 1.3, rim: 0.85, glow: 0.07, shade: 0.15, raised: 0.42, higher: 0.62 };
+
+impl Pane {
+    /// Between the two, for the change from one mode to the other.
+    pub fn at(dark: f32) -> Pane {
+        let m = |f: fn(&Pane) -> f32| f(&LIGHT) + (f(&DARK) - f(&LIGHT)) * dark;
+        Pane {
+            body: m(|p| p.body),
+            range: m(|p| p.range),
+            floor: m(|p| p.floor),
+            bend: m(|p| p.bend),
+            rim: m(|p| p.rim),
+            glow: m(|p| p.glow),
+            shade: m(|p| p.shade),
+            raised: m(|p| p.raised),
+            higher: m(|p| p.higher),
+        }
+    }
+}
+
+/// Blurring greys what is behind; this gives the colours back.
+const LIVELY: f32 = 1.6;
+const TINT: f32 = 0.35;
+/// Below the first the picture is only shadow and has no glass under it, above the second it is body and has all of
+/// it. `Pane::body` has to stay above, and the shadow in the corners is up to a third deeper than `Pane::shade`.
+const BARE: f32 = 0.26;
+const FULL: f32 = 0.54;
+
+/// Why there is no glass to be had. Windows then puts one flat colour in its place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Plain {
+    /// Transparency effects are off in the settings of Windows.
+    Unwanted,
+    Saving,
+    Remote,
+}
+/// Ask again after `WM_SETTINGCHANGE`, `WM_POWERBROADCAST` and `WM_WTSSESSION_CHANGE`.
+pub fn plain() -> Option<Plain> {
+    if !crate::os::wishes().transparency {
+        Some(Plain::Unwanted)
+    } else if PowerManager::EnergySaverStatus().is_ok_and(|s| s == EnergySaverStatus::On) {
+        Some(Plain::Saving)
+    } else {
+        (unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0).then_some(Plain::Remote)
+    }
+}
+
+thread_local! {
+    /// The compositor needs one on its thread, and a thread can only have one.
+    static QUEUE: OnceCell<DispatcherQueueController> = const { OnceCell::new() };
+}
+fn queue() -> Result<()> {
+    QUEUE.with(|q| {
+        if q.get().is_none() {
+            let how = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
+            let _ = q.set(unsafe { CreateDispatcherQueueController(how)? });
+        }
+        Ok(())
+    })
+}
+
+/// One step of what the compositor does with a picture. It wants to hear about it in the words of Direct2D: which effect it is, what
+/// its numbers are, in order, and what goes in.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Node {
+    /// With a name, some of its numbers can be changed later.
+    name: HSTRING,
+    effect: GUID,
+    numbers: Vec<IPropertyValue>,
+    from: Vec<IGraphicsEffectSource>,
+}
+enum Number {
+    F32(f32),
+    U32(u32),
+    Bool(bool),
+    Floats(Vec<f32>),
+}
+fn named(name: &HSTRING, effect: GUID, numbers: Vec<Number>, from: Vec<IGraphicsEffectSource>) -> Result<IGraphicsEffect> {
+    let boxed = |n: &Number| match n {
+        Number::F32(v) => PropertyValue::CreateSingle(*v),
+        Number::U32(v) => PropertyValue::CreateUInt32(*v),
+        Number::Bool(v) => PropertyValue::CreateBoolean(*v),
+        Number::Floats(v) => PropertyValue::CreateSingleArray(v),
+    };
+    let numbers = numbers.iter().map(|n| boxed(n)?.cast()).collect::<Result<_>>()?;
+    Ok(Node { name: name.clone(), effect, numbers, from }.into())
+}
+fn node(effect: GUID, numbers: Vec<Number>, from: Vec<IGraphicsEffectSource>) -> Result<IGraphicsEffect> {
+    named(&HSTRING::new(), effect, numbers, from)
+}
+/// The numbers of the gamma curve that are ever changed, where they stand in its list.
+const CURVE: [(&str, u32); 9] = [
+    ("RedAmplitude", 0),
+    ("RedExponent", 1),
+    ("RedOffset", 2),
+    ("GreenAmplitude", 4),
+    ("GreenExponent", 5),
+    ("GreenOffset", 6),
+    ("BlueAmplitude", 8),
+    ("BlueExponent", 9),
+    ("BlueOffset", 10),
+];
+
+impl IGraphicsEffectSource_Impl for Node_Impl {}
+impl IGraphicsEffect_Impl for Node_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(self.name.clone())
+    }
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+}
+impl IGraphicsEffectD2D1Interop_Impl for Node_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(self.effect)
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(self.numbers.len() as u32)
+    }
+    fn GetProperty(&self, n: u32) -> Result<IPropertyValue> {
+        self.numbers.get(n as usize).cloned().ok_or(E_BOUNDS.into())
+    }
+    fn GetNamedPropertyMapping(&self, name: &PCWSTR, n: *mut u32, how: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
+        let name = unsafe { name.to_string() }.unwrap_or_default();
+        let (_, at) = CURVE.iter().find(|c| c.0 == name).ok_or(E_INVALIDARG)?;
+        unsafe {
+            *n = *at;
+            *how = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        }
+        Ok(())
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(self.from.len() as u32)
+    }
+    fn GetSource(&self, n: u32) -> Result<IGraphicsEffectSource> {
+        self.from.get(n as usize).cloned().ok_or(E_BOUNDS.into())
+    }
+}
+
+pub struct Backing {
+    _compositor: Compositor,
+    _target: DesktopWindowTarget,
+    sprite: SpriteVisual,
+    picture: CompositionSurfaceBrush,
+    /// Made ahead: Windows may take from 2 ms to more than a second for it. `None` if it cannot.
+    glass: Option<CompositionEffectBrush>,
+    look: Cell<Look>,
+}
+
+impl Backing {
+    /// Show the swap chain in the window. The thread has to pump messages, because that is when changes are sent.
+    pub fn new(window: HWND, swap: &IDXGISwapChain1) -> Result<Backing> {
+        queue()?;
+        unsafe {
+            let on = BOOL(1);
+            let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            let compositor = Compositor::new()?;
+            let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, true)?;
+            let surface = compositor.cast::<ICompositorInterop>()?.CreateCompositionSurfaceForSwapChain(swap)?;
+            let picture = compositor.CreateSurfaceBrushWithSurface(&surface)?;
+            // One pixel of the picture is one pixel of the screen.
+            picture.SetStretch(CompositionStretch::None)?;
+            picture.SetHorizontalAlignmentRatio(0.0)?;
+            picture.SetVerticalAlignmentRatio(0.0)?;
+            picture.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
+            let sprite = compositor.CreateSpriteVisual()?;
+            sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            sprite.SetBrush(&picture)?;
+            target.SetRoot(&sprite)?;
+            let glass = make(&compositor, &picture).ok();
+            Ok(Backing { _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        self.look.get()
+    }
+    /// Never flashes if the picture is opaque at that moment: put the glass under it first and thin the body
+    /// after that; on the way back thicken the body, and take the glass away once such a picture is out.
+    pub fn set(&self, look: Look) -> Result<()> {
+        if look == self.look.get() {
+            return Ok(());
+        }
+        match (look, &self.glass) {
+            (Look::Solid, _) => self.sprite.SetBrush(&self.picture)?,
+            (Look::Glass, Some(b)) => self.sprite.SetBrush(b)?,
+            (Look::Glass, None) => return Err(E_NOTIMPL.into()),
+        }
+        self.look.set(look);
+        Ok(())
+    }
+    /// `dark`: 1 for dark, 0 for light, and anything between on the way from one to the other. The glass takes a
+    /// little of the colour of the accent, or it would be plain grey in front of a white page.
+    pub fn tone(&self, dark: f32, accent: Colour) -> Result<()> {
+        if let Some(b) = &self.glass {
+            let (p, set) = (Pane::at(dark), b.Properties()?);
+            // As bright as without the tint.
+            let bright = (0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b).max(0.05);
+            let t = [accent.r, accent.g, accent.b].map(|c| 1.0 + (c / bright - 1.0) * TINT);
+            // In light glass the floor carries most of the light, so that is what is tinted there.
+            let r = t.map(|t| p.range * (1.0 + (t - 1.0) * dark));
+            let f = t.map(|t| p.floor * (1.0 + (t - 1.0) * (1.0 - dark)));
+            for (n, v) in PROPS.iter().zip([r, [p.bend; 3], f].concat()) {
+                set.InsertScalar(&HSTRING::from(*n), v)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The picture over (what is behind, livelier and toned down, where the picture has a body).
+fn make(compositor: &Compositor, picture: &CompositionSurfaceBrush) -> Result<CompositionEffectBrush> {
+    let from = |n: &HSTRING| CompositionEffectSourceParameter::Create(n)?.cast::<IGraphicsEffectSource>();
+    let lively = node(CLSID_D2D1Saturation, vec![Number::F32(LIVELY)], vec![from(h!("behind"))?]);
+    let mut curve = vec![];
+    for _ in 0..3 {
+        curve.extend([Number::F32(DARK.range), Number::F32(DARK.bend), Number::F32(DARK.floor), Number::Bool(false)]);
+    }
+    curve.extend([Number::F32(1.0), Number::F32(1.0), Number::F32(0.0), Number::Bool(true), Number::Bool(true)]);
+    let toned = named(h!("tone"), CLSID_D2D1GammaTransfer, curve, vec![lively?.cast()?]);
+    let k = 1.0 / (FULL - BARE);
+    let mut only_alpha = vec![0.0; 20];
+    (only_alpha[15], only_alpha[19]) = (k, -BARE * k);
+    let shape = node(
+        CLSID_D2D1ColorMatrix,
+        vec![Number::Floats(only_alpha), Number::U32(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0 as u32), Number::Bool(true)],
+        vec![from(h!("picture"))?],
+    );
+    let cut = node(CLSID_D2D1AlphaMask, vec![], vec![toned?.cast()?, shape?.cast()?]);
+    let all: IGraphicsEffect = node(CLSID_D2D1Composite, vec![Number::U32(D2D1_COMPOSITE_MODE_SOURCE_OVER.0 as u32)], vec![cut?.cast()?, from(h!("picture"))?])?;
+    let names: windows_collections::IIterable<HSTRING> = PROPS.iter().map(|n| HSTRING::from(*n)).collect::<Vec<_>>().into();
+    let brush = compositor.CreateEffectFactoryWithProperties(&all, &names)?.CreateBrush()?;
+    brush.SetSourceParameter(h!("behind"), &compositor.CreateHostBackdropBrush()?)?;
+    brush.SetSourceParameter(h!("picture"), picture)?;
+    Ok(brush)
+}
+const PROPS: [&str; 9] = [
+    "tone.RedAmplitude",
+    "tone.GreenAmplitude",
+    "tone.BlueAmplitude",
+    "tone.RedExponent",
+    "tone.GreenExponent",
+    "tone.BlueExponent",
+    "tone.RedOffset",
+    "tone.GreenOffset",
+    "tone.BlueOffset",
+];
+
+/// The frame of the screen: the body with the opening cut out of it, the shadow it throws into the opening and,
+/// on glass, the light at its edge.
+pub struct Frame {
+    size: (f32, f32),
+    scale: f32,
+    /// The body in black at half the size, and the same blurred: that is the shadow. A stroke for every layer of it
+    /// would keep the processor busy for longer than a picture may take.
+    small: ID2D1Bitmap1,
+    shadow: ID2D1Bitmap1,
+    blur: ID2D1Effect,
+    /// The blurred opening in white, for the light that enters the glass at its edge.
+    light: ID2D1Bitmap1,
+    invert: ID2D1Effect,
+    glow: ID2D1BitmapBrush1,
+    ink: ID2D1SolidColorBrush,
+    /// The shape drawn last, and the body made of it. Kept while the shape stands still, as it does while music
+    /// plays or a slider is pulled.
+    last: Vec<Bend>,
+    body: Option<ID2D1GeometryRealization>,
+    lit: bool,
+    edge: Edge,
+}
+/// How soft the shadow is.
+const SOFT: f32 = 7.0;
+const HALF: f32 = 0.5;
+
+impl Frame {
+    /// `w` and `h` are pixels.
+    pub fn new(dc: &ID2D1DeviceContext, w: i32, h: i32, scale: f32) -> Result<Frame> {
+        unsafe {
+            let how = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let size = D2D_SIZE_U { width: (w as u32).div_ceil(2), height: (h as u32).div_ceil(2) };
+            let make = || dc.CreateBitmap(size, None, 0, &how);
+            let (small, shadow, light) = (make()?, make()?, make()?);
+            let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+            blur.SetInput(0, &small, true);
+            blur.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &(SOFT * scale * HALF).to_le_bytes())?;
+            // Or the shadow would fade towards the edges of the screen.
+            blur.SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &D2D1_BORDER_MODE_HARD.0.to_le_bytes())?;
+            let invert = dc.CreateEffect(&CLSID_D2D1ColorMatrix)?;
+            invert.SetInput(0, &shadow, true);
+            // White, where there is no shadow. Premultiplied, so all four are the same.
+            let mut m = [0f32; 20];
+            m[12..16].fill(-1.0);
+            m[16..20].fill(1.0);
+            invert.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_MATRIX_5X4, &m.map(f32::to_le_bytes).concat())?;
+            invert.SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0.to_le_bytes())?;
+            let k = 1.0 / (HALF * scale);
+            let stretch = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: 0.0, M32: 0.0 };
+            let glow = dc.CreateBitmapBrush(
+                &light,
+                Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                    extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                    extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                    interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+                }),
+                Some(&D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: stretch }),
+            )?;
+            let ink = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+            Ok(Frame {
+                size: (w as f32 / scale, h as f32 / scale),
+                scale,
+                small,
+                shadow,
+                blur,
+                light,
+                invert,
+                glow,
+                ink,
+                last: vec![],
+                body: None,
+                lit: false,
+                edge: Edge { turns: HashMap::new() },
+            })
+        }
+    }
+    /// Has to be the first thing in an empty picture. `glass` is 0 for an opaque body and 1 for one on glass.
+    pub fn draw(&mut self, dc: &ID2D1DeviceContext, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) -> Result<()> {
+        unsafe {
+            let dc1: ID2D1DeviceContext1 = dc.cast()?;
+            if self.body.is_none() || self.last != opening {
+                self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, &opening)?, 0.1 / self.scale)?);
+                self.last = opening;
+                self.lit = false;
+                self.soften(&dc1)?;
+            }
+            let (Some(shape), lit) = (&self.body, glass > 0.0) else { return Ok(()) };
+            if lit && !self.lit {
+                paint(dc, &self.light, 1.0, || {
+                    dc.DrawImage(&self.invert.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+                    Ok(())
+                })?;
+                self.lit = true;
+            }
+            // Half of it lies under the body, so at the edge it is half as strong as in the picture of it.
+            let all = D2D_RECT_F { left: 0.0, top: 0.0, right: self.size.0, bottom: self.size.1 };
+            dc.DrawBitmap(&self.shadow, Some(&all), pane.shade * 2.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            // The body takes the place of the shadow instead of lying on it, or the shadow would shine through the glass.
+            self.ink.SetColor(&D2D1_COLOR_F { r: body.r, g: body.g, b: body.b, a: 1.0 + (pane.body - 1.0) * glass });
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+            dc1.DrawGeometryRealization(shape, &self.ink);
+            if lit {
+                dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+                self.glow.SetOpacity(pane.glow * 2.0 * glass);
+                dc1.DrawGeometryRealization(shape, &self.glow);
+                self.edge.draw(dc, &self.last, pane.rim * glass, 1.0 / self.scale)?;
+            }
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+            Ok(())
+        }
+    }
+    unsafe fn soften(&self, dc: &ID2D1DeviceContext1) -> Result<()> {
+        let Some(shape) = &self.body else { return Ok(()) };
+        unsafe {
+            self.ink.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+            paint(dc, &self.small, HALF * self.scale, || {
+                dc.DrawGeometryRealization(shape, &self.ink);
+                Ok(())
+            })?;
+            paint(dc, &self.shadow, 1.0, || {
+                dc.DrawImage(&self.blur.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
+                Ok(())
+            })
+        }
+    }
+    /// Everything but the opening.
+    unsafe fn around(&self, dc: &ID2D1DeviceContext, bends: &[Bend]) -> Result<ID2D1PathGeometry> {
+        unsafe {
+            let g = dc.GetFactory()?.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            let (l, t, r, b) = (-60.0, -60.0, self.size.0 + 60.0, self.size.1 + 60.0);
+            s.BeginFigure(pt((l, t)), D2D1_FIGURE_BEGIN_FILLED);
+            s.AddLines(&[pt((r, t)), pt((r, b)), pt((l, b))]);
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if let Some(b) = bends.first() {
+                s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_FILLED);
+                for b in bends {
+                    s.AddLines(&[pt(b.from)]);
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            s.Close()?;
+            Ok(g)
+        }
+    }
+}
+/// Draw into another bitmap for a moment.
+unsafe fn paint(dc: &ID2D1DeviceContext, on: &ID2D1Bitmap1, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<()> {
+    unsafe {
+        let (target, mut place) = (dc.GetTarget()?, Matrix3x2::default());
+        dc.GetTransform(&mut place);
+        dc.SetTarget(on);
+        dc.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
+        dc.Clear(None);
+        let done = draw();
+        dc.SetTarget(&target);
+        dc.SetTransform(&place);
+        done
+    }
+}
+
+/// The light comes from the top left; the edges that face it are bright, those that face away catch a little from
+/// the inside, and those along it are nearly dark.
+struct Edge {
+    /// One brush for every turn from one direction to another.
+    turns: HashMap<[i8; 4], ID2D1LinearGradientBrush>,
+}
+const SUN: (f32, f32) = (-0.55, -0.835);
+
+fn shine(n: (f32, f32)) -> f32 {
+    let f = n.0 * SUN.0 + n.1 * SUN.1;
+    0.10 + if f > 0.0 { 0.90 * f.powf(1.6) } else { 0.50 * (-f).powf(1.6) }
+}
+
+impl Edge {
+    /// Draw it `width` wide, inside the glass and right at its edge. Meant to be added to what is there: that way the
+    /// pieces meet without a gap.
+    fn draw(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], strength: f32, width: f32) -> Result<()> {
+        let opening = &inset(opening, width / 2.0)[..];
+        let factory: ID2D1Factory = unsafe { dc.GetFactory()? };
+        for (i, b) in opening.iter().enumerate() {
+            let before = opening[(i + opening.len() - 1) % opening.len()].to;
+            if let Some(n) = way(before, b.from) {
+                let brush = self.brush(dc, n, n)?;
+                unsafe {
+                    brush.SetOpacity(strength);
+                    dc.DrawLine(pt(before), pt(b.from), brush, width, None);
+                }
+            }
+            if let (Some(n), Some(m)) = (way(b.from, b.c1), way(b.c2, b.to)) {
+                let brush = self.brush(dc, n, m)?;
+                unsafe {
+                    brush.SetOpacity(strength);
+                    brush.SetStartPoint(pt(b.from));
+                    brush.SetEndPoint(pt(b.to));
+                    let g = factory.CreatePathGeometry()?;
+                    let s = g.Open()?;
+                    s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_HOLLOW);
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
+                    s.EndFigure(D2D1_FIGURE_END_OPEN);
+                    s.Close()?;
+                    dc.DrawGeometry(&g, brush, width, None);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn brush(&mut self, dc: &ID2D1DeviceContext, a: (f32, f32), b: (f32, f32)) -> Result<&ID2D1LinearGradientBrush> {
+        let key = [a.0, a.1, b.0, b.1].map(|v| (v * 60.0).round() as i8);
+        if !self.turns.contains_key(&key) {
+            let stops: [D2D1_GRADIENT_STOP; 7] = std::array::from_fn(|i| {
+                let t = i as f32 / 6.0;
+                let n = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                let l = n.0.hypot(n.1).max(0.01);
+                D2D1_GRADIENT_STOP { position: t, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: shine((n.0 / l, n.1 / l)) } }
+            });
+            let made = unsafe {
+                let stops = dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)?
+            };
+            self.turns.insert(key, made);
+        }
+        Ok(&self.turns[&key])
+    }
+}
+/// Which way is out of the glass and into the opening, on the way from `a` to `b`.
+fn way(a: (f32, f32), b: (f32, f32)) -> Option<(f32, f32)> {
+    let l = (b.0 - a.0).hypot(b.1 - a.1);
+    (l > 0.01).then(|| (-(b.1 - a.1) / l, (b.0 - a.0) / l))
+}
+/// The same line, further inside the glass by `d`.
+fn inset(opening: &[Bend], d: f32) -> Vec<Bend> {
+    let by = |p: (f32, f32), n: Option<(f32, f32)>| n.map_or(p, |n| (p.0 - n.0 * d, p.1 - n.1 * d));
+    opening
+        .iter()
+        .map(|b| {
+            let (n, m) = (way(b.from, b.c1), way(b.c2, b.to));
+            Bend { from: by(b.from, n), c1: by(b.c1, n), c2: by(b.c2, m), to: by(b.to, m) }
+        })
+        .collect()
+}
+fn pt(p: (f32, f32)) -> Vector2 {
+    Vector2 { X: p.0, Y: p.1 }
+}

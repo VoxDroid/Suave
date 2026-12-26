@@ -1,0 +1,686 @@
+//! What is being played, in whichever program, from the media controls of Windows (GlobalSystemMediaTransportControls).
+use super::picture::{self, Picture};
+use super::sound::{lock, Nudge};
+use super::Post;
+use std::hash::{DefaultHasher, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::Foundation::TypedEventHandler;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSession as Session;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
+use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
+use windows::Storage::Streams::{Buffer, DataReader, IRandomAccessStreamReference, InputStreamOptions};
+
+#[derive(Clone, Debug)]
+pub struct Track {
+    /// The app id of the program that plays.
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<Arc<Picture>>,
+    pub playing: bool,
+    /// Seconds into it at the moment `at`, and how long it is; 0 when unknown (live streams).
+    pub position: f64,
+    pub length: f64,
+    pub at: Instant,
+    pub next: bool,
+    pub previous: bool,
+    pub seek: bool,
+}
+impl Track {
+    /// Where it is by now.
+    pub fn now(&self) -> f64 {
+        self.reading(Instant::now())
+    }
+    fn reading(&self, when: Instant) -> f64 {
+        reading(self.playing, self.position, self.length, self.at, when)
+    }
+}
+fn reading(playing: bool, position: f64, length: f64, at: Instant, when: Instant) -> f64 {
+    let gone = if playing { when.saturating_duration_since(at).as_secs_f64() } else { 0.0 };
+    let p = (position + gone).max(0.0);
+    if length > 0.0 {
+        p.min(length)
+    } else {
+        p
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cmd {
+    Toggle,
+    Next,
+    Previous,
+    /// Seconds from the start.
+    Seek(f64),
+}
+/// Runs until the sender is dropped. Posts the current track or None, whenever something worth showing has changed: not for every
+/// tick of the position, only when it jumps by more than about a second from where it should be. When several programs play, the one
+/// that started last; a paused one stays until another plays or it is closed. The cover is at most 400 pixels wide, is
+/// only decoded once for each song, and keeps the same Arc while it is the same picture. Browsers send title and
+/// cover late and in pieces: never show the cover of the song before with the new title. Never blocks on a program that hangs.
+pub fn start(post: Post<Option<Track>>) -> Sender<Cmd> {
+    let (tx, rx) = channel();
+    super::spawn("media", move || run(rx, post));
+    tx
+}
+
+/// Is this worth telling, given what was told last?
+fn news(old: &Option<Track>, new: &Option<Track>, when: Instant) -> bool {
+    let (Some(a), Some(b)) = (old, new) else { return old.is_some() != new.is_some() };
+    let same_cover = match (&a.cover, &b.cover) {
+        (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+        (x, y) => x.is_none() && y.is_none(),
+    };
+    !same_cover
+        || (&a.app, &a.title, &a.artist) != (&b.app, &b.title, &b.artist)
+        || (a.playing, a.next, a.previous, a.seek) != (b.playing, b.next, b.previous, b.seek)
+        || (a.length - b.length).abs() > 1.0
+        || (a.reading(when) - b.reading(when)).abs() > 1.2
+}
+
+// ---- Position ----
+
+/// What the timeline of a program says, in steps of 100 ns.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Raw {
+    start: i64,
+    end: i64,
+    position: i64,
+    /// When the position was true, as Windows counts time; 0 when the program does not say.
+    stamp: i64,
+}
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    raw: Raw,
+    playing: bool,
+    position: f64,
+    length: f64,
+    at: Instant,
+}
+const SECOND: f64 = 1e7;
+
+fn clock(before: Option<Clock>, raw: Raw, playing: bool, rate: f64, stamp_now: i64, when: Instant) -> Clock {
+    // Saturating: these numbers come from other programs.
+    let length = (raw.end.saturating_sub(raw.start) as f64 / SECOND).max(0.0);
+    let position = match before {
+        // Nothing new from the program, only perhaps a pause or a resume: carry on from what we had.
+        Some(c) if c.raw == raw => reading(c.playing, c.position, length, c.at, when),
+        _ => {
+            let mut age = if playing && raw.stamp > 0 { stamp_now.saturating_sub(raw.stamp) as f64 / SECOND } else { 0.0 };
+            // A time from the future or from days ago is a program that does not keep it.
+            if !(0.0..86_400.0).contains(&age) {
+                age = 0.0;
+            }
+            raw.position.saturating_sub(raw.start) as f64 / SECOND + age * rate
+        }
+    };
+    let position = position.max(0.0);
+    Clock { raw, playing, position: if length > 0.0 { position.min(length) } else { position }, length, at: when }
+}
+fn file_time() -> i64 {
+    // Windows counts from 1601.
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| (d.as_nanos() / 100) as i64 + 11_644_473_600 * 10_000_000)
+}
+
+// ---- Covers ----
+
+/// How long a picture that is still the one of the song before is not believed.
+const DOUBT: Duration = Duration::from_millis(1500);
+const WIDEST: u32 = 400;
+const HEAVIEST: u64 = 16 << 20;
+
+/// What is known about the song of one program.
+#[derive(Default)]
+struct Song {
+    title: String,
+    artist: String,
+    album: String,
+    /// Stands for the picture that is shown with it.
+    print: Option<u64>,
+    cover: Option<Arc<Picture>>,
+    /// The picture of the song before, and until when it is doubted.
+    old: Option<(u64, Instant)>,
+    /// The last one decoded, so that it is not done twice and the same picture stays the same Arc.
+    decoded: Option<(u64, Option<Arc<Picture>>)>,
+}
+struct Answer {
+    title: String,
+    artist: String,
+    album: String,
+    picture: Option<Vec<u8>>,
+}
+impl Song {
+    /// Take in what a program has said. Gives back how long to wait before asking again, when the picture is doubted.
+    fn learn(&mut self, a: Answer, when: Instant, decode: impl Fn(&[u8]) -> Option<Picture>) -> Option<Duration> {
+        // Some add the artist a moment after the title; that is not another song.
+        let same = a.title == self.title && (a.artist == self.artist || a.artist.is_empty() || self.artist.is_empty());
+        if !same {
+            // Two songs of one album rightly share their picture.
+            let one_album = !a.album.is_empty() && a.album == self.album && a.artist == self.artist;
+            let old = self.print.or(self.old.map(|(p, _)| p));
+            self.old = if one_album { None } else { old.map(|p| (p, when + DOUBT)) };
+            self.print = None;
+            self.cover = None;
+        }
+        self.title = a.title;
+        if !a.artist.is_empty() || !same {
+            self.artist = a.artist;
+        }
+        self.album = a.album;
+        // Without a picture what we have stays: they often come in a message of their own.
+        let bytes = a.picture.filter(|b| !b.is_empty())?;
+        let print = {
+            let mut h = DefaultHasher::new();
+            h.write(&bytes);
+            h.finish()
+        };
+        if let Some((old, until)) = self.old {
+            if old == print && when < until {
+                return Some(until - when);
+            }
+        }
+        self.old = None;
+        if self.print != Some(print) {
+            let cover = match &self.decoded {
+                Some((p, cover)) if *p == print => cover.clone(),
+                _ => decode(&bytes).map(Arc::new),
+            };
+            self.decoded = Some((print, cover.clone()));
+            self.print = Some(print);
+            self.cover = cover;
+        }
+        None
+    }
+}
+
+// ---- Asking a program ----
+
+/// The answer to one question, filled in as it comes. It is delivered when it is dropped, so that every way out of the chain
+/// of calls delivers what there is by then. A program that hangs never drops it, and nothing waits for it.
+struct Reply {
+    inbox: Arc<Mutex<Vec<(u64, u32, Answer)>>>,
+    nudge: Nudge,
+    seat: u64,
+    number: u32,
+    answer: Option<Answer>,
+}
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(a) = self.answer.take() {
+            lock(&self.inbox).push((self.seat, self.number, a));
+            self.nudge.now();
+        }
+    }
+}
+fn ask(session: &Session, mut reply: Reply) {
+    let Ok(op) = session.TryGetMediaPropertiesAsync() else { return };
+    let _ = op.when(move |properties| {
+        let Ok(p) = properties else { return };
+        let text = |t: windows::core::Result<windows::core::HSTRING>| t.map(|s| s.to_string_lossy()).unwrap_or_default();
+        reply.answer = Some(Answer { title: text(p.Title()), artist: text(p.Artist()), album: text(p.AlbumTitle()), picture: None });
+        if let Ok(thumbnail) = p.Thumbnail() {
+            read(&thumbnail, reply);
+        }
+    });
+}
+fn read(from: &IRandomAccessStreamReference, mut reply: Reply) {
+    let Ok(op) = from.OpenReadAsync() else { return };
+    let _ = op.when(move |stream| {
+        let Ok(stream) = stream else { return };
+        let size = stream.Size().unwrap_or(0);
+        if size == 0 || size > HEAVIEST {
+            return;
+        }
+        let Ok(buffer) = Buffer::Create(size as u32) else { return };
+        let Ok(op) = stream.ReadAsync(&buffer, size as u32, InputStreamOptions::None) else { return };
+        let _ = op.when(move |filled| {
+            let bytes = || -> windows::core::Result<Vec<u8>> {
+                let filled = filled?;
+                let mut bytes = vec![0; filled.Length()? as usize];
+                DataReader::FromBuffer(&filled)?.ReadBytes(&mut bytes)?;
+                Ok(bytes)
+            };
+            if let (Some(a), Ok(b)) = (reply.answer.as_mut(), bytes()) {
+                a.picture = Some(b);
+            }
+        });
+    });
+}
+
+// ---- One program ----
+
+/// One program that offers its controls, and what we have heard of it.
+struct Seat {
+    id: u64,
+    app: String,
+    session: Session,
+    tokens: [Option<i64>; 3],
+    /// Set by the program's own event: what it plays has to be asked for again.
+    stale: Arc<AtomicBool>,
+    asked: u32,
+    answered: u32,
+    song: Option<Song>,
+    again: Option<Instant>,
+    playing: bool,
+    /// Counts up each time one of them starts to play.
+    started: u64,
+    closed: bool,
+    clock: Option<Clock>,
+}
+impl Seat {
+    fn listen(&mut self, nudge: &Nudge) {
+        let (stale, n) = (self.stale.clone(), nudge.clone());
+        let media = TypedEventHandler::new(move |_, _| {
+            stale.store(true, SeqCst);
+            n.now();
+            Ok(())
+        });
+        let n = nudge.clone();
+        let playback = TypedEventHandler::new(move |_, _| {
+            n.now();
+            Ok(())
+        });
+        let n = nudge.clone();
+        let timeline = TypedEventHandler::new(move |_, _| {
+            n.now();
+            Ok(())
+        });
+        self.tokens = [self.session.MediaPropertiesChanged(&media).ok(), self.session.PlaybackInfoChanged(&playback).ok(), self.session.TimelinePropertiesChanged(&timeline).ok()];
+        self.stale.store(true, SeqCst);
+    }
+    fn deafen(&mut self) {
+        let [media, playback, timeline] = std::mem::take(&mut self.tokens);
+        if let Some(t) = media {
+            let _ = self.session.RemoveMediaPropertiesChanged(t);
+        }
+        if let Some(t) = playback {
+            let _ = self.session.RemovePlaybackInfoChanged(t);
+        }
+        if let Some(t) = timeline {
+            let _ = self.session.RemoveTimelinePropertiesChanged(t);
+        }
+    }
+}
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.deafen();
+    }
+}
+/// Which to show: the one that started last among those that play, else the one already shown, else what Windows thinks.
+fn choose(seats: &[(u64, bool, u64, bool)], shown: Option<u64>, windows: Option<u64>) -> Option<u64> {
+    // (id, playing, started, closed)
+    let open = |id: Option<u64>| id.filter(|id| seats.iter().any(|s| s.0 == *id && !s.3));
+    let latest = seats.iter().filter(|s| s.1 && !s.3).max_by_key(|s| s.2).map(|s| s.0);
+    latest.or_else(|| open(shown)).or_else(|| open(windows)).or_else(|| seats.iter().find(|s| !s.3).map(|s| s.0))
+}
+
+// ---- The thread ----
+
+/// The program the buttons speak to, and where its timeline begins.
+type Target = Arc<Mutex<Option<(Session, i64)>>>;
+
+struct Player {
+    post: Post<Option<Track>>,
+    manager: Manager,
+    nudge: Nudge,
+    inbox: Arc<Mutex<Vec<(u64, u32, Answer)>>>,
+    /// The list of programs has changed.
+    moved: Arc<AtomicBool>,
+    seats: Vec<Seat>,
+    count: u64,
+    shown: Option<u64>,
+    target: Target,
+    told: Option<Option<Track>>,
+    tokens: [Option<i64>; 2],
+}
+impl Player {
+    fn listen(&mut self) {
+        let (moved, n) = (self.moved.clone(), self.nudge.clone());
+        let list = TypedEventHandler::new(move |_, _| {
+            moved.store(true, SeqCst);
+            n.now();
+            Ok(())
+        });
+        let n = self.nudge.clone();
+        let current = TypedEventHandler::new(move |_, _| {
+            n.now();
+            Ok(())
+        });
+        self.tokens = [self.manager.SessionsChanged(&list).ok(), self.manager.CurrentSessionChanged(&current).ok()];
+    }
+    /// Make the seats match the programs that are there, keeping what is known of those that stayed.
+    fn seat(&mut self) {
+        let Ok(sessions) = self.manager.GetSessions() else { return };
+        let mut before = std::mem::take(&mut self.seats);
+        for session in sessions {
+            let app = session.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+            // The very same object first; Windows may also hand out a new one for a program we know.
+            let known = before.iter().position(|s| s.session == session).or_else(|| before.iter().position(|s| s.app == app));
+            let seat = match known {
+                Some(i) => {
+                    let mut seat = before.remove(i);
+                    if seat.session != session {
+                        seat.deafen();
+                        seat.session = session;
+                        seat.listen(&self.nudge);
+                    }
+                    seat
+                }
+                None => {
+                    self.count += 1;
+                    let mut seat = Seat {
+                        id: self.count,
+                        app,
+                        session,
+                        tokens: [None; 3],
+                        stale: Arc::default(),
+                        asked: 0,
+                        answered: 0,
+                        song: None,
+                        again: None,
+                        playing: false,
+                        started: 0,
+                        closed: false,
+                        clock: None,
+                    };
+                    seat.listen(&self.nudge);
+                    seat
+                }
+            };
+            self.seats.push(seat);
+        }
+    }
+    fn refresh(&mut self) {
+        if self.moved.swap(false, SeqCst) {
+            self.seat();
+        }
+        let current = self.manager.GetCurrentSession().ok().and_then(|c| {
+            let app = c.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+            let seat = self.seats.iter().find(|s| s.session == c).or_else(|| self.seats.iter().find(|s| s.app == app));
+            seat.map(|s| s.id)
+        });
+        // Who has started to play? Windows' own choice last, so that it wins when several are found playing at once.
+        let mut order: Vec<usize> = (0..self.seats.len()).collect();
+        order.sort_by_key(|&i| Some(self.seats[i].id) == current);
+        for i in order {
+            let seat = &mut self.seats[i];
+            let status = seat.session.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).unwrap_or(Status::Closed);
+            // Between two songs a program says it is changing, which is neither a stop nor a new start.
+            let playing = status == Status::Playing || (status == Status::Changing && seat.playing);
+            if playing && !seat.playing {
+                self.count += 1;
+                seat.started = self.count;
+            }
+            (seat.playing, seat.closed) = (playing, status == Status::Closed);
+        }
+        let facts: Vec<_> = self.seats.iter().map(|s| (s.id, s.playing, s.started, s.closed)).collect();
+        let mut chosen = choose(&facts, self.shown, current);
+
+        let now = Instant::now();
+        let answers = std::mem::take(&mut *lock(&self.inbox));
+        for (id, number, answer) in answers {
+            let Some(seat) = self.seats.iter_mut().find(|s| s.id == id) else { continue };
+            // A late answer to an early question must not undo a newer one.
+            if number < seat.answered {
+                continue;
+            }
+            seat.answered = number;
+            let song = seat.song.get_or_insert_with(Song::default);
+            let title = song.title.clone();
+            let wait = song.learn(answer, now, |b| picture::decode(b, WIDEST));
+            if song.title != title {
+                seat.clock = None;
+            }
+            seat.again = wait.map(|w| now + w);
+            if let Some(w) = wait {
+                self.nudge.after(w + Duration::from_millis(50));
+            }
+        }
+
+        // Only the one to be shown is asked what it plays, so covers that nobody sees are never read or decoded.
+        if let Some(seat) = self.seats.iter_mut().find(|s| Some(s.id) == chosen) {
+            let due = seat.again.is_some_and(|t| now >= t);
+            if due {
+                seat.again = None;
+            }
+            if seat.stale.swap(false, SeqCst) || due {
+                seat.asked += 1;
+                let reply = Reply { inbox: self.inbox.clone(), nudge: self.nudge.clone(), seat: seat.id, number: seat.asked, answer: None };
+                ask(&seat.session, reply);
+            }
+            // Until a new one has answered, the one before stays: better than a gap.
+            if seat.song.is_none() && self.seats.iter().any(|s| Some(s.id) == self.shown && !s.closed) {
+                chosen = self.shown;
+            }
+        }
+        self.shown = chosen;
+        let (track, target) = match self.seats.iter_mut().find(|s| Some(s.id) == chosen) {
+            Some(seat) => track(seat, now),
+            None => (None, None),
+        };
+        *lock(&self.target) = target;
+        if self.told.as_ref().is_none_or(|told| news(told, &track, now)) {
+            self.told = Some(track.clone());
+            (self.post)(track);
+        }
+    }
+}
+impl Drop for Player {
+    fn drop(&mut self) {
+        let [list, current] = self.tokens;
+        if let Some(t) = list {
+            let _ = self.manager.RemoveSessionsChanged(t);
+        }
+        if let Some(t) = current {
+            let _ = self.manager.RemoveCurrentSessionChanged(t);
+        }
+    }
+}
+/// The state of one program as the track to show.
+fn track(seat: &mut Seat, now: Instant) -> (Option<Track>, Option<(Session, i64)>) {
+    let Some(song) = &seat.song else { return (None, None) };
+    // Some programs offer controls with nothing to play.
+    if seat.closed || (song.title.is_empty() && !seat.playing) {
+        return (None, None);
+    }
+    let info = seat.session.GetPlaybackInfo().ok();
+    let rate = info.as_ref().and_then(|i| i.PlaybackRate().and_then(|r| r.Value()).ok()).unwrap_or(1.0);
+    let controls = info.and_then(|i| i.Controls().ok());
+    let allows = |ask: fn(&windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackControls) -> windows::core::Result<bool>| {
+        controls.as_ref().is_some_and(|c| ask(c).unwrap_or(false))
+    };
+    let line = seat.session.GetTimelineProperties().ok();
+    let raw = line.map_or_else(Raw::default, |t| Raw {
+        start: t.StartTime().map_or(0, |v| v.Duration),
+        end: t.EndTime().map_or(0, |v| v.Duration),
+        position: t.Position().map_or(0, |v| v.Duration),
+        stamp: t.LastUpdatedTime().map_or(0, |v| v.UniversalTime),
+    });
+    let c = clock(seat.clock, raw, seat.playing, rate, file_time(), now);
+    seat.clock = Some(c);
+    let track = Track {
+        app: seat.app.clone(),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        cover: song.cover.clone(),
+        playing: seat.playing,
+        position: c.position,
+        length: c.length,
+        at: c.at,
+        next: allows(|c| c.IsNextEnabled()),
+        previous: allows(|c| c.IsPreviousEnabled()),
+        seek: allows(|c| c.IsPlaybackPositionEnabled()) && c.length > 0.0,
+    };
+    (Some(track), Some((seat.session.clone(), raw.start)))
+}
+/// Ask and do not wait: the answer comes back through the events, and a program that hangs holds nobody up.
+fn command((session, start): &(Session, i64), c: Cmd) {
+    let _ = match c {
+        Cmd::Toggle => session.TryTogglePlayPauseAsync(),
+        Cmd::Next => session.TrySkipNextAsync(),
+        Cmd::Previous => session.TrySkipPreviousAsync(),
+        Cmd::Seek(s) => session.TryChangePlaybackPositionAsync(start.saturating_add((s.max(0.0) * SECOND) as i64)),
+    };
+}
+
+fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
+    let Ok(manager) = Manager::RequestAsync().and_then(|op| op.join()) else {
+        // A Windows without media features: there is never anything to show.
+        post(None);
+        return commands.iter().for_each(drop);
+    };
+    let player: Arc<Mutex<Option<Player>>> = Arc::default();
+    let weak = Arc::downgrade(&player);
+    let nudge = Nudge::new(move || {
+        let Some(player) = weak.upgrade() else { return };
+        if let Some(p) = lock(&player).as_mut() {
+            p.refresh();
+        };
+    });
+    let target = Target::default();
+    {
+        let mut slot = lock(&player);
+        let mut p = Player {
+            post,
+            manager,
+            nudge: nudge.clone(),
+            inbox: Arc::default(),
+            moved: Arc::new(AtomicBool::new(true)),
+            seats: vec![],
+            count: 0,
+            shown: None,
+            target: target.clone(),
+            told: None,
+            tokens: [None; 2],
+        };
+        p.listen();
+        p.refresh();
+        *slot = Some(p);
+    }
+    // The commands do not go through the player, so that a slow look never delays a button.
+    while let Ok(first) = commands.recv() {
+        let mut waiting = vec![first];
+        for c in commands.try_iter().take(64) {
+            // Of a pulled position only the last counts; every press of a button does.
+            if matches!(c, Cmd::Seek(_)) {
+                waiting.retain(|w| !matches!(w, Cmd::Seek(_)));
+            }
+            waiting.push(c);
+        }
+        let Some(to) = lock(&target).clone() else { continue };
+        for c in waiting {
+            command(&to, c);
+        }
+    }
+    let last = lock(&player).take();
+    drop(last);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(position: f64, playing: bool, at: Instant) -> Option<Track> {
+        let (app, title, artist) = ("a".into(), "t".into(), "r".into());
+        Some(Track { app, title, artist, cover: None, playing, position, length: 100.0, at, next: true, previous: true, seek: true })
+    }
+    #[test]
+    fn a_track_moves_on_while_it_plays_and_not_past_its_end() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        assert_eq!(track(10.0, true, t).map(|x| x.reading(at(5))), Some(15.0));
+        assert_eq!(track(10.0, false, t).map(|x| x.reading(at(5))), Some(10.0));
+        assert_eq!(track(10.0, true, t).map(|x| x.reading(at(500))), Some(100.0));
+        assert!(track(10.0, true, t).is_some_and(|x| x.now() >= 10.0));
+    }
+    #[test]
+    fn only_a_jump_is_news_not_the_passing_of_time() {
+        let t = Instant::now();
+        let later = t + Duration::from_secs(5);
+        assert!(!news(&track(10.0, true, t), &track(15.0, true, later), later));
+        assert!(!news(&track(10.0, true, t), &track(15.9, true, later), later));
+        assert!(news(&track(10.0, true, t), &track(40.0, true, later), later));
+        assert!(news(&track(10.0, true, t), &track(15.0, false, later), later));
+        assert!(news(&None, &track(1.0, true, t), t));
+        assert!(!news(&None, &None, t));
+    }
+    #[test]
+    fn a_pause_without_a_new_timeline_stops_where_it_is() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let second = 10_000_000;
+        let raw = Raw { start: 0, end: 100 * second, position: 10 * second, stamp: 1000 * second };
+        let a = clock(None, raw, true, 1.0, 1002 * second, t);
+        assert_eq!((a.position, a.length), (12.0, 100.0));
+        // Paused five seconds later, and resumed a minute after that.
+        let b = clock(Some(a), raw, false, 1.0, 1007 * second, at(5));
+        assert_eq!(b.position, 17.0);
+        let c = clock(Some(b), raw, true, 1.0, 1067 * second, at(65));
+        assert_eq!(c.position, 17.0);
+        assert_eq!(clock(Some(c), raw, true, 1.0, 0, at(75)).position, 27.0);
+        // A program that keeps no time, and one that is new while paused.
+        assert_eq!(clock(None, Raw { stamp: 0, ..raw }, true, 1.0, 5000 * second, t).position, 10.0);
+        assert_eq!(clock(None, raw, false, 1.0, 5000 * second, t).position, 10.0);
+        assert_eq!(clock(None, raw, true, 2.0, 1005 * second, t).position, 20.0);
+    }
+    #[test]
+    fn the_latest_to_play_is_shown_and_a_paused_one_stays() {
+        let s = |id, playing, started| (id, playing, started, false);
+        assert_eq!(choose(&[s(1, true, 5), s(2, true, 9)], Some(1), Some(1)), Some(2));
+        assert_eq!(choose(&[s(1, false, 5), s(2, false, 9)], Some(1), Some(2)), Some(1));
+        assert_eq!(choose(&[s(1, false, 5), s(2, true, 9)], Some(1), Some(1)), Some(2));
+        assert_eq!(choose(&[(1, false, 5, true), s(2, false, 9)], Some(1), None), Some(2));
+        assert_eq!(choose(&[s(1, false, 0), s(2, false, 0)], None, Some(2)), Some(2));
+        assert_eq!(choose(&[], Some(1), None), None);
+    }
+    #[test]
+    fn a_new_title_never_gets_the_old_picture() {
+        let t = Instant::now();
+        let decoded = std::cell::Cell::new(0);
+        let decode = |b: &[u8]| {
+            decoded.set(decoded.get() + 1);
+            Some(Picture { w: 1, h: 1, bgra: b.to_vec() })
+        };
+        let said = |title: &str, album: &str, picture: Option<u8>| Answer { title: title.into(), artist: "who".into(), album: album.into(), picture: picture.map(|p| vec![p; 4]) };
+        let mut song = Song::default();
+        assert_eq!(song.learn(said("one", "", Some(1)), t, decode), None);
+        let first = song.cover.clone().expect("a cover");
+        // The same again: the same Arc, nothing decoded.
+        song.learn(said("one", "", Some(1)), t, decode);
+        assert!(song.cover.as_ref().is_some_and(|c| Arc::ptr_eq(c, &first)));
+        assert_eq!(decoded.get(), 1);
+        // The new title still with the old picture, then with its own.
+        assert!(song.learn(said("two", "", Some(1)), t, decode).is_some());
+        assert!(song.cover.is_none());
+        song.learn(said("two", "", None), t, decode);
+        assert!(song.cover.is_none());
+        song.learn(said("two", "", Some(2)), t, decode);
+        assert_eq!(song.cover.as_ref().map(|c| c.bgra[0]), Some(2));
+        // A picture that stays the same was right after all.
+        song.learn(said("three", "", Some(2)), t, decode);
+        assert!(song.cover.is_none());
+        song.learn(said("three", "", Some(2)), t + DOUBT, decode);
+        assert_eq!(song.cover.as_ref().map(|c| c.bgra[0]), Some(2));
+        assert_eq!(decoded.get(), 2);
+        // Within one album there is nothing to doubt.
+        song.learn(said("four", "lp", Some(3)), t, decode);
+        assert_eq!(song.learn(said("five", "lp", Some(3)), t, decode), None);
+        assert!(song.cover.is_some());
+        // A picture that comes later does not get lost when an update has none.
+        song.learn(said("five", "lp", None), t, decode);
+        assert!(song.cover.is_some());
+    }
+
+    /// Reads who is there, and nothing more.
+    #[test]
+    fn the_media_controls_of_this_computer_can_be_read() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let Ok(manager) = Manager::RequestAsync().and_then(|op| op.join()) else { return };
+        for s in manager.GetSessions().expect("sessions") {
+            assert!(!s.SourceAppUserModelId().expect("app").is_empty());
+            s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).expect("status");
+        }
+    }
+}

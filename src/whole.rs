@@ -1,0 +1,312 @@
+//! What a shell has to do when there is no other: the icons of the notification area, notifications, the switcher behind Alt+Tab, and the
+//! keys that used to belong to Windows.
+use crate::gfx::Gfx;
+use crate::os::keys::{self, Key, Take};
+use crate::os::sound;
+use crate::os::toast::{self, Toast};
+use crate::os::tray::{self, Click, Icon, Which};
+use crate::os::window::{self, Window};
+use crate::shell::{Id, Page, Panel, Shell, BAR};
+use crate::win::Button;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+
+/// A notification that has just come hangs from the bar for so long, and longer while the pointer is on it.
+const READ: Duration = Duration::from_millis(5200);
+/// Alt+Tab pressed and let go faster than this only changes the window; nobody has to see how.
+const GLANCE: Duration = Duration::from_millis(110);
+pub const NEWS: (f32, f32) = (384.0, 92.0);
+pub const SWITCH_H: f32 = 142.0;
+const CELL: (f32, f32) = (60.0, 92.0);
+
+/// The windows that can be switched to, and the one that would be chosen now.
+pub struct Switch {
+    pub all: Vec<Window>,
+    pub at: usize,
+    since: Instant,
+}
+
+#[derive(Default)]
+pub struct Whole {
+    /// Has Windows been told to step back?
+    pub on: bool,
+    pub tray: Vec<Icon>,
+    pub pictures: HashMap<Which, ID2D1Bitmap1>,
+    pub pressed: Option<(usize, Instant)>,
+    pub placed: Vec<(Which, (i32, i32, i32, i32))>,
+    pub news: Vec<Toast>,
+    pub senders: HashMap<String, ID2D1Bitmap1>,
+    /// Came since somebody last looked.
+    pub unseen: usize,
+    pub now: Option<(Toast, Instant)>,
+    pub refused: bool,
+    /// A program that was here before us and never said how it wants to hear of clicks, and until when to say so.
+    pub deaf: Option<(String, Instant)>,
+    pub switch: Option<Switch>,
+}
+impl Whole {
+    /// When something here has to happen by itself.
+    pub fn due(&self) -> impl Iterator<Item = Instant> {
+        let glance = self.switch.as_ref().map(|s| s.since + GLANCE).filter(|t| *t > Instant::now());
+        self.now.as_ref().map(|n| n.1).into_iter().chain(glance).chain(self.deaf.as_ref().map(|d| d.1))
+    }
+    /// The switcher, once it is worth looking at.
+    pub fn seen(&self) -> Option<&Switch> {
+        self.switch.as_ref().filter(|s| s.since.elapsed() >= GLANCE)
+    }
+    /// Pictures belong to the device they were made on.
+    pub fn paint(&mut self, g: &Gfx) {
+        self.pictures = self.tray.iter().filter_map(|i| Some((i.which.clone(), g.bitmap(i.picture.as_ref()?)?))).collect();
+        self.senders = self.news.iter().filter_map(|t| Some((t.source.clone(), g.bitmap(t.icon.as_ref()?)?))).collect();
+    }
+    /// The icons that stand in the bar, or those behind the arrow, by their place in the list.
+    pub fn icons(&self, chosen: bool) -> Vec<usize> {
+        (0..self.tray.len()).filter(|i| !self.tray[*i].hidden && self.tray[*i].chosen == chosen).collect()
+    }
+}
+
+impl Shell {
+    /// Take over the keys. Without the taskbar gone they stay with Windows.
+    pub fn begin_whole(&mut self) {
+        if self.whole.on {
+            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true });
+        }
+    }
+    pub fn end_whole(&mut self) {
+        if self.whole.on {
+            keys::take(Take::default(), std::sync::Arc::new(|_| {}));
+            tray::stop();
+            toast::banners(true);
+        }
+    }
+
+    /// How wide the switcher is, and one place in it.
+    pub fn switch_w(&self, n: usize) -> (f32, f32) {
+        let cell = ((self.g.w - 160.0) / n.max(1) as f32).clamp(CELL.0, CELL.1);
+        ((cell * n as f32 + 40.0).max(260.0), cell)
+    }
+
+    pub fn whole_tick(&mut self, now: Instant) {
+        if self.whole.deaf.take_if(|d| d.1 <= now).is_some() {
+            self.touch();
+        }
+        if self.whole.now.as_ref().is_some_and(|n| n.1 <= now) {
+            if self.hot == Some(Id::News) {
+                self.whole.now.as_mut().unwrap().1 = now + READ / 3;
+            } else {
+                self.whole.now = None;
+                self.settle();
+            }
+        }
+        if self.whole.seen().is_some() && self.switch_in.goal == 0.0 {
+            self.unhide();
+            self.settle();
+        }
+    }
+
+    pub fn on_tray(&mut self, icons: Vec<Icon>) {
+        for i in &icons {
+            let old = self.whole.tray.iter().find(|o| o.which == i.which);
+            if old.is_none_or(|o| o.picture != i.picture) {
+                match i.picture.as_ref().and_then(|p| self.g.bitmap(p)) {
+                    Some(b) => self.whole.pictures.insert(i.which.clone(), b),
+                    None => self.whole.pictures.remove(&i.which),
+                };
+            }
+        }
+        self.whole.tray = icons;
+        let gone: Vec<Which> = self.whole.pictures.keys().filter(|k| !self.whole.tray.iter().any(|i| i.which == **k)).cloned().collect();
+        gone.iter().for_each(|k| drop(self.whole.pictures.remove(k)));
+        self.settle();
+    }
+    pub fn on_toast(&mut self, e: toast::Event) {
+        match e {
+            toast::Event::All(v) => {
+                v.iter().for_each(|t| self.sender(t));
+                self.whole.news = v;
+                self.whole.unseen = self.whole.unseen.min(self.whole.news.len());
+                self.settle();
+            }
+            toast::Event::New(t) => self.arrived(t),
+            toast::Event::Refused => self.whole.refused = true,
+        }
+    }
+    fn sender(&mut self, t: &Toast) {
+        if !self.whole.senders.contains_key(&t.source) {
+            if let Some(b) = t.icon.as_ref().and_then(|p| self.g.bitmap(p)) {
+                self.whole.senders.insert(t.source.clone(), b);
+            }
+        }
+    }
+    fn arrived(&mut self, t: Toast) {
+        self.sender(&t);
+        if self.open == Some(Panel::Quick) && self.page == Page::News {
+            return;
+        }
+        self.whole.unseen += 1;
+        self.whole.now = Some((t, Instant::now() + READ));
+        self.settle();
+    }
+    /// Open what the notification is about, and put it away.
+    pub fn answer(&mut self, t: &Toast) {
+        self.put_away(t);
+        if !t.source.is_empty() {
+            self.launch(&t.source.clone());
+        }
+    }
+    pub fn put_away(&mut self, t: &Toast) {
+        if t.id != 0 {
+            let _ = self.sys.toast.send(toast::Cmd::Dismiss(t.id));
+        }
+        self.whole.news.retain(|n| n.id != t.id);
+        if self.whole.now.as_ref().is_some_and(|n| n.0 == *t) {
+            self.whole.now = None;
+        }
+        self.settle();
+    }
+    pub fn clear_news(&mut self) {
+        let _ = self.sys.toast.send(toast::Cmd::Clear);
+        self.whole.news.clear();
+        self.settle();
+    }
+
+    /// A click on an icon of the notification area goes to the program it belongs to, which opens its own menu or window.
+    pub fn click_tray(&mut self, i: usize, b: Button) {
+        let Some(icon) = self.whole.tray.get(i) else { return };
+        let soon = Duration::from_millis(unsafe { GetDoubleClickTime() }.into());
+        let again = self.whole.pressed.is_some_and(|(k, t)| k == i && t.elapsed() < soon);
+        let c = match b {
+            Button::Left if again => Click::Double,
+            Button::Left => Click::Left,
+            Button::Right => Click::Right,
+            Button::Middle => Click::Middle,
+        };
+        self.whole.pressed = (c == Click::Left).then(|| (i, Instant::now()));
+        let Some(r) = self.spots.iter().find(|s| s.0 == Id::Tray(i)).map(|s| s.1) else { return };
+        let k = self.monitor.scale;
+        window::allow();
+        let at = (self.stage.0 + (r.cx() * k) as i32, self.stage.1 + (r.bottom().max(BAR) * k) as i32);
+        if !tray::click(&icon.which, c, at.0, at.1) {
+            let name = if icon.exe.is_empty() { "the program".into() } else { window::describe(&icon.exe) };
+            self.whole.deaf = Some((name, Instant::now() + READ));
+            if self.open == Some(Panel::Quick) && self.page == Page::Tray {
+                self.touch();
+            } else {
+                self.quick(Page::Tray);
+            }
+        }
+    }
+    /// Some programs ask where their icon is, to open their window beside it.
+    pub fn say_places(&mut self) {
+        let k = self.monitor.scale;
+        let px = |v: f32, o: i32| o + (v * k) as i32;
+        let (x, y) = (self.stage.0, self.stage.1);
+        let now: Vec<_> = self
+            .spots
+            .iter()
+            .filter_map(|(id, r)| match id {
+                Id::Tray(i) => Some((self.whole.tray.get(*i)?.which.clone(), (px(r.x, x), px(r.y, y), px(r.right(), x), px(r.bottom(), y)))),
+                _ => None,
+            })
+            .collect();
+        if now != self.whole.placed {
+            now.iter().for_each(|(w, at)| tray::placed(w, *at));
+            self.whole.placed = now;
+        }
+    }
+
+    pub fn on_key(&mut self, k: Key) {
+        match k {
+            Key::Win | Key::Search => {
+                self.unhide();
+                self.show(Some(Panel::Start));
+            }
+            Key::Quick => {
+                self.unhide();
+                self.quick(Page::Main);
+            }
+            Key::News => {
+                self.unhide();
+                self.quick(Page::News);
+            }
+            Key::App(n) => {
+                if let Some(id) = self.tasks.get(n).map(|t| t.id.clone()) {
+                    self.act(Id::Dock(id));
+                }
+            }
+            Key::Desk(by) => {
+                let (n, now) = self.desks;
+                self.go_to_desk((now as i32 + by).clamp(0, n as i32 - 1) as usize);
+            }
+            Key::Next => self.switch(1),
+            Key::Back => self.switch(-1),
+            Key::Step(x, _) => self.switch(x),
+            Key::Choose => {
+                if let Some(s) = self.whole.switch.take() {
+                    if let Some(w) = s.all.get(s.at) {
+                        window::show(w.id);
+                    }
+                    self.settle();
+                    self.look_soon(60);
+                }
+            }
+            Key::Cancel => {
+                self.whole.switch = None;
+                self.settle();
+            }
+            Key::Close => {
+                if let Some(s) = &mut self.whole.switch {
+                    if s.at < s.all.len() {
+                        window::close(s.all.remove(s.at).id);
+                        s.at = s.at.min(s.all.len().saturating_sub(1));
+                    }
+                    if s.all.is_empty() {
+                        self.whole.switch = None;
+                    }
+                    self.settle();
+                }
+            }
+            Key::Louder => self.step_volume(0.02),
+            Key::Quieter => self.step_volume(-0.02),
+            Key::Mute => {
+                self.sound.out.muted = !self.sound.out.muted;
+                let _ = self.sys.sound.send(sound::Cmd::Mute(self.sound.out.muted));
+                self.louder();
+            }
+        }
+        self.touch();
+    }
+    fn step_volume(&mut self, by: f32) {
+        self.volume(((self.sound.out.volume + by) * 50.0).round().clamp(0.0, 50.0) / 50.0);
+        self.louder();
+    }
+    /// The first press goes to the window before this one, every other one step on, and around at the ends.
+    fn switch(&mut self, by: i32) {
+        if self.whole.switch.is_none() {
+            let all = self.stack();
+            if all.is_empty() {
+                return;
+            }
+            // Nothing in front of us means that the first in the list is not the one we came from.
+            let from = if all[0].id == window::front() { 0 } else { by.min(0) - (by > 0) as i32 };
+            for id in all.iter().map(|w| self.apps.owner(&w.app, &w.exe)).collect::<Vec<_>>() {
+                self.want(&id);
+            }
+            if self.open.is_some() {
+                self.show(None);
+            }
+            let at = (from + by).rem_euclid(all.len() as i32) as usize;
+            self.whole.switch = Some(Switch { all, at, since: Instant::now() });
+            return;
+        }
+        if let Some(s) = &mut self.whole.switch {
+            s.at = (s.at as i32 + by).rem_euclid(s.all.len() as i32) as usize;
+            // Whoever presses twice wants to see.
+            s.since = s.since.min(Instant::now().checked_sub(GLANCE).unwrap_or(s.since));
+            self.unhide();
+            self.settle();
+        }
+    }
+}

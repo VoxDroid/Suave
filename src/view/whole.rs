@@ -1,0 +1,205 @@
+//! The icons of the notification area, notifications, and the switcher.
+use super::*;
+use crate::os::toast::Toast;
+use crate::shell::quick::*;
+use crate::whole::{NEWS, SWITCH_H};
+
+/// One icon of the notification area in the bar, and in the panel behind the arrow.
+pub const TRAY: f32 = 28.0;
+const TILE: f32 = 56.0;
+pub const PER_ROW: usize = 6;
+
+/// "now", "5 min", "3 h", "2 d"
+fn ago(secs: i64) -> String {
+    match secs.max(0) / 60 {
+        0 => "now".into(),
+        m @ 1..60 => format!("{m} min"),
+        m @ 60..1440 => format!("{} h", m / 60),
+        m => format!("{} d", m / 1440),
+    }
+}
+
+impl Shell {
+    fn tray_icon(&mut self, i: usize, c: (f32, f32), size: f32) {
+        let id = Id::Tray(i);
+        let (hot, down) = self.feel(&id);
+        let s = size * (1.0 + hot * 0.06 - down * 0.12);
+        let r = rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s);
+        let which = self.whole.tray[i].which.clone();
+        match self.whole.pictures.get(&which) {
+            Some(b) => self.g.image(b, r),
+            None => self.g.fill(r, s * 0.3, self.theme.higher),
+        }
+    }
+    /// The ones that are always visible, ending at `right`, and the arrow to the others. Says where they begin.
+    pub(super) fn draw_tray(&mut self, right: f32) -> f32 {
+        let t = self.theme;
+        let (shown, others) = (self.whole.icons(true), self.whole.icons(false));
+        let mut x = right;
+        for i in shown.into_iter().rev() {
+            x -= TRAY;
+            let r = rect(x, 6.0, TRAY, 32.0);
+            let (hot, _) = self.feel(&Id::Tray(i));
+            self.g.fill(r, 11.0, t.raised.faint(hot));
+            self.tray_icon(i, r.middle(), 16.0);
+            self.spot(&Id::Tray(i), rect(x, 0.0, TRAY, BAR));
+        }
+        if !others.is_empty() {
+            x -= TRAY;
+            let id = Id::Status(Page::Tray);
+            let (hot, down) = self.feel(&id);
+            let on = self.anim(&id, 5, (self.open == Some(Panel::Quick) && self.page == Page::Tray) as u8 as f32, false);
+            let r = rect(x, 6.0, TRAY, 32.0);
+            self.g.fill(r.inset(down, down), 11.0, t.raised.faint(hot).mix(t.accent, on));
+            self.g.icon(i::DOWN, r.middle(), 10.0, t.dim.mix(t.text, hot).mix(t.on_accent, on));
+            self.spot(&id, rect(x, 0.0, TRAY, BAR));
+        }
+        x
+    }
+    /// The ones behind the arrow. They come with their names: nobody remembers what 20 little pictures mean.
+    pub(super) fn leaf_tray(&mut self, p: f32, x: f32, y: f32, w: f32) -> f32 {
+        let t = self.theme;
+        let y = self.head(p, "Running in the background", x, y, w);
+        let all = self.whole.icons(false);
+        let step = w / PER_ROW as f32;
+        for (k, i) in all.iter().enumerate() {
+            self.part(p, 1 + k / PER_ROW, (0.0, -6.0));
+            let r = rect(x + (k % PER_ROW) as f32 * step, y + (k / PER_ROW) as f32 * TILE, step, TILE);
+            let (hot, down) = self.feel(&Id::Tray(*i));
+            self.g.fill(r.centred(48.0 - down * 2.0, 48.0 - down * 2.0), 16.0, t.raised.faint(hot));
+            self.tray_icon(*i, r.middle(), 24.0);
+            self.spot(&Id::Tray(*i), r);
+        }
+        let rows = all.len().div_ceil(PER_ROW).max(1) as f32 * TILE;
+        let tip = match &self.hot {
+            Some(Id::Tray(i)) => self.whole.tray.get(*i).map(|i| i.tip.lines().next().unwrap_or_default().to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.part(p, 3, (0.0, -6.0));
+        let tip = match &self.whole.deaf {
+            Some((name, _)) => format!("Restart {name} to use its icon"),
+            None if tip.is_empty() => "Left click opens, right click for the menu".to_string(),
+            None => tip,
+        };
+        self.turning("tip", &tip, true, rect(x, y + rows, w, TIP), 12.5, 500, t.dim, Centre);
+        y + rows + TIP
+    }
+
+    /// A small cross that only shows when it is needed.
+    fn cross(&mut self, id: Id, c: (f32, f32), seen: f32) {
+        let t = self.theme;
+        let (hot, _) = self.feel(&id);
+        let a = self.g.alpha;
+        self.g.alpha = a * seen.max(hot);
+        self.g.fill(rect(c.0 - 13.0, c.1 - 13.0, 26.0, 26.0), 13.0, t.higher);
+        self.g.icon(i::CROSS, c, 9.0, t.text);
+        self.g.alpha = a;
+        self.spot(&id, rect(c.0 - 15.0, c.1 - 15.0, 30.0, 30.0));
+    }
+    fn toast(&mut self, n: &Toast, r: Rect, lines: u32) {
+        let t = self.theme;
+        let pic = rect(r.x + 14.0, r.y + 16.0, 36.0, 36.0);
+        match self.whole.senders.get(&n.source) {
+            Some(b) => self.g.image(b, pic),
+            // Not everybody who has something to say has a face.
+            None if n.source.is_empty() => {
+                self.g.fill(pic, 11.0, t.raised);
+                self.g.icon(i::BELL, pic.middle(), 16.0, t.dim);
+            }
+            None => self.picture(&n.source, pic),
+        }
+        let (x, w) = (pic.right() + 14.0, r.right() - 16.0 - pic.right() - 14.0);
+        let when = ago(self.now - n.at);
+        let short = self.g.width(&when, 12.0, 500);
+        self.g.text(&n.app, rect(x, r.y + 11.0, w - short - 10.0, 16.0), 12.0, 500, t.dim, Left);
+        self.g.text(&when, rect(x, r.y + 11.0, w, 16.0), 12.0, 500, t.dim, Right);
+        self.g.text(&n.title, rect(x, r.y + 28.0, w, 18.0), 14.0, 600, t.text, Left);
+        self.g.lines(&n.body, rect(x, r.y + 47.0, w, 17.0 * lines as f32 + 2.0), 13.0, 500, t.dim);
+    }
+    /// The one that has just come. It hangs where the panel with all of them will be.
+    pub(super) fn draw_news(&mut self) {
+        let p = self.news_in.x;
+        let Some(n) = self.whole.now.as_ref().map(|n| n.0.clone()).or_else(|| self.last_news.clone()).filter(|_| p > 0.01) else { return };
+        let right = self.g.w - self.side.x;
+        let inside = rect(right - self.quick_w.x, BAR - 4.0, self.quick_w.x + 34.0, self.quick_d.x + 4.0);
+        self.g.clip(inside, 34.0);
+        self.grown((right, BAR), self.quick_w.x, NEWS.0, p);
+        self.part(p, 0, (0.0, -6.0));
+        let r = rect(right - NEWS.0 + 6.0, BAR - 4.0, NEWS.0 - 12.0, NEWS.1);
+        self.toast(&n, r, 2);
+        let live = self.open.is_none() && self.whole.now.is_some();
+        if live {
+            self.spot(&Id::News, rect(r.x - 6.0, BAR, NEWS.0, NEWS.1));
+        }
+        let (hot, _) = self.feel(&Id::News);
+        if live {
+            self.cross(Id::Hush, (r.right() - 14.0, r.y + 19.0), hot);
+        }
+        self.whole();
+        self.g.unclip();
+    }
+    pub(super) fn leaf_news(&mut self, p: f32, x: f32, y: f32, w: f32) -> f32 {
+        let t = self.theme;
+        let mut y = self.head(p, "Notifications", x, y, w);
+        let all: Vec<Toast> = self.whole.news.iter().take(MOST_NEWS).cloned().collect();
+        if !all.is_empty() {
+            let id = Id::Clear;
+            let (hot, down) = self.feel(&id);
+            let wide = self.g.width("Clear", 13.0, 600) + 28.0;
+            let r = rect(x + w - wide, y - HEAD + 2.0, wide, 32.0);
+            self.g.fill(r.inset(down, down), 16.0, t.raised.mix(t.higher, hot));
+            self.g.text("Clear", r, 13.0, 600, t.text, Centre);
+            self.spot(&id, r);
+        } else {
+            self.part(p, 1, (0.0, -6.0));
+            let words = if self.whole.refused { "Windows does not let us see them" } else { "Nothing new" };
+            self.g.icon(i::BELL, (x + w / 2.0, y + 28.0), 22.0, t.dim);
+            self.g.text(words, rect(x, y + 48.0, w, 24.0), 14.0, 500, t.dim, Centre);
+            y += NOTE;
+        }
+        for (k, n) in all.iter().enumerate() {
+            self.part(p, 1 + k, (0.0, -6.0));
+            let r = rect(x, y, w, NOTE - 8.0);
+            let id = Id::Note(k);
+            let (hot, down) = self.feel(&id);
+            self.g.fill(r.inset(down * 1.5, down * 1.5), 22.0, t.raised.mix(t.higher, hot * 0.6));
+            self.toast(n, r, 1);
+            self.spot(&id, r);
+            self.cross(Id::NoteOff(k), (r.right() - 18.0, r.y + 19.0), hot);
+            y += NOTE;
+        }
+        y
+    }
+
+    pub(super) fn draw_switch(&mut self) {
+        let p = self.switch_in.x;
+        if p < 0.01 {
+            return;
+        }
+        let t = self.theme;
+        let Some((all, at)) = self.whole.switch.as_ref().map(|s| (s.all.clone(), s.at)).or_else(|| self.last_switch.clone()) else { return };
+        let (wide, cell) = self.switch_w(all.len());
+        self.g.clip(self.pill_box(), 32.0);
+        self.grown((self.g.w / 2.0, 0.0), self.pill_w.x, wide, p);
+        self.part(p, 0, (0.0, -6.0));
+        let left = (self.g.w - cell * all.len() as f32) / 2.0;
+        let at_x = self.anim(&Id::Switch(usize::MAX), 0, at as f32 / 100.0, true) * 100.0;
+        self.g.fill(rect(left + at_x * cell + 4.0, 16.0, cell - 8.0, cell - 8.0), cell * 0.27, t.held);
+        for (k, w) in all.iter().enumerate() {
+            let app = self.apps.owner(&w.app, &w.exe);
+            let c = (left + (k as f32 + 0.5) * cell, 12.0 + cell / 2.0);
+            let s = cell * 0.61;
+            let (a, still) = (self.g.alpha, if w.minimised { 0.5 } else { 1.0 });
+            self.g.alpha = a * still;
+            self.picture(&app, rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s));
+            self.g.alpha = a;
+            if self.whole.switch.is_some() {
+                self.spot(&Id::Switch(k), rect(left + k as f32 * cell, 0.0, cell, BAR + SWITCH_H));
+            }
+        }
+        let title = all.get(at).map(|w| if self.discreet { self.name(&self.apps.owner(&w.app, &w.exe)) } else { w.title.clone() }).unwrap_or_default();
+        self.g.text(&title, rect(self.g.w / 2.0 - wide / 2.0 + 24.0, 16.0 + cell, wide - 48.0, 28.0), 14.0, 600, t.text, Centre);
+        self.whole();
+        self.g.unclip();
+    }
+}

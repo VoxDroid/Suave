@@ -1,0 +1,2030 @@
+//! What the shell knows, and what happens when something happens. How it looks is in `view`.
+use crate::base::date::Date;
+use crate::base::field::{Field, To};
+use crate::base::find::{address, encode, score};
+use crate::base::rect::Rect;
+use crate::base::sum;
+use crate::desk::{self, Desks, Slide};
+use crate::ear;
+use crate::gfx::Gfx;
+use crate::glass::{plain, Look, Pane};
+use crate::liquid::{Shape, WAVES};
+use crate::motion::{Spring, Swap};
+use crate::os::keys::Key;
+use crate::os::picture::Picture;
+use crate::os::toast::Toast;
+use crate::os::window::{self, Change, Window, Windows};
+use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
+use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
+use crate::row::{row, App};
+use crate::sys::{Link, Msg, Services};
+use crate::theme::{hue, Theme};
+use crate::whole::{Whole, NEWS, SWITCH_H};
+use crate::win::{self, Button, Ev};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+use windows::core::Result;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub const BAR: f32 = 44.0;
+pub const GAP: f32 = 10.0;
+pub const HOME_W: f32 = 776.0;
+pub const HOME_H: f32 = 264.0;
+pub const SONG: (f32, f32) = (440.0, 34.0);
+pub const QUICK_W: f32 = 400.0;
+pub const START_W: f32 = 660.0;
+pub const LEVEL: (f32, f32) = (62.0, 250.0);
+pub const COLUMNS: usize = 5;
+pub const CELL: f32 = 104.0;
+pub const ROW: f32 = 54.0;
+/// The field and what is around it.
+pub const FIELD: f32 = 84.0;
+const MOST_ROWS: f32 = 3.0;
+
+/// The heights of what quick settings are made of. The panel is as deep as these add up to, so whoever draws it uses them too.
+pub mod quick {
+    pub const TOP: f32 = 10.0;
+    pub const END: f32 = 18.0;
+    pub const HEAD: f32 = 50.0;
+    /// One thing of a list, and one line of the settings.
+    pub const LINE: f32 = 52.0;
+    pub const SET: f32 = 44.0;
+    /// The name of a group.
+    pub const NAME: f32 = 38.0;
+    pub const SLIDE: f32 = 46.0;
+    pub const FOOT: f32 = 56.0;
+    pub const SETS: usize = 10;
+    /// One notification, and what is written below the icons.
+    pub const NOTE: f32 = 84.0;
+    pub const MOST_NEWS: usize = 6;
+    pub const TIP: f32 = 30.0;
+    pub const MOST_APPS: usize = 5;
+    pub const MOST_NETS: usize = 6;
+}
+
+/// How fast things follow. Large shapes take a little longer than small ones, nothing takes long.
+mod speed {
+    /// Width and depth alike: if one ran ahead, a panel would look stretched on its way.
+    pub const SHAPE: f32 = 23.0;
+    pub const SMALL: f32 = 34.0;
+    pub const TOUCH: f32 = 46.0;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Home,
+    Quick,
+    Start,
+}
+/// What quick settings show: everything at a glance, or one thing in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Page {
+    Main,
+    Net,
+    Blue,
+    Sound,
+    Look,
+    /// The icons of the notification area that are not in the bar.
+    Tray,
+    News,
+}
+
+/// Everything that can be pointed at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Id {
+    Logo,
+    Desk(usize),
+    NewDesk,
+    Island,
+    /// One of the pictures at the right end of the bar, with the page it opens.
+    Status(Page),
+    /// How busy the computer is.
+    Load,
+    /// By its place in the list.
+    Tray(usize),
+    /// The notification that has just come, and the cross on it.
+    News,
+    Hush,
+    Note(usize),
+    NoteOff(usize),
+    Clear,
+    Switch(usize),
+    Dock(String),
+    Previous,
+    Play,
+    Next,
+    MonthBack,
+    MonthOn,
+    Month,
+    Seek,
+    Wifi,
+    Bluetooth,
+    Go(Page),
+    Back,
+    Dark,
+    Glass,
+    Awake,
+    Mute,
+    Volume,
+    Light,
+    Output(usize),
+    Mic,
+    MicMute,
+    App(usize),
+    AppMute(usize),
+    Join(usize),
+    /// Line and choice in the settings of Suave.
+    Set(usize, usize),
+    Frame,
+    /// The place in Windows where the rest is.
+    More,
+    Paper(usize),
+    Lock,
+    Sleep,
+    Restart,
+    Off,
+    Field,
+    Hit(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    App(String),
+    File(String),
+    Copy(String),
+    Web(String),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub title: String,
+    pub note: String,
+    pub what: What,
+}
+
+/// The colours that can be chosen instead of the wallpaper's.
+pub const HUES: [u16; 7] = [25, 55, 95, 150, 215, 265, 340];
+
+/// How long a question stands, and how long its answer has to wait: the second half of a double click is no answer.
+const ASKED: Duration = Duration::from_secs(3);
+const THOUGHT: Duration = Duration::from_millis(600);
+#[derive(Debug, PartialEq)]
+enum Sure {
+    Ask,
+    Wait,
+    Yes,
+}
+fn sure(until: Option<Instant>, now: Instant) -> Sure {
+    match until.map(|t| t.saturating_duration_since(now)) {
+        None | Some(Duration::ZERO) => Sure::Ask,
+        Some(left) if left > ASKED - THOUGHT => Sure::Wait,
+        Some(_) => Sure::Yes,
+    }
+}
+
+/// A place in the dock. It opens for an app that comes and closes behind one that has gone.
+#[derive(Clone)]
+pub struct Slot {
+    pub id: String,
+    pub there: Spring,
+    pub size: Spring,
+    /// Where in the row it was.
+    at: usize,
+}
+
+/// What the pill says for a moment.
+pub struct Song {
+    pub until: Instant,
+}
+
+pub struct Shell {
+    pub g: Gfx,
+    show: isize,
+    pub input: isize,
+    pub monitor: Screen,
+    /// The part of the screen that is ours, in pixels.
+    pub stage: (i32, i32, i32, i32),
+    edge: Option<edge::Edge>,
+    room: bool,
+    pub sys: Services,
+    pub quit: bool,
+    /// On the way out; gone by then at the latest.
+    leaving: Option<Instant>,
+    pub prefs: Prefs,
+    save_at: Option<Instant>,
+    /// For looking at pictures of it: names of windows are left out.
+    pub discreet: bool,
+    /// For pictures: which windows there really are is nobody's business.
+    pub staged: bool,
+    hidden: bool,
+
+    pub theme: Theme,
+    from: Theme,
+    to: Theme,
+    tint: Spring,
+    pub dark: bool,
+    /// 1 for dark, 0 for light, and how much of the body is glass.
+    night: Spring,
+    pub glass: Spring,
+    hue: f32,
+    strength: f32,
+
+    pub open: Option<Panel>,
+    pub pill_w: Spring,
+    pub pill_d: Spring,
+    pub quick_w: Spring,
+    pub quick_d: Spring,
+    pub start_w: Spring,
+    pub start_d: Spring,
+    pub dock_w: f32,
+    pub dock_d: Spring,
+    /// The frame itself flows in at the start and out at the end.
+    pub bar_in: Spring,
+    pub page: Page,
+    pub page_was: Page,
+    pub page_in: Spring,
+    pub page_up: Spring,
+    /// Where the light behind the pictures at the right end is.
+    pub tab: Spring,
+    pub level_d: Spring,
+    level_until: Option<Instant>,
+    pub side: Spring,
+    /// How far each panel has come in, for what is inside it.
+    pub home_in: Spring,
+    pub song_in: Spring,
+    pub quick_in: Spring,
+    pub start_in: Spring,
+    pub switch_in: Spring,
+    pub news_in: Spring,
+    pub whole: Whole,
+    /// What was shown last, for the way out.
+    pub last_news: Option<Toast>,
+    pub last_switch: Option<(Vec<Window>, usize)>,
+    pub island_w: f32,
+
+    pub spots: Vec<(Id, Rect)>,
+    /// What can be pulled: from where to where.
+    pub tracks: Vec<(Id, f32, f32)>,
+    pub hot: Option<Id>,
+    pub down: Option<Id>,
+    pub anims: HashMap<(Id, u8), Spring>,
+    pub swaps: HashMap<&'static str, Swap>,
+    pub mouse: Option<(f32, f32)>,
+    last_at: Option<(f32, f32)>,
+    pub slots: Vec<Slot>,
+    pub near: bool,
+    region: Vec<(i32, i32, i32, i32)>,
+
+    windows: Windows,
+    pub wins: Vec<Window>,
+    pub front: isize,
+    /// The last window in front that was not ours.
+    pub before: isize,
+    pub tasks: Vec<App>,
+    pub starting: Option<(String, Instant)>,
+    pub apps: apps::Catalogue,
+    pub icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    asked: HashSet<String>,
+    pub desks: (usize, usize),
+    links: Option<Desks>,
+    slide: Option<Slide>,
+    pub lead: Spring,
+    pub trail: Spring,
+    look_again: Vec<Instant>,
+
+    pub sound: sound::Sound,
+    pub shown_volume: Spring,
+    pub net: net::Net,
+    pub light: Option<f32>,
+    pub shown_light: Spring,
+    pub track: Option<media::Track>,
+    pub cover: Option<ID2D1Bitmap1>,
+    pub cover_was: Option<ID2D1Bitmap1>,
+    pub cover_in: Spring,
+    /// Where the hand is pulling the song to, 0 to 1.
+    pub seek: Option<f32>,
+    pub song: Option<Song>,
+    pub levels: [Spring; ear::BANDS],
+    pub music_in: Spring,
+    /// Programs by a readable name.
+    pub called: HashMap<String, String>,
+    pub cpu: Spring,
+    pub memory: Spring,
+    pub awake: bool,
+    listening: bool,
+    pub papers: Vec<(String, ID2D1Bitmap1)>,
+    pub paper: String,
+    pub papers_asked: bool,
+
+    pub query: Field,
+    pub hits: Vec<Hit>,
+    pub grid: bool,
+    pub sel: Option<usize>,
+    pub mark: Option<[Spring; 4]>,
+    pub scroll: Spring,
+    search: u64,
+    files: Vec<Hit>,
+
+    pub clock24: bool,
+    pub monday: bool,
+    pub now: i64,
+    pub month: i32,
+    pub month_was: i32,
+    pub month_in: Spring,
+    pub armed: Option<(Id, Instant)>,
+    pub wave: f32,
+    /// Goes on while an app is starting.
+    pub wander: f32,
+    /// The window whose title is in the bar.
+    pub titled: isize,
+    /// How visible the page is that is being drawn, and how far to the side it still is.
+    pub veil: (f32, f32),
+    /// The point a panel grows from, and how much of its size it has.
+    pub fit: ((f32, f32), f32),
+    /// The page drawn last and how deep it was, to be held against `page_h`.
+    pub leaf_end: (Page, f32),
+    dirty: bool,
+    still: bool,
+    /// The screen or the graphics card changed; start over then. Until then there is nothing to draw on.
+    renew: Option<Instant>,
+    lost: bool,
+    /// Something was started from the search. If nothing comes of it, the keyboard goes back then.
+    hand_back: Option<Instant>,
+}
+
+fn stage_of(m: &Screen) -> (i32, i32, i32, i32) {
+    os::room(m.id).unwrap_or((m.x, m.y, m.w, m.h))
+}
+
+impl Shell {
+    /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
+    pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
+        if whole {
+            taskbar::hide();
+            taskbar::settle(Duration::from_millis(1500));
+        }
+        let monitor = os::screens().into_iter().next().ok_or_else(windows::core::Error::empty)?;
+        let stage = stage_of(&monitor);
+        let (show, input) = win::pair(stage)?;
+        let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
+        let dark = os::wishes().dark;
+        let prefs = Prefs::load();
+        let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 });
+        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, (BAR * monitor.scale) as i32));
+        let desks = desk::noted_now();
+        let px = |x: f32| Spring::px(x, speed::SHAPE);
+        // What is in a panel keeps step with the depth of the panel, or words would hang in the air before there is
+        // anything to stand on.
+        let part = |x: f32| Spring::unit(x, speed::SHAPE);
+        let mut s = Shell {
+            g,
+            show,
+            input,
+            monitor,
+            stage,
+            edge,
+            room,
+            sys: Services::start(link, whole, discreet),
+            quit: false,
+            leaving: None,
+            save_at: None,
+            discreet,
+            staged: false,
+            hidden: false,
+            theme,
+            from: theme,
+            to: theme,
+            tint: Spring::unit(1.0, 9.0),
+            dark,
+            night: Spring::unit(dark as u8 as f32, 9.0),
+            glass: Spring::unit(0.0, 9.0),
+            hue: 260.0,
+            strength: 0.35,
+            open: None,
+            pill_w: px(240.0),
+            pill_d: px(0.0),
+            quick_w: px(200.0),
+            quick_d: px(0.0),
+            start_w: px(400.0),
+            start_d: px(0.0),
+            dock_w: 0.0,
+            dock_d: px(0.0),
+            bar_in: Spring::unit(0.0, 13.0),
+            page: Page::Main,
+            page_was: Page::Main,
+            page_in: Spring::unit(1.0, 20.0),
+            page_up: Spring::px(0.0, 24.0),
+            tab: Spring::px(0.0, 30.0),
+            level_d: px(0.0),
+            level_until: None,
+            side: px(prefs.frame),
+            home_in: part(0.0),
+            song_in: part(0.0),
+            quick_in: part(0.0),
+            start_in: part(0.0),
+            switch_in: part(0.0),
+            news_in: part(0.0),
+            whole: Whole { on: whole, ..Default::default() },
+            last_news: None,
+            last_switch: None,
+            island_w: 200.0,
+            spots: vec![],
+            tracks: vec![],
+            hot: None,
+            down: None,
+            anims: HashMap::new(),
+            swaps: HashMap::new(),
+            mouse: None,
+            last_at: None,
+            slots: vec![],
+            near: false,
+            region: vec![],
+            windows: Windows::default(),
+            wins: vec![],
+            front: 0,
+            before: 0,
+            tasks: vec![],
+            starting: None,
+            apps: Default::default(),
+            icons: HashMap::new(),
+            asked: HashSet::new(),
+            desks,
+            links: None,
+            slide: None,
+            lead: Spring::unit(desks.1 as f32, 30.0),
+            trail: Spring::unit(desks.1 as f32, 17.0),
+            look_again: vec![],
+            sound: Default::default(),
+            shown_volume: Spring::unit(0.0, speed::SMALL),
+            net: Default::default(),
+            light: None,
+            shown_light: Spring::unit(0.0, speed::SMALL),
+            track: None,
+            cover: None,
+            cover_was: None,
+            cover_in: Spring::unit(1.0, 14.0),
+            seek: None,
+            song: None,
+            levels: [Spring::unit(0.0, 95.0); ear::BANDS],
+            music_in: Spring::unit(0.0, 9.0),
+            called: HashMap::new(),
+            cpu: Spring::unit(0.0, 8.0),
+            memory: Spring::unit(0.0, 8.0),
+            awake: false,
+            listening: false,
+            papers: vec![],
+            paper: String::new(),
+            papers_asked: false,
+            query: Field::default(),
+            hits: vec![],
+            grid: true,
+            sel: None,
+            mark: None,
+            scroll: Spring::px(0.0, 24.0),
+            search: 0,
+            files: vec![],
+            clock24: false,
+            monday: ways::monday(),
+            now: os::now(),
+            month: 0,
+            month_was: 0,
+            month_in: Spring::unit(1.0, 22.0),
+            armed: None,
+            wave: 0.0,
+            wander: 0.0,
+            titled: 0,
+            veil: (1.0, 0.0),
+            fit: ((0.0, 0.0), 1.0),
+            leaf_end: (Page::Main, 0.0),
+            dirty: true,
+            still: !os::wishes().motion,
+            renew: None,
+            lost: false,
+            hand_back: None,
+            prefs,
+        };
+        s.read_clock();
+        s.sys.measure(s.prefs.meters);
+        s.bar_in.go(1.0);
+        s.begin_whole();
+        s.choose_glass();
+        s.glass.set(s.glass.goal);
+        s.look();
+        win::show(show, true);
+        win::show(input, true);
+        Ok(s)
+    }
+
+    // ---------------------------------------------------------------- time
+
+    /// How long the program may sleep if nothing else happens, in milliseconds.
+    pub fn patience(&self) -> u32 {
+        let now = Instant::now();
+        let mut left = Duration::from_secs((60 - os::now().rem_euclid(60)) as u64) + Duration::from_millis(30);
+        let times = self
+            .look_again
+            .iter()
+            .copied()
+            .chain(self.level_until)
+            .chain(self.song.as_ref().map(|s| s.until))
+            .chain(self.armed.as_ref().map(|a| a.1))
+            .chain(self.starting.as_ref().map(|a| a.1))
+            .chain(self.renew)
+            .chain(self.save_at)
+            .chain(self.leaving)
+            .chain(self.whole.due())
+            .chain(self.hand_back);
+        for t in times {
+            left = left.min(t.saturating_duration_since(now));
+        }
+        left.as_millis() as u32 + 1
+    }
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let local = os::now();
+        if local / 60 != self.now / 60 {
+            self.dirty = true;
+        }
+        self.now = local;
+        if self.leaving.is_some_and(|t| t <= now || !self.bar_in.moving()) {
+            self.quit = true;
+        }
+        if self.save_at.is_some_and(|t| t <= now) {
+            self.save_at = None;
+            self.prefs.save();
+        }
+        self.whole_tick(now);
+        if self.renew.is_some_and(|t| t <= now) {
+            self.renew = None;
+            self.rebuild();
+        }
+        if self.hand_back.is_some_and(|t| t <= now) {
+            self.hand_back = None;
+            if self.open.is_none() && window::front() == self.input && window::exists(self.before) {
+                window::focus(self.before);
+            }
+        }
+        if self.look_again.iter().any(|t| *t <= now) {
+            self.look_again.retain(|t| *t > now);
+            self.look();
+        }
+        if self.level_until.is_some_and(|t| t <= now) {
+            self.level_until = None;
+            self.level_d.go(0.0);
+        }
+        if self.song.as_ref().is_some_and(|s| s.until <= now) {
+            self.song = None;
+            self.settle();
+        }
+        if self.armed.as_ref().is_some_and(|a| a.1 <= now) {
+            self.armed = None;
+            self.dirty = true;
+        }
+        if self.starting.as_ref().is_some_and(|a| a.1 <= now) {
+            self.starting = None;
+            self.dirty = true;
+        }
+    }
+    /// The line of the song waves while it can be seen.
+    pub fn waving(&self) -> bool {
+        self.open == Some(Panel::Home) && self.track.as_ref().is_some_and(|t| t.playing)
+    }
+    /// Do what is due, and say whether there is anything to draw.
+    pub fn restless(&mut self) -> bool {
+        self.tick();
+        let near = self.near && self.open != Some(Panel::Start);
+        let icon = self.icon();
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
+        let mut at = (self.g.w - rest) / 2.0;
+        for s in &mut self.slots {
+            let c = at + icon / 2.0;
+            at += s.there.goal * (icon + GAP);
+            s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + 0.42 * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
+        }
+        let own = [
+            &self.tint,
+            &self.night,
+            &self.glass,
+            &self.pill_w,
+            &self.pill_d,
+            &self.quick_w,
+            &self.quick_d,
+            &self.start_w,
+            &self.start_d,
+            &self.dock_d,
+            &self.level_d,
+            &self.bar_in,
+            &self.page_in,
+            &self.page_up,
+            &self.tab,
+            &self.cover_in,
+            &self.month_in,
+            &self.cpu,
+            &self.memory,
+            &self.side,
+            &self.home_in,
+            &self.song_in,
+            &self.quick_in,
+            &self.start_in,
+            &self.switch_in,
+            &self.news_in,
+            &self.lead,
+            &self.trail,
+            &self.shown_volume,
+            &self.shown_light,
+            &self.scroll,
+        ];
+        !self.hidden
+            && !self.lost
+            && (self.dirty
+                || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
+                || self.waving()
+                || self.starting.is_some()
+                || own
+                    .into_iter()
+                    .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size]))
+                    .chain(self.swaps.values().map(|s| &s.t))
+                    .chain(&self.levels)
+                    .chain([&self.music_in])
+                    .chain(self.mark.iter().flatten())
+                    .chain(self.anims.values())
+                    .any(|s| s.moving()))
+    }
+    /// Let `dt` seconds pass.
+    pub fn advance(&mut self, dt: f32) {
+        // Told to show no animations: everything is there at once.
+        let dt = if self.still { 2.0 } else { dt };
+        self.dirty = false;
+        if let Some(s) = &mut self.slide {
+            s.step(dt);
+        }
+        let pace = match self.prefs.pace {
+            Pace::Calm => 0.68,
+            Pace::Quick => 1.0,
+            Pace::Instant => 3.0,
+        };
+        let springs = [
+            &mut self.tint,
+            &mut self.night,
+            &mut self.glass,
+            &mut self.pill_w,
+            &mut self.pill_d,
+            &mut self.quick_w,
+            &mut self.quick_d,
+            &mut self.start_w,
+            &mut self.start_d,
+            &mut self.dock_d,
+            &mut self.level_d,
+            &mut self.bar_in,
+            &mut self.page_in,
+            &mut self.page_up,
+            &mut self.tab,
+            &mut self.cover_in,
+            &mut self.month_in,
+            &mut self.cpu,
+            &mut self.memory,
+            &mut self.side,
+            &mut self.home_in,
+            &mut self.song_in,
+            &mut self.quick_in,
+            &mut self.start_in,
+            &mut self.switch_in,
+            &mut self.news_in,
+            &mut self.lead,
+            &mut self.trail,
+            &mut self.shown_volume,
+            &mut self.shown_light,
+            &mut self.scroll,
+        ];
+        for s in springs
+            .into_iter()
+            .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size]))
+            .chain(self.swaps.values_mut().map(|s| &mut s.t))
+            .chain(self.mark.iter_mut().flatten())
+            .chain(self.anims.values_mut())
+        {
+            s.step(dt * pace);
+        }
+        // Music keeps its own time.
+        for s in self.levels.iter_mut().chain([&mut self.music_in]) {
+            s.step(dt);
+        }
+        if self.waving() {
+            self.wave += dt * 5.0;
+        }
+        self.wander = if self.starting.is_some() { self.wander + dt } else { 0.0 };
+        self.slots.retain(|s| s.there.goal > 0.0 || s.there.moving());
+        self.theme = self.from.mix(&self.to, crate::motion::smooth(self.tint.x)).on_glass(&self.pane(), self.glass.x);
+        if self.g.back.look() == Look::Glass && (self.night.moving() || self.tint.moving()) {
+            let _ = self.g.back.tone(self.night.x, self.theme.accent);
+        }
+        if self.glass.goal == 0.0 && !self.glass.moving() && self.g.back.look() == Look::Glass {
+            // The last thin body has been shown.
+            let _ = self.g.back.set(Look::Solid);
+        }
+        self.dock_w = self.dock_room();
+        // What has come to rest and may never be seen again.
+        if self.anims.len() > 500 {
+            self.anims.retain(|_, s| s.moving());
+        }
+    }
+    /// A value that follows `goal` from one picture to the next.
+    pub fn anim(&mut self, id: &Id, part: u8, goal: f32, quick: bool) -> f32 {
+        let s = self.anims.entry((id.clone(), part)).or_insert_with(|| Spring::unit(goal, if quick { speed::TOUCH } else { speed::SMALL }));
+        if s.goal != goal {
+            s.go(goal);
+            self.dirty = true;
+        }
+        s.x
+    }
+    /// Let everything arrive that is on its way.
+    pub fn rest(&mut self) {
+        (0..40).for_each(|_| self.advance(0.03));
+    }
+    pub fn touch(&mut self) {
+        self.dirty = true;
+    }
+
+    // ---------------------------------------------------------------- shape
+
+    pub fn icon(&self) -> f32 {
+        match self.prefs.icons {
+            Size::Small => 36.0,
+            Size::Medium => 44.0,
+            Size::Large => 54.0,
+        }
+    }
+    pub fn dock_h(&self) -> f32 {
+        self.icon() + 22.0
+    }
+    fn dock_room(&self) -> f32 {
+        self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + GAP)).sum::<f32>() - GAP + 32.0
+    }
+    pub fn shape(&self) -> Shape {
+        let (sd, dd) = (self.start_d.x, self.dock_d.x);
+        // The dock turns into the search panel and back, so the two share one shape.
+        let share = (sd / 80.0).clamp(0.0, 1.0);
+        let w = crate::motion::lerp(self.dock_w, self.start_w.x, share);
+        let mut waves = [0.0; WAVES];
+        if self.prefs.music == Music::Liquid && self.open != Some(Panel::Home) {
+            for (i, w) in waves.iter_mut().enumerate() {
+                let far = i as f32 / WAVES as f32;
+                let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
+                *w = loud * 26.0 * (1.0 - far * far) * self.music_in.x;
+            }
+        }
+        let flow = crate::motion::smooth(self.bar_in.x);
+        Shape {
+            waves,
+            w: self.g.w,
+            h: self.g.h,
+            bar: BAR * flow,
+            side: self.side.x * flow,
+            pill: (self.pill_w.x, self.pill_d.x),
+            quick: (self.quick_w.x, self.quick_d.x),
+            dock: (w, sd.max(dd)),
+            level: (self.level_d.x, LEVEL.1),
+        }
+    }
+    /// How long a page of quick settings is.
+    pub fn page_h(&self, p: Page) -> f32 {
+        use quick::*;
+        let list = |n: usize| n.max(1) as f32 * LINE;
+        TOP + END
+            + match p {
+                Page::Main => {
+                    let light = if self.light.is_some() { SLIDE + 8.0 } else { 0.0 };
+                    let papers = if self.papers.is_empty() { 0.0 } else { 80.0 };
+                    60.0 + 8.0 + 52.0 + 12.0 + SLIDE + light + papers + 12.0 + 46.0
+                }
+                Page::Sound => {
+                    let mic = if self.sound.mic.device.is_empty() { 0.0 } else { NAME + SLIDE };
+                    HEAD + list(self.sound.out.devices.len()) + 6.0 + SLIDE + mic + NAME + list(self.heard().len()) + FOOT
+                }
+                Page::Net => HEAD + list(self.net.networks.len().min(MOST_NETS)) + FOOT,
+                Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
+                Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
+                Page::News => HEAD + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
+                Page::Look => HEAD + SETS as f32 * SET + FOOT,
+            }
+    }
+    pub fn quick_h(&self) -> f32 {
+        self.page_h(self.page).min(self.g.h - BAR - 80.0)
+    }
+    /// The programs whose loudness can be set.
+    pub fn heard(&self) -> &[sound::Voice] {
+        &self.sound.voices[..self.sound.voices.len().min(quick::MOST_APPS)]
+    }
+    pub fn start_h(&self) -> f32 {
+        let list = if self.grid { (self.hits.len().div_ceil(COLUMNS) as f32).min(MOST_ROWS) * CELL } else { self.hits.len() as f32 * ROW + 4.0 };
+        18.0 + list + FIELD
+    }
+    fn covered(&self) -> bool {
+        let k = self.monitor.scale;
+        let (w, h) = (self.dock_w.max(200.0) * k, (self.dock_h() + self.prefs.frame) * k);
+        let (l, t) = (self.stage.0 as f32 + (self.stage.2 as f32 - w) / 2.0, (self.stage.1 + self.stage.3) as f32 - h);
+        let r = (l as i32, t as i32, (l + w) as i32, self.stage.1 + self.stage.3);
+        self.wins.iter().any(|w| !w.minimised && w.screen == self.monitor.id && window::covers(w.id, &self.monitor, r))
+    }
+    /// Send every part of the shape where it belongs now.
+    pub fn settle(&mut self) {
+        let is = |p| if self.open == Some(p) { 1.0 } else { 0.0 };
+        let (home, quick, start) = (is(Panel::Home), is(Panel::Quick), is(Panel::Start));
+        let switch = self.whole.seen().map(|s| (s.all.clone(), s.at));
+        let choosing = switch.is_some();
+        let news = self.whole.now.is_some() && self.open.is_none();
+        self.last_switch = switch.or(self.last_switch.take());
+        self.last_news = self.whole.now.as_ref().map(|n| n.0.clone()).or(self.last_news.take());
+        self.switch_in.go(choosing as u8 as f32);
+        self.news_in.go(news as u8 as f32);
+        let song = self.song.is_some() && self.open.is_none() && !choosing;
+        self.home_in.go(home);
+        self.quick_in.go(quick);
+        self.start_in.go(start);
+        self.song_in.go(song as u8 as f32);
+        let hover = self.hot == Some(Id::Island);
+        let (w, d) = if choosing {
+            (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H - BAR)
+        } else if home > 0.0 {
+            (HOME_W, HOME_H)
+        } else if song {
+            SONG
+        } else {
+            (self.island_w + 24.0, if hover { 7.0 } else { 0.0 })
+        };
+        self.pill_w.go(w);
+        self.pill_d.go(d);
+        self.quick_w.go(if quick > 0.0 {
+            QUICK_W
+        } else if news {
+            NEWS.0
+        } else {
+            250.0
+        });
+        self.quick_d.go(if quick > 0.0 {
+            self.quick_h()
+        } else if news {
+            NEWS.1
+        } else {
+            0.0
+        });
+        self.start_w.go(if start > 0.0 { START_W } else { self.dock_w });
+        self.start_d.go(if start > 0.0 { self.start_h() } else { 0.0 });
+        let wanted = match self.prefs.dock {
+            Dock::Always => true,
+            Dock::Free => !self.covered(),
+            Dock::Touch => false,
+        };
+        let dock = start == 0.0 && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
+        self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
+        // A maximised window gets the whole width; only the round corners stay.
+        self.side.go(if self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
+        self.reach();
+    }
+    /// Take the mouse where something can be clicked, and nowhere else.
+    fn reach(&mut self) {
+        let k = self.monitor.scale;
+        let (w, h) = (self.g.w, self.g.h);
+        let (side, deep) = (self.prefs.frame, self.dock_h());
+        let mut v = vec![(0.0, 0.0, w, BAR)];
+        let mut mid = |w_: f32, y0: f32, y1: f32| v.push(((w - w_) / 2.0, y0, (w + w_) / 2.0, y1));
+        match self.open {
+            Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
+            Some(Panel::Start) => mid(START_W, h - side - self.start_h(), h),
+            _ => {}
+        }
+        if self.song.is_some() {
+            mid(SONG.0, 0.0, BAR + SONG.1);
+        }
+        if self.open != Some(Panel::Start) {
+            // Icons grow out of the dock; a thin line along the edge calls it back.
+            let deep = if self.dock_d.goal > 0.0 { deep + side + if self.near { 24.0 } else { 0.0 } } else { 2.0 };
+            mid(self.dock_w.max(200.0) + if self.near { 90.0 } else { 0.0 }, h - deep, h);
+        }
+        if self.whole.now.is_some() && self.open.is_none() {
+            v.push((w - side - NEWS.0, 0.0, w, BAR + NEWS.1));
+        }
+        if let Some(s) = self.whole.seen() {
+            let wide = self.switch_w(s.all.len()).0;
+            v.push(((w - wide) / 2.0, 0.0, (w + wide) / 2.0, SWITCH_H));
+        }
+        if self.open == Some(Panel::Quick) {
+            v.push((w - side - QUICK_W, 0.0, w, BAR + self.quick_h()));
+        }
+        let px: Vec<_> = if self.hidden || self.leaving.is_some() {
+            vec![]
+        } else {
+            v.iter().map(|b| ((b.0 * k) as i32, (b.1 * k) as i32, (b.2 * k).ceil() as i32, (b.3 * k).ceil() as i32)).collect()
+        };
+        if px != self.region {
+            win::touch_only(self.input, &px);
+            self.region = px;
+        }
+    }
+
+    /// A film or a game fills the screen, but somebody asks for us.
+    pub fn unhide(&mut self) {
+        if self.hidden {
+            self.hidden = false;
+            win::show(self.show, true);
+            win::show(self.input, true);
+            self.hear();
+        }
+    }
+    /// All windows, the one used last first.
+    pub fn stack(&mut self) -> Vec<Window> {
+        self.windows.stack()
+    }
+    pub fn show(&mut self, p: Option<Panel>) {
+        if self.hidden || self.leaving.is_some() {
+            return;
+        }
+        let p = if p == self.open { None } else { p };
+        self.turn(p, true);
+    }
+    /// `back`: if everything closes, the window from before gets the keyboard again.
+    fn turn(&mut self, p: Option<Panel>, back: bool) {
+        let was = self.open;
+        self.hand_back = None;
+        if was == Some(Panel::Start) && self.icons.len() > 600 {
+            // Icons of files that were found once.
+            let apps: HashSet<&str> = self.apps.apps.iter().map(|a| a.id.as_str()).chain(self.tasks.iter().map(|t| t.id.as_str())).collect();
+            self.icons.retain(|k, _| apps.contains(k.as_str()));
+            self.asked.retain(|k| apps.contains(k.as_str()));
+        }
+        self.open = p;
+        self.seek = None;
+        if p != Some(Panel::Quick) {
+            self.look_at(Page::Main);
+        }
+        self.song = None;
+        self.armed = None;
+        match p {
+            Some(Panel::Start) => {
+                self.query = Field::default();
+                self.scroll.set(0.0);
+                self.mark = None;
+                self.start_w.x = self.dock_w.max(200.0);
+                self.find();
+            }
+            Some(Panel::Quick) => {
+                let _ = self.sys.light.send(light::Cmd::Look);
+                if !self.papers_asked {
+                    self.papers_asked = true;
+                    self.sys.choices(4);
+                }
+            }
+            Some(Panel::Home) => self.month = 0,
+            None => {}
+        }
+        if p.is_some() && !self.discreet {
+            win::focus(self.input);
+        } else if was.is_some() && p.is_none() && window::front() == self.input && window::exists(self.before) {
+            if back {
+                window::focus(self.before);
+            } else {
+                self.hand_back = Some(Instant::now() + Duration::from_millis(2500));
+            }
+        }
+        self.hear();
+        self.settle();
+    }
+
+    /// Turn to a page. What only that page shows is only then asked for.
+    fn look_at(&mut self, p: Page) {
+        if p == self.page {
+            return;
+        }
+        let seen = self.open == Some(Panel::Quick);
+        self.page_was = self.page;
+        self.page = p;
+        self.page_in.set(if seen { 0.0 } else { 1.0 });
+        self.page_in.go(1.0);
+        self.page_up.set(0.0);
+        self.armed = None;
+        let _ = self.sys.sound.send(sound::Cmd::Watch(p == Page::Sound));
+        let _ = self.sys.net.send(net::Cmd::Watch(matches!(p, Page::Net | Page::Blue)));
+        if p == Page::News {
+            self.whole.unseen = 0;
+        }
+    }
+    /// Open quick settings at a page, or close them if that page is what is shown.
+    pub fn quick(&mut self, p: Page) {
+        if self.open != Some(Panel::Quick) {
+            self.look_at(p);
+            self.show(Some(Panel::Quick));
+        } else if self.page == p {
+            self.show(None);
+        } else {
+            self.look_at(p);
+            self.settle();
+        }
+        self.dirty = true;
+    }
+    /// Something was chosen. It counts at once and is written down a moment later.
+    fn chosen(&mut self) {
+        self.save_at = Some(Instant::now() + Duration::from_millis(600));
+        self.read_clock();
+        self.hear();
+        self.settle();
+        self.dirty = true;
+    }
+    fn read_clock(&mut self) {
+        self.clock24 = match self.prefs.clock {
+            Clock::System => ways::clock24(),
+            Clock::H12 => false,
+            Clock::H24 => true,
+        };
+    }
+    /// The settings, in the order they are shown.
+    fn set(&mut self, line: usize, n: usize) {
+        fn nth<T: Copy>(all: &[T], n: usize) -> T {
+            all[n.min(all.len() - 1)]
+        }
+        let p = &mut self.prefs;
+        match line {
+            0 => {
+                p.material = nth(Material::ALL, n);
+                self.choose_glass();
+            }
+            1 => {
+                p.hue = (n > 0).then(|| nth(&HUES, n - 1));
+                self.recolour();
+            }
+            2 => p.music = nth(Music::ALL, n),
+            3 => p.pace = nth(Pace::ALL, n),
+            5 => p.dock = nth(Dock::ALL, n),
+            6 => p.icons = nth(Size::ALL, n),
+            7 => p.clock = nth(Clock::ALL, n),
+            8 => {
+                p.meters = !p.meters;
+                self.sys.measure(p.meters);
+            }
+            9 => p.glide = !p.glide,
+            _ => {}
+        }
+        self.chosen();
+    }
+
+    // ---------------------------------------------------------------- windows and apps
+
+    /// See which windows there are and what they cover.
+    pub fn look(&mut self) {
+        if self.staged {
+            return;
+        }
+        let (wins, before) = (self.windows.list(), self.before);
+        self.front = window::front();
+        if self.front != self.input && self.front != 0 {
+            // A dialog belongs to its window.
+            self.before = window::lead(self.front);
+        }
+        // Most of what Windows reports changes nothing that is shown.
+        self.dirty |= wins != self.wins || before != self.before;
+        self.wins = wins;
+        let open: Vec<(String, isize)> = self.wins.iter().map(|w| (self.apps.owner(&w.app, &w.exe), w.id)).collect();
+        let tasks = row(&self.apps.pins, &open, &self.tasks);
+        if let Some((id, _)) = &self.starting {
+            if tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+                self.starting = None;
+            }
+        }
+        self.make_room(&tasks);
+        self.dirty |= tasks != self.tasks;
+        self.tasks = tasks;
+        for id in self.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>() {
+            self.want(&id);
+        }
+        // The registry follows a moment after a switch, and on the way we know better.
+        let (n, now) = desk::noted_now();
+        self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).unwrap_or(now)));
+        let full = !self.discreet && self.open.is_none() && self.whole.switch.is_none() && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
+        if full != self.hidden {
+            self.hidden = full;
+            self.dirty = true;
+            if full {
+                self.open = None;
+            }
+            self.hear();
+            win::show(self.show, !full);
+            win::show(self.input, !full);
+        }
+        self.dock_w = self.dock_room();
+        self.settle();
+    }
+    /// Places for the apps there are now; those that have gone keep theirs until it has closed.
+    pub fn make_room(&mut self, tasks: &[App]) {
+        let first = self.slots.is_empty();
+        let mut old = std::mem::take(&mut self.slots);
+        for t in tasks {
+            let mut s = match old.iter().position(|s| s.id == t.id) {
+                Some(i) => old.remove(i),
+                None => Slot { id: t.id.clone(), there: Spring::unit(first as u8 as f32, 18.0), size: Spring::unit(1.0, speed::TOUCH), at: 0 },
+            };
+            s.there.go(1.0);
+            self.slots.push(s);
+        }
+        for mut s in old {
+            s.there.go(0.0);
+            s.size.go(1.0);
+            let at = s.at.min(self.slots.len());
+            self.slots.insert(at, s);
+        }
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            s.at = i;
+        }
+    }
+    fn on_desk(&mut self, d: (usize, usize)) {
+        if d == self.desks {
+            return;
+        }
+        let on = d.1 > self.desks.1;
+        self.desks = d;
+        self.dirty = true;
+        // The end that leads is the quicker one, so the mark stretches on its way.
+        if on != (self.lead.x >= self.trail.x) {
+            let (a, b) = (self.trail.x, self.lead.x);
+            (self.lead, self.trail) = (Spring::unit(a, 30.0), Spring::unit(b, 17.0));
+        }
+        self.lead.go(d.1 as f32);
+        self.trail.go(d.1 as f32);
+    }
+    /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
+    pub fn go_to_desk(&mut self, to: usize) {
+        let (n, now) = self.desks;
+        if to >= n || to == now {
+            return;
+        }
+        if self.prefs.glide && self.slide.is_none() && self.links.is_some() {
+            self.slide = Slide::new(self.stage, self.monitor.scale, self.show, self.g.device()).ok();
+        }
+        let gliding = match (&mut self.slide, &self.links) {
+            (Some(s), Some(d)) if self.prefs.glide => s.go(to, d),
+            _ => false,
+        };
+        if gliding {
+            // The stage goes below what was put on top just now, and so must stay what feels the pointer.
+            win::raise(self.input);
+            self.on_desk((n, to));
+        } else {
+            desk::by_keys(now, to);
+        }
+        self.look_soon(120);
+        self.look_soon(450);
+    }
+    fn new_desk(&mut self) {
+        match &self.links {
+            Some(d) => d.create(),
+            None => desk::new_by_keys(),
+        }
+        self.look_soon(150);
+        self.look_soon(600);
+    }
+    pub fn look_soon(&mut self, ms: u64) {
+        self.look_again.push(Instant::now() + Duration::from_millis(ms));
+    }
+    /// Ask for an icon that is not there yet.
+    pub fn want(&mut self, id: &str) {
+        if !self.icons.contains_key(id) && self.asked.insert(id.into()) {
+            self.sys.icon(id, (96.0 * self.monitor.scale) as i32);
+        }
+    }
+    /// For the tour: click on something as a hand would, by way of the same events.
+    pub fn poke(&mut self, id: &Id) -> bool {
+        let Some(r) = self.spots.iter().rev().find(|s| s.0 == *id).map(|s| s.1) else { return false };
+        let k = self.monitor.scale;
+        let (x, y) = ((r.cx() * k) as i32, (r.cy() * k) as i32);
+        for e in [Ev::Move(x, y), Ev::Press(Button::Left, x, y), Ev::Release(Button::Left, x, y)] {
+            self.event(e);
+        }
+        true
+    }
+    /// Would the invisible window take a click here?
+    pub fn takes(&self, x: f32, y: f32) -> bool {
+        let k = self.monitor.scale;
+        let (x, y) = ((x * k) as i32, (y * k) as i32);
+        self.region.iter().any(|b| x >= b.0 && x < b.2 && y >= b.1 && y < b.3)
+    }
+    pub fn title(&self) -> String {
+        if self.discreet {
+            return String::new();
+        }
+        self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| w.title.clone()).unwrap_or_default()
+    }
+    pub fn launch(&mut self, id: &str) {
+        self.starting = Some((id.into(), Instant::now() + Duration::from_secs(6)));
+        self.dirty = true;
+        window::allow();
+        let id = id.to_string();
+        os::spawn("launch", move || {
+            apps::launch(&id);
+        });
+    }
+
+    // ---------------------------------------------------------------- search
+
+    pub fn find(&mut self) {
+        let q = self.query.text.trim().to_string();
+        self.search += 1;
+        self.grid = q.is_empty();
+        if self.grid {
+            self.files.clear();
+            let rank = |a: &apps::App| (self.apps.pins.iter().position(|p| *p == a.id).unwrap_or(usize::MAX), a.name.to_lowercase());
+            let mut all: Vec<&apps::App> = self.apps.apps.iter().collect();
+            all.sort_by_cached_key(|a| rank(a));
+            self.hits = all.into_iter().map(|a| Hit { title: a.name.clone(), note: String::new(), what: What::App(a.id.clone()) }).collect();
+            self.sel = None;
+            self.mark = None;
+        } else {
+            if q.chars().count() >= 2 {
+                self.sys.find(self.search, &q);
+            } else {
+                self.files.clear();
+            }
+            self.rank(&q);
+        }
+        self.scroll.go(0.0);
+        self.settle();
+    }
+    /// Best first.
+    fn rank(&mut self, q: &str) {
+        let mut out = vec![];
+        if let Some(v) = sum::eval(q) {
+            let s = sum::show(v);
+            out.push(Hit { title: s.clone(), note: "Copy".into(), what: What::Copy(s) });
+        }
+        let mut found: Vec<(i32, &apps::App)> = self.apps.apps.iter().filter_map(|a| Some((score(q, &a.name)? + self.apps.pins.contains(&a.id) as i32 * 60, a))).collect();
+        found.sort_by_key(|f| (-f.0, f.1.name.len()));
+        out.extend(found.iter().take(5).map(|(_, a)| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) }));
+        out.extend(self.files.iter().take(6usize.saturating_sub(out.len())).cloned());
+        let web = match address(q) {
+            Some(u) => Hit { title: q.into(), note: "Open".into(), what: What::Web(u) },
+            None => Hit { title: q.into(), note: "Search the web".into(), what: What::Web(format!("https://www.google.com/search?q={}", encode(q))) },
+        };
+        out.push(web);
+        self.hits = out;
+        self.sel = Some(0);
+        for h in self.hits.clone() {
+            if let What::App(id) | What::File(id) = &h.what {
+                self.want(id);
+            }
+        }
+    }
+    fn pick(&mut self, i: usize) {
+        let Some(h) = self.hits.get(i).cloned() else { return };
+        // Whatever is started may only come to the front while the keyboard is still ours to give.
+        self.turn(None, matches!(h.what, What::Copy(_)));
+        match h.what {
+            What::App(id) => self.launch(&id),
+            What::File(p) | What::Web(p) => {
+                window::allow();
+                os::spawn("open", move || {
+                    os::open(&p);
+                });
+            }
+            What::Copy(s) => {
+                clip::write(&s);
+            }
+        }
+    }
+    fn select(&mut self, by: i32) {
+        let last = self.hits.len() as i32 - 1;
+        if last < 0 {
+            return;
+        }
+        let i = self.sel.map_or(0, |s| (s as i32 + by).clamp(0, last));
+        self.sel = Some(i as usize);
+        if self.grid {
+            let y = (i as usize / COLUMNS) as f32 * CELL;
+            let (top, room) = (self.scroll.goal, MOST_ROWS * CELL);
+            self.scroll.go(if y < top {
+                y
+            } else if y + CELL > top + room {
+                y + CELL - room
+            } else {
+                top
+            });
+        }
+        self.dirty = true;
+    }
+    fn most_scroll(&self) -> f32 {
+        ((self.hits.len().div_ceil(COLUMNS) as f32 - MOST_ROWS) * CELL).max(0.0)
+    }
+
+    // ---------------------------------------------------------------- what happens
+
+    pub fn event(&mut self, e: Ev) {
+        let k = self.monitor.scale;
+        let at = |x: i32, y: i32| (x as f32 / k, y as f32 / k);
+        match e {
+            Ev::Move(x, y) => self.pointer(Some(at(x, y))),
+            Ev::Leave => self.pointer(None),
+            Ev::Lost => {
+                // Written down when we let go ourselves, and by now the next click may have begun.
+                if !win::holds(self.input) {
+                    self.down = None;
+                    self.dirty = true;
+                }
+            }
+            Ev::Press(b, x, y) => {
+                self.pointer(Some(at(x, y)));
+                self.down = self.hot.clone();
+                self.dirty = true;
+                win::hold(self.input);
+                if b == Button::Left {
+                    self.drag();
+                }
+            }
+            Ev::Release(b, x, y) => {
+                self.mouse = Some(at(x, y));
+                let hit = self.under();
+                let was = self.down.take();
+                win::let_go();
+                self.dirty = true;
+                if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
+                    if let Some(t) = &mut self.track {
+                        (t.position, t.at) = (v as f64 * t.length, Instant::now());
+                        let _ = self.sys.media.send(media::Cmd::Seek(t.position));
+                    }
+                } else if let Some(id) = was.clone().filter(|_| was == hit) {
+                    match (b, id) {
+                        (Button::Left, id) if !matches!(id, Id::Tray(_)) => self.act(id),
+                        (_, Id::Dock(id)) => self.launch(&id),
+                        (b, Id::Tray(i)) => self.click_tray(i, b),
+                        _ => {}
+                    }
+                } else if was.is_none() && self.open.is_some() && hit.is_none() && !self.inside() {
+                    self.show(None);
+                }
+            }
+            Ev::Wheel(d, x, y) => {
+                self.mouse = Some(at(x, y));
+                match self.under() {
+                    Some(Id::Status(Page::Sound) | Id::Volume | Id::Mute) => self.volume((self.sound.out.volume + if d > 0 { 0.04 } else { -0.04 }).clamp(0.0, 1.0)),
+                    Some(Id::Month | Id::MonthOn | Id::MonthBack) => self.turn_month(if d < 0 { 1 } else { -1 }),
+                    Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + if d > 0 { 0.05 } else { -0.05 }).clamp(0.0, 1.0)),
+                    Some(Id::Desk(_) | Id::NewDesk) => {
+                        let (n, now) = self.desks;
+                        let to = if d < 0 { (now + 1).min(n - 1) } else { now.saturating_sub(1) };
+                        self.go_to_desk(to);
+                    }
+                    _ if self.open == Some(Panel::Start) && self.grid => {
+                        self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
+                        self.sel = None;
+                        self.dirty = true;
+                    }
+                    _ if self.open == Some(Panel::Quick) => {
+                        let most = self.page_h(self.page) - self.quick_h();
+                        self.page_up.go((self.page_up.goal - d as f32 / 120.0 * 90.0).clamp(0.0, most.max(0.0)));
+                    }
+                    _ => {}
+                }
+            }
+            Ev::Key(k) => self.key(VIRTUAL_KEY(k)),
+            Ev::Char(c) => {
+                if self.open == Some(Panel::Start) && !c.is_control() {
+                    self.query.insert(&c.to_string());
+                    self.find();
+                }
+            }
+            Ev::Active(on) => {
+                if !on && self.open.is_some() && !self.discreet {
+                    self.show(None);
+                }
+            }
+            Ev::Hotkey | Ev::Show => self.show(Some(Panel::Start)),
+            Ev::Settings => {
+                self.read_clock();
+                self.monday = ways::monday();
+                let dark = os::wishes().dark;
+                if dark != self.dark {
+                    self.dark = dark;
+                    self.recolour();
+                }
+                self.still = !os::wishes().motion;
+                self.choose_glass();
+                self.sys.look_at_paper();
+                // The Windows taskbar may have moved. Our own strip is no news.
+                let bar = (BAR * self.monitor.scale) as i32;
+                let (x, y, w, h) = self.stage;
+                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
+                    self.rebuild_soon(400);
+                }
+            }
+            // They come in threes, and the taskbar needs a moment to find its place.
+            Ev::Display | Ev::Explorer => self.rebuild_soon(400),
+            Ev::Power => self.choose_glass(),
+            Ev::Quit => self.leave(),
+            Ev::End => self.quit = true,
+        }
+    }
+    /// Is the pointer on one of our panels, even if on nothing in particular?
+    fn inside(&self) -> bool {
+        let Some((x, y)) = self.mouse else { return false };
+        let (w, h) = (self.g.w, self.g.h);
+        match self.open {
+            Some(Panel::Home) => (x - w / 2.0).abs() < HOME_W / 2.0 && y < BAR + HOME_H,
+            Some(Panel::Quick) => x > w - self.prefs.frame - QUICK_W && y > BAR && y < BAR + self.quick_h(),
+            Some(Panel::Start) => (x - w / 2.0).abs() < START_W / 2.0 && y > h - self.prefs.frame - self.start_h(),
+            None => false,
+        }
+    }
+    fn under(&self) -> Option<Id> {
+        let (x, y) = self.mouse?;
+        self.spots.iter().rev().find(|s| s.1.has(x, y)).map(|s| s.0.clone())
+    }
+    fn pointer(&mut self, at: Option<(f32, f32)>) {
+        // Windows also reports a pointer that stands still, when something appears under it. That is no choice.
+        let moved = at.is_some() && at != self.last_at;
+        self.last_at = at.or(self.last_at);
+        self.mouse = at;
+        if self.down.is_some() && at.is_some() {
+            return self.drag();
+        }
+        let hot = self.under();
+        if hot != self.hot {
+            if let (Some(Id::Hit(i)), true) = (&hot, moved) {
+                self.sel = Some(*i);
+            } else if self.grid && moved && matches!(self.hot, Some(Id::Hit(_))) {
+                self.sel = None;
+            }
+            let island = [&hot, &self.hot].iter().any(|h| **h == Some(Id::Island));
+            self.hot = hot;
+            self.dirty = true;
+            if island {
+                self.settle();
+            }
+        }
+        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.prefs.frame + 24.0 } else { 4.0 };
+        let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| y > self.g.h - deep && (x - self.g.w / 2.0).abs() < self.dock_w.max(200.0) / 2.0 + 45.0);
+        if near != self.near {
+            self.near = near;
+            self.settle();
+        }
+    }
+    /// The button is held on something that can be pulled.
+    fn drag(&mut self) {
+        let (Some(id), Some((x, _))) = (self.down.clone(), self.mouse) else { return };
+        let Some((_, a, b)) = self.tracks.iter().find(|t| t.0 == id).cloned() else { return };
+        let v = ((x - a) / (b - a).max(1.0)).clamp(0.0, 1.0);
+        match id {
+            Id::Volume => self.volume(v),
+            Id::Light => self.brightness(v),
+            Id::Seek => self.seek = Some(v),
+            Id::Mic => {
+                (self.sound.mic.volume, self.sound.mic.muted) = (v, false);
+                let _ = self.sys.sound.send(sound::Cmd::MicVolume(v));
+            }
+            Id::App(i) => {
+                if let Some(s) = self.sound.voices.get_mut(i) {
+                    (s.volume, s.muted) = (v, false);
+                    let _ = self.sys.sound.send(sound::Cmd::Voice(s.exe.clone(), v));
+                }
+            }
+            Id::Frame => {
+                self.prefs.frame = (v * prefs::MOST_FRAME).round();
+                self.chosen();
+            }
+            _ => {}
+        }
+        self.dirty = true;
+    }
+    pub fn volume(&mut self, v: f32) {
+        self.sound.out.volume = v;
+        self.shown_volume.go(v);
+        let _ = self.sys.sound.send(sound::Cmd::Volume(v));
+        self.louder();
+        self.dirty = true;
+    }
+    fn brightness(&mut self, v: f32) {
+        self.light = Some(v);
+        self.shown_light.go(v);
+        let _ = self.sys.light.send(light::Cmd::Set(v));
+        self.dirty = true;
+    }
+    fn turn_month(&mut self, by: i32) {
+        self.month_was = self.month;
+        self.month += by;
+        self.month_in.set(0.0);
+        self.month_in.go(1.0);
+        self.dirty = true;
+    }
+    /// Let the frame flow out of the picture, then end.
+    fn leave(&mut self) {
+        if self.leaving.is_none() {
+            self.turn(None, true);
+            self.leaving = Some(Instant::now() + Duration::from_millis(600));
+            self.bar_in.go(0.0);
+            self.settle();
+        }
+    }
+    /// Show how loud it is, unless that can be seen already.
+    pub fn louder(&mut self) {
+        if self.open != Some(Panel::Quick) {
+            self.level_d.go(LEVEL.0);
+            self.level_until = Some(Instant::now() + Duration::from_millis(1300));
+        }
+    }
+
+    fn key(&mut self, k: VIRTUAL_KEY) {
+        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        if k == VK_ESCAPE {
+            return self.show(None);
+        }
+        if self.open != Some(Panel::Start) {
+            return;
+        }
+        let step = if self.grid { COLUMNS as i32 } else { 1 };
+        // In the list the best answer is at the bottom, next to the field.
+        let down = if self.grid { step } else { -step };
+        match k {
+            VK_DOWN => self.select(down),
+            VK_UP => self.select(-down),
+            VK_LEFT if self.grid => self.select(-1),
+            VK_RIGHT if self.grid => self.select(1),
+            VK_TAB => self.select(if shift { -1 } else { 1 }),
+            VK_RETURN => self.pick(self.sel.unwrap_or(0)),
+            VK_LEFT => self.query.go(if ctrl { To::WordLeft } else { To::Left }, shift),
+            VK_RIGHT => self.query.go(if ctrl { To::WordRight } else { To::Right }, shift),
+            VK_HOME => self.query.go(To::Start, shift),
+            VK_END => self.query.go(To::End, shift),
+            VK_BACK | VK_DELETE => {
+                self.query.delete(match (k, ctrl) {
+                    (VK_BACK, false) => To::Left,
+                    (VK_BACK, true) => To::WordLeft,
+                    (_, false) => To::Right,
+                    (_, true) => To::WordRight,
+                });
+                self.find();
+            }
+            VK_A if ctrl => self.query.all(),
+            VK_V if ctrl => {
+                if let Some(t) = clip::read() {
+                    self.query.insert(&t);
+                    self.find();
+                }
+            }
+            VK_C if ctrl && !self.query.selected().is_empty() => {
+                clip::write(self.query.selected());
+            }
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    pub fn act(&mut self, id: Id) {
+        // What ends the session asks for a second click.
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep) {
+            match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
+                Sure::Ask => {
+                    self.armed = Some((id, Instant::now() + ASKED));
+                    return self.touch();
+                }
+                Sure::Wait => return,
+                // A tour must not end the day of the one who watches.
+                Sure::Yes if self.discreet => return self.armed = None,
+                Sure::Yes => self.armed = None,
+            }
+        }
+        let media = |c| {
+            let _ = self.sys.media.send(c);
+        };
+        match id {
+            Id::Logo => self.show(Some(Panel::Start)),
+            Id::Load => {
+                window::allow();
+                os::spawn("open", || {
+                    os::open("taskmgr.exe");
+                });
+            }
+            Id::Island => self.show(Some(Panel::Home)),
+            Id::Status(p) | Id::Go(p) => self.quick(p),
+            Id::Tray(_) => {}
+            Id::News => {
+                if let Some((t, _)) = self.whole.now.clone() {
+                    self.answer(&t);
+                }
+            }
+            Id::Hush => {
+                self.whole.now = None;
+                self.settle();
+            }
+            Id::Note(i) => {
+                if let Some(t) = self.whole.news.get(i).cloned() {
+                    self.show(None);
+                    self.answer(&t);
+                }
+            }
+            Id::NoteOff(i) => {
+                if let Some(t) = self.whole.news.get(i).cloned() {
+                    self.put_away(&t);
+                }
+            }
+            Id::Clear => self.clear_news(),
+            Id::Switch(i) => {
+                if let Some(s) = &mut self.whole.switch {
+                    s.at = i;
+                }
+                self.on_key(Key::Choose);
+            }
+            Id::Back => self.quick(Page::Main),
+            Id::Desk(i) => {
+                self.go_to_desk(i);
+            }
+            Id::NewDesk => {
+                self.new_desk();
+            }
+            Id::Dock(id) => {
+                let Some(t) = self.tasks.iter().find(|t| t.id == id).cloned() else { return };
+                // A click on the app in front puts it away; with several windows it goes through them.
+                match t.windows.iter().position(|w| *w == self.before) {
+                    Some(_) if t.windows.len() > 1 => window::show(*t.windows.last().unwrap()),
+                    Some(_) if !self.wins.iter().any(|w| w.id == self.before && w.minimised) => window::minimise(self.before),
+                    _ if t.windows.is_empty() => self.launch(&id),
+                    _ => window::show(t.windows[0]),
+                }
+                self.look_soon(120);
+            }
+            Id::Previous => media(media::Cmd::Previous),
+            Id::Play => {
+                media(media::Cmd::Toggle);
+                // Do not wait for the player to say so.
+                if let Some(t) = &mut self.track {
+                    (t.position, t.at) = (t.now(), Instant::now());
+                    t.playing = !t.playing;
+                }
+                self.hear();
+            }
+            Id::Next => media(media::Cmd::Next),
+            Id::MonthBack => self.turn_month(-1),
+            Id::MonthOn => self.turn_month(1),
+            Id::Month => self.turn_month(-self.month),
+            Id::Wifi => {
+                if let Some(on) = &mut self.net.wifi {
+                    *on = !*on;
+                    let _ = self.sys.net.send(net::Cmd::Wifi(*on));
+                } else {
+                    os::open("ms-settings:network");
+                }
+            }
+            Id::Bluetooth => {
+                if let Some(on) = &mut self.net.bluetooth {
+                    *on = !*on;
+                    let _ = self.sys.net.send(net::Cmd::Bluetooth(*on));
+                } else {
+                    os::open("ms-settings:bluetooth");
+                }
+            }
+            Id::Dark => {
+                self.dark = !self.dark;
+                self.recolour();
+                ways::set_dark(self.dark);
+            }
+            Id::Mute => {
+                self.sound.out.muted = !self.sound.out.muted;
+                let _ = self.sys.sound.send(sound::Cmd::Mute(self.sound.out.muted));
+            }
+            Id::Glass => self.set(0, 1 - self.prefs.material.at()),
+            Id::Awake => {
+                self.awake = !self.awake;
+                ways::stay_awake(self.awake);
+            }
+            Id::Output(i) => {
+                if let Some(d) = self.sound.out.devices.get(i) {
+                    self.sound.out.device = d.id.clone();
+                    let _ = self.sys.sound.send(sound::Cmd::Out(d.id.clone()));
+                }
+            }
+            Id::MicMute => {
+                self.sound.mic.muted = !self.sound.mic.muted;
+                let _ = self.sys.sound.send(sound::Cmd::MicMute(self.sound.mic.muted));
+            }
+            Id::AppMute(i) => {
+                if let Some(s) = self.sound.voices.get_mut(i) {
+                    s.muted = !s.muted;
+                    let _ = self.sys.sound.send(sound::Cmd::VoiceMute(s.exe.clone(), s.muted));
+                }
+            }
+            Id::Join(i) => {
+                let Some(n) = self.net.networks.get(i).cloned() else { return };
+                if n.connected {
+                    let _ = self.sys.net.send(net::Cmd::Leave);
+                } else if n.known || !n.secure {
+                    let _ = self.sys.net.send(net::Cmd::Join(n.name));
+                } else {
+                    // A password is Windows' business.
+                    self.settings("ms-availablenetworks:");
+                }
+            }
+            Id::Set(line, n) => self.set(line, n),
+            Id::More => self.settings(match self.page {
+                Page::Sound => "ms-settings:sound",
+                Page::Net => "ms-settings:network",
+                Page::Blue => "ms-settings:bluetooth",
+                Page::News => "ms-settings:notifications",
+                Page::Main | Page::Look | Page::Tray => "ms-settings:",
+            }),
+            Id::Paper(i) => {
+                if let Some((f, _)) = self.papers.get(i) {
+                    self.sys.set_paper(&f.clone());
+                }
+            }
+            Id::Lock => {
+                self.show(None);
+                session::lock();
+            }
+            Id::Sleep => {
+                self.show(None);
+                session::sleep();
+            }
+            Id::Restart => {
+                self.show(None);
+                session::restart();
+            }
+            Id::Off => {
+                self.show(None);
+                session::shut_down();
+            }
+            Id::Hit(i) => self.pick(i),
+            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Frame | Id::Seek | Id::Field => {}
+        }
+        self.dirty = true;
+    }
+
+    fn settings(&mut self, what: &'static str) {
+        self.turn(None, false);
+        window::allow();
+        os::open(what);
+    }
+    pub fn pane(&self) -> Pane {
+        Pane::at(self.night.x)
+    }
+    /// Glass if it was chosen and can be had. It is laid under the picture before the body gets thin, or the bare screen would
+    /// flash through.
+    fn choose_glass(&mut self) {
+        let on = self.prefs.material == Material::Glass && plain().is_none();
+        let on = on && self.g.back.tone(self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
+        self.glass.go(on as u8 as f32);
+        self.dirty = true;
+    }
+    fn recolour(&mut self) {
+        let (h, s) = self.prefs.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
+        self.from = self.from.mix(&self.to, crate::motion::smooth(self.tint.x));
+        self.to = Theme::new(self.dark, h, s);
+        self.tint.set(0.0);
+        self.tint.go(1.0);
+        self.night.go(self.dark as u8 as f32);
+        self.dirty = true;
+    }
+    /// Listen to the sound only while its waves can be seen.
+    fn hear(&mut self) {
+        let playing = self.track.as_ref().is_some_and(|t| t.playing);
+        let on = playing && !self.hidden && (self.prefs.music != Music::Off || self.open == Some(Panel::Home));
+        self.music_in.go(on as u8 as f32);
+        if on != self.listening {
+            self.listening = on;
+            self.sys.listen(on);
+            if !on {
+                self.levels.iter_mut().for_each(|l| l.go(0.0));
+            }
+        }
+    }
+
+    pub fn message(&mut self, m: Msg) {
+        match m {
+            Msg::Windows(c) => {
+                // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
+                // second one is for the registry and Explorer, which follow later still.
+                if c == Change::Front {
+                    self.look();
+                }
+                let now = Instant::now();
+                let due = |a: u64, b: u64, l: &[Instant]| l.iter().any(|t| (now + Duration::from_millis(a)..=now + Duration::from_millis(b)).contains(t));
+                if !due(0, 60, &self.look_again) {
+                    self.look_soon(60);
+                }
+                if c != Change::Moved && !due(61, 260, &self.look_again) {
+                    self.look_soon(260);
+                }
+                return;
+            }
+            Msg::Apps(c) => {
+                self.apps = c;
+                self.look();
+                for id in self.apps.pins.clone() {
+                    self.want(&id);
+                }
+                if self.open == Some(Panel::Start) {
+                    self.find();
+                }
+            }
+            Msg::Icon(id, p) => {
+                let b = p.and_then(|p| self.g.bitmap(&p));
+                self.icons.insert(id, b);
+            }
+            Msg::Sound(mut s) => {
+                // While the hand is on it, the hand knows better than an answer that is on its way.
+                match self.down {
+                    Some(Id::Volume) => s.out.volume = self.sound.out.volume,
+                    Some(Id::Mic) => s.mic = self.sound.mic.clone(),
+                    Some(Id::App(_)) => return,
+                    _ => {}
+                }
+                for a in &s.voices {
+                    if !self.called.contains_key(&a.exe) {
+                        self.called.insert(a.exe.clone(), window::describe(&a.exe));
+                    }
+                }
+                for exe in s.voices.iter().map(|a| a.exe.clone()).collect::<Vec<_>>() {
+                    self.want(&exe);
+                }
+                let louder = (s.out.volume - self.sound.out.volume).abs() > 0.004 || s.out.muted != self.sound.out.muted;
+                let first = self.sound.out.device.is_empty();
+                self.sound = s;
+                self.shown_volume.go(self.sound.out.volume);
+                if first {
+                    self.shown_volume.set(self.sound.out.volume);
+                } else if louder && self.down.is_none() {
+                    self.louder();
+                }
+                self.settle();
+            }
+            Msg::Desks(d) => self.links = Some(d),
+            Msg::Tray(v) => self.on_tray(v),
+            Msg::Toast(e) => self.on_toast(e),
+            Msg::Key(k) => return self.on_key(k),
+            Msg::Load(cpu, memory) => {
+                self.cpu.go(cpu);
+                self.memory.go(memory);
+                return;
+            }
+            Msg::Track(t) => {
+                let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());
+                let same = match (&t, &self.track) {
+                    (Some(a), Some(b)) => match (&a.cover, &b.cover) {
+                        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                        (a, b) => a.is_none() && b.is_none(),
+                    },
+                    _ => false,
+                };
+                if !same {
+                    self.cover_was = self.cover.take();
+                    self.cover_in.set(0.0);
+                    self.cover_in.go(1.0);
+                    self.cover = t.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| self.g.bitmap(c));
+                }
+                self.track = t;
+                if new && self.open.is_none() {
+                    self.song = Some(Song { until: Instant::now() + Duration::from_millis(3200) });
+                }
+                self.hear();
+                self.settle();
+            }
+            Msg::Net(n) => {
+                self.net = n;
+                self.settle();
+            }
+            Msg::Light(l) => {
+                if self.down != Some(Id::Light) {
+                    if self.light.is_none() {
+                        self.shown_light.set(l.unwrap_or(1.0));
+                    }
+                    self.light = l;
+                    self.shown_light.go(l.unwrap_or(1.0));
+                }
+                self.settle();
+            }
+            Msg::Paper(name, c) => {
+                self.paper = name;
+                let (h, s) = c.map_or((self.hue, 0.25), |c| (hue(c), 1.0));
+                if (h - self.hue).abs() > 0.5 || s != self.strength {
+                    (self.hue, self.strength) = (h, s);
+                    if self.prefs.hue.is_none() {
+                        self.recolour();
+                    }
+                }
+            }
+            Msg::Choice(f, p) => {
+                if let Some(b) = self.g.bitmap(&p).filter(|_| !self.papers.iter().any(|p| p.0 == f)) {
+                    self.papers.push((f, b));
+                }
+                self.settle();
+            }
+            Msg::Files(n, v) => {
+                if n == self.search && !self.grid {
+                    self.files = v.into_iter().map(|f| Hit { note: if f.folder { "Folder" } else { "File" }.into(), title: f.name, what: What::File(f.path) }).collect();
+                    let q = self.query.text.trim().to_string();
+                    self.rank(&q);
+                    self.settle();
+                }
+            }
+            Msg::Bands(l) => {
+                if self.listening {
+                    for (s, v) in self.levels.iter_mut().zip(l) {
+                        s.go(v);
+                    }
+                }
+                return;
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Start over a moment from now; asked again in the meantime, it is still once.
+    pub fn rebuild_soon(&mut self, ms: u64) {
+        self.lost |= self.g.lost();
+        self.renew = Some(Instant::now() + Duration::from_millis(ms));
+    }
+    /// The screen has changed, or the graphics card has.
+    fn rebuild(&mut self) {
+        self.edge = None;
+        if !edge::settle(Duration::from_millis(400)) {
+            // Explorer is busy. Measured now, our own strip would count as somebody else's.
+            self.renew = Some(Instant::now() + Duration::from_millis(400));
+            return;
+        }
+        // While a driver restarts there may be no screen, or none that can be drawn on.
+        let made = || {
+            let m = os::screens().into_iter().next()?;
+            let stage = stage_of(&m);
+            let (show, input) = win::pair(stage).ok()?;
+            let Ok(g) = Gfx::new(os::hwnd(show), stage.2, stage.3, m.scale) else {
+                win::destroy(show);
+                win::destroy(input);
+                return None;
+            };
+            Some((m, stage, show, input, g))
+        };
+        let Some((m, stage, show, input, g)) = made() else {
+            self.lost = true;
+            self.renew = Some(Instant::now() + Duration::from_secs(2));
+            return;
+        };
+        self.lost = false;
+        let old = (std::mem::replace(&mut self.show, show), std::mem::replace(&mut self.input, input));
+        // Pictures belong to the device they were made on.
+        self.icons.clear();
+        self.asked.clear();
+        self.papers.clear();
+        self.papers_asked = false;
+        self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
+        self.cover_was = None;
+        self.slide = None;
+        self.whole.paint(&g);
+        self.g = g;
+        self.choose_glass();
+        win::destroy(old.0);
+        win::destroy(old.1);
+        self.monitor = m;
+        self.stage = stage;
+        self.region.clear();
+        self.open = None;
+        self.hidden = false;
+        self.dirty = true;
+        self.hear();
+        if self.room {
+            let part = Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..self.monitor.clone() };
+            self.edge = Some(edge::Edge::take(&part, (BAR * self.monitor.scale) as i32));
+        }
+        win::show(self.show, true);
+        win::show(self.input, true);
+        self.look();
+    }
+    pub fn copy(&self) -> Result<Picture> {
+        self.g.copy()
+    }
+    pub fn today(&self) -> Date {
+        Date::of(self.now)
+    }
+    /// Give the edge back before leaving.
+    pub fn close(&mut self) {
+        if self.save_at.take().is_some() {
+            self.prefs.save();
+        }
+        self.sys.listen(false);
+        self.end_whole();
+        self.edge = None;
+        edge::settle(Duration::from_secs(2));
+        if self.whole.on || !self.discreet && taskbar::hidden() {
+            taskbar::restore();
+        }
+        win::destroy(self.show);
+        win::destroy(self.input);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_double_click_never_ends_the_session() {
+        let now = Instant::now();
+        assert_eq!(sure(None, now), Sure::Ask);
+        let until = Some(now + ASKED);
+        for ms in [0, 40, 200, 500] {
+            assert_eq!(sure(until, now + Duration::from_millis(ms)), Sure::Wait);
+        }
+        assert_eq!(sure(until, now + Duration::from_millis(1200)), Sure::Yes);
+        assert_eq!(sure(until, now + ASKED), Sure::Ask);
+    }
+}

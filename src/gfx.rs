@@ -1,0 +1,520 @@
+//! Drawing on the graphics card, straight into a transparent window that covers the screen. Nothing is
+//! drawn while nothing moves; while something does, one picture is made for every refresh of the screen.
+use crate::base::colour::Colour;
+use crate::base::rect::Rect;
+use crate::glass::{Backing, Frame, Pane};
+use crate::liquid::Bend;
+use crate::os::picture::Picture;
+use std::collections::HashMap;
+use std::mem::ManuallyDrop;
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Threading::WaitForSingleObject;
+use windows_numerics::{Matrix3x2, Vector2};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+}
+
+struct Text {
+    layout: IDWriteTextLayout,
+    w: f32,
+    h: f32,
+    /// From the top of the layout to the middle of its capital letters.
+    middle: f32,
+}
+
+/// One cut of the typeface, made for sizes up to `most`, and how high its capitals are for every unit of size.
+struct Cut {
+    most: f32,
+    name: HSTRING,
+    capital: f32,
+}
+
+/// Is this the way the graphics card says that it went away?
+pub fn gone(e: &Error) -> bool {
+    [D2DERR_RECREATE_TARGET, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].contains(&e.code())
+}
+
+pub struct Gfx {
+    d3d: ID3D11Device,
+    factory: ID2D1Factory1,
+    dc: ID2D1DeviceContext,
+    swap: IDXGISwapChain2,
+    ready: HANDLE,
+    target: ID2D1Bitmap1,
+    pub back: Backing,
+    write: IDWriteFactory,
+    brush: ID2D1SolidColorBrush,
+    round: ID2D1StrokeStyle,
+    cuts: Vec<Cut>,
+    icons: HSTRING,
+    /// Digits that are all equally wide, so that columns of numbers stand straight and a clock does not wobble.
+    even: Option<IDWriteTypography>,
+    formats: HashMap<(bool, u32, u32), IDWriteTextFormat>,
+    texts: HashMap<(String, u32, u32, u32), Text>,
+    pub scale: f32,
+    /// The size in units, not pixels.
+    pub w: f32,
+    pub h: f32,
+    /// Everything is drawn this much visible.
+    pub alpha: f32,
+    local: Matrix3x2,
+    frame: Frame,
+}
+
+const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
+
+fn quad(r: Rect) -> D2D_RECT_F {
+    D2D_RECT_F { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h }
+}
+fn pt(p: (f32, f32)) -> Vector2 {
+    Vector2 { X: p.0, Y: p.1 }
+}
+
+impl Gfx {
+    pub fn new(window: HWND, w: i32, h: i32, scale: f32) -> Result<Gfx> {
+        unsafe {
+            let mut d3d = None;
+            let mut last = Error::empty();
+            for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+                match D3D11CreateDevice(
+                    None,
+                    kind,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d),
+                    None,
+                    None,
+                ) {
+                    Ok(()) => break,
+                    Err(e) => last = e,
+                }
+            }
+            let d3d = d3d.ok_or(last)?;
+            let dxgi: IDXGIDevice = d3d.cast()?;
+            // The same on the graphics card, where it is allowed.
+            let _ = dxgi.SetGPUThreadPriority(5);
+            let maker: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: w as u32,
+                Height: h as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 3,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
+                ..Default::default()
+            };
+            let swap: IDXGISwapChain2 = maker.CreateSwapChainForComposition(&d3d, &desc, None)?.cast()?;
+            // One picture in reserve: a single slow one is then not seen, for a delay of one refresh.
+            swap.SetMaximumFrameLatency(2)?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let dc = factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            dc.SetDpi(96.0, 96.0);
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: FORMAT,
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let target = dc.CreateBitmapFromDxgiSurface(&swap.GetBuffer::<IDXGISurface>(0)?, Some(&props))?;
+            dc.SetTarget(&target);
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let back = Backing::new(window, &swap.cast()?)?;
+            let frame = Frame::new(&dc, w, h, scale)?;
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let capital = |name: &str| -> Option<f32> {
+                let (mut all, mut i, mut yes) = (None, 0, BOOL(0));
+                write.GetSystemFontCollection(&mut all, false).ok()?;
+                let all: IDWriteFontCollection = all?;
+                all.FindFamilyName(&HSTRING::from(name), &mut i, &mut yes).ok()?;
+                if !yes.as_bool() {
+                    return None;
+                }
+                let font = all.GetFontFamily(i).ok()?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()?;
+                let mut m = DWRITE_FONT_METRICS::default();
+                font.GetMetrics(&mut m);
+                Some(m.capHeight as f32 / m.designUnitsPerEm.max(1) as f32)
+            };
+            let cut = |most: f32, name: &str| capital(name).map(|capital| Cut { most, name: name.into(), capital });
+            let mut cuts: Vec<Cut> = cut(f32::MAX, "Google Sans Flex").into_iter().collect();
+            if cuts.is_empty() {
+                // Small letters need more air between them than large ones; the typeface has a cut for each.
+                cuts.extend([cut(12.4, "Segoe UI Variable Small"), cut(19.9, "Segoe UI Variable Text"), cut(f32::MAX, "Segoe UI Variable Display")].into_iter().flatten());
+            }
+            if cuts.last().is_none_or(|c| c.most < f32::MAX) {
+                cuts.push(Cut { most: f32::MAX, name: "Segoe UI".into(), capital: 0.7 });
+            }
+            let icons = if capital("Segoe Fluent Icons").is_some() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }.into();
+            let even = write.CreateTypography().ok().filter(|t| t.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 }).is_ok());
+            let ends = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                miterLimit: 1.0,
+                ..Default::default()
+            };
+            let round = factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&ends, None)?;
+            let brush = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+            // Last, because it has to be closed by hand and nothing may fail after it.
+            let ready = swap.GetFrameLatencyWaitableObject();
+            Ok(Gfx {
+                d3d,
+                factory,
+                dc,
+                swap,
+                ready,
+                target,
+                back,
+                write,
+                brush,
+                round,
+                cuts,
+                icons,
+                even,
+                formats: HashMap::new(),
+                texts: HashMap::new(),
+                scale,
+                w: w as f32 / scale,
+                h: h as f32 / scale,
+                alpha: 1.0,
+                local: SAME,
+                frame,
+            })
+        }
+    }
+
+    pub fn device(&self) -> &ID3D11Device {
+        &self.d3d
+    }
+    /// Wait until the screen is ready for another picture. Drawing right after that keeps what is
+    /// shown as close as possible to what the hand just did.
+    pub fn wait(&self) {
+        unsafe {
+            WaitForSingleObject(self.ready, 100);
+        }
+    }
+    pub fn begin(&mut self) {
+        if self.texts.len() > 700 {
+            self.texts.clear();
+        }
+        self.alpha = 1.0;
+        unsafe {
+            self.dc.BeginDraw();
+            self.dc.Clear(None);
+        }
+        self.place(SAME);
+    }
+    /// Hand the picture over. Says how long the drawing took to be sent, and the handing over itself.
+    pub fn end(&self) -> Result<[f32; 2]> {
+        let t = std::time::Instant::now();
+        unsafe {
+            self.dc.EndDraw(None, None)?;
+            let sent = t.elapsed();
+            self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            Ok([sent.as_secs_f32() * 1000.0, (t.elapsed() - sent).as_secs_f32() * 1000.0])
+        }
+    }
+    /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
+    /// afterwards takes no longer than others.
+    pub fn rest(&self) {
+        unsafe {
+            if let Ok(d) = self.dc.GetDevice() {
+                d.ClearResources(0);
+            }
+            if let Ok(d) = self.d3d.cast::<IDXGIDevice3>() {
+                d.Trim();
+            }
+        }
+    }
+    /// What was drawn last, for looking at it.
+    pub fn copy(&self) -> Result<Picture> {
+        unsafe {
+            let size = self.target.GetPixelSize();
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: FORMAT,
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let b = self.dc.CreateBitmap(size, None, 0, &props)?;
+            b.CopyFromBitmap(None, &self.target, None)?;
+            let m = b.Map(D2D1_MAP_OPTIONS_READ)?;
+            let mut bgra = Vec::with_capacity((size.width * size.height * 4) as usize);
+            for y in 0..size.height as usize {
+                bgra.extend_from_slice(std::slice::from_raw_parts(m.bits.add(y * m.pitch as usize), size.width as usize * 4));
+            }
+            b.Unmap()?;
+            Ok(Picture { w: size.width, h: size.height, bgra })
+        }
+    }
+    pub fn lost(&self) -> bool {
+        unsafe { self.d3d.GetDeviceRemovedReason().is_err() }
+    }
+
+    fn place(&mut self, m: Matrix3x2) {
+        self.local = m;
+        let s = self.scale;
+        unsafe { self.dc.SetTransform(&Matrix3x2 { M11: m.M11 * s, M12: m.M12 * s, M21: m.M21 * s, M22: m.M22 * s, M31: m.M31 * s, M32: m.M32 * s }) };
+    }
+    /// Until `straight`, everything is moved by `d` and sized by `k` around `c`.
+    pub fn shifted(&mut self, c: (f32, f32), k: f32, d: (f32, f32)) {
+        self.place(Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: c.0 - c.0 * k + d.0, M32: c.1 - c.1 * k + d.1 });
+    }
+    pub fn straight(&mut self) {
+        self.place(SAME);
+    }
+    fn ink(&self, c: Colour) -> &ID2D1SolidColorBrush {
+        unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a * self.alpha }) };
+        &self.brush
+    }
+
+    pub fn fill(&self, r: Rect, radius: f32, c: Colour) {
+        let q = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+        unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, self.ink(c)) };
+    }
+    pub fn ring(&self, r: Rect, radius: f32, width: f32, c: Colour) {
+        unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: radius, radiusY: radius }, self.ink(c), width, None) };
+    }
+    fn trace(&self, bends: &[Bend]) -> Result<ID2D1PathGeometry1> {
+        unsafe {
+            let g = self.factory.CreatePathGeometry()?;
+            let s = g.Open()?;
+            if let Some(b) = bends.first() {
+                s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_FILLED);
+                for b in bends {
+                    s.AddLines(&[pt(b.from)]);
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            s.Close()?;
+            Ok(g)
+        }
+    }
+    /// The frame: everything but the opening, and its soft shadow on what is inside. On glass its edge catches the light. This has
+    /// to be the first thing in a picture.
+    pub fn liquid(&mut self, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) -> Result<()> {
+        self.frame.draw(&self.dc, opening, body, pane, glass)
+    }
+    /// A line through points, with round ends.
+    pub fn line(&self, p: &[(f32, f32)], width: f32, c: Colour) {
+        if p.len() < 2 {
+            return;
+        }
+        let draw = || -> Result<()> {
+            unsafe {
+                let g = self.factory.CreatePathGeometry()?;
+                let s = g.Open()?;
+                s.BeginFigure(pt(p[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+                s.AddLines(&p[1..].iter().map(|q| pt(*q)).collect::<Vec<_>>());
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.Close()?;
+                self.dc.DrawGeometry(&g, self.ink(c), width, &self.round);
+                Ok(())
+            }
+        };
+        let _ = draw();
+    }
+    /// The mark of the program, in a square: what two panels growing out of a frame leave open.
+    pub fn mark(&self, r: Rect, c: Colour) {
+        let draw = || -> Result<()> {
+            unsafe {
+                let g = self.trace(&crate::liquid::mark(r))?;
+                self.dc.FillGeometry(&g, self.ink(c), None);
+                Ok(())
+            }
+        };
+        let _ = draw();
+    }
+
+    pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap1> {
+        let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+        (p.bgra.len() >= (p.w * p.h * 4) as usize && p.w > 0)
+            .then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() })
+            .flatten()
+    }
+    pub fn image(&self, b: &ID2D1Bitmap1, r: Rect) {
+        unsafe { self.dc.DrawBitmap(b, Some(&quad(r)), self.alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
+    }
+    /// A picture that fills the box and is cut to its round corners.
+    pub fn cover(&self, b: &ID2D1Bitmap1, r: Rect, radius: f32) {
+        let draw = || -> Result<()> {
+            unsafe {
+                let s = b.GetSize();
+                let k = (r.w / s.width).max(r.h / s.height);
+                let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r.x + (r.w - s.width * k) / 2.0, M32: r.y + (r.h - s.height * k) / 2.0 };
+                let how = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                    extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                    extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                    interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                };
+                let brush = self.dc.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: self.alpha, transform: m }))?;
+                let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, &brush);
+                Ok(())
+            }
+        };
+        let _ = draw();
+    }
+
+    /// Until `unclip`, nothing is drawn outside this box.
+    pub fn clip(&self, r: Rect, radius: f32) {
+        self.clip_soft(r, radius, 0.0);
+    }
+    /// The same, but at the lower end it fades out over `soft`.
+    pub fn clip_soft(&self, r: Rect, radius: f32, soft: f32) {
+        let fade = (soft > 0.5).then(|| self.fade(r.bottom() - soft, r.bottom()).ok()).flatten();
+        unsafe {
+            let mask = self
+                .factory
+                .cast::<ID2D1Factory>()
+                .and_then(|f| f.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: radius, radiusY: radius }))
+                .ok()
+                .and_then(|g| g.cast::<ID2D1Geometry>().ok());
+            let mut p = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: quad(r),
+                geometricMask: ManuallyDrop::new(mask),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: SAME,
+                opacity: 1.0,
+                opacityBrush: ManuallyDrop::new(fade.and_then(|b| b.cast().ok())),
+                layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+            };
+            self.dc.PushLayer(&p, None);
+            ManuallyDrop::drop(&mut p.geometricMask);
+            ManuallyDrop::drop(&mut p.opacityBrush);
+        }
+    }
+    /// There above `from`, gone below `to`.
+    fn fade(&self, from: f32, to: f32) -> Result<ID2D1LinearGradientBrush> {
+        let stop = |position: f32, a: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a } };
+        unsafe {
+            let stops = self.dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&[stop(0.0, 1.0), stop(1.0, 0.0)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: pt((0.0, from)), endPoint: pt((0.0, to)) }, None, &stops)
+        }
+    }
+    pub fn unclip(&self) {
+        unsafe { self.dc.PopLayer() };
+    }
+
+    fn cut(&self, size: f32) -> &Cut {
+        self.cuts.iter().find(|c| size <= c.most).unwrap_or(&self.cuts[self.cuts.len() - 1])
+    }
+    fn format(&mut self, icon: bool, size: f32, weight: u32) -> Option<IDWriteTextFormat> {
+        let key = (icon, (size * 4.0) as u32, weight);
+        if let Some(f) = self.formats.get(&key) {
+            return Some(f.clone());
+        }
+        let f = unsafe {
+            let f = self
+                .write
+                .CreateTextFormat(
+                    if icon { &self.icons } else { &self.cut(size).name },
+                    None,
+                    DWRITE_FONT_WEIGHT(weight as i32),
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )
+                .ok()?;
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if let Ok(dots) = self.write.CreateEllipsisTrimmingSign(&f) {
+                let _ = f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots);
+            }
+            f
+        };
+        self.formats.insert(key, f.clone());
+        Some(f)
+    }
+    fn lay(&mut self, s: &str, size: f32, weight: u32, room: f32, icon: bool) -> Option<&Text> {
+        let key = (s.to_string(), (size * 4.0) as u32, weight + if icon { 10_000 } else { 0 }, (room * 2.0) as u32);
+        if !self.texts.contains_key(&key) {
+            let f = self.format(icon, size, weight)?;
+            let layout = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, room.max(1.0), 400.0).ok()? };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            let mut line = [DWRITE_LINE_METRICS::default()];
+            unsafe {
+                if let (Some(t), false) = (&self.even, icon || s.contains(char::is_alphabetic)) {
+                    let _ = layout.SetTypography(t, DWRITE_TEXT_RANGE { startPosition: 0, length: s.len() as u32 });
+                }
+                layout.GetMetrics(&mut m).ok()?;
+                let mut n = 0;
+                let _ = layout.GetLineMetrics(Some(&mut line), &mut n);
+            }
+            let middle = if icon { m.height / 2.0 } else { line[0].baseline - self.cut(size).capital * size / 2.0 };
+            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle });
+        }
+        self.texts.get(&key)
+    }
+    pub fn width(&mut self, s: &str, size: f32, weight: u32) -> f32 {
+        self.lay(s, size, weight, 4000.0, false).map_or(0.0, |t| t.w)
+    }
+    /// One line of text. The middle of its capital letters is the middle of the box, whatever the size, so that a
+    /// large and a small text side by side both look centred. What does not fit ends in dots.
+    pub fn text(&mut self, s: &str, r: Rect, size: f32, weight: u32, c: Colour, align: Align) {
+        if s.is_empty() || self.alpha < 0.004 {
+            return;
+        }
+        let Some(t) = self.lay(s, size, weight, r.w, false) else { return };
+        let (layout, w, middle) = (t.layout.clone(), t.w.min(r.w), t.middle);
+        let x = match align {
+            Align::Left => r.x,
+            Align::Centre => r.x + (r.w - w) / 2.0,
+            Align::Right => r.x + r.w - w,
+        };
+        self.put(&layout, x, r.y + r.h / 2.0 - middle, c);
+    }
+    /// Several lines, from the top of the box down. What does not fit ends in dots.
+    pub fn lines(&mut self, s: &str, r: Rect, size: f32, weight: u32, c: Colour) {
+        if s.is_empty() || self.alpha < 0.004 {
+            return;
+        }
+        let Some(f) = self.format(false, size, weight) else { return };
+        let made = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, r.w.max(1.0), r.h) };
+        if let Ok(l) = made {
+            let _ = unsafe { l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP) };
+            self.put(&l, r.x, r.y, c);
+        }
+    }
+    pub fn icon(&mut self, i: char, c: (f32, f32), size: f32, col: Colour) {
+        let mut b = [0u8; 4];
+        let Some(t) = self.lay(i.encode_utf8(&mut b), size, 400, 200.0, true) else { return };
+        let (layout, w, h) = (t.layout.clone(), t.w, t.h);
+        self.put(&layout, c.0 - w / 2.0, c.1 - h / 2.0, col);
+    }
+    fn put(&self, layout: &IDWriteTextLayout, x: f32, y: f32, c: Colour) {
+        // On whole pixels while nothing is scaled, so that small text is crisp.
+        let s = self.scale;
+        let (x, y) = if self.local.M11 == 1.0 { ((x * s).round() / s, (y * s).round() / s) } else { (x, y) };
+        unsafe { self.dc.DrawTextLayout(pt((x, y)), layout, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
+    }
+}
+impl Drop for Gfx {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.ready);
+        }
+    }
+}

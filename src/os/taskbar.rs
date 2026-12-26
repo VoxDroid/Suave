@@ -1,0 +1,682 @@
+//! Taking the place of the taskbar of Windows, and giving it back. The program behind it, Explorer, keeps running: it draws the desktop
+//! and opens folders. Only its bars are put away. Nothing of Windows is deleted or changed that cannot be put back.
+//!
+//! Three things are done to them. They are told to hide by themselves, as anybody can choose in the settings, because that is the only
+//! way to make Explorer give their room to other windows. The windows are hidden, so that nothing is left at the edge. And they are made
+//! fully transparent, because Explorer slides them out for half a second first, and shows them again whenever it sees a reason.
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::{mpsc, Mutex, PoisonError};
+use std::thread::{sleep, JoinHandle};
+use std::time::{Duration, Instant};
+use windows::core::{w, Owned, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// The first argument of the process that watches over ours.
+pub const GUARD: &str = "--guard";
+/// The first argument of ours when the guard has started it: there is no need for a second guard.
+pub const WATCHED: &str = "--watched";
+
+const MAIN: PCWSTR = w!("Shell_TrayWnd");
+const OTHER: PCWSTR = w!("Shell_SecondaryTrayWnd");
+/// How long Explorer may take for an answer.
+const PATIENCE: u32 = 1000;
+
+// ---- What was there before -------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Note {
+    /// ABS_AUTOHIDE and the like, as Explorer had it before us.
+    state: u32,
+    /// It is being given back right now: whoever keeps the bars away has to stop.
+    back: bool,
+}
+impl Note {
+    fn place() -> PathBuf {
+        super::home().join("taskbar")
+    }
+    fn read() -> Option<Note> {
+        let s = std::fs::read_to_string(Note::place()).ok()?;
+        let mut words = s.split_whitespace();
+        // Should it be unreadable after a power cut, the bars were most likely as nearly everybody has them.
+        let state = words.next().and_then(|w| w.parse().ok()).unwrap_or(ABS_ALWAYSONTOP);
+        Some(Note { state, back: words.next() == Some("back") })
+    }
+    /// In one step, so that there is never half a note.
+    fn write(self) -> std::io::Result<()> {
+        let (place, new) = (Note::place(), Note::place().with_extension("new"));
+        std::fs::create_dir_all(super::home())?;
+        std::fs::write(&new, format!("{}{}\n", self.state, if self.back { " back" } else { "" }))?;
+        std::fs::rename(new, place)
+    }
+}
+
+// ---- The bars of Explorer --------------------------------------------------------------------------------------------------
+
+/// Other programs have windows of these classes too, ours among them: only Explorer's count.
+fn explorers(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    program(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")))
+}
+/// The file a process was started from.
+pub(crate) fn program(pid: u32) -> Option<PathBuf> {
+    let mut path = [0u16; 1024];
+    let mut n = path.len() as u32;
+    unsafe {
+        let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        QueryFullProcessImageNameW(*process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut n).ok()?;
+    }
+    Some(super::text(&path[..n as usize]).into())
+}
+fn of_class(class: PCWSTR) -> Vec<HWND> {
+    let (mut all, mut last) = (vec![], None);
+    // They may change places while we count; nobody has this many screens.
+    while let (Ok(h), true) = (unsafe { FindWindowExW(None, last, class, None) }, all.len() < 32) {
+        all.push(h);
+        last = Some(h);
+    }
+    all.retain(|h| explorers(*h));
+    all
+}
+fn main_bar() -> Option<HWND> {
+    of_class(MAIN).first().copied()
+}
+/// The main one first, which speaks for all of them. Without it there are none yet, or no longer.
+fn bars() -> Vec<HWND> {
+    let mut all = of_class(MAIN);
+    if !all.is_empty() {
+        all.extend(of_class(OTHER));
+    }
+    all
+}
+
+/// What SHAppBarMessage sends to the taskbar. We send it ourselves, because that function waits forever for an Explorer that hangs,
+/// and because it asks the first window of the class, which is not Explorer's once we collect the icons of other programs.
+#[repr(C)]
+#[derive(Default)]
+struct Ask {
+    size: u32,
+    window: u32,
+    callback: u32,
+    edge: u32,
+    rect: [i32; 4],
+    state: i64,
+    message: u32,
+    memory: u32,
+    process: u32,
+    pad: u32,
+}
+fn ask(bar: HWND, message: u32, state: u32) -> Option<usize> {
+    // `size` is that of the part up to `state`.
+    let data = Ask { size: 40, state: state as i64, message, process: std::process::id(), ..Default::default() };
+    let copy = COPYDATASTRUCT { dwData: 0, cbData: size_of::<Ask>() as u32, lpData: &data as *const _ as _ };
+    let mut answer = 0;
+    let done = unsafe { SendMessageTimeoutW(bar, WM_COPYDATA, WPARAM(0), LPARAM(&copy as *const _ as isize), SMTO_ABORTIFHUNG, PATIENCE, Some(&mut answer)) };
+    (done.0 != 0).then_some(answer)
+}
+/// The state Explorer begins with the next time, for when there is no Explorer to tell.
+fn leave_word(state: u32) {
+    use super::reg::{bytes, set_bytes, Root};
+    const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3";
+    if let Some(mut b) = bytes(Root::User, PLACE, "Settings") {
+        if let Some(flags) = b.get_mut(8) {
+            *flags = *flags & !1 | (state & ABS_AUTOHIDE) as u8;
+            let _ = set_bytes(PLACE, "Settings", &b);
+        }
+    }
+}
+/// By which we know a bar that we have made transparent ourselves. Goes with the window.
+const GLASS: PCWSTR = w!("Suave.Glass");
+
+/// Changing the style of a window waits for it, without end if it hangs.
+fn awake(bar: HWND) -> bool {
+    unsafe { SendMessageTimeoutW(bar, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, PATIENCE, None) }.0 != 0
+}
+fn vanish(bar: HWND) {
+    unsafe {
+        let looks = GetWindowLongPtrW(bar, GWL_EXSTYLE);
+        // Another program may have done something of the kind; that is not ours to undo.
+        if looks & WS_EX_LAYERED.0 as isize == 0 && awake(bar) && SetPropW(bar, GLASS, Some(HANDLE(1 as _))).is_ok() {
+            SetWindowLongPtrW(bar, GWL_EXSTYLE, looks | WS_EX_LAYERED.0 as isize);
+            let _ = SetLayeredWindowAttributes(bar, COLORREF(0), 0, LWA_ALPHA);
+        }
+    }
+}
+/// False if it still is as we made it.
+fn appear(bar: HWND) -> bool {
+    unsafe {
+        if GetPropW(bar, GLASS).is_invalid() {
+            return true;
+        }
+        if !awake(bar) {
+            return false;
+        }
+        // Said once more before the style goes: without it, it might stay invisible until it is drawn again.
+        let _ = SetLayeredWindowAttributes(bar, COLORREF(0), 255, LWA_ALPHA);
+        SetWindowLongPtrW(bar, GWL_EXSTYLE, GetWindowLongPtrW(bar, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as isize));
+        // The mark goes last: while it is there, somebody can still find what is left to do.
+        GetWindowLongPtrW(bar, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize == 0 && RemovePropW(bar, GLASS).is_ok()
+    }
+}
+/// None when Explorer does not answer or has no bar yet.
+fn put_away() -> Option<()> {
+    let bar = main_bar()?;
+    let now = ask(bar, ABM_GETSTATE, 0)? as u32;
+    let note = Note::read();
+    if note.is_none_or(|n| n.back) && (Note { state: note.map_or(now, |n| n.state), back: false }).write().is_err() {
+        // What cannot be written down cannot be put back.
+        return Some(());
+    }
+    let all = bars();
+    all.iter().for_each(|b| vanish(*b));
+    if now & ABS_AUTOHIDE == 0 {
+        ask(bar, ABM_SETSTATE, now | ABS_AUTOHIDE)?;
+    }
+    for b in all {
+        let _ = unsafe { ShowWindowAsync(b, SW_HIDE) };
+    }
+    Some(())
+}
+
+// ---- Keeping them away -----------------------------------------------------------------------------------------------------
+
+struct Watch {
+    id: u32,
+    thread: JoinHandle<()>,
+}
+static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+/// The one timer there is: look again soon.
+const SOON: usize = 1;
+/// The number of "TaskbarCreated", which Explorer sends to every window when it has made its bars.
+static REBORN: AtomicU32 = AtomicU32::new(0);
+
+fn soon(h: HWND, ms: u32) {
+    unsafe { SetTimer(Some(h), SOON, ms, None) };
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        // A new work area is what is left of somebody turning the hiding off again in the settings. This is sent to every
+        // window while Explorer waits, so nothing is done about it right here.
+        WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => soon(h, 100),
+        WM_DISPLAYCHANGE => soon(h, 300),
+        _ if m != 0 && m == REBORN.load(Relaxed) => soon(h, 0),
+        _ => return unsafe { DefWindowProcW(h, m, w, l) },
+    }
+    LRESULT(0)
+}
+/// Explorer has shown something on the thread of its bars.
+unsafe extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || h.is_invalid() {
+        return;
+    }
+    let mut name = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut name) }.max(0) as usize;
+    let is = |class: PCWSTR| unsafe { class.as_wide() } == &name[..n];
+    if (is(MAIN) || is(OTHER)) && Note::read().is_some_and(|n| !n.back) {
+        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+        // It may be the new one of a screen that was just plugged in.
+        vanish(h);
+    }
+}
+/// Listens to the thread the bars live on, and to nothing else of Explorer, which shows a lot of things all day.
+#[derive(Default)]
+struct Ear {
+    hook: HWINEVENTHOOK,
+    bar: HWND,
+}
+impl Ear {
+    /// To the bar there is now. A new Explorer has a new one.
+    fn turn(&mut self) {
+        let bar = main_bar().unwrap_or_default();
+        if bar != self.bar {
+            *self = Ear { bar, ..Default::default() };
+            if !bar.is_invalid() {
+                let mut pid = 0;
+                let thread = unsafe { GetWindowThreadProcessId(bar, Some(&mut pid)) };
+                // With a zero for either it would listen to everybody.
+                if pid != 0 && thread != 0 {
+                    self.hook = unsafe { SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(shown), pid, thread, WINEVENT_OUTOFCONTEXT) };
+                }
+            }
+        }
+    }
+}
+impl Drop for Ear {
+    fn drop(&mut self) {
+        if !self.hook.is_invalid() {
+            let _ = unsafe { UnhookWinEvent(self.hook) };
+        }
+    }
+}
+fn keep_away(ready: mpsc::Sender<u32>) {
+    let mut m = MSG::default();
+    unsafe {
+        // Only now can we be sent messages.
+        let _ = PeekMessageW(&mut m, None, WM_USER, WM_USER, PM_NOREMOVE);
+        let _ = ready.send(GetCurrentThreadId());
+    }
+    // A window of its own and not one that only takes messages: Explorer's "TaskbarCreated" goes to all others only.
+    let class = w!("Suave.Taskbar");
+    REBORN.store(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, Relaxed);
+    let made = unsafe {
+        let c = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() };
+        RegisterClassW(&c);
+        CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None)
+    };
+    let Ok(h) = made else { return };
+    let mut ear = Ear::default();
+    let mut look = true;
+    loop {
+        if std::mem::take(&mut look) {
+            // The ear first, so that nothing is missed in between.
+            ear.turn();
+            if put_away().is_none() {
+                // Explorer tells us when it has made its bars, but not when it has found its breath again.
+                soon(h, 2000);
+            }
+        }
+        if unsafe { GetMessageW(&mut m, None, 0, 0) }.0 <= 0 {
+            break;
+        }
+        if m.message == WM_TIMER && m.hwnd == h {
+            let _ = unsafe { KillTimer(Some(h), SOON) };
+            look = true;
+        } else {
+            unsafe { DispatchMessageW(&m) };
+        }
+    }
+    drop(ear);
+    let _ = unsafe { DestroyWindow(h) };
+}
+
+/// Put away every taskbar of Explorer on all screens, so that they neither show, nor react to the pointer at the edge, nor keep room
+/// for themselves, and make sure they stay away: Explorer brings them back when it restarts, when a program flashes, when a
+/// screen is plugged in. Whatever state is changed is first written down under `os::home()`; if there is something written down
+/// already, that is the original state and stays.
+///
+/// Returns at once; Explorer is told by a thread that also stays to watch.
+pub fn hide() {
+    let mut watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if watch.is_some() {
+        return;
+    }
+    let (ready, id) = mpsc::channel();
+    let Ok(thread) = std::thread::Builder::new().name("taskbar".into()).stack_size(128 << 10).spawn(move || keep_away(ready)) else { return };
+    // Comes within microseconds.
+    *watch = id.recv().ok().map(|id| Watch { id, thread });
+}
+/// How long to wait for a new Explorer to make its bars, and for one that is busy to listen.
+const REBIRTH: Duration = Duration::from_secs(3);
+const BUSY: Duration = Duration::from_secs(12);
+
+/// Exactly as it was before `hide`, from what was written down, whoever wrote it. Safe to call twice, without Explorer running, or
+/// when nothing was hidden. False if Explorer did not answer for so long that something is left to be done: what was written down
+/// stays then, and calling this again goes on with it.
+pub fn restore() -> bool {
+    let watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(w) = watch {
+        let _ = unsafe { PostThreadMessageW(w.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        let _ = w.thread.join();
+    }
+    let note = Note::read();
+    if let Some(n) = note {
+        // Stays until all is done, but tells another process of ours not to hide them again.
+        let _ = Note { back: true, ..n }.write();
+    }
+    let done = insist(bars, note.map(|n| n.state), REBIRTH, BUSY);
+    if let Some(n) = note {
+        if done != Some(true) {
+            leave_word(n.state);
+        }
+        if done != Some(false) {
+            let _ = std::fs::remove_file(Note::place());
+        }
+    }
+    done != Some(false)
+}
+/// Give the bars back until they have taken it. None if there are none: those of the next Explorer know nothing of us.
+fn insist(bars: impl Fn() -> Vec<HWND>, state: Option<u32>, rebirth: Duration, busy: Duration) -> Option<bool> {
+    let begun = Instant::now();
+    loop {
+        let all = bars();
+        if !all.is_empty() && give_back(&all, state) {
+            return Some(true);
+        }
+        let most = if !all.is_empty() {
+            busy
+        } else if state.is_some() {
+            // It may just be starting anew, and would come up with the state it had.
+            rebirth
+        } else {
+            Duration::ZERO
+        };
+        if begun.elapsed() >= most {
+            return (!all.is_empty()).then_some(false);
+        }
+        sleep(Duration::from_millis(100));
+    }
+}
+/// `state`: how they hid by themselves before us, if we know that we changed it.
+fn give_back(bars: &[HWND], state: Option<u32>) -> bool {
+    let hides = |s: usize| s as u32 & ABS_AUTOHIDE;
+    // The state first: they come back in their place and do not slide there. The answer to setting it means nothing.
+    let mut done = state.is_none_or(|s| ask(bars[0], ABM_SETSTATE, s).and_then(|_| ask(bars[0], ABM_GETSTATE, 0)).is_some_and(|now| hides(now) == hides(s as usize)));
+    for b in bars {
+        if state.is_some() || unsafe { !GetPropW(*b, GLASS).is_invalid() } {
+            let _ = unsafe { ShowWindowAsync(*b, SW_SHOWNA) };
+        }
+        done &= appear(*b);
+    }
+    done
+}
+/// Are they put away, by whichever process?
+pub fn hidden() -> bool {
+    // Ours may not have written it down yet.
+    WATCH.lock().unwrap_or_else(PoisonError::into_inner).is_some() || Note::read().is_some_and(|n| !n.back)
+}
+/// Wait until Explorer has done what it was told, at most this long.
+pub fn settle(most: Duration) {
+    let (until, away) = (Instant::now() + most, hidden());
+    let mut before = vec![];
+    while Instant::now() < until {
+        let bars = bars();
+        let Some(bar) = bars.first() else { return };
+        // Of somebody who had them hide by themselves already, they may be anywhere once they are back.
+        let anywhere = !away && ask(*bar, ABM_GETSTATE, 0).is_some_and(|s| s as u32 & ABS_AUTOHIDE != 0);
+        // It moves the bars and gives their room away a little later, and says so nowhere: wait until nothing moves any more.
+        let mut now: Vec<_> = super::screens().iter().filter_map(|s| super::room(s.id)).collect();
+        let there = bars.iter().all(|b| {
+            let (at, screen) = place_of(*b);
+            now.push((at.left, at.top, at.right, at.bottom));
+            let (w, h) = (at.right.min(screen.right) - at.left.max(screen.left), at.bottom.min(screen.bottom) - at.top.max(screen.top));
+            // One that hides by itself leaves two pixels at the edge.
+            (anywhere || (w.min(h) <= 4) == away) && unsafe { IsWindowVisible(*b) }.as_bool() != away
+        });
+        if std::mem::replace(&mut before, now) == before && there {
+            return;
+        }
+        sleep(Duration::from_millis(30));
+    }
+}
+/// Where a bar is, and its screen.
+fn place_of(bar: HWND) -> (RECT, RECT) {
+    let mut at = RECT::default();
+    let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetWindowRect(bar, &mut at);
+        let _ = GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &mut screen);
+    }
+    (at, screen.rcMonitor)
+}
+
+// ---- The guard -------------------------------------------------------------------------------------------------------------
+
+/// Start a program without handing any of our handles on: a console that waits for the end of our output would otherwise wait for
+/// the end of that program. It does not die with whatever job we are in either, if we are allowed to say so.
+pub(crate) fn start(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
+    let line = format!("\"{}\" {args}", exe.display());
+    // Not our folder, which would be in use for as long as it runs.
+    let folder = std::env::var_os("USERPROFILE").map(|p| HSTRING::from(p.as_os_str()));
+    let folder = folder.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr()));
+    for how in [CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW] {
+        let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
+        let looks = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+        let mut new = PROCESS_INFORMATION::default();
+        unsafe {
+            if CreateProcessW(&HSTRING::from(exe), Some(PWSTR(line.as_mut_ptr())), None, None, false, how, None, folder, &looks, &mut new).is_ok() {
+                let _ = CloseHandle(new.hThread);
+                return Some(Owned::new(new.hProcess));
+            }
+        }
+    }
+    None
+}
+/// By which the guard of this program knows that it is meant to end. The same for every process that was started from that file,
+/// so that the installer can say it too.
+fn farewell(exe: &Path) -> HSTRING {
+    // FNV-1a: has to be the same in every version of ours.
+    let hash = exe.to_string_lossy().to_lowercase().bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
+    HSTRING::from(format!("Local\\Suave.goodbye.{hash:016x}"))
+}
+/// Tell the guard of the program in this file to go.
+pub(crate) fn dismiss(exe: &Path) {
+    unsafe {
+        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &farewell(exe)) {
+            let e = Owned::new(e);
+            let _ = SetEvent(*e);
+        }
+    }
+}
+/// Kept open so that the guard and the installer find it.
+static BYE: AtomicIsize = AtomicIsize::new(0);
+
+/// Start the guard for our process, a copy of this program that only sleeps and waits for us (below 1 MB of private memory if possible).
+/// If we end without having said goodbye, it starts us again at once. After the third time within two minutes it gives the
+/// taskbar back with `restore`, shows one plain message box that says what happened and how to try again, and ends.
+pub fn watch_over() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(bye) = (unsafe { CreateEventW(None, true, false, &farewell(&exe)) }) else { return };
+    // One before us may just be on its way out.
+    let _ = unsafe { ResetEvent(bye) };
+    if BYE.swap(bye.0 as isize, Relaxed) != 0 || std::env::args().nth(1).is_some_and(|a| a == WATCHED) {
+        return;
+    }
+    let args: String = std::env::args().skip(1).map(|a| format!(" \"{a}\"")).collect();
+    if let Some(guard) = start(&exe, &format!("{GUARD} {}{args}", std::process::id())) {
+        // Should we end before it has opened its eyes, these two are still there to be found.
+        for ours in [bye, unsafe { GetCurrentProcess() }] {
+            let mut theirs = HANDLE::default();
+            let _ = unsafe { DuplicateHandle(GetCurrentProcess(), ours, *guard, &mut theirs, 0, false, DUPLICATE_SAME_ACCESS) };
+        }
+    }
+}
+/// We mean to end; the guard goes too, and does nothing. Without a guard of ours nothing happens: another copy may have one.
+pub fn goodbye() {
+    let bye = HANDLE(BYE.load(Relaxed) as _);
+    if !bye.is_invalid() {
+        let _ = unsafe { SetEvent(bye) };
+    }
+}
+/// Is this one too many? `falls`: when it happened before, in milliseconds.
+fn enough(falls: &mut Vec<u64>, now: u64) -> bool {
+    falls.retain(|t| now.saturating_sub(*t) < 120_000);
+    falls.push(now);
+    falls.len() >= 3
+}
+/// Whom to watch, and with what to start it again. `GUARD` itself may be there or not.
+fn orders(args: &[String]) -> Option<(u32, String)> {
+    let at = args.iter().position(|a| a == GUARD).map_or(0, |i| i + 1);
+    let pid = args.get(at)?.parse().ok()?;
+    // As it was started before, or it might take itself for one that is only looked at and leave us without any taskbar.
+    Some((pid, args[at + 1..].iter().fold(WATCHED.to_owned(), |all, a| format!("{all} \"{a}\""))))
+}
+/// The main function of the guard.
+pub fn guard(args: &[String]) {
+    let Some((pid, again)) = orders(args) else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(bye) = (unsafe { CreateEventW(None, true, false, &farewell(&exe)) }) else { return };
+    let bye = unsafe { Owned::new(bye) };
+    let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok().map(|h| Owned::new(h)) };
+    // What it took to start is not needed for sleeping.
+    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+    let mut falls = vec![];
+    loop {
+        if let Some(p) = &ours {
+            if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+                return;
+            }
+        } else if unsafe { WaitForSingleObject(*bye, 0) } == WAIT_OBJECT_0 {
+            return;
+        }
+        // Windows ends everybody when the person signs out.
+        if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+            return;
+        }
+        ours = if enough(&mut falls, unsafe { GetTickCount64() }) { None } else { start(&exe, &again) };
+        if ours.is_none() {
+            super::toast::banners(true);
+            // An Explorer that is busy for a whole minute has other worries, and so has the person.
+            let back = (0..5).any(|_| restore());
+            let text = format!(
+                "Suave stopped working several times in a row, so the taskbar and the Start menu of Windows are back.{}\n\n\
+                 To try again now, press Win+R and enter:\n{}\n\n\
+                 Otherwise Suave tries again when you sign in the next time. The line that installed it can also update or remove it.",
+                if back { "" } else { " Should they still be missing, sign out and in again." },
+                exe.display()
+            );
+            unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) };
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn three_falls_within_two_minutes_are_enough() {
+        let mut f = vec![];
+        assert!(!enough(&mut f, 1000) && !enough(&mut f, 60_000) && enough(&mut f, 120_999));
+        let mut f = vec![];
+        assert!(!enough(&mut f, 1000) && !enough(&mut f, 60_000) && !enough(&mut f, 121_000) && enough(&mut f, 130_000));
+    }
+    fn words(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_owned).collect()
+    }
+    #[test]
+    fn the_guard_understands_its_orders() {
+        // main.rs has taken "--guard" away already.
+        assert_eq!(orders(&words("1234")), Some((1234, "--watched".into())));
+        assert_eq!(orders(&words("1234 --whole --over")), Some((1234, r#"--watched "--whole" "--over""#.into())));
+        assert_eq!(orders(&words("suave.exe --guard 1234 --whole")), Some((1234, r#"--watched "--whole""#.into())));
+        assert_eq!((orders(&[]), orders(&words("--guard")), orders(&words("--whole 12"))), (None, None, None));
+    }
+
+    /// A window that answers like the taskbar of Explorer, on a thread that is busy at first.
+    struct Fake {
+        bar: isize,
+        thread: JoinHandle<()>,
+    }
+    unsafe extern "system" fn plays(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe {
+            if m != WM_COPYDATA {
+                return DefWindowProcW(h, m, w, l);
+            }
+            let q = &*((*(l.0 as *const COPYDATASTRUCT)).lpData as *const Ask);
+            if q.message == ABM_SETSTATE {
+                SetWindowLongPtrW(h, GWLP_USERDATA, q.state as isize);
+            }
+            LRESULT(GetWindowLongPtrW(h, GWLP_USERDATA))
+        }
+    }
+    impl Fake {
+        fn new(busy: Duration) -> Fake {
+            let (tx, rx) = mpsc::channel();
+            let thread = std::thread::spawn(move || unsafe {
+                let class = w!("Suave.Test.Bar");
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plays), lpszClassName: class, ..Default::default() });
+                let h = CreateWindowExW(WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+                SetWindowLongPtrW(h, GWLP_USERDATA, ABS_AUTOHIDE as isize);
+                vanish(h);
+                tx.send(h.0 as isize).unwrap();
+                sleep(busy);
+                let mut m = MSG::default();
+                while GetMessageW(&mut m, None, 0, 0).0 > 0 && m.message != WM_APP {
+                    DispatchMessageW(&m);
+                }
+                DestroyWindow(h).unwrap();
+            });
+            Fake { bar: rx.recv().unwrap(), thread }
+        }
+        fn hwnd(&self) -> HWND {
+            super::super::hwnd(self.bar)
+        }
+        fn glassy(&self) -> bool {
+            let looks = unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) } & WS_EX_LAYERED.0 as isize != 0;
+            assert_eq!(looks, unsafe { !GetPropW(self.hwnd(), GLASS).is_invalid() });
+            looks
+        }
+        fn end(self) {
+            unsafe { PostMessageW(Some(self.hwnd()), WM_APP, WPARAM(0), LPARAM(0)) }.unwrap();
+            self.thread.join().unwrap();
+        }
+    }
+    #[test]
+    fn a_busy_explorer_is_asked_until_it_has_listened() {
+        let f = Fake::new(Duration::from_millis(2500));
+        let bars = || vec![f.hwnd()];
+        assert!(f.glassy());
+        // Too little patience, and it says so.
+        assert_eq!(insist(bars, Some(0), REBIRTH, Duration::ZERO), Some(false));
+        assert!(f.glassy());
+        assert_eq!(insist(bars, Some(0), REBIRTH, BUSY), Some(true));
+        assert!(!f.glassy() && unsafe { IsWindowVisible(f.hwnd()) }.as_bool());
+        assert_eq!(ask(f.hwnd(), ABM_GETSTATE, 0), Some(0));
+        f.end();
+    }
+    #[test]
+    fn glass_goes_also_when_nothing_is_written_down() {
+        let f = Fake::new(Duration::ZERO);
+        assert_eq!(insist(|| vec![f.hwnd()], None, REBIRTH, BUSY), Some(true));
+        // Nobody knows whether it hid by itself before, so that stays.
+        assert_eq!((f.glassy(), ask(f.hwnd(), ABM_GETSTATE, 0)), (false, Some(ABS_AUTOHIDE as usize)));
+        f.end();
+        // Nothing to do and nobody there: no waiting. With something to do, for a while.
+        let t = Instant::now();
+        assert_eq!(insist(Vec::new, None, REBIRTH, BUSY), None);
+        assert!(t.elapsed() < Duration::from_millis(50));
+        assert_eq!(insist(Vec::new, Some(0), Duration::from_millis(150), BUSY), None);
+        assert!(t.elapsed() >= Duration::from_millis(150));
+    }
+    #[test]
+    fn a_new_explorer_is_noticed() {
+        unsafe {
+            let made = RegisterWindowMessageW(w!("TaskbarCreated"));
+            REBORN.store(made, Relaxed);
+            let class = w!("Suave.Test.Ears");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() });
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, class, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let id = h.0 as isize;
+            // Sent from elsewhere and not posted, just as Explorer does it, only not to everybody.
+            std::thread::spawn(move || SendNotifyMessageW(super::super::hwnd(id), made, WPARAM(0), LPARAM(0)).unwrap()).join().unwrap();
+            // So that a failure does not hang.
+            let late = SetTimer(None, 0, 2000, None);
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 && m.message != WM_TIMER {}
+            assert_eq!((m.hwnd, m.wParam.0), (h, SOON));
+            let _ = KillTimer(None, late);
+            DestroyWindow(h).unwrap();
+        }
+    }
+    #[test]
+    fn the_question_has_the_size_explorer_expects() {
+        assert_eq!((size_of::<Ask>(), std::mem::offset_of!(Ask, message)), (56, 40));
+    }
+    #[test]
+    fn explorer_answers() {
+        // Without a desktop, as on a build server, there is nobody to ask.
+        if let Some(bar) = main_bar() {
+            let state = ask(bar, ABM_GETSTATE, 0);
+            let mut same = windows::Win32::UI::Shell::APPBARDATA { cbSize: size_of::<windows::Win32::UI::Shell::APPBARDATA>() as u32, ..Default::default() };
+            if first_of_its_class(bar) {
+                assert_eq!(state, Some(unsafe { windows::Win32::UI::Shell::SHAppBarMessage(ABM_GETSTATE, &mut same) }));
+            }
+        }
+    }
+    fn first_of_its_class(bar: HWND) -> bool {
+        (unsafe { FindWindowW(MAIN, None) }) == Ok(bar)
+    }
+    #[test]
+    fn everybody_finds_the_same_farewell() {
+        assert_eq!(farewell(Path::new(r"C:\A\Suave.exe")), farewell(Path::new(r"c:\a\suave.EXE")));
+        assert_ne!(farewell(Path::new(r"C:\A\suave.exe")), farewell(Path::new(r"C:\B\suave.exe")));
+    }
+}

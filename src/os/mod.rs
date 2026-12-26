@@ -1,0 +1,189 @@
+//! What Suave has to ask Windows. Whatever may take time has a thread of its own and posts what it finds.
+#![allow(dead_code)]
+pub mod apps;
+pub mod clip;
+pub mod edge;
+pub mod files;
+pub mod keys;
+pub mod light;
+pub mod load;
+pub mod media;
+pub mod net;
+pub mod paper;
+pub mod picture;
+pub mod reg;
+pub mod session;
+pub mod sound;
+pub mod taskbar;
+pub mod toast;
+pub mod tray;
+pub mod ways;
+pub mod window;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Where a thread hands over what it has found.
+pub type Post<T> = Arc<dyn Fn(T) + Send + Sync>;
+
+/// A thread that may use COM. It asks for little stack: there are a dozen of them and they do small things.
+pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    let begun = std::thread::Builder::new().name(name.to_owned()).stack_size(256 << 10).spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        work()
+    });
+    debug_assert!(begun.is_ok(), "no thread for {name}");
+}
+
+/// Handles of windows travel between threads as plain numbers.
+pub fn hwnd(id: isize) -> HWND {
+    HWND(id as *mut _)
+}
+pub fn id(h: HWND) -> isize {
+    h.0 as isize
+}
+/// Up to the first zero.
+pub fn text(wide: &[u16]) -> String {
+    let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end])
+}
+/// A text that Windows made for us and that we have to give back.
+pub fn owned(p: PWSTR) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
+/// `C:\Tools\some.app.exe` is "some.app".
+pub fn stem(path: &str) -> String {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(a, _)| if a.is_empty() { name } else { a }).to_owned()
+}
+/// The folder for everything Suave writes down.
+pub fn home() -> PathBuf {
+    let given = std::env::var_os("SUAVE_HOME").map(PathBuf::from);
+    given.or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Suave"))).unwrap_or_else(std::env::temp_dir)
+}
+/// Now, in seconds since 1970, as the clock on the wall counts them.
+pub fn now() -> i64 {
+    let t = unsafe { GetLocalTime() };
+    // Days since 1970: years begin in March here, so that the leap day is the last of the year.
+    let (y, m) = if t.wMonth > 2 { (t.wYear as i64, t.wMonth as i64 - 3) } else { (t.wYear as i64 - 1, t.wMonth as i64 + 9) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + t.wDay as i64 - 719_469;
+    days * 86_400 + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub id: isize,
+    /// In pixels.
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub scale: f32,
+    pub main: bool,
+}
+/// All screens, the main one first.
+pub fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        unsafe {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(m, &mut i).as_bool() {
+                let (mut dpi, mut same) = (96, 96);
+                let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+                let r = i.rcMonitor;
+                let s = Screen {
+                    id: m.0 as isize,
+                    x: r.left,
+                    y: r.top,
+                    w: r.right - r.left,
+                    h: r.bottom - r.top,
+                    scale: dpi as f32 / 96.0,
+                    main: i.dwFlags & MONITORINFOF_PRIMARY != 0,
+                };
+                (*(out.0 as *mut Vec<Screen>)).push(s);
+            }
+            TRUE
+        }
+    }
+    let mut all: Vec<Screen> = vec![];
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+    }
+    all.sort_by_key(|s| !s.main);
+    all
+}
+/// The part of a screen that windows may fill: left, top, width, height.
+pub fn room(screen: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let known = unsafe { GetMonitorInfoW(HMONITOR(screen as *mut _), &mut i) }.as_bool();
+    let r = i.rcWork;
+    known.then_some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// What has been chosen for all of Windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wishes {
+    pub dark: bool,
+    pub motion: bool,
+    pub transparency: bool,
+    pub contrast: bool,
+}
+pub fn wishes() -> Wishes {
+    const LOOK: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    let on = |name: &str| reg::number(reg::Root::User, LOOK, name).unwrap_or(1) != 0;
+    let mut motion = BOOL(1);
+    let mut contrast = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut motion as *mut _ as _), Default::default());
+        let _ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, Some(&mut contrast as *mut _ as _), Default::default());
+    }
+    Wishes { dark: !on("AppsUseLightTheme"), motion: motion.as_bool(), transparency: on("EnableTransparency"), contrast: contrast.dwFlags.contains(HCF_HIGHCONTRASTON) }
+}
+
+/// Open a file, a folder, an address or a page of the settings with whatever is meant for it.
+pub fn open(what: &str) -> bool {
+    apps::refresh_variables();
+    let done = unsafe { ShellExecuteW(None, None, &HSTRING::from(what), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // By an old custom everything up to 32 is an error.
+    done.0 as usize > 32
+}
+/// Windows lets a program take the keyboard only in answer to an input of its own. This is one: a key that no program knows.
+pub fn earn_focus() {
+    let key = |up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
+    };
+    unsafe { SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_stem_loses_the_folder_and_the_ending() {
+        for (p, s) in [(r"C:\A b\some.app.exe", "some.app"), ("plain", "plain"), (r"C:\x\.profile", ".profile"), ("a/b.txt", "b"), ("", "")] {
+            assert_eq!(stem(p), s);
+        }
+    }
+    #[test]
+    fn there_is_a_main_screen() {
+        let all = screens();
+        assert!(all.first().is_none_or(|s| s.main && s.w > 0 && s.scale > 0.0));
+    }
+}

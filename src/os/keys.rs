@@ -1,0 +1,760 @@
+//! The keys Suave answers instead of Windows, by a low level hook on a thread of its own: typing has to stay immediate whatever
+//! the rest of the program does.
+use super::Post;
+use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// The Windows key, pressed and released alone.
+    Win,
+    /// Win+S and Win+Q
+    Search,
+    /// Win+A
+    Quick,
+    /// Win+N
+    News,
+    /// Win+1 to 9, counted from 0.
+    App(usize),
+    /// Win+Ctrl+Left and Right: -1 or 1
+    Desk(i32),
+    /// Alt+Tab, pressed once or repeated while Alt is held; backwards with Shift.
+    Next,
+    Back,
+    /// Arrow keys while Alt+Tab is going on: across and down.
+    Step(i32, i32),
+    /// Alt was released.
+    Choose,
+    /// Escape while Alt+Tab is going on. Also when we find that Alt was released where we could not see it: too late to choose.
+    Cancel,
+    /// Delete or W while Alt+Tab is going on: close that window.
+    Close,
+    Louder,
+    Quieter,
+    Mute,
+}
+/// Which of them to take; the others go to Windows untouched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Take {
+    /// Win alone, Win+S/Q/A/N and Win+digits.
+    pub win: bool,
+    pub desks: bool,
+    pub tab: bool,
+    pub volume: bool,
+}
+
+const LWIN: u16 = VK_LWIN.0;
+const RWIN: u16 = VK_RWIN.0;
+const SHIFT: u16 = VK_SHIFT.0;
+const CTRL: u16 = VK_CONTROL.0;
+const ALT: u16 = VK_MENU.0;
+const LALT: u16 = VK_LMENU.0;
+const RALT: u16 = VK_RMENU.0;
+/// Assigned to nothing. Between the press and the release of Win or Alt it tells Windows that this was not Win or Alt alone.
+const BLANK: u16 = 0xE8;
+/// A held key repeats within a second at the slowest setting of Windows; after longer than this it was pressed anew.
+const REPEAT: u32 = 1200;
+
+/// What to do about one stroke.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Answer {
+    /// Windows and the programs do not get to see it.
+    keep: bool,
+    /// They see `BLANK` pressed and released instead ...
+    blank: bool,
+    /// ... and then this stroke after all.
+    after: bool,
+    /// The first is about something that ended unseen, the second about this stroke.
+    post: [Option<Key>; 2],
+}
+
+/// Decides about each stroke. Modifiers are never kept from Windows, so Windows always knows the truth about them, also about what
+/// happened where the hook sees nothing. That is why they are asked for (`held`) and not counted here.
+#[derive(Default)]
+struct Machine {
+    take: Take,
+    /// Keys whose press Windows has not seen, a bit each.
+    ours: [u64; 4],
+    /// The key pressed last, the only one that can repeat, and when that was.
+    last: Option<(u16, u32)>,
+    /// Win is down and no key but modifiers has been pressed since; true if not even those.
+    win: Option<bool>,
+    /// Alt+Tab is going on.
+    tabbing: bool,
+}
+impl Machine {
+    fn set(&mut self, take: Take) {
+        self.take = take;
+        self.tabbing &= take.tab;
+    }
+    fn is_ours(&self, vk: u16) -> bool {
+        self.ours[vk as usize >> 6 & 3] >> (vk & 63) & 1 != 0
+    }
+    fn mark(&mut self, vk: u16, on: bool) {
+        let (part, bit) = (&mut self.ours[vk as usize >> 6 & 3], 1 << (vk & 63));
+        *part = if on { *part | bit } else { *part & !bit };
+    }
+    /// Has Alt been released behind our back?
+    fn look(&mut self, held: &dyn Fn(u16) -> bool) -> Option<Key> {
+        let lost = self.tabbing && !held(ALT);
+        self.tabbing &= !lost;
+        lost.then_some(Key::Cancel)
+    }
+    /// `held`: does Windows think this key was down before this stroke? `game`: is a full-screen game in front?
+    fn stroke(&mut self, vk: u16, up: bool, at: u32, held: &dyn Fn(u16) -> bool, game: &dyn Fn() -> bool) -> Answer {
+        if up {
+            self.release(vk, held)
+        } else {
+            self.press(vk, at, held, game)
+        }
+    }
+    fn release(&mut self, vk: u16, held: &dyn Fn(u16) -> bool) -> Answer {
+        let mut a = Answer::default();
+        if self.last.is_some_and(|(k, _)| k == vk) {
+            self.last = None;
+        }
+        if self.is_ours(vk) {
+            self.mark(vk, false);
+            // If Windows did see it go down, elsewhere and after we took it, it has to see it come up too.
+            a.keep = !held(vk);
+        } else if let (LWIN | RWIN, Some(alone), true) = (vk, self.win, self.take.win) {
+            self.win = None;
+            a = Answer { keep: true, blank: true, after: true, post: [None, alone.then_some(Key::Win)] };
+        } else if self.tabbing && matches!(vk, ALT | LALT | RALT) && !(vk == LALT && held(RALT) || vk == RALT && held(LALT)) {
+            self.tabbing = false;
+            a.post[1] = Some(Key::Choose);
+        }
+        a
+    }
+    fn press(&mut self, vk: u16, at: u32, held: &dyn Fn(u16) -> bool, game: &dyn Fn() -> bool) -> Answer {
+        let lost = self.look(held);
+        let again = self.last.is_some_and(|(k, t)| k == vk && at.wrapping_sub(t) < REPEAT);
+        self.last = Some((vk, at));
+        let pass = Answer { post: [lost, None], ..Default::default() };
+        if held(vk) {
+            // Windows has it already: a repeat of something that was let through.
+            return pass;
+        }
+        if matches!(vk, SHIFT | CTRL | ALT | LWIN | RWIN | 0xA0..=0xA5) {
+            let win = matches!(vk, LWIN | RWIN);
+            let others = [held(SHIFT), held(CTRL), held(ALT), held(LWIN) || held(RWIN)];
+            let this = match vk {
+                SHIFT | 0xA0 | 0xA1 => 0,
+                CTRL | 0xA2 | 0xA3 => 1,
+                ALT | 0xA4 | 0xA5 => 2,
+                _ => 3,
+            };
+            // All four together are the Office key of some keyboards, and that has a meaning of its own.
+            let office = (0..4).all(|k| k == this || others[k]);
+            self.win = (!office && (win || self.win.is_some())).then_some(win && others == [false; 4]);
+            return pass;
+        }
+        self.win = None;
+        let again = again && self.is_ours(vk);
+        let key = self.meaning(vk, held).filter(|k| matches!(k, Key::Next | Key::Back | Key::Step(..) | Key::Choose | Key::Cancel | Key::Close) || again || !game());
+        if again {
+            // Kept until it is released, even if Win is up by now: otherwise the S of Win+S would be typed into the search field.
+            let more = key.filter(|k| matches!(k, Key::Next | Key::Back | Key::Step(..) | Key::Louder | Key::Quieter));
+            return Answer { keep: true, post: [lost, more], ..Default::default() };
+        }
+        self.mark(vk, key.is_some());
+        let Some(key) = key else { return pass };
+        match key {
+            Key::Next | Key::Back => self.tabbing = true,
+            Key::Cancel => self.tabbing = false,
+            _ => {}
+        }
+        // Every time and not just the first: there may have been a press of Win or Shift in between that we did not see.
+        let blank = [LWIN, RWIN, ALT, CTRL, SHIFT].iter().any(|k| held(*k));
+        Answer { keep: true, blank, after: false, post: [lost, Some(key)] }
+    }
+    /// What a key that is not a modifier stands for right now. Asks as little as possible: this runs for every letter that is typed.
+    fn meaning(&self, vk: u16, held: &dyn Fn(u16) -> bool) -> Option<Key> {
+        let (take, win) = (self.take, || held(LWIN) || held(RWIN));
+        if self.tabbing {
+            match VIRTUAL_KEY(vk) {
+                VK_TAB => {}
+                VK_LEFT => return Some(Key::Step(-1, 0)),
+                VK_RIGHT => return Some(Key::Step(1, 0)),
+                VK_UP => return Some(Key::Step(0, -1)),
+                VK_DOWN => return Some(Key::Step(0, 1)),
+                VK_ESCAPE => return Some(Key::Cancel),
+                VK_DELETE | VK_W => return Some(Key::Close),
+                _ => {}
+            }
+        }
+        let key = match VIRTUAL_KEY(vk) {
+            VK_TAB if take.tab => {
+                // Ctrl+Alt+Tab and Win+Tab are something else, and AltGr is Ctrl+Alt.
+                let ours = self.tabbing || held(ALT) && !held(CTRL) && !win();
+                return ours.then(|| if held(SHIFT) { Key::Back } else { Key::Next });
+            }
+            VK_VOLUME_UP if take.volume => return Some(Key::Louder),
+            VK_VOLUME_DOWN if take.volume => return Some(Key::Quieter),
+            VK_VOLUME_MUTE if take.volume => return Some(Key::Mute),
+            VK_LEFT | VK_RIGHT if take.desks => {
+                let ours = win() && held(CTRL) && !held(SHIFT) && !held(ALT);
+                return ours.then_some(Key::Desk(if vk == VK_LEFT.0 { -1 } else { 1 }));
+            }
+            VK_S | VK_Q => Key::Search,
+            VK_A => Key::Quick,
+            VK_N => Key::News,
+            VIRTUAL_KEY(n @ 0x31..=0x39) => Key::App(n as usize - 0x31),
+            _ => return None,
+        };
+        (take.win && win() && !held(SHIFT) && !held(CTRL) && !held(ALT)).then_some(key)
+    }
+}
+
+/// Our own strokes, which come by the hook as well, are known by this.
+const MARK: usize = 0x5375_6176;
+/// Other people's keys are none of the business of a test.
+#[cfg(test)]
+const TEST: usize = 0x7465_7374;
+/// To our thread: `WISH` has changed; the hook may be gone.
+const CHANGED: u32 = WM_APP;
+const RENEW: u32 = WM_APP + 1;
+
+/// What is wanted, for the thread to pick up.
+struct Wish {
+    take: Take,
+    post: Option<Post<Key>>,
+    /// A thread is there or on its way ...
+    alive: bool,
+    /// ... and can be sent messages.
+    thread: u32,
+}
+static WISH: Mutex<Wish> = Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false }, post: None, alive: false, thread: 0 });
+
+struct Live {
+    machine: Machine,
+    post: Post<Key>,
+    hook: Option<HHOOK>,
+}
+impl Live {
+    /// Put the hook in (again). The new one comes first, so that there is no moment without.
+    fn renew(&mut self) {
+        let new = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(None).ok().map(Into::into), 0) }.ok();
+        if new.is_some() {
+            self.off();
+            self.hook = new;
+        }
+    }
+    fn off(&mut self) {
+        if let Some(h) = self.hook.take() {
+            // Fails if Windows has thrown it out, which is why we may be here.
+            let _ = unsafe { UnhookWindowsHookEx(h) };
+        }
+    }
+}
+thread_local! {
+    static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
+}
+/// Windows calls back into this thread at odd moments; whoever comes while it is taken gets nothing instead of a panic.
+fn live<T>(f: impl FnOnce(&mut Live) -> T) -> Option<T> {
+    LIVE.with(|l| Some(f(l.try_borrow_mut().ok()?.as_mut()?)))
+}
+
+fn held(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) < 0 }
+}
+/// Windows has an opinion about that for its own notifications. Asked only when there is something to take.
+fn game() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+fn stroke_of(vk: u16, scan: u32, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan as u16, dwFlags: flags, time: 0, dwExtraInfo: MARK } } }
+}
+/// Is this stroke kept from Windows?
+fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
+    // Past the time Windows allows a hook (300 ms), it may have been thrown out without a word.
+    if !k.flags.contains(LLKHF_INJECTED) && unsafe { GetTickCount() }.wrapping_sub(k.time) as i32 > 250 {
+        let _ = unsafe { PostThreadMessageW(GetCurrentThreadId(), RENEW, WPARAM(0), LPARAM(0)) };
+    }
+    let Some((a, post)) = live(|l| {
+        let a = l.machine.stroke(k.vkCode as u16 & 0xFF, k.flags.contains(LLKHF_UP), k.time, &held, &game);
+        (a, a.post.iter().any(Option::is_some).then(|| l.post.clone()))
+    }) else {
+        return false;
+    };
+    let mut keep = a.keep;
+    if a.blank {
+        let far = if k.flags.contains(LLKHF_EXTENDED) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+        let all = [stroke_of(BLANK, 0, Default::default()), stroke_of(BLANK, 0, KEYEVENTF_KEYUP), stroke_of(k.vkCode as u16, k.scanCode, KEYEVENTF_KEYUP | far)];
+        let all = &all[..if a.after { 3 } else { 2 }];
+        // These come by the hook before the call returns: nothing may be borrowed here.
+        let sent = unsafe { SendInput(all, size_of::<INPUT>() as i32) } as usize;
+        // Rather the Start menu than a Windows key that is stuck.
+        keep &= !a.after || sent == all.len();
+    }
+    if let Some(post) = post {
+        a.post.into_iter().flatten().for_each(|key| post(key));
+    }
+    keep
+}
+unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+        #[cfg(not(test))]
+        let mine = k.dwExtraInfo != MARK;
+        #[cfg(test)]
+        let mine = k.dwExtraInfo == TEST;
+        if mine && answer(k) {
+            return LRESULT(1);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+/// Another window is in front, or another desktop (the lock screen, a question of UAC): moments at which a release may have been lost.
+unsafe extern "system" fn elsewhere(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut name) }.max(0) as usize;
+    let name = String::from_utf16_lossy(&name[..n]);
+    // The Start menu, the search or the switcher of Windows in front: a key got past us. Often that is right, in front of a
+    // program with higher rights, but it is also the only sign that Windows has thrown the hook out. Doing it at every change
+    // would put us before remote desktops and virtual machines, which take keys the same way and for good reason.
+    let slipped = matches!(name.as_str(), "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow");
+    let lost = live(|l| {
+        if slipped {
+            l.renew();
+        }
+        l.machine.look(&held).map(|key| (key, l.post.clone()))
+    });
+    if let Some((key, post)) = lost.flatten() {
+        post(key);
+    }
+}
+/// The thread. Ends when nothing is wanted any more.
+fn run() {
+    let watch = |event| unsafe { SetWinEventHook(event, event, None, Some(elsewhere), 0, 0, WINEVENT_OUTOFCONTEXT) };
+    let mut msg = MSG::default();
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        // Only now can we be sent messages.
+        let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+    }
+    let events = [watch(EVENT_SYSTEM_FOREGROUND), watch(EVENT_SYSTEM_DESKTOPSWITCH)];
+    loop {
+        if msg.message == CHANGED || msg.message == 0 {
+            let mut wish = WISH.lock().unwrap_or_else(PoisonError::into_inner);
+            wish.thread = unsafe { GetCurrentThreadId() };
+            let Some(post) = wish.post.clone().filter(|_| wish.take != Take::default()) else {
+                (wish.alive, wish.thread) = (false, 0);
+                break;
+            };
+            let take = wish.take;
+            drop(wish);
+            LIVE.with_borrow_mut(|l| {
+                let l = l.get_or_insert_with(|| Live { machine: Machine::default(), post: post.clone(), hook: None });
+                l.post = post;
+                l.machine.set(take);
+                if l.hook.is_none() {
+                    l.renew();
+                }
+            });
+        } else if msg.message == RENEW {
+            live(Live::renew);
+        }
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
+            break;
+        }
+        // A message without a number would look like the start.
+        msg.message = msg.message.max(1);
+    }
+    if let Some(mut l) = LIVE.take() {
+        l.off();
+    }
+    for e in events.into_iter().filter(|e| !e.is_invalid()) {
+        let _ = unsafe { UnhookWinEvent(e) };
+    }
+}
+/// Begin or change; `Take::default()` removes the hook. All other shortcuts with Win (Win+E, Win+L, Win+V, Win+Shift+S, Win+arrows, ...)
+/// must work exactly as before, Windows must never think a key is still held, the Start menu must not open when we took the Win key,
+/// and the menu bar of the program in front must not light up when we took Alt. The decision for each key is made by a
+/// pure state machine without calls to Windows, which is tested with sequences of keys, including lost key-ups (the hook sees
+/// nothing on the lock screen and in windows with higher rights). If the hook is thrown out by Windows for being slow, it
+/// comes back by itself. While a full-screen game is in front only the Win key and Alt+Tab are taken.
+///
+/// `post` is called on the thread every key waits for: it must only pass the key on.
+pub fn take(what: Take, post: Post<Key>) {
+    let mut wish = WISH.lock().unwrap_or_else(PoisonError::into_inner);
+    wish.take = what;
+    wish.post = (what != Take::default()).then_some(post);
+    if wish.alive {
+        // One that is still starting reads the wish anyway.
+        if wish.thread != 0 {
+            let _ = unsafe { PostThreadMessageW(wish.thread, CHANGED, WPARAM(0), LPARAM(0)) };
+        }
+    } else if wish.post.is_some() {
+        wish.alive = true;
+        super::spawn("keys", run);
+    }
+}
+/// The strokes for `press`, true for up. A Win or Ctrl that a finger holds already is neither pressed nor released: Windows would take it
+/// to be up from then on, and the next arrow of somebody who goes on holding Win+Ctrl would only be an arrow.
+fn chord(keys: &[VIRTUAL_KEY], held: &dyn Fn(u16) -> bool) -> Vec<(u16, bool)> {
+    let new: Vec<u16> = keys.iter().map(|k| k.0).filter(|k| !(matches!(*k, SHIFT | CTRL | ALT | LWIN | RWIN | 0xA0..=0xA5) && held(*k))).collect();
+    new.iter().map(|k| (*k, false)).chain(new.iter().rev().map(|k| (*k, true))).collect()
+}
+/// Press these keys together and let them go again, for Windows to answer: our own hook lets them pass.
+pub fn press(keys: &[VIRTUAL_KEY]) {
+    let strokes = chord(keys, &held);
+    let all: Vec<INPUT> = strokes
+        .iter()
+        .map(|&(vk, up)| {
+            // The ones that a full keyboard has twice; without this it would be those of the number pad.
+            let far = matches!(vk, LWIN | RWIN | 0xA3 | RALT | 0x21..=0x28 | 0x2D | 0x2E);
+            stroke_of(vk, 0, if far { KEYEVENTF_EXTENDEDKEY } else { Default::default() } | if up { KEYEVENTF_KEYUP } else { Default::default() })
+        })
+        .collect();
+    let sent = unsafe { SendInput(&all, size_of::<INPUT>() as i32) } as usize;
+    if sent > 0 && sent < all.len() {
+        // Whatever went down has to come up again. Those that never went down are not hurt by it.
+        unsafe { SendInput(&all[sent.max(all.len() / 2)..], size_of::<INPUT>() as i32) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const ALL: Take = Take { win: true, desks: true, tab: true, volume: true };
+    const LSHIFT: u16 = VK_LSHIFT.0;
+    const LCTRL: u16 = VK_LCONTROL.0;
+    const TAB: u16 = VK_TAB.0;
+    const UP: u16 = VK_VOLUME_UP.0;
+    const S: u16 = VK_S.0;
+    const E: u16 = VK_E.0;
+
+    /// As much of Windows as matters here: which keys it takes to be down, and what it does when Win or Alt was pressed alone.
+    #[derive(Default)]
+    struct Desk {
+        machine: Machine,
+        down: BTreeSet<u16>,
+        /// Pressed, and nothing after it.
+        alone: Option<u16>,
+        /// Start menus and menu bars that have opened.
+        opened: Vec<u16>,
+        got: Vec<Key>,
+        game: bool,
+        now: u32,
+    }
+    impl Desk {
+        fn new(take: Take) -> Desk {
+            Desk { machine: Machine { take, ..Default::default() }, ..Default::default() }
+        }
+        fn held(down: &BTreeSet<u16>, vk: u16) -> bool {
+            let any = |a: u16, b: u16| down.contains(&a) || down.contains(&b);
+            down.contains(&vk) || vk == SHIFT && any(LSHIFT, VK_RSHIFT.0) || vk == CTRL && any(LCTRL, VK_RCONTROL.0) || vk == ALT && any(LALT, RALT)
+        }
+        /// What gets through to Windows.
+        fn windows(&mut self, vk: u16, up: bool) {
+            if !up {
+                if self.down.insert(vk) {
+                    self.alone = matches!(vk, LWIN | RWIN | LALT | RALT).then_some(vk);
+                }
+            } else if self.down.remove(&vk) && self.alone.take() == Some(vk) {
+                self.opened.push(vk);
+            }
+        }
+        fn key(&mut self, vk: u16, up: bool) -> Answer {
+            self.now += 10;
+            let (down, game) = (self.down.clone(), self.game);
+            let a = self.machine.stroke(vk, up, self.now, &|k| Desk::held(&down, k), &|| game);
+            if a.blank {
+                self.windows(BLANK, false);
+                self.windows(BLANK, true);
+            }
+            if !a.keep || a.after {
+                self.windows(vk, up);
+            }
+            self.got.extend(a.post.into_iter().flatten());
+            a
+        }
+        /// Positive: pressed, negative: released.
+        fn keys(&mut self, keys: &[i32]) -> Vec<Key> {
+            for k in keys {
+                self.key(k.unsigned_abs() as u16, *k < 0);
+            }
+            std::mem::take(&mut self.got)
+        }
+    }
+    const W: i32 = LWIN as i32;
+    const A: i32 = LALT as i32;
+    const T: i32 = TAB as i32;
+    const SH: i32 = LSHIFT as i32;
+    const C: i32 = LCTRL as i32;
+    const LEFT: i32 = VK_LEFT.0 as i32;
+    const RIGHT: i32 = VK_RIGHT.0 as i32;
+    const ESC: i32 = VK_ESCAPE.0 as i32;
+
+    #[test]
+    fn win_alone_is_ours_and_with_others_it_is_not() {
+        let mut d = Desk::new(ALL);
+        assert_eq!(d.keys(&[W, W, W, -W]), [Key::Win]);
+        // Win+E, Win+Shift+S, Win+Left, Win+Ctrl+Q, Win+Alt+1
+        for keys in [&[W, 69, -69, -W][..], &[W, SH, 83, -83, -SH, -W], &[W, LEFT, -LEFT, -W], &[W, C, 81, -81, -C, -W], &[W, A, 49, -49, -A, -W]] {
+            assert_eq!(d.keys(keys), [], "{keys:?}");
+        }
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        // Win with a modifier is not Win alone either.
+        assert_eq!(d.keys(&[C, W, -W, -C, W, SH, -SH, -W]), []);
+        assert_eq!(d.opened, []);
+        // The Office key is Windows' own.
+        assert_eq!(d.keys(&[C, SH, A, W, -W, -A, -SH, -C]), []);
+        assert_eq!(d.opened, [LWIN]);
+    }
+    #[test]
+    fn win_with_our_letters() {
+        let mut d = Desk::new(ALL);
+        for (vk, key) in [(83, Key::Search), (81, Key::Search), (65, Key::Quick), (78, Key::News), (49, Key::App(0)), (57, Key::App(8))] {
+            assert_eq!(d.keys(&[W, vk, vk, vk, -vk, -W]), [key]);
+            // Released in the other order, and still repeating after Win is up.
+            assert_eq!(d.keys(&[W, vk, -W, vk, vk, -vk]), [key]);
+            // On its own it is a letter.
+            assert_eq!(d.keys(&[vk, -vk]), []);
+        }
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        assert_eq!(d.keys(&[W, 83, -83, 78, -78, -W]), [Key::Search, Key::News]);
+        assert_eq!(d.keys(&[W, C, LEFT, -LEFT, RIGHT, -RIGHT, -C, -W]), [Key::Desk(-1), Key::Desk(1)]);
+        assert_eq!(d.opened, []);
+    }
+    #[test]
+    fn the_switcher() {
+        let mut d = Desk::new(ALL);
+        assert_eq!(d.keys(&[A, T, -T, -A]), [Key::Next, Key::Choose]);
+        assert_eq!(d.keys(&[A, T, T, -T, SH, T, -T, -SH, -A]), [Key::Next, Key::Next, Key::Back, Key::Choose]);
+        assert_eq!(d.keys(&[A, T, -T, RIGHT, RIGHT, -RIGHT, 87, -87, ESC, -ESC, -A]), [Key::Next, Key::Step(1, 0), Key::Step(1, 0), Key::Close, Key::Cancel]);
+        assert_eq!(d.opened, []);
+        // Alt on its own still opens the menu bar, AltGr+Tab, Ctrl+Alt+Tab and Win+Tab belong to Windows, and so do the arrows afterwards.
+        assert_eq!(d.keys(&[A, -A, C, RALT as i32, T, -T, -(RALT as i32), -C, W, T, -T, -W, A, RIGHT, -RIGHT, ESC, -ESC, -A]), []);
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[LALT][..], 0));
+    }
+    #[test]
+    fn only_what_was_asked_for() {
+        let mut d = Desk::new(Take { volume: true, ..Default::default() });
+        assert_eq!(d.keys(&[W, -W, W, 83, -83, -W, A, T, -T, -A, W, C, LEFT, -LEFT, -C, -W]), []);
+        assert_eq!(d.opened, [LWIN]);
+        assert_eq!(d.keys(&[UP as i32, UP as i32, -(UP as i32), 173, 173, -173]), [Key::Louder, Key::Louder, Key::Mute]);
+        let mut d = Desk { game: true, ..Desk::new(ALL) };
+        assert_eq!(d.keys(&[W, 83, -83, -W, UP as i32, -(UP as i32), W, C, LEFT, -LEFT, -C, -W]), []);
+        assert_eq!(d.keys(&[W, -W, A, T, -T, -A]), [Key::Win, Key::Next, Key::Choose]);
+        // Gone in the middle of it.
+        d.keys(&[A, T]);
+        d.machine.set(Take::default());
+        assert_eq!(d.keys(&[-T, -A]), []);
+        assert!(d.down.is_empty());
+    }
+    #[test]
+    fn what_was_released_unseen() {
+        let mut d = Desk::new(ALL);
+        // Win+L, released on the lock screen; the S afterwards is a letter.
+        d.keys(&[W, 76]);
+        d.down.clear();
+        assert_eq!(d.keys(&[83, -83]), []);
+        // Alt released in a window with higher rights.
+        assert_eq!(d.keys(&[A, T, -T]), [Key::Next]);
+        d.down.clear();
+        assert_eq!(d.machine.look(&|_| false), Some(Key::Cancel));
+        assert_eq!(d.machine.look(&|_| false), None);
+        // We took the S, and its release was lost. Pressed anew where we cannot see it, it has to come up in Windows as well.
+        d.keys(&[W, 83, -W]);
+        d.windows(S, false);
+        assert!(!d.key(S, true).keep);
+        // Lost again; much later it is a new press.
+        d.keys(&[W, 83, -W]);
+        d.now += 5000;
+        assert_eq!(d.keys(&[W, 83, -83, -W]), [Key::Search]);
+        assert!(d.down.is_empty());
+    }
+
+    /// Splitmix: good enough, and the same every time.
+    struct Dice(u64);
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let z = (self.0 ^ self.0 >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ z >> 31) % n as u64) as usize
+        }
+    }
+    #[test]
+    fn whatever_is_pressed_everything_comes_up_again() {
+        const KEYS: [u16; 22] = [LWIN, RWIN, LALT, RALT, LSHIFT, LCTRL, TAB, S, E, 0x41, 0x4E, 0x31, 0x39, 0x25, 0x27, 0x26, 0x1B, 0x2E, 0x57, UP, 0xAD, 0x4C];
+        for seed in 0..3000 {
+            let mut dice = Dice(seed);
+            let mut d = Desk::new(ALL);
+            // What the fingers hold, the last one repeating.
+            let mut fingers: Vec<u16> = vec![];
+            // Is a window in front that the hook sees nothing of? Only in every other round.
+            let (mut blind, lossy) = (false, seed % 2 == 1);
+            // Has the hook seen everything since Win and Alt went down, and did it take something since?
+            let (mut whole, mut took) = (true, false);
+            // Have all four modifiers been down together? What that opens is not ours.
+            let mut four = false;
+            let mut started = 0;
+            for _ in 0..400 {
+                let roll = dice.below(100);
+                if lossy && roll < 4 {
+                    blind = !blind;
+                    whole = false;
+                } else if lossy && roll < 6 {
+                    d.machine.set(Take { win: dice.below(2) == 0, desks: dice.below(2) == 0, tab: dice.below(2) == 0, volume: true });
+                    whole = false;
+                } else if roll < 8 {
+                    d.now += 3000;
+                } else {
+                    let (vk, up) = match fingers.last().copied() {
+                        Some(k) if roll < 30 => (k, false),
+                        Some(_) if roll < 65 || fingers.len() > 4 => (fingers.remove(dice.below(fingers.len())), true),
+                        _ => {
+                            let k = KEYS[dice.below(KEYS.len())];
+                            fingers.retain(|f| *f != k);
+                            fingers.push(k);
+                            (k, false)
+                        }
+                    };
+                    if fingers.len() == 1 && !up && d.down.is_empty() && !blind {
+                        (whole, took, four) = (true, false, false);
+                    }
+                    let opened = d.opened.len();
+                    if blind {
+                        d.windows(vk, up);
+                    } else {
+                        // What was taken before Win or Alt went down has nothing to do with them.
+                        took &= up || !matches!(vk, LWIN | RWIN | LALT | RALT);
+                        took |= d.key(vk, up).keep && !up;
+                    }
+                    four |= [SHIFT, CTRL, ALT].iter().all(|m| Desk::held(&d.down, *m)) && (d.down.contains(&LWIN) || d.down.contains(&RWIN));
+                    if whole && !blind && d.opened.len() > opened {
+                        let k = d.opened[opened];
+                        assert!(!matches!(k, LWIN | RWIN) || four || !d.machine.take.win, "seed {seed}: Start opened");
+                        assert!(!took, "seed {seed}: {k:x} seen alone after we took a key");
+                    }
+                    if up && fingers.is_empty() {
+                        assert_eq!(d.down.len(), 0, "seed {seed}: stuck {:?}", d.down);
+                    }
+                }
+                started += d.got.drain(..).filter(|k| *k == Key::Win).count();
+            }
+            while let Some(k) = fingers.pop() {
+                d.key(k, true);
+            }
+            assert!(d.down.is_empty(), "seed {seed}: stuck {:?}", d.down);
+            assert!(d.machine.look(&|_| false).is_none() || lossy, "seed {seed}: the switcher is still open");
+            assert!(started < 400);
+        }
+    }
+    #[test]
+    fn keys_pressed_for_windows_leave_the_fingers_alone() {
+        let desk = [VK_LWIN, VK_LCONTROL, VK_RIGHT];
+        let (r, all) = (VK_RIGHT.0, chord(&desk, &|_| false));
+        assert_eq!(all, [(LWIN, false), (LCTRL, false), (r, false), (r, true), (LCTRL, true), (LWIN, true)]);
+        assert_eq!(chord(&desk, &|k| k == LWIN || k == LCTRL), [(r, false), (r, true)]);
+        // An arrow that is held repeats, and has to be let go for that.
+        assert_eq!(chord(&desk, &|k| k == r), all);
+        assert_eq!(chord(&[], &|_| true), []);
+    }
+    #[test]
+    fn a_letter_costs_nothing() {
+        let mut m = Machine { take: ALL, ..Default::default() };
+        let t = Instant::now();
+        for n in 0..1_000_000u32 {
+            std::hint::black_box(m.stroke(0x42, n & 1 != 0, n, &|_| false, &|| false));
+        }
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    }
+
+    /// With the real Windows, for a second or two, only with keys of our own.
+    #[test]
+    #[ignore]
+    fn live() {
+        static SEEN: Mutex<Vec<(u16, bool)>> = Mutex::new(vec![]);
+        /// Behind ours: what is left for Windows.
+        unsafe extern "system" fn behind(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+            let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+            if code == HC_ACTION as i32 && [MARK, TEST].contains(&k.dwExtraInfo) {
+                SEEN.lock().unwrap().push((k.vkCode as u16, k.flags.contains(LLKHF_UP)));
+            }
+            unsafe { CallNextHookEx(None, code, w, l) }
+        }
+        let got = Arc::new(Mutex::new(vec![]));
+        let thread = std::thread::spawn(|| unsafe {
+            let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(behind), GetModuleHandleW(None).ok().map(Into::into), 0).unwrap();
+            let end = SetTimer(None, 0, 2500, None);
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 && m.message != WM_TIMER {}
+            let _ = KillTimer(None, end);
+            UnhookWindowsHookEx(h).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        // What a stroke costs that nobody takes, without us and with us. No program knows this key.
+        let idle = || {
+            let mut i = stroke_of(BLANK, 0, KEYEVENTF_KEYUP);
+            i.Anonymous.ki.dwExtraInfo = TEST;
+            let t = Instant::now();
+            for _ in 0..50 {
+                unsafe { SendInput(&[i], size_of::<INPUT>() as i32) };
+            }
+            t.elapsed() / 50
+        };
+        let without = idle();
+        let into = got.clone();
+        let t = Instant::now();
+        take(ALL, Arc::new(move |k| into.lock().unwrap().push(k)));
+        println!("take: {:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(100));
+        println!("a stroke: {without:?} without us, {:?} with us", idle());
+        SEEN.lock().unwrap().clear();
+        // All at once, so that nothing the owner of this computer types can get in between.
+        let send = |keys: &[i32]| {
+            let all: Vec<INPUT> = keys
+                .iter()
+                .map(|k| {
+                    let vk = k.unsigned_abs() as u16;
+                    let far = if matches!(vk, LWIN | 0x25 | 0x27 | 0xAD..=0xAF) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+                    let mut i = stroke_of(vk, 0, far | if *k < 0 { KEYEVENTF_KEYUP } else { Default::default() });
+                    i.Anonymous.ki.dwExtraInfo = TEST;
+                    i
+                })
+                .collect();
+            let t = Instant::now();
+            unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
+            let took = t.elapsed();
+            std::thread::sleep(Duration::from_millis(60));
+            (took, std::mem::take(&mut *got.lock().unwrap()), std::mem::take(&mut *SEEN.lock().unwrap()))
+        };
+        let blank = [(BLANK, false), (BLANK, true)];
+        let win = send(&[W, -W]);
+        let search = send(&[W, 83, -83, -W]);
+        let tab = send(&[A, T, -T, -A]);
+        let loud = send(&[UP as i32, -(UP as i32)]);
+        // Win with a key that no program knows: goes through to Windows as it is, and we do not take it for Win alone.
+        press(&[VK_LWIN, VIRTUAL_KEY(BLANK)]);
+        let own = send(&[]);
+        let t = Instant::now();
+        let state = game();
+        println!("win {win:?}\nsearch {search:?}\ntab {tab:?}\nvolume {loud:?}\ngame: {state} in {:?}", t.elapsed());
+        let stuck: Vec<u16> = [LWIN, LALT, TAB, S, BLANK].into_iter().filter(|k| held(*k)).collect();
+        take(Take::default(), Arc::new(|_| {}));
+        thread.join().unwrap();
+        assert!(!WISH.lock().unwrap().alive);
+        assert_eq!(stuck, []);
+        assert_eq!((win.1, win.2), (vec![Key::Win], [&[(LWIN, false)][..], &blank, &[(LWIN, true)]].concat()));
+        assert_eq!((search.1, search.2), (vec![Key::Search], [&[(LWIN, false)][..], &blank, &[(LWIN, true)]].concat()));
+        assert_eq!((tab.1, tab.2), (vec![Key::Next, Key::Choose], [&[(LALT, false)][..], &blank, &[(LALT, true)]].concat()));
+        assert_eq!((loud.1, loud.2), (vec![Key::Louder], vec![]));
+        assert_eq!((own.1, own.2), (vec![], [&[(LWIN, false)][..], &blank, &[(LWIN, true)]].concat()));
+    }
+}

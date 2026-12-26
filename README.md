@@ -1,0 +1,95 @@
+<p align="center"><img src="res/icon.svg" width="112" alt=""></p>
+<h1 align="center">Suave</h1>
+<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 1.5 MB.</p>
+
+<p align="center"><img src="docs/images/open.webp" width="100%" alt="The bar grows into the home panel with music and a calendar, and flows back again"></p>
+
+The bar, the dock and every panel are **one shape** around your screen. A panel is not a window that pops up: the edge of the screen swells
+until there is room for it, and flows back when you are done. Everything takes its colour from your wallpaper.
+
+> **0.1, early.** It has been tested with one screen. It is careful with your taskbar and brings it back even after a crash, but expect rough edges.
+
+## Install
+
+Open PowerShell and paste this line. It asks before it does anything, needs no administrator rights, and is also how you update.
+
+```powershell
+irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex
+```
+
+From then on Suave starts when you sign in, and the taskbar and Start menu of Windows stay away. There is no button to leave it by accident.
+To remove it and have Windows back as it was:
+
+```powershell
+irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
+```
+
+Just want a look? Download `suave.exe` from the [releases](https://github.com/VoxDroid/Suave/releases) and start it. It then runs
+beside the taskbar, and `suave --quit` ends it.
+
+## What is in it
+
+![The home panel over an evening in the dunes](docs/images/home.webp)
+
+| | |
+|---|---|
+| ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
+| **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness (external screens too) and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for every program. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
+| ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Solid or glass, your own colour, calm or instant, a thinner frame, a larger dock. |
+
+![The dock](docs/images/dock.webp)
+
+- **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
+- **Desktops** glide from one to the next while the wallpaper and the bar stand still.
+- **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
+- **Alt+Tab** with large icons. A quick press changes the window without showing anything.
+
+## Keys
+
+| | |
+|---|---|
+| <kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Alt</kbd>+<kbd>Space</kbd> | Search |
+| <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd> | Quick settings, notifications |
+| <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
+
+## Light
+
+Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 1080 at 180 Hz:
+
+| | |
+|---|---|
+| The program | 1.5 MB, one file |
+| Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
+| Processor while nothing happens | about 0.1 % of one core |
+| Memory | 68 MB, of which 47 MB belong to the graphics driver |
+| The guard | 1 MB |
+
+No browser engine, no service, no account. Suave sends nothing anywhere: it only opens your browser when you ask it to search the web.
+
+## Your taskbar always comes back
+
+- What it was like is written down before it is hidden.
+- A second, tiny copy of Suave only watches. If Suave falls over, it is back within a second. The third time within two minutes, the guard
+  gives you the taskbar of Windows back instead.
+- While Suave shows your notifications, the settings of Windows say that "do not disturb" is on. That is how Windows' own banners are kept
+  away; it is as you had it as soon as Suave ends.
+- No system files are changed, and nothing is loaded into other programs.
+
+## Build it
+
+With [Rust](https://rustup.rs) 1.90 or newer:
+
+```powershell
+cargo build --release
+cargo test
+target\release\suave.exe
+```
+
+`suave --help` lists the rest. How it works, and why, is in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Not there yet
+
+More than one screen, tiling, an overview of all desktops, a menu for a right click in the dock, and names for screen readers.

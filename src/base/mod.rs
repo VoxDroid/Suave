@@ -1,0 +1,7 @@
+//! What can be worked out without asking Windows. All of it is tested.
+pub mod colour;
+pub mod date;
+pub mod field;
+pub mod find;
+pub mod rect;
+pub mod sum;

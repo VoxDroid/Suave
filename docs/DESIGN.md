@@ -1,0 +1,65 @@
+# How Suave works
+
+What the parts are, the rules that hold them together, and the reasons that cannot be read from the code.
+
+## Rules
+
+1. **Windows can always be had back.** The program may die on any line. Whatever it takes from Windows is written down first, and there is
+   always somebody else who can return it: the guard, the installer, or Explorer itself.
+2. **Nothing runs while nothing happens.** The thread that draws sleeps until something is reported. The few things that have to be asked for
+   (the load of the processor, a radio) are asked only while they are on screen.
+3. **The thread that draws never waits** for Explorer, a disk or another program. Those questions go to threads of their own, which post what
+   they find.
+4. **The container leads, the contents follow.** Nothing is shown before there is something for it to stand on.
+5. **No bounce.** Every movement is a critically damped spring: it can be turned around at any moment without a jump, and never overshoots.
+
+## The parts
+
+```
+base/     boxes, colours, dates, search, sums, a text field: no Windows in it, all of it tested
+os/       one file for each thing asked of Windows: windows, apps, sound, network, tray, notifications, keys, taskbar, ...
+gfx       the graphics card, text, and the picture that is shown          glass   what is behind a pane of glass
+liquid    the one shape: where the edge runs, and how round it is         motion  springs
+view/     what the bar and each panel look like                           shell   what there is, and what a click does
+whole     what is only needed when there is no other shell                desk    gliding from one desktop to the next
+ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
+setup     installing and removing                                         sys     the threads, and the one line back to the shell
+```
+
+## The shape
+
+One outline runs around the screen, and everything Suave shows is inside it. A panel is a bulge in that line. Corners are not circles set on a
+box: each has only as much radius as the line has room for, so a bulge that is a few pixels deep is already soft. Width, depth and contents of
+a panel share one speed. The contents are laid out once and scaled with the panel, so nothing reflows on the way.
+
+## Two windows
+
+A window can let every click through or none. So there are two of the same size: the face that shows and never feels, and the skin that feels
+and never shows. The skin is cut to where something is drawn; everywhere else clicks reach the program below.
+
+## Text
+
+Letters are placed by the middle of their capitals and not by the line box, which is why a word and an icon side by side look level. Digits all
+have the same width, small text uses the cut of the typeface that was drawn for small sizes, and cells have whole pixels.
+
+## Desktops
+
+Windows moves the whole picture when it changes desktops, and everything on it blinks. Suave puts a stage in front, lets Windows change behind
+it, and moves live pictures of the windows itself. The wallpaper and the bar stand still. This uses calls that are not documented; if a new
+Windows changes them, Suave notices and leaves the change to Windows.
+
+## Without the taskbar
+
+- **Hiding it**: it is told to hide by itself, so that it needs no room, and is made invisible.
+- **Icons**: programs send them to a window of the class `Shell_TrayWnd`. Suave has one in front of Explorer's, reads what comes by, and hands
+  it on, so Explorer knows everything too and has it when Suave ends.
+- **Room for the bar** is asked of Explorer as any program may. When the program dies, Explorer takes it back.
+- **Notifications** are read with the permission Windows asks for. Banners of Windows are switched off only while Suave shows its own.
+- **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows.
+- **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
+
+## Trying it out
+
+`suave --tour <folder>` opens everything once, checks some of it, saves pictures of what it drew and writes down how long every picture took. It
+takes nothing away from a copy that runs. `cargo test` covers what can be decided without looking; tests that would disturb the person at the
+computer are marked `ignore`.

@@ -1,0 +1,208 @@
+//! What lives at the lower edge, the dock and the search it turns into, and the level that shows at the right.
+use super::*;
+use crate::motion::Spring;
+
+impl Shell {
+    pub(super) fn draw_dock(&mut self) {
+        let shown = self.dock_d.x / self.dock_h() * (1.0 - self.start_in.x * 2.5).max(0.0);
+        if shown < 0.01 || self.slots.is_empty() {
+            return;
+        }
+        let t = self.theme;
+        let base = self.g.h - self.side.x - 13.0 + (self.dock_h() - self.dock_d.x);
+        let mut x = self.g.w / 2.0 - (self.dock_w - 32.0) / 2.0;
+        let clickable = self.dock_d.goal > 0.0 && self.open != Some(Panel::Start);
+        let mut label = None;
+        for slot in self.slots.clone() {
+            let there = slot.there.x;
+            let size = slot.size.x * self.icon() * there;
+            let task = self.tasks.iter().find(|t| t.id == slot.id).cloned().unwrap_or_default();
+            let id = Id::Dock(slot.id.clone());
+            let (hot, down) = self.feel(&id);
+            let c = x + size / 2.0;
+            let s = size * (1.0 - down * 0.1);
+            self.g.alpha = smooth(shown) * smooth(there);
+            self.picture(&slot.id, rect(c - s / 2.0, base - s + (s - size) / 2.0, s, s));
+            let front = task.windows.contains(&self.before);
+            let begun = self.starting.as_ref().is_some_and(|a| a.0 == slot.id);
+            let open = self.anim(&id, 2, (!task.windows.is_empty() || begun) as u8 as f32, false);
+            let on = self.anim(&id, 3, (front || begun) as u8 as f32, false);
+            // While an app starts, its mark wanders from side to side until there is a window.
+            let busy = self.anim(&id, 4, (begun && task.windows.is_empty()) as u8 as f32, false);
+            let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
+            let off = (self.wander * 7.0).sin() * 8.0 * busy;
+            self.g.fill(rect(c + off - w / 2.0, base + 4.0, w, 4.0 * open), 2.0, t.dim.mix(t.accent, on));
+            if hot > 0.01 {
+                label = Some((self.name(&slot.id), c, base - size, hot));
+            }
+            if clickable && slot.there.goal > 0.0 {
+                self.spot(&id, rect(x - GAP / 2.0, base - size - 4.0, size + GAP, size + 20.0));
+            }
+            x += size + GAP * there;
+        }
+        if let Some((name, c, top, hot)) = label {
+            let w = self.g.width(&name, 13.0, 600) + 26.0;
+            let r = rect(c - w / 2.0, top - 44.0 + (1.0 - hot) * 5.0, w, 31.0);
+            self.g.alpha = hot * smooth(shown);
+            self.g.fill(r, 13.0, t.lid);
+            self.g.text(&name, r, 13.0, 600, t.text, Centre);
+        }
+        self.whole();
+    }
+
+    pub(super) fn draw_start(&mut self) {
+        let p = self.start_in.x;
+        if p < 0.01 {
+            return;
+        }
+        let t = self.theme;
+        let bottom = self.g.h - self.side.x;
+        let shape = self.shape();
+        let (wide, deep) = shape.dock;
+        self.g.clip(rect((self.g.w - wide) / 2.0, bottom - deep, wide, deep + 34.0), 34.0);
+        let spots = self.spots.len();
+        let from = (0.0, 6.0);
+        self.grown((self.g.w / 2.0, bottom), wide, START_W, p);
+        let x = self.g.w / 2.0 - START_W / 2.0 + 20.0;
+        let w = START_W - 40.0;
+
+        let field = rect(x, bottom - 14.0 - 54.0, w, 54.0);
+        self.part(p, 0, from);
+        self.g.fill(field, 27.0, t.raised);
+        self.g.icon(i::SEARCH, (field.x + 27.0, field.cy()), 17.0, t.dim);
+        let text = rect(field.x + 52.0, field.y, field.w - 76.0, field.h);
+        let q = self.query.clone();
+        if q.is_empty() {
+            self.g.text("Search apps and files, or type a sum", text.moved(5.0, 0.0), 17.0, 500, t.dim, Left);
+        } else {
+            let (a, b) = q.range();
+            if a != b {
+                let (l, r) = (self.g.width(&q.before(a), 17.0, 500), self.g.width(&q.before(b), 17.0, 500));
+                self.g.fill(rect(text.x + l, field.y + 14.0, r - l, 26.0), 7.0, t.held);
+            }
+            self.g.text(&q.text, text, 17.0, 500, t.text, Left);
+        }
+        let caret = self.g.width(&q.before(q.caret), 17.0, 500).min(text.w).round();
+        self.g.fill(rect(text.x + caret, field.y + 17.0, 2.0, 20.0), 1.0, t.accent);
+        self.spot(&Id::Field, field);
+
+        self.part(p, 1, from);
+        if self.grid {
+            self.app_grid(x, w, field.y - 16.0);
+        } else {
+            self.answers(x, w, field.y - 12.0);
+        }
+        self.whole();
+        self.g.unclip();
+        if self.open != Some(Panel::Start) {
+            self.spots.truncate(spots);
+        }
+    }
+    /// The highlight glides from one thing to the next.
+    fn glide(&mut self, to: Option<Rect>, radius: f32, c: Colour) {
+        let Some(r) = to else {
+            self.mark = None;
+            return;
+        };
+        let goal = [r.x, r.y, r.w, r.h];
+        let m = self.mark.get_or_insert_with(|| goal.map(|v| Spring::px(v, 38.0)));
+        let mut late = false;
+        for (s, v) in m.iter_mut().zip(goal) {
+            late |= s.goal != v;
+            s.go(v);
+        }
+        let now = rect(m[0].x, m[1].x, m[2].x, m[3].x);
+        if late {
+            self.touch();
+        }
+        self.g.fill(now, radius, c);
+    }
+    fn app_grid(&mut self, x: f32, w: f32, bottom: f32) {
+        let t = self.theme;
+        let tall = self.start_h() - 18.0 - FIELD;
+        let view = rect(x, bottom - tall, w, tall);
+        self.g.clip(view, 22.0);
+        let cw = w / COLUMNS as f32;
+        let place = |k: usize, up: f32| rect(view.x + (k % COLUMNS) as f32 * cw, view.y + (k / COLUMNS) as f32 * CELL - up, cw, CELL);
+        let up = self.scroll.x;
+        // Relative to the scrolled page, so that it does not lag behind while scrolling.
+        let to = self.sel.filter(|k| *k < self.hits.len()).map(|k| place(k, 0.0).inset(3.0, 2.0));
+        self.place(0.0, -up);
+        self.glide(to, 24.0, t.raised);
+        let a = self.g.alpha;
+        self.part(self.start_in.x, 1, (0.0, 6.0));
+        self.g.alpha = a;
+        let first = (up / CELL).floor().max(0.0) as usize * COLUMNS;
+        let last = (first + COLUMNS * 5).min(self.hits.len());
+        for k in first..last {
+            let r = place(k, up);
+            if r.y > view.bottom() || r.bottom() < view.y {
+                continue;
+            }
+            let What::App(app) = self.hits[k].what.clone() else { continue };
+            self.want(&app);
+            let id = Id::Hit(k);
+            let (_, down) = self.feel(&id);
+            let s = 48.0 * (1.0 - down * 0.1);
+            self.picture(&app, rect(r.cx() - s / 2.0, r.y + 38.0 - s / 2.0, s, s));
+            let name = self.hits[k].title.clone();
+            self.g.text(&name, rect(r.x + 7.0, r.y + 70.0, r.w - 14.0, 22.0), 13.0, 500, t.text, Centre);
+            let seen = Rect { y: r.y.max(view.y), h: r.bottom().min(view.bottom()) - r.y.max(view.y), ..r };
+            self.spot(&id, seen);
+        }
+        self.g.unclip();
+    }
+    fn answers(&mut self, x: f32, w: f32, bottom: f32) {
+        let t = self.theme;
+        // The best answer is next to the field.
+        let place = |k: usize| rect(x, bottom - (k + 1) as f32 * ROW, w, ROW - 3.0);
+        let sel = self.sel;
+        self.glide(sel.map(place), 25.0, t.held);
+        for (k, h) in self.hits.clone().into_iter().enumerate() {
+            let r = place(k);
+            let on = self.anim(&Id::Hit(k), 2, (sel == Some(k)) as u8 as f32, true);
+            let pic = rect(r.x + 14.0, r.cy() - 17.0, 34.0, 34.0);
+            match &h.what {
+                What::App(id) => self.picture(id, pic),
+                What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.picture(id, pic),
+                other => {
+                    let g = match other {
+                        What::Copy(_) => i::SUM,
+                        What::Web(_) => i::GLOBE,
+                        _ if h.note == "Folder" => i::FOLDER,
+                        _ => i::FILE,
+                    };
+                    self.g.icon(g, pic.middle(), 19.0, t.dim.mix(t.on_held, on));
+                }
+            }
+            let note = self.g.width(&h.note, 13.0, 500);
+            self.g.text(&h.title, rect(r.x + 62.0, r.y, r.w - 96.0 - note, r.h), 15.5, 600, t.text.mix(t.on_held, on), Left);
+            self.g.text(&h.note, rect(r.right() - 20.0 - note - 2.0, r.y, note + 2.0, r.h), 13.0, 500, t.dim.mix(t.on_held, on), Left);
+            self.spot(&Id::Hit(k), r);
+        }
+    }
+
+    pub(super) fn draw_level(&mut self) {
+        let d = self.level_d.x;
+        if d < 1.0 {
+            return;
+        }
+        let t = self.theme;
+        let edge = self.g.w - self.side.x;
+        let r = rect(edge - d, self.g.h / 2.0 - LEVEL.1 / 2.0, d, LEVEL.1);
+        self.g.clip(rect(r.x, r.y, r.w + 30.0, r.h), 24.0);
+        self.g.alpha = smooth(d / LEVEL.0 * 2.0 - 1.0);
+        let c = r.x + LEVEL.0 / 2.0 + 2.0;
+        let v = if self.sound.out.muted { 0.0 } else { self.shown_volume.x };
+        self.g.text(&format!("{}", (v * 100.0).round()), rect(c - 28.0, r.y + 14.0, 56.0, 22.0), 14.0, 700, t.text, Centre);
+        let bar = rect(c - 15.0, r.y + 44.0, 30.0, 156.0);
+        self.g.fill(bar, 15.0, t.raised);
+        let h = bar.h * v.clamp(0.0, 1.0);
+        if h > 1.0 {
+            self.g.fill(rect(bar.x, bar.bottom() - h, bar.w, h), 15.0, t.accent);
+        }
+        self.g.icon(self.speaker(), (c, r.bottom() - 26.0), 17.0, t.text);
+        self.whole();
+        self.g.unclip();
+    }
+}

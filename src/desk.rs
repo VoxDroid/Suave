@@ -1,0 +1,830 @@
+//! Going from one desktop to another. Windows would slide the whole screen and take our own windows away
+//! while it does, so it is told to switch at once, behind a stage on which only the windows glide.
+use crate::motion::Spring;
+use crate::os::reg::{self, Root};
+use crate::os::{earn_focus, hwnd, id, spawn};
+use std::ffi::c_void;
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::Common::IObjectArray;
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Matrix3x2;
+
+type Raw = *mut c_void;
+
+/// How Windows 11 24H2 and later call it. Another version has another id, so it is never mistaken for this one.
+#[interface("53F5CA0B-158F-4124-900C-057158060B27")]
+unsafe trait IManager: IUnknown {
+    unsafe fn get_count(&self, n: *mut u32) -> HRESULT;
+    unsafe fn move_view_to_desktop(&self, view: Raw, to: Raw) -> HRESULT;
+    unsafe fn can_view_move_desktops(&self, view: Raw, can: *mut BOOL) -> HRESULT;
+    unsafe fn get_current_desktop(&self, now: *mut Option<IDesktop>) -> HRESULT;
+    unsafe fn get_desktops(&self, all: *mut Option<IObjectArray>) -> HRESULT;
+    unsafe fn get_adjacent_desktop(&self, from: Raw, way: u32, to: *mut Option<IDesktop>) -> HRESULT;
+    unsafe fn switch_desktop(&self, to: Raw) -> HRESULT;
+    unsafe fn switch_desktop_and_move_foreground_view(&self, to: Raw) -> HRESULT;
+    unsafe fn create_desktop(&self, new: *mut Option<IDesktop>) -> HRESULT;
+    unsafe fn move_desktop(&self, which: Raw, to: i32) -> HRESULT;
+    unsafe fn remove_desktop(&self, which: Raw, heir: Raw) -> HRESULT;
+}
+#[interface("3F07F4BE-B107-441A-AF0F-39D82529072C")]
+unsafe trait IDesktop: IUnknown {
+    unsafe fn is_view_visible(&self, view: Raw, yes: *mut BOOL) -> HRESULT;
+    unsafe fn get_id(&self, id: *mut GUID) -> HRESULT;
+}
+#[interface("1841C6D7-4F9D-42C0-AF41-8747538F10E5")]
+unsafe trait IViews: IUnknown {
+    unsafe fn get_views(&self, all: *mut Option<IObjectArray>) -> HRESULT;
+    unsafe fn get_views_by_z_order(&self, all: *mut Option<IObjectArray>) -> HRESULT;
+    unsafe fn get_views_by_app_user_model_id(&self, app: PCWSTR, all: *mut Option<IObjectArray>) -> HRESULT;
+    unsafe fn get_view_for_hwnd(&self, h: HWND, view: *mut Option<IUnknown>) -> HRESULT;
+}
+const SHELL: GUID = GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
+const MANAGER: GUID = GUID::from_u128(0xC5E0CDCA_7B6E_41B2_9FC4_D93975CC467B);
+
+const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
+fn guid(b: &[u8; 16]) -> GUID {
+    GUID::from_values(
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        u16::from_le_bytes([b[4], b[5]]),
+        u16::from_le_bytes([b[6], b[7]]),
+        [b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]],
+    )
+}
+/// What Windows wrote down: every desktop in order, and which one is shown.
+fn noted() -> (Vec<GUID>, usize) {
+    let read = |n| reg::bytes(Root::User, KEY, n).unwrap_or_default().as_chunks::<16>().0.iter().map(guid).collect::<Vec<_>>();
+    let (all, now) = (read("VirtualDesktopIDs"), read("CurrentVirtualDesktop"));
+    let i = all.iter().position(|d| now.first() == Some(d)).unwrap_or(0);
+    (all, i)
+}
+
+/// The connection to the desktop's own process. Lives on one thread.
+struct Shell {
+    manager: IManager,
+    views: Option<IViews>,
+    public: IVirtualDesktopManager,
+}
+impl Shell {
+    fn connect() -> Result<Shell> {
+        unsafe {
+            let shell: IServiceProvider = CoCreateInstance(&SHELL, None, CLSCTX_LOCAL_SERVER)?;
+            let me = Shell {
+                manager: shell.QueryService(&MANAGER)?,
+                views: shell.QueryService(&IViews::IID).ok(),
+                public: CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER)?,
+            };
+            // While desktops come and go the two may differ for a moment.
+            for _ in 0..4 {
+                if me.agrees()? {
+                    return Ok(me);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(E_NOINTERFACE.into())
+        }
+    }
+    /// Do the harmless questions get the answers that are written in the registry?
+    fn agrees(&self) -> Result<bool> {
+        let (all, now) = noted();
+        let mut n = 0;
+        let mut shown = None;
+        unsafe {
+            self.manager.get_count(&mut n).ok()?;
+            self.manager.get_current_desktop(&mut shown).ok()?;
+        }
+        let ids = self.all()?.iter().map(name).collect::<Result<Vec<_>>>()?;
+        let shown = name(&shown.ok_or(E_POINTER)?)?;
+        // Somebody who never had a second desktop has nothing in the registry.
+        Ok(n as usize == ids.len() && ids.contains(&shown) && if all.is_empty() { n == 1 } else { ids == all && all[now] == shown })
+    }
+    fn all(&self) -> Result<Vec<IDesktop>> {
+        let mut all = None;
+        unsafe {
+            self.manager.get_desktops(&mut all).ok()?;
+            let all = all.ok_or(E_POINTER)?;
+            (0..all.GetCount()?).map(|i| all.GetAt(i)).collect()
+        }
+    }
+    fn at(&self, i: usize) -> Result<IDesktop> {
+        self.all()?.into_iter().nth(i).ok_or(E_BOUNDS.into())
+    }
+}
+fn name(d: &IDesktop) -> Result<GUID> {
+    let mut id = GUID::zeroed();
+    unsafe { d.get_id(&mut id).ok()? };
+    Ok(id)
+}
+
+/// A window as it stands on its desktop.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    h: isize,
+    /// `None` for what is shown on every desktop.
+    desk: Option<usize>,
+    /// What is seen of it, without the invisible edges that are there to be grabbed.
+    at: RECT,
+    /// The radius of its corners, and whether it throws a shadow.
+    round: f32,
+    shade: bool,
+    active: bool,
+}
+struct View {
+    count: usize,
+    now: usize,
+    /// Front to back.
+    windows: Vec<Seen>,
+}
+
+fn attribute<T: Default>(h: HWND, what: DWMWINDOWATTRIBUTE) -> Option<T> {
+    let mut v = T::default();
+    unsafe { DwmGetWindowAttribute(h, what, &mut v as *mut T as _, size_of::<T>() as u32) }.ok().map(|_| v)
+}
+fn owner(h: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+fn all_windows() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        let found = l.0 as *mut Vec<HWND>;
+        unsafe { (*found).push(h) };
+        TRUE
+    }
+    let mut found: Vec<HWND> = vec![];
+    // It fails when a window goes away meanwhile, and what was found until then is good enough.
+    let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut found as isize)) };
+    found
+}
+fn is_backdrop(h: HWND) -> bool {
+    let mut b = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+    matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "SuaveStage")
+}
+
+impl Shell {
+    /// Everything that can be seen on some desktop within `area`, as far as it lies below the window `below`.
+    fn view(&self, area: RECT, below: isize) -> Result<View> {
+        // Read where it is written down: the desktop's process may be busy, and every question costs a visit.
+        let (ids, now) = noted();
+        let front = unsafe { GetForegroundWindow() };
+        let mut windows: Vec<Seen> = all_windows().into_iter().skip_while(|h| below != 0 && id(*h) != below).filter_map(|h| self.seen(h, area, &ids, now, front)).collect();
+        // The first one of another desktop is in front as soon as it is shown.
+        for d in (0..ids.len()).filter(|d| *d != now) {
+            if let Some(w) = windows.iter_mut().find(|w| w.desk == Some(d)) {
+                w.active = true;
+            }
+        }
+        Ok(View { count: ids.len().max(1), now, windows })
+    }
+    fn seen(&self, h: HWND, area: RECT, ids: &[GUID], now: usize, front: HWND) -> Option<Seen> {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return None;
+            }
+            let at: RECT = attribute(h, DWMWA_EXTENDED_FRAME_BOUNDS)?;
+            // Some programs keep a window of a few pixels to be spoken to. Asking for its picture takes longer than for all others.
+            let speck = at.right - at.left < 20 || at.bottom - at.top < 20;
+            let apart = at.left >= area.right || at.right <= area.left || at.top >= area.bottom || at.bottom <= area.top;
+            let cloak = attribute::<u32>(h, DWMWA_CLOAKED).unwrap_or(0);
+            if speck || apart || cloak & !DWM_CLOAKED_SHELL != 0 || is_backdrop(h) {
+                return None;
+            }
+            let framed = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32).contains(WS_CAPTION | WS_THICKFRAME);
+            if !framed && owner(h) == GetCurrentProcessId() {
+                // The shell itself, which is above the stage.
+                return None;
+            }
+            // A dialog is where its owner is.
+            let desk = self.public.GetWindowDesktopId(GetAncestor(h, GA_ROOTOWNER)).ok().and_then(|d| ids.iter().position(|i| *i == d));
+            let hidden = cloak != 0;
+            // Hidden although its desktop is shown, or although it has none: an app that sleeps.
+            if hidden && desk.is_none_or(|d| d == now) {
+                return None;
+            }
+            let full = IsZoomed(h).as_bool();
+            let round = if framed && !full && !IsWindowArranged(h).as_bool() { 8.0 * GetDpiForWindow(h) as f32 / 96.0 } else { 0.0 };
+            Some(Seen { h: id(h), desk: desk.filter(|d| hidden || *d == now), at, round, shade: framed && !full, active: h == front })
+        }
+    }
+    fn switch(&self, to: usize, staged: bool) -> Result<()> {
+        let to = self.at(to)?;
+        unsafe { self.manager.switch_desktop(to.as_raw()).ok()? };
+        self.focus(name(&to)?, staged);
+        Ok(())
+    }
+    /// Windows leaves the keyboard with a window that is no longer seen. Give it to the first one that is.
+    fn focus(&self, desk: GUID, staged: bool) {
+        unsafe {
+            let here = |h: HWND| self.public.GetWindowDesktopId(GetAncestor(h, GA_ROOTOWNER)).is_ok_and(|d| d == desk);
+            let front = GetForegroundWindow();
+            // Or somebody has just opened a panel of the shell.
+            if here(front) || owner(front) == GetCurrentProcessId() {
+                return;
+            }
+            let wants = |h: &HWND| IsWindowVisible(*h).as_bool() && !IsIconic(*h).as_bool() && !WINDOW_EX_STYLE(GetWindowLongW(*h, GWL_EXSTYLE) as u32).contains(WS_EX_NOACTIVATE);
+            // With nothing there, the desktop itself.
+            let first = all_windows().into_iter().filter(wants).find(|h| here(*h)).unwrap_or(GetShellWindow());
+            // One that is always on top would jump above the stage and be seen twice. It has to wait.
+            if staged && WINDOW_EX_STYLE(GetWindowLongW(first, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
+                return;
+            }
+            earn_focus();
+            let _ = SetForegroundWindow(first);
+        }
+    }
+    fn create(&self) -> Result<()> {
+        unsafe { self.manager.create_desktop(&mut None).ok() }
+    }
+    /// Its windows go to the neighbour.
+    fn remove(&self, i: usize) -> Result<()> {
+        let all = self.all()?;
+        let heir = if i > 0 { i - 1 } else { 1 };
+        let (Some(which), Some(heir)) = (all.get(i), all.get(heir)) else { return Err(E_BOUNDS.into()) };
+        unsafe { self.manager.remove_desktop(which.as_raw(), heir.as_raw()).ok() }
+    }
+    fn send(&self, h: isize, to: usize) -> Result<()> {
+        let to = self.at(to)?;
+        let mut view = None;
+        unsafe {
+            self.views.as_ref().ok_or(E_NOINTERFACE)?.get_view_for_hwnd(hwnd(h), &mut view).ok()?;
+            self.manager.move_view_to_desktop(view.ok_or(E_POINTER)?.as_raw(), to.as_raw()).ok()
+        }
+    }
+}
+
+/// How long a switch may take before it counts as refused.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Some of it waits for the overview of all desktops.
+#[allow(dead_code)]
+enum Ask {
+    View(RECT, isize, Sender<View>),
+    /// Where to, when it was asked, and whether the stage hides it.
+    Switch(usize, Instant, bool, Sender<bool>),
+    /// The stage is gone: whoever had to wait for the keyboard may have it.
+    Landed,
+    Create,
+    Remove(usize),
+    Send(isize, usize),
+}
+
+/// The desktops of Windows. All questions go to a thread of their own, so a desktop process that hangs or starts
+/// again never stops the caller.
+pub struct Desks {
+    ask: Sender<Ask>,
+}
+#[allow(dead_code)]
+impl Desks {
+    /// `None` if this Windows does not answer as expected; its own keys still work then.
+    pub fn connect() -> Option<Desks> {
+        let (ask, rx) = channel();
+        let (tx, ready) = channel();
+        spawn("desks", move || {
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            }
+            let mut shell = Shell::connect().ok();
+            let _ = tx.send(shell.is_some());
+            if shell.is_some() {
+                while let Ok(a) = rx.recv() {
+                    answer(&mut shell, a);
+                }
+            }
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap_or(false).then_some(Desks { ask })
+    }
+    pub fn count(&self) -> usize {
+        noted().0.len().max(1)
+    }
+    pub fn current(&self) -> usize {
+        noted().1
+    }
+    pub fn create(&self) {
+        let _ = self.ask.send(Ask::Create);
+    }
+    pub fn remove(&self, i: usize) {
+        let _ = self.ask.send(Ask::Remove(i));
+    }
+    /// Move a window to another desktop.
+    pub fn send(&self, h: isize, to: usize) {
+        let _ = self.ask.send(Ask::Send(h, to));
+    }
+    /// Go there at once, without any movement. Says later whether it worked.
+    pub fn switch(&self, to: usize) -> Receiver<bool> {
+        self.change(to, false)
+    }
+    fn change(&self, to: usize, staged: bool) -> Receiver<bool> {
+        let (tx, rx) = channel();
+        let _ = self.ask.send(Ask::Switch(to, Instant::now(), staged, tx));
+        rx
+    }
+    /// What can be seen on which desktop, front to back; `None` for a window that is on all of them.
+    pub fn windows(&self) -> Vec<(isize, Option<usize>)> {
+        const EVERYWHERE: RECT = RECT { left: i32::MIN, top: i32::MIN, right: i32::MAX, bottom: i32::MAX };
+        self.view(EVERYWHERE, 0).map_or(vec![], |v| v.windows.iter().map(|w| (w.h, w.desk)).collect())
+    }
+    fn view(&self, area: RECT, below: isize) -> Option<View> {
+        let (tx, rx) = channel();
+        self.ask.send(Ask::View(area, below, tx)).ok()?;
+        rx.recv_timeout(Duration::from_millis(150)).ok()
+    }
+}
+fn answer(shell: &mut Option<Shell>, a: Ask) {
+    match a {
+        Ask::View(area, below, tx) => {
+            if let Some(v) = ask(shell, |s| s.view(area, below)) {
+                let _ = tx.send(v);
+            }
+        }
+        Ask::Switch(to, asked, staged, tx) => {
+            // What was drawn just before has to be on the screen first.
+            for _ in 0..2 {
+                let _ = unsafe { DwmFlush() };
+            }
+            let before = signs();
+            // After a long silence nobody expects it any more.
+            let done = ask(shell, |s| if asked.elapsed() < PATIENCE { s.switch(to, staged).map(|_| true) } else { Ok(false) });
+            let _ = tx.send(done == Some(true));
+            hush(before);
+        }
+        Ask::Landed => drop(ask(shell, |s| {
+            let (all, now) = noted();
+            if let Some(d) = all.get(now) {
+                s.focus(*d, false);
+            }
+            Ok(())
+        })),
+        Ask::Create => drop(ask(shell, |s| s.create())),
+        Ask::Remove(i) => drop(ask(shell, |s| s.remove(i))),
+        Ask::Send(h, to) => drop(ask(shell, |s| s.send(h, to))),
+    }
+}
+/// Small windows without a name that Windows shows above everything, also above us.
+fn signs() -> Vec<isize> {
+    let (mut all, mut last) = (vec![], None);
+    unsafe {
+        // The usual list leaves out what is in the layers of the system.
+        while let Ok(h) = FindWindowExW(None, last, w!("XamlExplorerHostIslandWindow"), None) {
+            last = Some(h);
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            if IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) == 0 && r.bottom - r.top < 200 {
+                all.push(id(h));
+            }
+        }
+    }
+    all
+}
+/// Windows writes the name of the desktop over the dock whenever it changes. The shell shows that itself.
+fn hush(before: Vec<isize>) {
+    spawn("desk name", move || {
+        for _ in 0..60 {
+            if let Some(h) = signs().into_iter().find(|h| !before.contains(h)) {
+                let _ = unsafe { ShowWindowAsync(hwnd(h), SW_HIDE) };
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    });
+}
+/// The desktop's process may have started again since the last time. Then the connection is dead and a new one is made.
+fn ask<T>(shell: &mut Option<Shell>, f: impl Fn(&Shell) -> Result<T>) -> Option<T> {
+    if let Some(Ok(v)) = shell.as_ref().map(&f) {
+        return Some(v);
+    }
+    *shell = Shell::connect().ok();
+    f(shell.as_ref()?).ok()
+}
+
+/// Gives a live picture of a window as part of our own tree, so that it can be cut and moved like everything else in it. Windows has
+/// it for its own switcher and tells nobody: it has a number in dwmapi.dll, but no name.
+type Shared = unsafe extern "system" fn(on: HWND, of: HWND, flags: u32, how: *const DWM_THUMBNAIL_PROPERTIES, tree: Raw, picture: *mut Raw, handle: *mut isize) -> HRESULT;
+const SHARED: usize = 147;
+fn shared() -> Option<Shared> {
+    let found = unsafe { GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(SHARED as *const u8)) };
+    found.map(|f| unsafe { std::mem::transmute(f) })
+}
+
+/// A live picture of a window. Windows stops sending it when this goes.
+struct Live(isize);
+impl Drop for Live {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.0);
+        }
+    }
+}
+
+/// How far a shadow reaches, out of its window and also into it, in units.
+const REACH: f32 = 88.0;
+/// The shadows Windows draws around a window in front and around the others, measured from pictures of the screen.
+/// Each is two soft ones: how dark, how soft, how far down.
+const SHADES: [[(f32, f32, f32); 2]; 2] = [[(0.137, 18.4, 36.0), (0.142, 7.0, 2.4)], [(0.252, 19.3, 31.4), (0.141, 11.6, -2.5)]];
+/// One shadow as a picture of its four corners with one line of pixels between them that is stretched to size.
+fn shade(gpu: &ID3D11Device, dev: &IDCompositionDesktopDevice, kind: &[(f32, f32, f32)], scale: f32) -> Result<IDCompositionSurface> {
+    let reach = (REACH * scale).round() as i32;
+    let side = 4 * reach + 1;
+    // How much of a soft edge is reached this far inside of it.
+    let soft = |d: f32| 1.0 / (1.0 + (-0.07056 * d.powi(3) - 1.5976 * d).exp());
+    let mut px = vec![0u32; (side * side) as usize];
+    for (i, p) in px.iter_mut().enumerate() {
+        let (x, y) = (i as i32 % side, i as i32 / side);
+        // From the nearest edges of the window, in units.
+        let from = |v: i32| ((v.min(side - 1 - v) - reach) as f32 + 0.5) / scale;
+        let (dx, dy) = (from(x), from(y));
+        let corner = ((9.0 - dx).max(0.0).hypot((9.0 - dy).max(0.0)) < 8.0) && dx > 1.0 && dy > 1.0;
+        if corner {
+            // Some windows can be seen through, and there is no shadow below them.
+            continue;
+        }
+        let light: f32 = kind.iter().map(|(dark, blur, down)| 1.0 - dark * soft(dx / blur) * soft((dy + if y * 2 > side { *down } else { -down }) / blur)).product();
+        *p = (((1.0 - light) * 255.0).round() as u32) << 24;
+    }
+    unsafe {
+        let s = dev.CreateSurface(side as u32, side as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
+        let mut at = POINT::default();
+        let page: ID3D11Texture2D = s.BeginDraw(None, &mut at)?;
+        let to = D3D11_BOX { left: at.x as u32, top: at.y as u32, front: 0, right: (at.x + side) as u32, bottom: (at.y + side) as u32, back: 1 };
+        gpu.GetImmediateContext()?.UpdateSubresource(&page, 0, Some(&to), px.as_ptr() as _, side as u32 * 4, 0);
+        s.EndDraw()?;
+        Ok(s)
+    }
+}
+
+/// The clock by which Windows plays curves.
+fn clock() -> i64 {
+    windows_core::link!("kernel32.dll" "system" fn QueryPerformanceCounter(n: *mut i64) -> BOOL);
+    let mut n = 0;
+    unsafe { _ = QueryPerformanceCounter(&mut n) };
+    n
+}
+
+/// How far apart two desktops are, in units.
+const GAP: f32 = 48.0;
+/// About a third of a second for the eye.
+const SPEED: f32 = 18.0;
+/// Seconds until a window that was just shown is on the screen. A curve that began before would be seen to jump.
+const LEAD: f32 = 0.011;
+/// Seconds for the stage to go when the windows below it are where their pictures are.
+const FADE: f32 = 0.06;
+
+/// A window over the work area, right below the one that shows the shell. While it is up, the picture of the desktop
+/// stands still on it and the windows of every desktop hang on one long strip that is pulled past.
+pub struct Slide {
+    win: HWND,
+    below: isize,
+    area: RECT,
+    pitch: f32,
+    shared: Shared,
+    dev: IDCompositionDesktopDevice,
+    _target: IDCompositionTarget,
+    root: IDCompositionVisual3,
+    strip: Option<IDCompositionVisual2>,
+    shades: [IDCompositionSurface; 2],
+    reach: f32,
+    live: Vec<Live>,
+    /// Where on the strip the look rests, as it was at `began`, and where it wants to be.
+    camera: Spring,
+    began: Instant,
+    /// How much of the stage is visible.
+    alpha: f32,
+    up: bool,
+    to: usize,
+    reply: Option<(Receiver<bool>, Instant)>,
+    desks: Option<Sender<Ask>>,
+}
+
+impl Slide {
+    /// `area` in pixels: left, top, width, height. `below` is the window that has to stay in front.
+    pub fn new(area: (i32, i32, i32, i32), scale: f32, below: isize, gpu: &ID3D11Device) -> Result<Slide> {
+        let (x, y, w, h) = area;
+        unsafe {
+            let shared = shared().ok_or(E_NOINTERFACE)?;
+            let hi = GetModuleHandleW(None)?;
+            unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+                unsafe { DefWindowProcW(h, m, w, l) }
+            }
+            // Fails when it is there already, which is as good.
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("SuaveStage"), ..Default::default() });
+            let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            let win = CreateWindowExW(ex, w!("SuaveStage"), w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+            let made = (|| -> Result<_> {
+                SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA)?;
+                let on = BOOL(1);
+                for a in [DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED] {
+                    let _ = DwmSetWindowAttribute(win, a, &on as *const _ as _, 4);
+                }
+                let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(&gpu.cast::<IDXGIDevice>()?)?;
+                let target = dev.CreateTargetForHwnd(win, true)?;
+                let root: IDCompositionVisual3 = dev.CreateVisual()?.cast()?;
+                root.SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER)?;
+                target.SetRoot(&root)?;
+                let [a, b] = &SHADES;
+                let shades = [shade(gpu, &dev, a, scale)?, shade(gpu, &dev, b, scale)?];
+                Ok((dev, target, root, shades))
+            })();
+            let (dev, _target, root, shades) = made.inspect_err(|_| drop(DestroyWindow(win)))?;
+            Ok(Slide {
+                win,
+                below,
+                area: RECT { left: x, top: y, right: x + w, bottom: y + h },
+                pitch: w as f32 + GAP * scale,
+                shared,
+                dev,
+                _target,
+                root,
+                strip: None,
+                shades,
+                reach: (REACH * scale).round(),
+                live: vec![],
+                camera: Spring::px(0.0, SPEED),
+                began: Instant::now(),
+                alpha: 1.0,
+                up: false,
+                to: 0,
+                reply: None,
+                desks: None,
+            })
+        }
+    }
+    /// Glide to that desktop, also in the middle of another movement. `false` if it cannot be done; nothing has happened then.
+    pub fn go(&mut self, to: usize, desks: &Desks) -> bool {
+        let rests = !self.up;
+        if rests && !self.raise(to, desks) {
+            return false;
+        }
+        self.desks = Some(desks.ask.clone());
+        if to != self.to {
+            self.to = to;
+            self.reply = Some((desks.change(to, true), Instant::now()));
+        }
+        // Whoever comes back while it fades finds everything as it was.
+        self.alpha = 1.0;
+        // The switch is on its way by now. Without a curve the stage only lands sooner.
+        let _ = self.pull(to, if rests { LEAD } else { 0.0 });
+        true
+    }
+    /// Where the camera is by now.
+    fn look(&self) -> Spring {
+        let mut s = self.camera;
+        s.step(self.began.elapsed().as_secs_f32());
+        s
+    }
+    /// Hand the whole movement over to Windows, which knows best when a picture is shown: it stays even when this
+    /// program is busy. It starts with the place and the speed of the one before.
+    /// `lead` seconds pass before it begins.
+    fn pull(&mut self, to: usize, lead: f32) -> Result<()> {
+        const STEP: f32 = 1.0 / 60.0;
+        let Some(strip) = &self.strip else { return Ok(()) };
+        let now = self.look();
+        (self.camera, self.began) = (now, Instant::now() + Duration::from_secs_f32(lead));
+        self.camera.go(to as f32 * self.pitch);
+        let mut s = self.camera;
+        let after = |s: &Spring, t: f32| {
+            let mut s = *s;
+            s.step(t);
+            s
+        };
+        // How fast it is there, in one step of the curve.
+        let speed = |s: &Spring| (after(s, 1e-3).x - s.x) / 1e-3 * STEP;
+        unsafe {
+            let curve = self.dev.CreateAnimation()?;
+            curve.SetAbsoluteBeginTime(clock())?;
+            let at = |n: usize| (lead + n as f32 * STEP) as f64;
+            curve.AddCubic(0.0, -s.x, 0.0, 0.0, 0.0)?;
+            let mut n = 0;
+            while s.moving() {
+                let e = after(&s, STEP);
+                // The one cubic with these ends and these speeds.
+                let (a, b, u, v) = (-s.x, -e.x, -speed(&s), -speed(&e));
+                curve.AddCubic(at(n), a, u / STEP, (3.0 * (b - a) - 2.0 * u - v) / STEP.powi(2), (2.0 * (a - b) + u + v) / STEP.powi(3))?;
+                (s, n) = (e, n + 1);
+            }
+            curve.End(at(n), -s.x)?;
+            strip.SetOffsetX(&curve)?;
+            self.dev.Commit()
+        }
+    }
+    /// The desktop it goes to, while it does.
+    pub fn heading(&self) -> Option<usize> {
+        self.up.then_some(self.to)
+    }
+    /// To be called for every picture. `false` when it is over and the stage is gone.
+    pub fn step(&mut self, dt: f32) -> bool {
+        if !self.up {
+            return false;
+        }
+        let look = self.look();
+        match self.reply.as_ref().map(|(r, since)| (r.try_recv(), since.elapsed())) {
+            Some((Ok(true), _)) => self.reply = None,
+            Some((Err(TryRecvError::Empty), t)) if t < PATIENCE => {}
+            // Windows did not go along, so the pictures go back to where it is.
+            Some(_) => {
+                self.reply = None;
+                self.to = noted().1;
+                let _ = self.pull(self.to, 0.0);
+            }
+            None if (look.goal - look.x).abs() < 0.3 => self.alpha -= dt / FADE,
+            None => {}
+        }
+        if self.alpha <= 0.0 {
+            self.lower();
+            if let Some(d) = self.desks.take() {
+                let _ = d.send(Ask::Landed);
+            }
+            return false;
+        }
+        let _ = self.put();
+        true
+    }
+    fn put(&self) -> Result<()> {
+        unsafe {
+            self.root.SetOpacity2(self.alpha)?;
+            self.dev.Commit()
+        }
+    }
+    fn raise(&mut self, to: usize, desks: &Desks) -> bool {
+        // A window that is always on top may have come above the shell. Below it, it glides with the others.
+        let _ = unsafe { SetWindowPos(hwnd(self.below), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+        let Some(v) = desks.view(self.area, self.below) else { return false };
+        if to >= v.count {
+            return false;
+        }
+        (self.to, self.alpha, self.reply) = (v.now, 1.0, None);
+        self.camera.set(v.now as f32 * self.pitch);
+        if to == v.now {
+            return true;
+        }
+        if self.build(&v).and_then(|_| self.put()).is_err() {
+            self.lower();
+            return false;
+        }
+        unsafe {
+            let _ = SetWindowPos(self.win, Some(hwnd(self.below)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+        }
+        self.up = true;
+        true
+    }
+    fn lower(&mut self) {
+        unsafe {
+            let _ = ShowWindow(self.win, SW_HIDE);
+            let _ = self.root.RemoveAllVisuals();
+            self.live.clear();
+            self.strip = None;
+            let _ = self.dev.Commit();
+        }
+        self.up = false;
+    }
+    fn build(&mut self, v: &View) -> Result<()> {
+        unsafe {
+            let paper = FindWindowW(w!("Progman"), None)?;
+            let mut at = RECT::default();
+            GetWindowRect(paper, &mut at)?;
+            let back = self.card(&Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false })?;
+            self.root.AddVisual(&back, false, None)?;
+            let strip = self.dev.CreateVisual()?;
+            strip.SetOffsetX2(-self.camera.x)?;
+            self.root.AddVisual(&strip, false, None)?;
+            // Back to front, each on top of the last one.
+            for w in v.windows.iter().rev() {
+                // A window that has just been closed is no reason to give up.
+                let Ok(card) = self.card(w) else { continue };
+                match w.desk {
+                    Some(d) => {
+                        card.SetOffsetX2((w.at.left - self.area.left) as f32 + d as f32 * self.pitch)?;
+                        strip.AddVisual(&card, false, None)?;
+                    }
+                    None => self.root.AddVisual(&card, false, None)?,
+                }
+            }
+            self.strip = Some(strip);
+        }
+        Ok(())
+    }
+    fn card(&mut self, w: &Seen) -> Result<IDCompositionVisual2> {
+        const ENABLE_3D: u32 = 0x400_0000;
+        unsafe {
+            let size = DwmQueryThumbnailSourceSize(Live(DwmRegisterThumbnail(self.win, hwnd(w.h))?).0)?;
+            // For one it has no picture of, Windows offers a sign with an icon.
+            if (size.cx, size.cy) != (w.at.right - w.at.left, w.at.bottom - w.at.top) {
+                return Err(E_BOUNDS.into());
+            }
+            // The picture also has the invisible edges around it, and is cut to what is seen.
+            let mut all = RECT::default();
+            GetWindowRect(hwnd(w.h), &mut all)?;
+            let seen = RECT { right: all.right - all.left, bottom: all.bottom - all.top, ..Default::default() };
+            let mut p = DWM_THUMBNAIL_PROPERTIES { fVisible: TRUE, opacity: u8::MAX, rcSource: seen, rcDestination: seen, ..Default::default() };
+            p.dwFlags = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;
+            let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
+            (self.shared)(self.win, hwnd(w.h), 2, &p, self.dev.as_raw(), &mut v, &mut id).ok()?;
+            self.live.push(Live(id));
+            if v.is_null() {
+                return Err(E_POINTER.into());
+            }
+            let picture: IDCompositionVisual2 = IUnknown::from_raw(v).cast()?;
+            let card = self.dev.CreateVisual()?;
+            card.SetOffsetX2((w.at.left - self.area.left) as f32)?;
+            card.SetOffsetY2((w.at.top - self.area.top) as f32)?;
+            if w.shade {
+                self.surround(&card, &self.shades[w.active as usize], size.cx as f32, size.cy as f32)?;
+            }
+            let cut = self.dev.CreateVisual()?;
+            cut.SetClip(&self.rounded(size.cx as f32, size.cy as f32, w.round)?)?;
+            picture.SetOffsetX2((all.left - w.at.left) as f32)?;
+            picture.SetOffsetY2((all.top - w.at.top) as f32)?;
+            cut.AddVisual(&picture, false, None)?;
+            card.AddVisual(&cut, false, None)?;
+            Ok(card)
+        }
+    }
+    /// The eight outer parts of a shadow around a window of that size.
+    fn surround(&self, card: &IDCompositionVisual2, pic: &IDCompositionSurface, w: f32, h: f32) -> Result<()> {
+        let r = self.reach;
+        // Where each third begins and how long it is, in the picture and around the window.
+        let thirds = |len: f32| {
+            let inside = r.min((len / 2.0).floor());
+            [(0.0, r + inside, -r, r + inside), (2.0 * r, 1.0, inside, len - 2.0 * inside), (3.0 * r + 1.0 - inside, r + inside, len - inside, r + inside)]
+        };
+        for (i, (x, w, to_x, to_w)) in thirds(w).into_iter().enumerate() {
+            for (j, (y, h, to_y, to_h)) in thirds(h).into_iter().enumerate() {
+                if (i, j) == (1, 1) || to_w <= 0.0 || to_h <= 0.0 {
+                    continue;
+                }
+                let (kx, ky) = (to_w / w, to_h / h);
+                unsafe {
+                    let v = self.dev.CreateVisual()?;
+                    v.SetContent(pic)?;
+                    v.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    v.SetClip2(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h })?;
+                    v.SetTransform2(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: to_x - x * kx, M32: to_y - y * ky })?;
+                    card.AddVisual(&v, false, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// A box with four equal round corners. Each corner wants to be told twice.
+    fn rounded(&self, w: f32, h: f32, r: f32) -> Result<IDCompositionRectangleClip> {
+        type Clip = IDCompositionRectangleClip;
+        unsafe {
+            let c = self.dev.CreateRectangleClip()?;
+            c.SetRight2(w).and_then(|_| c.SetBottom2(h))?;
+            for corner in [
+                |c: &Clip, r| c.SetTopLeftRadiusX2(r).and_then(|_| c.SetTopLeftRadiusY2(r)),
+                |c: &Clip, r| c.SetTopRightRadiusX2(r).and_then(|_| c.SetTopRightRadiusY2(r)),
+                |c: &Clip, r| c.SetBottomLeftRadiusX2(r).and_then(|_| c.SetBottomLeftRadiusY2(r)),
+                |c: &Clip, r| c.SetBottomRightRadiusX2(r).and_then(|_| c.SetBottomRightRadiusY2(r)),
+            ] {
+                corner(&c, r)?;
+            }
+            Ok(c)
+        }
+    }
+}
+impl Drop for Slide {
+    fn drop(&mut self) {
+        self.lower();
+        unsafe {
+            let _ = DestroyWindow(self.win);
+        }
+    }
+}
+
+/// The way Windows knows, for when the other one is not to be had: its own keys, with its own slide.
+pub fn by_keys(from: usize, to: usize) {
+    let arrow = if to > from { VK_RIGHT } else { VK_LEFT };
+    (0..from.abs_diff(to)).for_each(|_| crate::os::keys::press(&[VK_LWIN, VK_LCONTROL, arrow]));
+}
+pub fn new_by_keys() {
+    crate::os::keys::press(&[VK_LWIN, VK_LCONTROL, VK_D]);
+}
+/// How many desktops there are and which one is shown, from the registry. Costs next to nothing.
+pub fn noted_now() -> (usize, usize) {
+    let (all, now) = noted();
+    (all.len().max(1), now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_desktop_keeps_its_name() {
+        let b = [0x12, 0x48, 0xB2, 0xA4, 0xF7, 0xE8, 0x7C, 0x44, 0x83, 0x89, 0xB4, 0xD0, 0x91, 0xE3, 0xB6, 0xEC];
+        assert_eq!(guid(&b), GUID::from_u128(0xA4B24812_E8F7_447C_8389_B4D091E3B6EC));
+    }
+}

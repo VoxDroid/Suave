@@ -1,0 +1,583 @@
+//! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
+use crate::base::colour::dominant;
+use crate::base::field::Field;
+use crate::os::keys::Key;
+use crate::os::media::Track;
+use crate::os::paper;
+use crate::os::picture::{load, save, Picture};
+use crate::os::toast::{Event, Toast};
+use crate::os::tray::{Icon, Which};
+use crate::shell::{Id, Page, Panel, Shell, What, BAR};
+use crate::sys::Msg;
+use crate::win::Ev;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+enum Do {
+    Wait(u64),
+    /// However long it takes on a busy computer, but not for ever.
+    Until(fn(&Shell) -> bool),
+    Now(fn(&mut Shell)),
+    Shot(&'static str),
+    /// Something that must be true now.
+    Check(&'static str, fn(&mut Shell) -> bool),
+    /// The frames from here on belong to this.
+    Part(&'static str),
+    /// Something, and the pictures of what it does, a sixtieth of a second apart, cut to a part of the screen.
+    Film(&'static str, fn(&mut Shell), (u32, u32, u32, u32)),
+    /// Pretend that a song plays, or that it has stopped.
+    Music(bool),
+    /// Put this wallpaper behind everything, and have its colour. In the round "show" only.
+    Dress(&'static str),
+    /// From here on it is another round, for those who want only one of them.
+    Round(&'static str),
+}
+use Do::*;
+
+pub struct Tour {
+    dir: PathBuf,
+    /// Where the wallpapers of the round "show" are.
+    papers: PathBuf,
+    steps: std::vec::IntoIter<Do>,
+    until: Instant,
+    due: Option<(fn(&Shell) -> bool, Instant)>,
+    back: Option<Picture>,
+    part: &'static str,
+    music: Option<Instant>,
+    /// Since the one before; then hearing, painting, sending and showing, in milliseconds.
+    checks: Vec<(&'static str, bool)>,
+    frames: Vec<(&'static str, Option<Duration>, [f32; 4])>,
+}
+
+fn ask(s: &mut Shell, q: &str) {
+    s.query = Field::new(q);
+    s.find();
+}
+
+fn note(id: u32, title: &str, body: &str) -> Toast {
+    Toast { id, app: "Messages".into(), source: String::new(), title: title.into(), body: body.into(), icon: None, at: crate::os::now() - id as i64 * 400 }
+}
+fn fits(s: &mut Shell) -> bool {
+    s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
+}
+
+impl Tour {
+    /// All of it, or only the round with this name.
+    pub fn new(dir: &str, only: Option<&str>, papers: Option<&str>) -> Self {
+        let _ = std::fs::create_dir_all(dir);
+        let steps = vec![
+            Round("panels"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(2200),
+            Shot("01-rest"),
+            Part("search"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(70),
+            Shot("02-search-mid"),
+            Wait(700),
+            Shot("03-search"),
+            Now(|s| ask(s, "se")),
+            Wait(600),
+            Shot("04-answers"),
+            Now(|s| ask(s, "(12+3)*8/2.5")),
+            Wait(400),
+            Shot("05-sum"),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Part("home"),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(60),
+            Shot("06-home-mid"),
+            Wait(700),
+            Shot("07-home"),
+            Part("quick"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(1400),
+            Shot("08-quick"),
+            Round("pages"),
+            Wait(1500),
+            Part("pages"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Check("the arrow beside the volume can be clicked", |s| s.poke(&Id::Go(Page::Sound))),
+            Wait(60),
+            Shot("08-sound-mid"),
+            Wait(1200),
+            Shot("08-sound"),
+            Check("the sound page is as deep as it says", fits),
+            Check("back to everything", |s| s.poke(&Id::Back) && s.page == Page::Main),
+            Wait(400),
+            Check("the page is as deep as it says", fits),
+            Check("the gear can be clicked", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(600),
+            Shot("08-look"),
+            Check("the settings are as deep as they say", fits),
+            Now(|s| {
+                s.poke(&Id::Status(Page::Net));
+            }),
+            Wait(600),
+            Shot("08-net"),
+            Check("the network page is as deep as it says", fits),
+            Now(|s| s.show(None)),
+            Wait(80),
+            Shot("09-quick-closing"),
+            Wait(400),
+            Round("music"),
+            Wait(1500),
+            Part("music"),
+            Music(true),
+            Wait(500),
+            Now(|s| s.settle()),
+            Wait(3300),
+            Shot("12-music"),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot("13-music-home"),
+            Check("the next month can be reached", |s| s.poke(&Id::MonthOn)),
+            Wait(70),
+            Shot("14-month-mid"),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Part("liquid music"),
+            Now(|s| s.prefs.music = crate::prefs::Music::Liquid),
+            Wait(1200),
+            Shot("15-music-liquid"),
+            Now(|s| s.prefs.music = crate::prefs::Music::Bars),
+            Music(false),
+            Wait(900),
+            Round("whole"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(1200),
+            Part("tray"),
+            Now(|s| {
+                let icon = |n: u32, chosen: bool| {
+                    // A coloured ball for each, so that a mix-up would be seen.
+                    let c = crate::theme::oklch(0.75, 0.13, n as f32 * 47.0);
+                    let dot = |i: u32| {
+                        let (x, y) = ((i % 32) as f32 - 15.5, (i / 32) as f32 - 15.5);
+                        let a = (15.0 - x.hypot(y)).clamp(0.0, 1.0);
+                        [c.b, c.g, c.r, 1.0].map(|v| (v * a * 255.0) as u8)
+                    };
+                    let picture = Some(Picture { w: 32, h: 32, bgra: (0..32 * 32).flat_map(dot).collect() });
+                    Icon { which: Which::Window(n as isize, 0), tip: format!("Program number {n}"), picture, exe: String::new(), hidden: n == 9, chosen }
+                };
+                s.on_tray((0..12).map(|n| icon(n, n < 3)).collect());
+            }),
+            Wait(500),
+            Shot("20-tray-bar"),
+            Check("three icons stand in the bar", |s| (0..3).all(|k| s.spots.iter().any(|p| p.0 == Id::Tray(k))) && !s.spots.iter().any(|p| p.0 == Id::Tray(4))),
+            Check("the arrow opens the others", |s| s.poke(&Id::Status(Page::Tray))),
+            Wait(600),
+            Shot("21-tray"),
+            Check("they are all there but the hidden one", |s| (3..12).filter(|k| s.spots.iter().any(|p| p.0 == Id::Tray(*k))).eq([3, 4, 5, 6, 7, 8, 10, 11])),
+            Check("that page is as deep as it says", fits),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Part("news"),
+            Now(|s| s.on_toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday? We would leave at nine and be back before it gets dark.")))),
+            Wait(80),
+            Shot("22-news-mid"),
+            Wait(700),
+            Shot("22-news"),
+            Check("a notification hangs from the bar and takes clicks", |s| s.takes(s.g.w - 200.0, BAR + 40.0)),
+            Check("its cross puts it away", |s| s.poke(&Id::Hush)),
+            Wait(500),
+            Check("and it is gone", |s| !s.takes(s.g.w - 200.0, BAR + 40.0) && s.whole.unseen == 1),
+            Now(|s| {
+                s.on_toast(Event::All(
+                    (1..5)
+                        .map(|n| note(n, ["Ana", "Build finished", "Mum", "Update ready"][n as usize - 1], "A short text that says what it is about, and then some more."))
+                        .collect(),
+                ))
+            }),
+            Wait(100),
+            Check("the bell opens the list", |s| s.poke(&Id::Status(Page::News))),
+            Wait(700),
+            Shot("23-news-list"),
+            Check("the list is as deep as it says", fits),
+            Check("one can be put away", |s| s.poke(&Id::NoteOff(1)) && s.whole.news.len() == 3),
+            Check("or all of them", |s| s.poke(&Id::Clear) && s.whole.news.is_empty()),
+            Wait(400),
+            Shot("24-news-none"),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Part("switcher"),
+            Now(|s| {
+                s.on_key(Key::Next);
+                s.month = s.whole.switch.as_ref().map_or(0, |w| w.at as i32);
+            }),
+            Wait(50),
+            Check("a quick press shows nothing", |s| s.switch_in.goal == 0.0),
+            Wait(80),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(600),
+            Shot("25-switcher"),
+            Check("two presses are two steps", |s| s.whole.switch.as_ref().is_some_and(|w| w.at == (s.month as usize + 1) % w.all.len())),
+            Now(|s| {
+                s.month = 0;
+                s.on_key(Key::Cancel);
+            }),
+            Wait(500),
+            Check("Escape changes nothing", |s| s.whole.switch.is_none() && s.pill_d.goal == 0.0),
+            Round("motion"),
+            Wait(1500),
+            Part("back and forth"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(90),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(90),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(90),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(90),
+            Now(|s| s.show(None)),
+            Wait(700),
+            Part("dock"),
+            Now(|s| {
+                s.near = true;
+                s.mouse = Some((s.g.w / 2.0 - 40.0, s.g.h - 40.0));
+                s.settle();
+            }),
+            Wait(600),
+            Shot("10-dock"),
+            Now(|s| {
+                s.near = false;
+                s.mouse = None;
+                s.settle();
+            }),
+            Wait(500),
+            Part("only repainting"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(700),
+            Now(|s| s.shown_volume.go(0.9)),
+            Wait(500),
+            Now(|s| s.shown_volume.go(0.1)),
+            Wait(500),
+            Shot("11-repainted"),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| {
+                // The computer is never quite idle, and its rings would show that.
+                s.sys.measure(false);
+                s.cpu.set(0.3);
+                s.memory.set(0.5);
+            }),
+            Wait(300),
+            Part("rest"),
+            Wait(1500),
+            Round("film"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(1500),
+            Film("hover", |s| s.event(Ev::Move((s.g.w / 2.0) as i32, 20)), (700, 0, 520, 80)),
+            Now(|s| s.event(Ev::Leave)),
+            Film("home", |s| s.show(Some(Panel::Home)), (520, 0, 880, 330)),
+            Film("home-out", |s| s.show(None), (520, 0, 880, 330)),
+            Film("quick", |s| s.show(Some(Panel::Quick)), (1440, 0, 480, 520)),
+            Film("quick-out", |s| s.show(None), (1440, 0, 480, 520)),
+            Film("search", |s| s.show(Some(Panel::Start)), (560, 560, 800, 472)),
+            Now(|s| s.show(None)),
+            Round("hands"),
+            Now(|s| s.sys.measure(false)),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(900),
+            Part("hands on"),
+            Check("nothing taken in the middle at rest", |s| !s.takes(s.g.w / 2.0, s.g.h / 2.0) && s.takes(s.g.w / 2.0, 20.0)),
+            Check("the mark can be clicked", |s| s.poke(&Id::Logo)),
+            Wait(450),
+            Check("search is open and takes clicks", |s| s.open == Some(Panel::Start) && s.takes(s.g.w / 2.0, s.g.h - 200.0) && !s.takes(s.g.w / 2.0, s.g.h / 4.0)),
+            Now(|s| "notep".chars().for_each(|c| s.event(Ev::Char(c)))),
+            Wait(300),
+            Check("typing finds an app first", |s| matches!(s.hits.first().map(|h| &h.what), Some(What::App(_))) && s.sel == Some(0)),
+            Now(|s| s.event(Ev::Key(0x26))),
+            Check("up goes to the next answer", |s| s.sel == Some(1)),
+            Now(|s| s.event(Ev::Key(0x1B))),
+            Wait(400),
+            Check("Escape closes it", |s| s.open.is_none() && !s.takes(s.g.w / 2.0, s.g.h - 200.0)),
+            Check("the pill can be clicked", |s| s.poke(&Id::Island)),
+            Wait(400),
+            Check("home is open", |s| s.open == Some(Panel::Home) && s.takes(s.g.w / 2.0, 200.0)),
+            Check("the next month can be clicked", |s| s.poke(&Id::MonthOn) && s.month == 1),
+            Check("the right end can be clicked", |s| s.poke(&Id::Status(Page::Main))),
+            Wait(400),
+            Check("quick settings took over", |s| s.open == Some(Panel::Quick) && s.takes(s.g.w - 200.0, 200.0) && !s.takes(s.g.w / 2.0, 200.0)),
+            Check("shutting down asks first", |s| s.poke(&Id::Off) && !s.quit && s.armed.is_some()),
+            Check("a double click is no answer", |s| s.poke(&Id::Off) && !s.quit),
+            Wait(3300),
+            Check("the question goes away by itself", |s| s.armed.is_none() && !s.quit),
+            Check("clicked again it closes", |s| s.poke(&Id::Status(Page::Main)) && s.open.is_none()),
+            Wait(900),
+            Check("everything is at rest", |s| !s.restless()),
+            Now(|s| s.rebuild_soon(0)),
+            Wait(1800),
+            Check("it is back after the screen changed", |s| s.takes(s.g.w / 2.0, 20.0) && s.poke(&Id::Logo) && s.open == Some(Panel::Start)),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Round("show"),
+            Now(|s| {
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+            }),
+            Until(|s| !s.apps.apps.is_empty()),
+            Dress("dusk"),
+            Music(true),
+            Now(|s| s.settle()),
+            Wait(1800),
+            Shot("bar"),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot("home"),
+            Film("shut", |s| s.show(None), (480, 0, 960, 340)),
+            Wait(600),
+            Film("open", |s| s.show(Some(Panel::Home)), (480, 0, 960, 340)),
+            Wait(600),
+            Film("across", |s| s.show(Some(Panel::Quick)), (480, 0, 1440, 460)),
+            Music(false),
+            Now(|s| s.show(None)),
+            Dress("tide"),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(1500),
+            Shot("quick"),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(700),
+            Shot("look"),
+            Now(|s| s.show(None)),
+            Dress("iris"),
+            Wait(900),
+            Now(|s| {
+                s.show(Some(Panel::Start));
+                ask(s, "(12+3)*8/2.5");
+            }),
+            Wait(700),
+            Shot("sum"),
+            Now(|s| s.show(None)),
+            Dress("moss"),
+            Now(|s| {
+                let say = [
+                    ("Ana", "The lake on Sunday? We would leave at nine."),
+                    ("Build finished", "Everything passed, in two minutes and ten seconds."),
+                    ("Update ready", "It will be there the next time you start."),
+                ];
+                s.on_toast(Event::All(say.iter().enumerate().map(|(n, (a, b))| note(n as u32 + 1, a, b)).collect()));
+            }),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Status(Page::News));
+            }),
+            Wait(900),
+            Shot("news"),
+            Now(|s| s.show(None)),
+            Dress("dusk"),
+            Wait(500),
+            Now(|s| {
+                let usual = ["File Explorer", "Terminal", "Notepad", "Calculator", "Paint", "Photos", "Settings"];
+                s.tasks = usual
+                    .iter()
+                    .filter_map(|n| s.apps.apps.iter().find(|a| a.name == *n))
+                    .enumerate()
+                    .map(|(k, a)| crate::row::App { id: a.id.clone(), windows: if k < 3 { vec![-1] } else { vec![] } })
+                    .collect();
+                s.make_room(&s.tasks.clone());
+                for id in s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>() {
+                    s.want(&id);
+                }
+                s.near = true;
+                s.settle();
+            }),
+            Wait(1500),
+            Now(|s| {
+                s.mouse = Some((s.g.w / 2.0 - 40.0, s.g.h - 40.0));
+                s.touch();
+            }),
+            Wait(700),
+            Shot("dock"),
+        ];
+        let mut round = "";
+        let mut steps: Vec<Do> = steps
+            .into_iter()
+            .filter(|d| {
+                if let Round(r) = d {
+                    round = r;
+                }
+                // That one is only for those who ask for it.
+                only.map_or(round != "show", |o| o == round)
+            })
+            .collect();
+        steps.push(Now(|s| s.quit = true));
+        Self {
+            dir: dir.into(),
+            papers: papers.unwrap_or_default().into(),
+            steps: steps.into_iter(),
+            until: Instant::now(),
+            due: None,
+            back: None,
+            part: "start",
+            music: None,
+            checks: vec![],
+            frames: vec![],
+        }
+    }
+    pub fn patience(&self) -> u32 {
+        self.until.saturating_duration_since(Instant::now()).as_millis() as u32 + 1
+    }
+    pub fn step(&mut self, s: &mut Shell) {
+        if let Some(t) = self.music {
+            let at = t.elapsed().as_secs_f32();
+            for (k, l) in s.levels.iter_mut().enumerate() {
+                let k = k as f32;
+                let beat = (1.0 - (at * 2.0).fract()).powi(3) * (-k / 6.0).exp();
+                l.go((0.28 + 0.24 * (k * 0.7 + at * 5.0).sin() + 0.16 * (k * 1.9 - at * 8.0).sin() + 0.6 * beat).clamp(0.0, 1.0));
+            }
+            s.touch();
+        }
+        while Instant::now() >= self.until {
+            if let Some((f, end)) = self.due {
+                if !f(s) && Instant::now() < end {
+                    self.until = Instant::now() + Duration::from_millis(50);
+                    return;
+                }
+                self.due = None;
+            }
+            match self.steps.next() {
+                Some(Wait(ms)) => self.until = Instant::now() + Duration::from_millis(ms),
+                Some(Until(f)) => self.due = Some((f, Instant::now() + Duration::from_secs(20))),
+                Some(Now(f)) => f(s),
+                Some(Part(p)) => self.part = p,
+                Some(Music(on)) => {
+                    self.music = on.then(Instant::now);
+                    s.message(Msg::Track(on.then(|| Track {
+                        app: String::new(),
+                        title: "A quiet place to land".into(),
+                        artist: "Low Tide".into(),
+                        cover: Some(std::sync::Arc::new(self.cover())),
+                        playing: true,
+                        position: 83.0,
+                        length: 214.0,
+                        at: Instant::now(),
+                        next: true,
+                        previous: true,
+                        seek: true,
+                    })));
+                }
+                Some(Check(n, f)) => {
+                    let ok = f(s);
+                    self.checks.push((n, ok));
+                }
+                Some(Round(_)) => {}
+                Some(Dress(name)) => {
+                    let file = |n: &str| self.papers.join(format!("{n}.png")).to_string_lossy().into_owned();
+                    if let Some(p) = load(&file(name), 1920) {
+                        s.message(Msg::Paper(file(name), dominant(&p.bgra)));
+                        self.back = Some(p);
+                    }
+                    if s.papers.is_empty() {
+                        s.papers_asked = true;
+                        for n in ["dusk", "tide", "moss", "iris"] {
+                            if let Some(p) = load(&file(n), 420) {
+                                s.message(Msg::Choice(file(n), p));
+                            }
+                        }
+                    }
+                }
+                Some(Film(n, f, cut)) => {
+                    s.rest();
+                    f(s);
+                    for k in 0..18 {
+                        self.still(s, &format!("{n}-{k:02}"), Some(cut));
+                        s.restless();
+                        s.advance(1.0 / 60.0);
+                        let _ = s.draw();
+                        let _ = s.g.end();
+                    }
+                }
+                Some(Shot(n)) => self.shot(s, n),
+                None => return,
+            }
+        }
+    }
+    /// A piece out of the middle of the wallpaper will do for a record.
+    fn cover(&mut self) -> Picture {
+        const SIDE: u32 = 300;
+        let whole = load(&self.papers.join("iris.png").to_string_lossy(), SIDE * 16 / 9).unwrap_or_else(|| paper::render(SIDE * 16 / 9, SIDE));
+        let (x, side) = ((whole.w - whole.h) / 2, whole.h);
+        let row = |r: u32| ((r * whole.w + x) * 4) as usize..((r * whole.w + x + side) * 4) as usize;
+        Picture { w: side, h: side, bgra: (0..side).flat_map(|r| whole.bgra[row(r)].to_vec()).collect() }
+    }
+    pub fn frame(&mut self, since: Option<Duration>, work: [f32; 4]) {
+        self.frames.push((self.part, since, work));
+    }
+    /// What the shell has drawn, on the wallpaper alone. No window of anybody is in it.
+    fn shot(&mut self, s: &mut Shell, name: &str) {
+        self.still(s, name, None);
+    }
+    fn still(&mut self, s: &mut Shell, name: &str, cut: Option<(u32, u32, u32, u32)>) {
+        let Ok(top) = s.copy() else { return };
+        let back = self.back.get_or_insert_with(|| paper::render(top.w, top.h));
+        let mut out = back.clone();
+        for (o, t) in out.bgra.as_chunks_mut::<4>().0.iter_mut().zip(top.bgra.as_chunks::<4>().0) {
+            let keep = 255 - t[3] as u32;
+            for i in 0..3 {
+                o[i] = (t[i] as u32 + o[i] as u32 * keep / 255).min(255) as u8;
+            }
+            o[3] = 255;
+        }
+        // The taskbar of Windows may have a part of the screen.
+        let cut = cut.or(Some((0, 0, top.w, top.h)));
+        if let Some((x, y, w, h)) = cut {
+            let (x, y) = (x.min(out.w), y.min(out.h));
+            let (w, h) = (w.min(out.w - x), h.min(out.h - y));
+            let row = |r: u32| ((r * out.w + x) * 4) as usize..((r * out.w + x + w) * 4) as usize;
+            let bgra = (y..y + h).flat_map(|r| out.bgra[row(r)].to_vec()).collect();
+            out = Picture { w, h, bgra };
+        }
+        let _ = save(&self.dir.join(format!("{name}.png")), &out);
+        // Saving takes longer than a frame and must not look like a slow one.
+        self.until = Instant::now();
+        self.frames.push(("saving", None, [0.0; 4]));
+        s.touch();
+    }
+    pub fn report(&self) {
+        let mut out = String::new();
+        for (n, ok) in &self.checks {
+            out += &format!("{} {n}\n", if *ok { "pass" } else { "FAIL" });
+        }
+        let mut parts: Vec<&str> = self.frames.iter().map(|f| f.0).filter(|p| *p != "saving").collect();
+        parts.dedup();
+        parts.sort();
+        parts.dedup();
+        for p in parts {
+            // The frame after a picture was saved says nothing.
+            let of: Vec<_> = self.frames.windows(2).filter(|w| w[1].0 == p && w[0].0 != "saving").map(|w| w[1]).collect();
+            let (mut gap, mut work): (Vec<f32>, Vec<f32>) =
+                (of.iter().filter_map(|f| f.1).map(|d| d.as_secs_f32() * 1000.0).collect(), of.iter().map(|f| f.2.iter().sum::<f32>()).collect());
+            gap.sort_by(f32::total_cmp);
+            work.sort_by(f32::total_cmp);
+            let q = |v: &[f32], k: f32| if v.is_empty() { 0.0 } else { v[((v.len() - 1) as f32 * k) as usize] };
+            out += &format!(
+                "{p:15} frames {:4}  between: middle {:5.2} p95 {:5.2} p99 {:5.2} worst {:6.2} ms   work: middle {:4.2} p99 {:4.2} worst {:5.2} ms\n",
+                of.len(),
+                q(&gap, 0.5),
+                q(&gap, 0.95),
+                q(&gap, 0.99),
+                q(&gap, 1.0),
+                q(&work, 0.5),
+                q(&work, 0.99),
+                q(&work, 1.0)
+            );
+        }
+        let mut slow: Vec<_> = self.frames.windows(2).enumerate().filter(|(_, w)| w[0].0 != "saving" && w[1].0 != "saving").map(|(i, w)| (i, w[1])).collect();
+        slow.sort_by(|a, b| b.1 .2.iter().sum::<f32>().total_cmp(&a.1 .2.iter().sum::<f32>()));
+        for (i, f) in slow.iter().take(14) {
+            out += &format!("slow: frame {i:4} {:15} hear {:6.2} paint {:6.2} send {:6.2} show {:6.2}\n", f.0, f.2[0], f.2[1], f.2[2], f.2[3]);
+        }
+        let _ = std::fs::write(self.dir.join("frames.txt"), &out);
+        println!("{out}");
+    }
+}

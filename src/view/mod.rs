@@ -1,0 +1,246 @@
+//! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
+mod bar;
+mod home;
+mod quick;
+mod start;
+mod whole;
+
+use crate::base::colour::Colour;
+use crate::base::rect::{rect, Rect};
+use crate::gfx::Align::{self, *};
+pub use whole::PER_ROW;
+
+use crate::glass::Pane;
+use crate::liquid::{outline, soften};
+use crate::motion::{lerp, smooth, Swap};
+use crate::os::stem;
+use crate::shell::*;
+
+/// Letters of the icon font that comes with Windows.
+mod i {
+    macro_rules! letters {
+        ($($name:ident $at:literal)+) => { $(pub const $name: char = at($at);)+ };
+    }
+    const fn at(place: u32) -> char {
+        match char::from_u32(place) {
+            Some(c) => c,
+            None => panic!("no such letter"),
+        }
+    }
+    /// Weakest first.
+    pub const VOLUME: [char; 4] = [at(0xE992), at(0xE993), at(0xE994), at(0xE995)];
+    pub const WIFI: [char; 4] = [at(0xE872), at(0xE873), at(0xE874), at(0xE701)];
+    letters! {
+        SEARCH 0xE721
+        SUM 0xE8EF
+        APP 0xECAA
+        FILE 0xE7C3
+        FOLDER 0xE8B7
+        GLOBE 0xE774
+        GEAR 0xE713
+        SLIDERS 0xE9E9
+        GLASS 0xE7B3
+        AWAKE 0xEC32
+        MOON 0xE708
+        SUN 0xE706
+        BELL 0xEA8F
+        CHIP 0xE950
+        MEMORY 0xEEA0
+        CABLE 0xE839
+        OFFLINE 0xF384
+        BLUETOOTH 0xE702
+        MIC 0xE720
+        NO_MIC 0xF781
+        SPEAKERS 0xE7F5
+        HEADPHONES 0xE7F6
+        MUTE 0xE74F
+        NOTE 0xEC4F
+        PREVIOUS 0xF8AC
+        PLAY 0xF5B0
+        PAUSE 0xF8AE
+        NEXT 0xF8AD
+        SLEEP 0xEC46
+        LOCK 0xE72E
+        RESTART 0xE777
+        POWER 0xE7E8
+        PLUS 0xE710
+        CHECK 0xE73E
+        CROSS 0xE711
+        LEFT 0xE76B
+        DOWN 0xE70D
+        RIGHT 0xE76C
+    }
+}
+const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+impl Shell {
+    pub fn draw(&mut self) -> windows::core::Result<()> {
+        self.spots.clear();
+        self.tracks.clear();
+        self.g.begin();
+        self.veil = (1.0, 0.0);
+        self.fit = ((0.0, 0.0), 1.0);
+        let shape = self.shape();
+        let pane = self.pane();
+        let pane = Pane { shade: pane.shade * smooth(self.bar_in.x), ..pane };
+        self.g.liquid(soften(&outline(&shape)), self.theme.body, &pane, self.glass.x)?;
+        // What stands in the bar comes down with it.
+        let flow = smooth(self.bar_in.x);
+        self.veil.0 = smooth(flow * 2.5 - 1.5);
+        self.draw_bar((flow - 1.0) * BAR);
+        self.veil = (1.0, 0.0);
+        self.draw_dock();
+        self.draw_home();
+        self.draw_song();
+        self.draw_switch();
+        self.draw_news();
+        self.draw_quick();
+        self.draw_start();
+        self.draw_level();
+        self.say_places();
+        self.g.straight();
+        self.g.alpha = 1.0;
+        Ok(())
+    }
+
+    fn spot(&mut self, id: &Id, r: Rect) {
+        self.spots.push((id.clone(), r));
+    }
+    /// How much a thing is pointed at and pressed.
+    fn feel(&mut self, id: &Id) -> (f32, f32) {
+        let hot = self.hot.as_ref() == Some(id) && self.mouse.is_some();
+        let down = self.down.as_ref() == Some(id);
+        (self.anim(id, 0, hot as u8 as f32, true), self.anim(id, 1, down as u8 as f32, true))
+    }
+    /// The `n`th thing in a panel that is `p` open: they follow each other closely. The panel comes first and what is
+    /// in it second; on the way back what is in it goes first.
+    fn part(&mut self, p: f32, n: usize, from: (f32, f32)) {
+        let a = smooth((p - 0.5 - (n as f32 * 0.03).min(0.15)) / 0.33);
+        self.g.alpha = a * self.veil.0;
+        self.place(from.0 * (1.0 - a) + self.veil.1, from.1 * (1.0 - a));
+    }
+    /// Draw from here on as large as the panel is by now, and this far away from its place.
+    fn place(&mut self, x: f32, y: f32) {
+        let (c, k) = self.fit;
+        self.g.shifted(c, k, (x * k, y * k));
+    }
+    /// What is in a panel grows with it, out of the edge the panel hangs on. Otherwise the edge would cut through it on
+    /// the way.
+    fn grown(&mut self, from: (f32, f32), now: f32, whole: f32, p: f32) {
+        self.fit = (from, if p >= 1.0 && now >= whole { 1.0 } else { (now / whole).min(p).clamp(0.2, 1.0) });
+    }
+    fn whole(&mut self) {
+        self.fit = ((0.0, 0.0), 1.0);
+        self.g.alpha = 1.0;
+        self.g.straight();
+    }
+    pub fn name(&self, id: &str) -> String {
+        self.apps.name(id).map(str::to_owned).or_else(|| self.called.get(id).cloned()).unwrap_or_else(|| stem(id))
+    }
+    fn picture(&mut self, id: &str, r: Rect) {
+        if let Some(Some(b)) = self.icons.get(id) {
+            return self.g.image(b, r);
+        }
+        let t = self.theme;
+        self.g.fill(r, r.w * 0.28, t.higher);
+        let first = self.name(id).chars().next().unwrap_or(' ').to_uppercase().to_string();
+        self.g.text(&first, r, r.h * 0.44, 600, t.dim, Centre);
+    }
+
+    /// A text that turns into the next one instead of being replaced. `news`: whether this change is worth it; a
+    /// window that counts in its title is not.
+    #[allow(clippy::too_many_arguments)]
+    fn turning(&mut self, key: &'static str, s: &str, news: bool, r: Rect, size: f32, weight: u32, c: Colour, align: Align) {
+        let w = self.swaps.entry(key).or_insert_with(|| Swap::new(s));
+        if news {
+            w.to(s);
+        } else if w.now != s {
+            w.now = s.into();
+        }
+        let (t, was) = (w.t.x, w.was.clone());
+        let a = self.g.alpha;
+        if t < 1.0 {
+            self.g.alpha = a * smooth(1.0 - t * 1.8);
+            self.g.text(&was, r.moved(0.0, -6.0 * t), size, weight, c, align);
+        }
+        self.g.alpha = a * smooth(t * 1.6 - 0.6);
+        self.g.text(s, r.moved(0.0, 6.0 * (1.0 - t)), size, weight, c, align);
+        self.g.alpha = a;
+    }
+    /// The same for a clock: only the digits that change turn over. Says how wide it is.
+    fn rolling(&mut self, key: &'static str, s: &str, r: Rect, size: f32, weight: u32, c: Colour) -> f32 {
+        let w = self.swaps.entry(key).or_insert_with(|| Swap::new(s));
+        w.to(s);
+        let (t, was) = (w.t.x, w.was.clone());
+        if t >= 1.0 || was.chars().count() != s.chars().count() {
+            self.g.text(s, r, size, weight, c, Left);
+            return self.g.width(s, size, weight);
+        }
+        let a = self.g.alpha;
+        let mut x = r.x;
+        for (o, n) in was.chars().zip(s.chars()) {
+            let (o, n) = (o.to_string(), n.to_string());
+            let w = self.g.width(&n, size, weight);
+            let b = rect(x, r.y, w + 2.0, r.h);
+            if o == n {
+                self.g.text(&n, b, size, weight, c, Left);
+            } else {
+                self.g.alpha = a * smooth(1.0 - t * 1.7);
+                self.g.text(&o, b.moved(0.0, -size * 0.7 * t), size, weight, c, Left);
+                self.g.alpha = a * smooth(t * 1.7 - 0.7);
+                self.g.text(&n, b.moved(0.0, size * 0.7 * (1.0 - t)), size, weight, c, Left);
+                self.g.alpha = a;
+            }
+            x += w;
+        }
+        x - r.x
+    }
+    /// The picture of the song; a new one comes up through the old one.
+    fn art(&mut self, r: Rect, radius: f32, note: f32) {
+        let t = self.theme;
+        let (a, p) = (self.g.alpha, smooth(self.cover_in.x));
+        let blank = |s: &mut Self| {
+            s.g.fill(r, radius, t.raised);
+            s.g.icon(i::NOTE, r.middle(), note, t.dim);
+        };
+        if p < 1.0 {
+            match &self.cover_was {
+                Some(b) => self.g.cover(b, r, radius),
+                None => blank(self),
+            }
+        }
+        self.g.alpha = a * p;
+        match &self.cover {
+            Some(b) => self.g.cover(b, r, radius),
+            None => blank(self),
+        }
+        self.g.alpha = a;
+    }
+    fn round_button(&mut self, id: Id, r: Rect, glyph: char, size: f32, strong: bool, live: bool) {
+        let t = self.theme;
+        let (hot, down) = self.feel(&id);
+        let (back, ink) = if strong { (t.accent, t.on_accent) } else { (t.raised.mix(t.higher, hot), t.text) };
+        let round = lerp(if strong { 16.0 } else { r.h / 2.0 }, 11.0, down);
+        self.g.fill(r.inset(-down * 2.0, 0.0), round, back);
+        let was = self.g.alpha;
+        self.g.alpha *= if live { 1.0 } else { 0.4 };
+        self.g.icon(glyph, r.middle(), size, ink);
+        self.g.alpha = was;
+        if live {
+            self.spot(&id, r);
+        }
+    }
+    fn pill_box(&self) -> Rect {
+        rect((self.g.w - self.pill_w.x) / 2.0, 0.0, self.pill_w.x, BAR + self.pill_d.x)
+    }
+    fn speaker(&self) -> char {
+        if self.sound.out.muted || self.sound.out.volume < 0.005 {
+            i::MUTE
+        } else if self.sound.out.devices.iter().any(|d| d.headphones && d.id == self.sound.out.device) {
+            i::HEADPHONES
+        } else {
+            i::VOLUME[(self.sound.out.volume * 3.0).ceil().clamp(1.0, 3.0) as usize]
+        }
+    }
+}

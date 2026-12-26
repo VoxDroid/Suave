@@ -1,0 +1,712 @@
+//! Installing and removing Suave, for the user who is signed in, without administrator rights.
+//! `suave.exe --install` copies the program to its place, lets Windows start it at sign-in without delay, takes the place of the
+//! taskbar, and starts it. `suave.exe --uninstall` undoes each of these and leaves Windows exactly as it was. Both can be run
+//! twice, after being interrupted, and over an older or newer version, and end in the right state.
+//!
+//! How it starts: programs under the registry key "Run" are started by Explorer one after the other, some ten seconds after it is up
+//! itself. A task for the sign-in of this one user is started by Windows about when Explorer is, needs no administrator either, and
+//! changes nothing for other programs, as taking away the delay of that key would. The key is only used where tasks are forbidden.
+//! Windows does neither in safe mode.
+use crate::os::{self, reg, taskbar};
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Once;
+use std::time::{Duration, Instant};
+use windows::core::{w, Owned, BOOL, BSTR, PCWSTR, PWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TokenUser, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName, WTS_CURRENT_SESSION};
+use windows::Win32::System::TaskScheduler::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const NAME: &str = "Suave";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Registered under this name, this message asks a window of Suave to end the program: the installer is about to replace or remove
+/// it. Whoever does not know it is ended all the same, two seconds later.
+pub const LEAVE: PCWSTR = w!("Suave.Leave");
+/// The class of the window by which one copy of Suave finds the other, wherever it was started from. win.rs makes it.
+const EARS: PCWSTR = w!("Suave.Ears");
+
+/// Everything the installer touches, so that a test can put it somewhere else.
+struct Places {
+    /// Where the program goes, in a folder of its own.
+    exe: PathBuf,
+    /// The settings, if they may be deleted.
+    home: Option<PathBuf>,
+    /// The key for programs that start at sign-in.
+    run: String,
+    /// The task that does it better.
+    task: Option<String>,
+    stop: fn(&Path) -> Result<(), String>,
+    start: fn(&Path) -> Result<(), String>,
+    /// Gives back everything that Suave took from Windows while it ran.
+    restore: fn() -> Result<(), String>,
+}
+impl Places {
+    fn real() -> Result<Places, String> {
+        // Without it we would end up in the folder for temporary files, and that is not ours to delete.
+        if !std::env::var_os("LOCALAPPDATA").is_some_and(|d| Path::new(&d).is_absolute()) {
+            return Err("Windows does not say where your programs belong (LOCALAPPDATA is not set). Nothing was changed.".into());
+        }
+        Ok(Places {
+            exe: place(),
+            // A folder that somebody chose themselves may hold other things of theirs.
+            home: std::env::var_os("SUAVE_HOME").is_none().then(os::home),
+            run: RUN.into(),
+            task: Some(NAME.into()),
+            stop,
+            start,
+            restore: give_back,
+        })
+    }
+    fn beside(&self, ending: &str) -> PathBuf {
+        self.exe.with_extension(ending)
+    }
+}
+
+fn give_back() -> Result<(), String> {
+    os::toast::banners(true);
+    if !taskbar::restore() {
+        return Err("The taskbar of Windows does not answer. Please sign out and in again, and then repeat this.".into());
+    }
+    taskbar::settle(Duration::from_secs(2));
+    // What toast.rs has written down goes when it has been put back.
+    if os::home().join("banners").exists() {
+        return Err("Windows does not let its own notifications be turned on again. Please repeat this.".into());
+    }
+    Ok(())
+}
+
+/// %LOCALAPPDATA%\Programs\Suave\suave.exe
+pub fn place() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("Programs").join(NAME).join("suave.exe")
+}
+fn same(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.as_os_str().eq_ignore_ascii_case(b),
+    }
+}
+/// Is this process the installed copy?
+pub fn installed() -> bool {
+    std::env::current_exe().is_ok_and(|e| same(&e, &place()))
+}
+/// `--install`, `--uninstall` and `--uninstall --keep`: does it and says with what code to end. None for all other arguments.
+pub fn answer(args: &[String]) -> Option<i32> {
+    let done = match args.get(1)?.as_str() {
+        "--install" => install(),
+        "--uninstall" => uninstall(args.iter().any(|a| a == "--keep")),
+        _ => return None,
+    };
+    if let Err(e) = &done {
+        say(&format!("  {e}"));
+    }
+    Some(i32::from(done.is_err()))
+}
+/// We are not a program for the console and have to ask for the one we were started from.
+pub(crate) fn say(line: &str) {
+    static CONSOLE: Once = Once::new();
+    CONSOLE.call_once(|| {
+        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    });
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// Says on the console, in plain words, what it does.
+pub fn install() -> Result<(), String> {
+    let build = reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
+    if build.and_then(|b| b.parse().ok()).is_some_and(|b: u32| b < 22000) {
+        return Err("Suave needs Windows 11.".into());
+    }
+    right_person()?;
+    let from = std::env::current_exe().map_err(|e| format!("Suave cannot find its own file: {e}"))?;
+    install_from(&from, &Places::real()?)
+}
+/// `keep`: leave the settings.
+pub fn uninstall(keep: bool) -> Result<(), String> {
+    right_person()?;
+    uninstall_from(&Places::real()?, keep)
+}
+
+fn install_from(from: &Path, p: &Places) -> Result<(), String> {
+    let (new, old) = (p.beside("new"), p.beside("old"));
+    if !p.exe.exists() && old.exists() {
+        // The last time was interrupted at the worst moment.
+        let _ = std::fs::rename(&old, &p.exe);
+    }
+    let was_there = p.exe.exists();
+    let moving = !same(from, &p.exe);
+    if moving {
+        say("  Copying Suave to its place ...");
+        let copied = p.exe.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::copy(from, &new));
+        if let Err(e) = copied {
+            tidy(p, was_there);
+            return Err(format!("Suave could not be copied to {}: {e}", p.exe.display()));
+        }
+    }
+    // Only now, with everything at hand, is there a moment without it.
+    if let Err(e) = (p.stop)(&p.exe) {
+        tidy(p, was_there);
+        return Err(e);
+    }
+    if moving {
+        let _ = std::fs::remove_file(&old);
+        let aside = if was_there { std::fs::rename(&p.exe, &old) } else { Ok(()) };
+        if let Err(e) = aside.and_then(|_| std::fs::rename(&new, &p.exe)) {
+            return Err(go_back(p, was_there, format!("Suave could not be put in its place: {e}")));
+        }
+    }
+    say("  Letting Windows start it when you sign in ...");
+    let done = at_sign_in(p).and_then(|_| {
+        say("  Starting it in place of the taskbar ...");
+        (p.start)(&p.exe)
+    });
+    if let Err(e) = done {
+        return Err(go_back(p, was_there, e));
+    }
+    let _ = std::fs::remove_file(&old);
+    say("  Suave is ready.");
+    Ok(())
+}
+/// The new one does not work: the old one again, or else nothing. Says how that went, after `why`.
+fn go_back(p: &Places, was_there: bool, why: String) -> String {
+    let as_before = format!("{why}\n  Everything is as it was before.");
+    let _ = (p.stop)(&p.exe);
+    if was_there {
+        let old = p.beside("old");
+        if old.exists() {
+            let _ = std::fs::remove_file(&p.exe);
+            let _ = std::fs::rename(old, &p.exe);
+        }
+        tidy(p, true);
+        if (p.start)(&p.exe).is_ok() {
+            return as_before;
+        }
+        // It stays for the next sign-in. Until then there has to be a taskbar.
+        return format!(
+            "{why}\n  {}",
+            (p.restore)().err().unwrap_or_else(|| "The Suave that was here before does not start now either, so the taskbar of Windows is back.".into())
+        );
+    }
+    let left = [not_at_sign_in(p).err(), (p.restore)().err()];
+    tidy(p, false);
+    let left: Vec<String> = left.into_iter().flatten().collect();
+    if left.is_empty() {
+        as_before
+    } else {
+        format!("{why}\n  {}", left.join("\n  "))
+    }
+}
+/// Take away what is only there in between, or everything of ours. The folder goes when nothing else is in it.
+fn tidy(p: &Places, stays: bool) {
+    let _ = std::fs::remove_file(p.beside("new"));
+    if !stays {
+        let _ = std::fs::remove_file(&p.exe);
+        let _ = std::fs::remove_file(p.beside("old"));
+        if let Some(folder) = p.exe.parent() {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+}
+fn uninstall_from(p: &Places, keep: bool) -> Result<(), String> {
+    say("  Ending Suave ...");
+    (p.stop)(&p.exe)?;
+    say("  Giving the taskbar and the Start menu of Windows back ...");
+    let back = (p.restore)();
+    // Whatever else goes wrong, it does not come again by itself.
+    let task = not_at_sign_in(p);
+    // The program and what it has written down are needed to repeat this.
+    back?;
+    say("  Removing the program ...");
+    if std::env::current_exe().is_ok_and(|e| same(&e, &p.exe)) {
+        // A running program cannot be deleted, but it can be moved, if only within its drive. The scripts sweep this up.
+        let folders = [Some(std::env::temp_dir()), p.exe.parent().and_then(Path::parent).map(Path::to_owned)];
+        move_out(&p.exe, folders.into_iter().flatten());
+    }
+    tidy(p, false);
+    let mut left: Vec<String> = task.err().into_iter().collect();
+    if p.exe.exists() {
+        left.push(format!("This file could not be deleted: {}", p.exe.display()));
+    }
+    match &p.home {
+        Some(home) if !keep && home.exists() => {
+            if let Err(e) = std::fs::remove_dir_all(home) {
+                left.push(format!("Your settings in {} could not be deleted: {e}", home.display()));
+            }
+        }
+        Some(home) if home.exists() => say(&format!("  Your settings are still in {}", home.display())),
+        _ => {}
+    }
+    if left.is_empty() {
+        say("  Suave is gone, and Windows is as it was.");
+        return Ok(());
+    }
+    Err(format!("Suave has ended and the taskbar of Windows is back, but something is left:\n  {}", left.join("\n  ")))
+}
+/// To the first of these folders that takes it.
+fn move_out(exe: &Path, mut folders: impl Iterator<Item = PathBuf>) -> bool {
+    let name = format!("suave-removed-{}.tmp", std::process::id());
+    folders.any(|f| std::fs::rename(exe, f.join(&name)).is_ok())
+}
+
+// ---- At sign-in ------------------------------------------------------------------------------------------------------------
+
+fn at_sign_in(p: &Places) -> Result<(), String> {
+    if let Some(name) = &p.task {
+        if tasks().is_ok_and(|t| make_task(&t, name, &p.exe).is_ok() || is_there(&t, name, &p.exe)) {
+            reg::remove(&p.run, NAME);
+            return Ok(());
+        }
+    }
+    reg::set_text(&p.run, NAME, &format!("\"{}\"", p.exe.display())).map_err(|e| format!("Windows does not let Suave start when you sign in: {}", e.message()))
+}
+fn not_at_sign_in(p: &Places) -> Result<(), String> {
+    reg::remove(&p.run, NAME);
+    let Some(name) = &p.task else { return Ok(()) };
+    let Ok(folder) = tasks() else {
+        // Some people turn it off. Then it starts nothing, and we had to do without it as well.
+        say("  The Task Scheduler of Windows does not run, so there is nothing to remove from it.");
+        return Ok(());
+    };
+    match unsafe { folder.DeleteTask(&BSTR::from(name), 0) } {
+        Err(e) if e.code() == E_ACCESSDENIED => {
+            Err(format!("The task \"{name}\" was made by an administrator, and only one can remove it: open PowerShell as administrator and enter  schtasks /delete /tn {name} /f"))
+        }
+        Err(e) if e.code() != ERROR_FILE_NOT_FOUND.to_hresult() => Err(format!("The task \"{name}\" is still in the Task Scheduler: {}", e.message())),
+        _ => Ok(()),
+    }
+}
+fn tasks() -> windows::core::Result<ITaskFolder> {
+    unsafe {
+        // Whatever it is already is fine.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        let none = VARIANT::default();
+        service.Connect(&none, &none, &none, &none)?;
+        service.GetFolder(&BSTR::from("\\"))
+    }
+}
+/// The user, as Windows itself calls them: this does not change with the name.
+fn me() -> windows::core::Result<String> {
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let token = Owned::new(token);
+        // The longest there can be takes 68 bytes, after a pointer to it and a number.
+        let (mut b, mut n) = ([0u64; 16], 0);
+        GetTokenInformation(*token, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n)?;
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut text)?;
+        let s = text.to_string().unwrap_or_default();
+        LocalFree(Some(HLOCAL(text.0 as _)));
+        Ok(s)
+    }
+}
+fn make_task(folder: &ITaskFolder, name: &str, exe: &Path) -> windows::core::Result<()> {
+    let me = me()?;
+    // Made from a console with administrator rights, it would belong to the administrators, and the person could neither change nor
+    // remove it later without these rights.
+    let rights = format!("D:(A;;FA;;;{me})(A;;FA;;;BA)(A;;FA;;;SY)");
+    let (none, text) = (VARIANT::default(), BSTR::from(task_text(&me, exe)));
+    unsafe {
+        let task = folder.RegisterTask(&BSTR::from(name), &text, TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none)?;
+        // Not with the call before: that ignores it for a task that is there already.
+        task.SetSecurityDescriptor(&BSTR::from(rights), 0)
+    }
+}
+/// Does a task that we may not change do the same already? A second way to start would start a second Suave.
+fn is_there(folder: &ITaskFolder, name: &str, exe: &Path) -> bool {
+    unsafe {
+        folder
+            .GetTask(&BSTR::from(name))
+            .is_ok_and(|t| t.Enabled().is_ok_and(|on| on.as_bool()) && t.Xml().is_ok_and(|x| x.to_string().to_lowercase().contains(&command(exe).to_lowercase())))
+    }
+}
+fn command(exe: &Path) -> String {
+    format!("<Command>{}</Command>", exe.display().to_string().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
+}
+/// `user`: their SID. Without these settings a task waits for mains power, is stopped after three days, and gets less of the
+/// processor than others.
+fn task_text(user: &str, exe: &Path) -> String {
+    let command = command(exe);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Starts Suave when you sign in. "suave.exe --uninstall" removes this.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Me"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd></IdleSettings>
+  </Settings>
+  <Actions Context="Me"><Exec>{command}</Exec></Actions>
+</Task>"#
+    )
+}
+
+// ---- Starting and stopping -------------------------------------------------------------------------------------------------
+
+/// With the password of an administrator, a console may belong to somebody else than the one who sits here: it would be installed
+/// for them.
+fn right_person() -> Result<(), String> {
+    let mut name = PWSTR::null();
+    let mut bytes = 0;
+    let here = unsafe {
+        let known = WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSUserName, &mut name, &mut bytes).is_ok();
+        let s = if known { name.to_string().unwrap_or_default() } else { String::new() };
+        if !name.is_null() {
+            WTSFreeMemory(name.0 as _);
+        }
+        s
+    };
+    let me = std::env::var("USERNAME").unwrap_or_default();
+    if here.is_empty() || me.is_empty() || here.to_lowercase() == me.to_lowercase() {
+        return Ok(());
+    }
+    Err(format!("This window belongs to {me}, but {here} is signed in. Please use a PowerShell window that was opened without administrator rights."))
+}
+fn with_rights() -> bool {
+    let (mut token, mut e, mut n) = (HANDLE::default(), TOKEN_ELEVATION::default(), 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let token = Owned::new(token);
+        GetTokenInformation(*token, TokenElevation, Some(&mut e as *mut _ as _), size_of_val(&e) as u32, &mut n).is_ok() && e.TokenIsElevated != 0
+    }
+}
+/// The processes that have a window of this class, except our own.
+fn owners(class: PCWSTR) -> Vec<u32> {
+    let (mut all, mut last) = (vec![], None);
+    unsafe {
+        while let (Ok(h), true) = (FindWindowExW(None, last, class, None), all.len() < 32) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != 0 && pid != GetCurrentProcessId() {
+                all.push(pid);
+            }
+            last = Some(h);
+        }
+    }
+    all
+}
+/// The processes that run from this folder, except our own.
+fn running(folder: &Path) -> Vec<u32> {
+    let mut all = vec![];
+    unsafe {
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return all };
+        let list = Owned::new(list);
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(*list, &mut p).is_ok();
+        while more {
+            // The name first: that spares looking at all the others.
+            let ours = p.th32ProcessID != GetCurrentProcessId() && os::text(&p.szExeFile).to_lowercase().starts_with("suave");
+            if ours && taskbar::program(p.th32ProcessID).is_some_and(|e| e.parent().is_some_and(|f| same(f, folder))) {
+                all.push(p.th32ProcessID);
+            }
+            more = Process32NextW(*list, &mut p).is_ok();
+        }
+    }
+    all
+}
+/// End every copy that runs, from there or from wherever somebody tried it out: with a word first, and then without. A new one would
+/// find the other, show that one, and end.
+pub(crate) fn stop(exe: &Path) -> Result<(), String> {
+    unsafe extern "system" fn tell(h: HWND, pids: LPARAM) -> BOOL {
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if (*(pids.0 as *const Vec<u32>)).contains(&pid) {
+                let _ = PostMessageW(Some(h), RegisterWindowMessageW(LEAVE), WPARAM(0), LPARAM(0));
+            }
+        }
+        TRUE
+    }
+    let Some(folder) = exe.parent() else { return Ok(()) };
+    let copies = || {
+        let mut all = running(folder);
+        all.extend(owners(EARS));
+        all.sort();
+        all.dedup();
+        all
+    };
+    // The guards first, or they would start them again.
+    taskbar::dismiss(exe);
+    owners(EARS).into_iter().filter_map(taskbar::program).for_each(|e| taskbar::dismiss(&e));
+    let pids = copies();
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
+    // Two seconds for all of them together.
+    let wait = |all: &[Owned<HANDLE>]| {
+        let until = Instant::now() + Duration::from_secs(2);
+        for h in all {
+            unsafe { WaitForSingleObject(**h, until.saturating_duration_since(Instant::now()).as_millis() as u32) };
+        }
+    };
+    let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
+    wait(&open(PROCESS_SYNCHRONIZE));
+    let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
+    for h in &rest {
+        let _ = unsafe { TerminateProcess(**h, 0) };
+    }
+    wait(&rest);
+    if copies().is_empty() {
+        return Ok(());
+    }
+    Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())
+}
+/// Start it, and see whether it stands.
+fn start(exe: &Path) -> Result<(), String> {
+    const WHILE: u32 = 1500;
+    let failed = || "Suave does not start on this computer.".to_owned();
+    if !with_rights() {
+        let p = taskbar::start(exe, "").ok_or_else(failed)?;
+        return if unsafe { WaitForSingleObject(*p, WHILE) } == WAIT_TIMEOUT { Ok(()) } else { Err(failed()) };
+    }
+    // It must not have our rights, or everything that is started from it would have them too. Explorer passes on its own.
+    let explorer: OsString = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    taskbar::start(&PathBuf::from(explorer).join("explorer.exe"), &format!("\"{}\"", exe.display())).ok_or_else(failed)?;
+    let folder = exe.parent().ok_or_else(failed)?;
+    unsafe { Sleep(WHILE * 2) };
+    if running(folder).is_empty() {
+        return Err(failed());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{create_dir_all, read, write};
+    use std::sync::Mutex;
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
+
+    /// What the installer asked for, in this order. One test at a time writes here.
+    static DONE: Mutex<Vec<&str>> = Mutex::new(vec![]);
+    static ALONE: Mutex<()> = Mutex::new(());
+    fn note(s: &'static str) {
+        DONE.lock().unwrap().push(s);
+    }
+    fn done() -> Vec<&'static str> {
+        std::mem::take(&mut *DONE.lock().unwrap())
+    }
+    fn starts(exe: &Path) -> Result<(), String> {
+        note("start");
+        // A copy that is meant to be broken.
+        if read(exe).is_ok_and(|b| b == b"broken") {
+            return Err("It does not start.".into());
+        }
+        Ok(())
+    }
+    /// A folder and a key that vanish with it.
+    struct Trial {
+        folder: PathBuf,
+        key: String,
+        places: Places,
+    }
+    impl Trial {
+        fn new(name: &str) -> Trial {
+            let folder = std::env::temp_dir().join(format!("suave-test-{name}-{}", std::process::id()));
+            let key = format!(r"Software\SuaveTest\{name}-{}", std::process::id());
+            create_dir_all(folder.join("home")).unwrap();
+            write(folder.join("home").join("settings"), "mine").unwrap();
+            write(folder.join("one.exe"), "one").unwrap();
+            write(folder.join("two.exe"), "two").unwrap();
+            write(folder.join("broken.exe"), "broken").unwrap();
+            let places = Places {
+                exe: folder.join("Programs").join("suave.exe"),
+                home: Some(folder.join("home")),
+                run: key.clone(),
+                task: None,
+                stop: |_| {
+                    note("stop");
+                    Ok(())
+                },
+                start: starts,
+                restore: || {
+                    note("restore");
+                    Ok(())
+                },
+            };
+            done();
+            Trial { folder, key, places }
+        }
+        fn from(&self, name: &str) -> PathBuf {
+            self.folder.join(name)
+        }
+        fn there(&self) -> Option<String> {
+            std::fs::read_to_string(&self.places.exe).ok()
+        }
+        fn run(&self) -> Option<String> {
+            reg::text(reg::Root::User, &self.key, NAME)
+        }
+        /// Nothing in between is left behind.
+        fn clean(&self) {
+            assert!(!self.places.beside("new").exists() && !self.places.beside("old").exists());
+        }
+    }
+    impl Drop for Trial {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+            let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(self.key.as_str())) };
+            // The one above it goes when it is empty.
+            let _ = unsafe { windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, w!(r"Software\SuaveTest")) };
+        }
+    }
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        ALONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn installed_updated_and_removed_twice_each() {
+        let _one = alone();
+        let t = Trial::new("round");
+        for (name, text) in [("one.exe", "one"), ("one.exe", "one"), ("two.exe", "two"), ("one.exe", "one")] {
+            install_from(&t.from(name), &t.places).unwrap();
+            assert_eq!(done(), ["stop", "start"]);
+            assert_eq!(t.there().as_deref(), Some(text));
+            assert_eq!(t.run(), Some(format!("\"{}\"", t.places.exe.display())));
+            t.clean();
+        }
+        // From its own place there is nothing to copy.
+        install_from(&t.places.exe, &t.places).unwrap();
+        assert_eq!((t.there().as_deref(), done().len()), (Some("one"), 2));
+        for _ in 0..2 {
+            uninstall_from(&t.places, true).unwrap();
+            assert_eq!(done(), ["stop", "restore"]);
+            assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none() && t.from("home").exists());
+        }
+        uninstall_from(&t.places, false).unwrap();
+        assert!(!t.from("home").exists());
+    }
+    #[test]
+    fn one_that_does_not_start_leaves_everything_as_it_was() {
+        let _one = alone();
+        let t = Trial::new("broken");
+        assert!(install_from(&t.from("broken.exe"), &t.places).is_err());
+        assert_eq!(done(), ["stop", "start", "stop", "restore"]);
+        assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none());
+        // Over one that works, that one comes back and runs again.
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        done();
+        assert!(install_from(&t.from("broken.exe"), &t.places).is_err());
+        assert_eq!(done(), ["stop", "start", "stop", "start"]);
+        assert_eq!((t.there().as_deref(), t.run().is_some()), (Some("one"), true));
+        t.clean();
+    }
+    #[test]
+    fn interrupted_ones_can_be_repeated() {
+        let _one = alone();
+        let t = Trial::new("half");
+        // The power went after the old one was put aside.
+        create_dir_all(t.places.exe.parent().unwrap()).unwrap();
+        write(t.places.beside("old"), "one").unwrap();
+        write(t.places.beside("new"), "tw").unwrap();
+        install_from(&t.from("two.exe"), &t.places).unwrap();
+        assert_eq!(t.there().as_deref(), Some("two"));
+        t.clean();
+        // The folder of somebody who keeps something in it stays.
+        write(t.places.beside("txt"), "theirs").unwrap();
+        uninstall_from(&t.places, false).unwrap();
+        assert!(t.places.beside("txt").exists() && !t.places.exe.exists());
+    }
+    #[test]
+    fn one_that_cannot_be_ended_is_left_alone() {
+        let _one = alone();
+        let mut t = Trial::new("stuck");
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        t.places.stop = |_| Err("no".into());
+        done();
+        assert!(install_from(&t.from("two.exe"), &t.places).is_err() && uninstall_from(&t.places, false).is_err());
+        assert_eq!((done().len(), t.there().as_deref(), t.run().is_some()), (0, Some("one"), true));
+        t.clean();
+    }
+    #[test]
+    fn a_taskbar_that_does_not_answer_can_be_asked_again() {
+        let _one = alone();
+        let mut t = Trial::new("busy");
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        t.places.restore = || Err("busy".into());
+        assert_eq!(uninstall_from(&t.places, false), Err("busy".into()));
+        // It does not start again by itself, but it is there to be run again, with what it has written down.
+        assert!(t.run().is_none() && t.places.exe.exists() && t.from("home").exists());
+        t.places.restore = || Ok(());
+        uninstall_from(&t.places, false).unwrap();
+        assert!(!t.places.exe.exists() && !t.from("home").exists());
+        // And an installation that failed does not claim that all is well.
+        t.places.restore = || Err("busy".into());
+        let e = install_from(&t.from("broken.exe"), &t.places).unwrap_err();
+        assert!(e.contains("busy") && !e.contains("as it was"), "{e}");
+    }
+    /// Asks the real Task Scheduler for a task that cannot be.
+    #[test]
+    fn a_task_that_stays_does_not_keep_the_rest() {
+        let _one = alone();
+        let mut t = Trial::new("task-stays");
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        t.places.task = Some(r"no such folder\Suave:?*".into());
+        let e = uninstall_from(&t.places, false);
+        // Where there is no Task Scheduler this is fine as well.
+        assert!(e.is_ok() == tasks().is_err(), "{e:?}");
+        assert!(!t.places.exe.exists() && !t.from("home").exists() && t.run().is_none());
+    }
+    #[test]
+    fn a_running_program_is_moved_to_where_it_can_be() {
+        let _one = alone();
+        let t = Trial::new("move");
+        let goal = t.from("home");
+        // Another drive refuses in the same way as a folder that is not there.
+        assert!(move_out(&t.from("one.exe"), [t.from("none"), goal.clone()].into_iter()));
+        assert!(!t.from("one.exe").exists() && goal.join(format!("suave-removed-{}.tmp", std::process::id())).exists());
+        assert!(!move_out(&t.from("two.exe"), [t.from("none")].into_iter()) && t.from("two.exe").exists());
+    }
+    #[test]
+    fn folders_with_odd_letters_do_not_break_the_task() {
+        let s = task_text("S-1-5-21-1", Path::new(r"C:\Users\Tom & Ann\suave.exe"));
+        assert!(s.contains(r"<UserId>S-1-5-21-1</UserId>") && s.contains(r"<Command>C:\Users\Tom &amp; Ann\suave.exe</Command>"));
+    }
+    #[test]
+    fn windows_knows_who_we_are() {
+        assert!(me().unwrap().starts_with("S-1-5-"));
+    }
+    /// With the real Task Scheduler: a task that would do nothing, for a moment.
+    #[test]
+    #[ignore]
+    fn a_task_for_oneself_needs_no_administrator() {
+        let name = format!("SuaveTest-{}", std::process::id());
+        let t = Instant::now();
+        let (folder, exe, id) = (tasks().unwrap(), Path::new(r"C:\Windows\System32\whoami.exe"), BSTR::from(name.as_str()));
+        // First without our rights, as an older one may be.
+        let none = VARIANT::default();
+        let plain = unsafe { folder.RegisterTask(&id, &BSTR::from(task_text(&me().unwrap(), exe)), TASK_CREATE_OR_UPDATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none) };
+        let rights = || unsafe { folder.GetTask(&id).and_then(|t| t.GetSecurityDescriptor(7)) };
+        let before = rights();
+        let made = make_task(&folder, &name, exe);
+        let again = make_task(&folder, &name, exe);
+        let after = rights();
+        let xml = unsafe { folder.GetTask(&id).and_then(|t| t.Xml()) };
+        let found = [is_there(&folder, &name, exe), is_there(&folder, &name, Path::new(r"C:\other.exe"))];
+        let _one = alone();
+        let mut trial = Trial::new("task");
+        trial.places.task = Some(name.clone());
+        let p = &trial.places;
+        let gone = (not_at_sign_in(p), not_at_sign_in(p));
+        println!("{:?}\n{}\nbefore {before:?}\nafter {after:?}", t.elapsed(), xml.unwrap());
+        assert_eq!(found, [true, false]);
+        assert!(after.unwrap().to_string().contains(&format!("(A;;FA;;;{})", me().unwrap())));
+        assert!(plain.is_ok() && made.is_ok() && again.is_ok() && gone.0.is_ok() && gone.1.is_ok(), "{gone:?}");
+        assert!(unsafe { folder.GetTask(&id) }.is_err());
+    }
+}

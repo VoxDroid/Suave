@@ -1,0 +1,40 @@
+//! Which apps stand in the dock, and in which order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct App {
+    pub id: String,
+    /// Its windows, in the order they came.
+    pub windows: Vec<isize>,
+}
+/// Pinned ones first, as they are pinned. Then those with windows, and each keeps its place for as long as it has one: whoever comes
+/// later stands further to the right. `was`: the row before this one.
+pub fn row(pins: &[String], open: &[(String, isize)], was: &[App]) -> Vec<App> {
+    let mut all: Vec<App> = vec![];
+    let old = was.iter().map(|a| &a.id).filter(|id| open.iter().any(|o| o.0 == **id));
+    for id in pins.iter().chain(old).chain(open.iter().map(|o| &o.0)) {
+        if !all.iter().any(|a| a.id == *id) {
+            let windows = open.iter().filter(|o| o.0 == *id).map(|o| o.1).collect();
+            all.push(App { id: id.clone(), windows });
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ids(r: &[App]) -> Vec<&str> {
+        r.iter().map(|a| a.id.as_str()).collect()
+    }
+    #[test]
+    fn everybody_keeps_their_place() {
+        let pins = ["files".to_string(), "mail".into()];
+        let open = |l: &[(&str, isize)]| l.iter().map(|(a, w)| (a.to_string(), *w)).collect::<Vec<_>>();
+        let one = row(&pins, &open(&[("game", 1), ("mail", 2), ("notes", 3)]), &[]);
+        assert_eq!(ids(&one), ["files", "mail", "game", "notes"]);
+        // Windows lists them in another order now, and one has a second window.
+        let two = row(&pins, &open(&[("notes", 3), ("game", 1), ("notes", 9), ("paint", 4)]), &one);
+        assert_eq!(ids(&two), ["files", "mail", "game", "notes", "paint"]);
+        assert_eq!(two[3].windows, [3, 9]);
+        assert_eq!(ids(&row(&pins, &[], &two)), ["files", "mail"]);
+    }
+}
