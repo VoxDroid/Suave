@@ -1,4 +1,4 @@
-//! Ears for the bars at the top: what is being played, as the height of `BANDS` bars, about a hundred times a second.
+//! Ears for the bars at the top: what is being played, as the height of `BANDS` bars, sixty times a second.
 //!
 //! `Stream` asks Windows for the sound, `Meter` turns it into heights and knows nothing about Windows.
 //! Only the heights leave this module; the sound itself is overwritten a moment later.
@@ -15,6 +15,9 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::System::Threading::*;
 
 pub const BANDS: usize = 28;
+/// How often there is a new picture of the bars while anything plays: as often as the eye can use. The ear is their clock, so that a
+/// beat does not wait for a second one.
+pub const PICTURE: Duration = Duration::from_micros(16_667);
 
 /// A handle to wait on, closed with its owner.
 struct Handle(HANDLE);
@@ -85,8 +88,8 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
     let mut meter = Meter::new(48_000);
     let mut stream: Option<Stream> = None;
     let mut looked: Option<Instant> = None;
-    // When Windows last delivered, and up to when the meter has been given something.
-    let (mut heard, mut fed) = (Instant::now(), Instant::now());
+    // When Windows last delivered, up to when the meter has been given something, and when it last made a picture.
+    let (mut heard, mut fed, mut made) = (Instant::now(), Instant::now(), Instant::now());
     loop {
         if looked.is_none_or(|t| t.elapsed() >= LOOK) {
             looked = Some(Instant::now());
@@ -113,7 +116,8 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
             fed = now;
         }
         if meter.due() {
-            if let Some(bars) = meter.frame() {
+            let passed = now - std::mem::replace(&mut made, now);
+            if let Some(bars) = meter.frame(passed.as_secs_f32()) {
                 if !stop.is_set() {
                     post(bars);
                 }
@@ -122,12 +126,14 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
         // A program may hold a stream open and play nothing through it. Waking for every packet of that
         // is waste; a few can be looked at together.
         let doze = !meter.lit && meter.still == LONG && now - heard < GAP;
-        // Otherwise the timer only matters while bars are up: they have to fall even when Windows goes quiet.
-        if doze || meter.lit {
-            wake_in(&timer, if doze { DOZE } else { Duration::from_millis(10) });
+        // While there is something to show, a timer asks: Windows delivers far more often than the bars are shown, and they have to
+        // fall even when it goes quiet. In silence it is Windows that says when there is something again.
+        let timed = doze || meter.lit || meter.still < LONG && now - heard < GAP;
+        if timed {
+            wake_in(&timer, if doze { DOZE } else { PICTURE });
         }
-        let handles = [stop.0, timer.0, ready.0];
-        let woke = unsafe { WaitForMultipleObjects(&handles[..if doze { 2 } else { 3 }], false, LOOK.as_millis() as u32) };
+        let handles = [stop.0, if timed { timer.0 } else { ready.0 }];
+        let woke = unsafe { WaitForMultipleObjects(&handles, false, LOOK.as_millis() as u32) };
         if woke == WAIT_OBJECT_0 || woke == WAIT_FAILED {
             return Ok(());
         }
@@ -483,9 +489,11 @@ impl Meter {
     fn due(&self) -> bool {
         self.fresh as f32 >= self.rate / 110.0
     }
-    /// The next picture; nothing when it would be another one with every bar down.
-    fn frame(&mut self) -> Option<[f32; BANDS]> {
-        let dt = (self.fresh as f32 / self.rate).min(0.1);
+    /// The next picture, `passed` seconds after the one before; nothing when it would be another one with every bar down.
+    fn frame(&mut self, passed: f32) -> Option<[f32; BANDS]> {
+        // By the clock and not by what has come in: Windows brings one piece or two between two pictures, and what falls would go down
+        // in uneven steps. But after a silence, not much more than what has been heard.
+        let dt = passed.min(self.fresh as f32 / self.rate + 0.01).min(0.1);
         self.fresh = 0;
         let mut aim = [0.0; BANDS];
         // In silence there is nothing to work out, and the gain waits.
@@ -563,7 +571,7 @@ mod tests {
                 m.push(s((block * step + i) as f32 / rate as f32));
             }
             if m.due() {
-                out.extend(m.frame());
+                out.extend(m.frame(0.01));
             }
         }
         out
@@ -809,6 +817,27 @@ mod tests {
         assert_eq!(read(&plain(0x55, 2, 16)), None);
     }
 
+    #[test]
+    fn bars_fall_evenly_between_the_pieces_of_windows() {
+        let mut m = Meter::new(48_000);
+        play(&mut m, 48_000, 1.0, |t| 0.3 * (TAU * 1000.0 * t).sin());
+        // Silence from here: a piece every 10 ms, a picture every 16.7, so there are one or two new pieces in each.
+        let (mut fed, mut before, mut falls) = (0, 0.0, vec![]);
+        for k in 1..40 {
+            let upto = k * 5 / 3 * 480;
+            (fed..upto).for_each(|_| m.push(0.0));
+            fed = upto;
+            let now = loudest(&m.frame(PICTURE.as_secs_f32()).unwrap_or_default());
+            // Once the longest look holds nothing of the tone any more.
+            if k > 9 && now > 0.02 {
+                falls.push(now / before);
+            }
+            before = now;
+        }
+        let even = (-PICTURE.as_secs_f32() / 0.13).exp();
+        assert!(falls.len() > 8 && falls.iter().all(|f| (f - even).abs() < 0.01), "{even}: {falls:?}");
+    }
+
     /// Not a check but a measurement: `cargo test --release -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -822,12 +851,42 @@ mod tests {
             let (mut first, mut half) = (None, None);
             for block in 0..50 {
                 (0..480).for_each(|i| m.push(0.01 * (TAU * hz * (block * 480 + i) as f32 / 48_000.0).sin()));
-                let v = m.frame().map_or(0.0, |f| f[band]);
+                let v = m.frame(0.01).map_or(0.0, |f| f[band]);
                 let ms = (block + 1) * 10;
                 first = first.or((v > 0.05).then_some(ms));
                 half = half.or((v > 0.5).then_some(ms));
             }
             println!("{hz:>5} Hz (bar {band:>2}): shows after {first:?} ms of sound, half height after {half:?} ms");
+        }
+    }
+
+    /// What the thread costs with its sleeps, which the next one does not count: asked as often as before, and as now.
+    #[test]
+    #[ignore]
+    fn what_a_second_of_listening_costs() {
+        let timer = Handle::timer().unwrap();
+        let mut s = music();
+        let sound: Vec<f32> = (0..48_000 * 4).map(|i| s(i as f32 / 48_000.0)).collect();
+        let cycles = || {
+            let mut c = 0;
+            unsafe { windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(GetCurrentThread(), &mut c).unwrap() };
+            c
+        };
+        for pace in [Duration::from_millis(10), PICTURE] {
+            let mut m = Meter::new(48_000);
+            let (mut fed, mut pictures) = (0, 0);
+            let (start, from) = (Instant::now(), cycles());
+            while start.elapsed() < Duration::from_secs(3) {
+                wake_in(&timer, pace);
+                unsafe { WaitForSingleObject(timer.0, 100) };
+                let now = ((start.elapsed().as_secs_f64() * 48_000.0) as usize).min(sound.len());
+                sound[fed..now].iter().for_each(|s| m.push(*s));
+                fed = now;
+                if m.due() {
+                    pictures += m.frame(pace.as_secs_f32()).is_some() as u32;
+                }
+            }
+            println!("every {pace:?}: {:.2} M cycles a second, {} pictures a second", (cycles() - from) as f64 / 3e6, pictures / 3);
         }
     }
 
@@ -842,7 +901,7 @@ mod tests {
             let mut n = 0;
             for block in sound.chunks(rate as usize / 100) {
                 block.iter().for_each(|s| m.push(*s));
-                n += m.frame().is_some() as u32;
+                n += m.frame(0.01).is_some() as u32;
             }
             let each = start.elapsed().as_secs_f64() / n as f64;
             println!("{rate}: {:.1} µs a picture, {:.3}% of a core at 100 a second", each * 1e6, each * 100.0 * 100.0);

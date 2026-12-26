@@ -47,6 +47,14 @@ the parts that changed. Three pictures take turns on the screen, so the one pain
 box of the clip that nothing reaches is not clipped to at all, and a picture that would be the same is not handed over. A tour with
 `SUAVE_EXACT` set, and its round `exact`, paint every picture once more as a whole and compare the two, pixel for pixel.
 
+## Music
+
+The bars in the bar are not painted: they are visuals of DirectComposition, in a tree of their own above the picture, and only their
+height and how visible they are is said again. Said this way it costs about half of what it costs to say it to the compositor that shows
+the picture, and no work of the graphics card here. The ear is their clock, sixty times a second, so that a beat waits for no second one,
+and nothing is sent for what has not changed. A bar falls by the time that has passed and not by the sound that has come in, or it would
+fall in uneven steps. The spectrum and the line of the song in the open panel are painted, but alone.
+
 ## Text
 
 Letters are placed by the middle of their capitals and not by the line box, which is why a word and an icon side by side look level. Digits all

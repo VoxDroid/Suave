@@ -92,7 +92,7 @@ impl Shell {
 
     /// Does Windows show the bars? For pictures of the shell they have to be painted.
     pub fn beams(&self) -> bool {
-        (!self.discreet || self.humming_only) && self.g.back.bars.is_some()
+        (!self.discreet || self.humming_only) && self.g.back.beams()
     }
     /// The boxes in which its bars move, if they are there at all. They touch neither the edge of the bar nor anything else in it.
     pub(super) fn music_strips(&self) -> Vec<Rect> {
@@ -143,9 +143,13 @@ impl Shell {
     /// at all for bars that have not changed.
     pub fn sway(&mut self, up: f32) {
         let shown = if self.prefs.music == crate::prefs::Music::Bars { self.tuned() } else { 0.0 };
+        if shown == 0.0 && !self.g.back.lit() {
+            return;
+        }
         let (room, k, accent, veil) = (self.sea, self.g.scale, self.theme.accent, self.veil.0);
         let all: Vec<_> = (0..self.levels.len()).map(|n| (self.beam(n, shown), self.stands(n, room))).collect();
-        let Some(bars) = &mut self.g.back.bars else { return };
+        // Where they cannot be made, the next picture paints them.
+        let Some(bars) = self.g.back.bars() else { return self.touch() };
         if self.swayed.0 != accent {
             self.swayed.0 = accent;
             let _ = bars.colour(accent);
@@ -154,7 +158,8 @@ impl Shell {
             for (side, r) in at.into_iter().enumerate() {
                 let i = n * 2 + side;
                 let r = r.map(|r| rect(((r.x) * k).round(), ((r.y + up) * k).round(), (r.w * k).round(), (r.h * k).round()));
-                let place = r.unwrap_or(rect(-99.0, -99.0, 3.0, 28.0));
+                // As large as the others where it is not seen: its cut is that of the bar across.
+                let place = r.unwrap_or(rect(-99.0, -99.0, (3.0 * k).round(), (28.0 * k).round()));
                 let _ = bars.set(i, place, h * k, if r.is_some() { seen * veil } else { 0.0 });
                 if self.swayed.1.len() <= i {
                     self.swayed.1.push(Rect::default());
@@ -165,6 +170,7 @@ impl Shell {
                 }
             }
         }
+        let _ = bars.send();
     }
 
     /// The pill with the time, and the timer in it while one runs.

@@ -916,6 +916,11 @@ impl Shell {
         self.swell();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
+    /// Is the music moving the bars? Then there is news of it as often as it can be shown, and the ear is the clock. In a silent
+    /// stretch of a song it is not, and whatever else moves goes at its own pace.
+    pub fn paced(&self) -> bool {
+        self.listening && self.levels.iter().any(|l| l.moving())
+    }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
         // Arcs that Windows still shows go after a picture or two more, also when nothing else would ask for one.
@@ -988,13 +993,18 @@ impl Shell {
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
-    /// Can the picture stay as it is but for the bars of the music and the two rings?
+    /// Is the panel of the song open and still? Nothing comes to lie on it, so its spectrum and its line can be painted by themselves.
+    pub(crate) fn song_alone(&self) -> bool {
+        self.home_in.x == 1.0 && self.open == Some(Panel::Home)
+    }
+    /// Can the picture stay as it is but for the music and the two rings?
     fn is_quiet(&self) -> bool {
-        // As a liquid the music moves the edge of everything, and in the panel it is seen a second time.
-        let small = self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
+        let panel = self.song_alone();
+        // As a liquid the music moves the edge of everything, but not while the panel is out.
+        let small = panel || self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
         // The song and the switcher come down over what stands in the bar: painted by itself, it would lie on top of them.
         let over = self.song_in.x > 0.0 || self.switch_in.x > 0.0;
-        !self.busy() && !over && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
+        !self.busy() && !over && (panel || !self.waving()) && (small || !self.levels.iter().any(|s| s.moving()))
     }
     /// Let `dt` seconds pass for the bars of the music alone.
     pub fn hum(&mut self, dt: f32) {

@@ -3,8 +3,9 @@
 //! when it is ready.
 use crate::os::{earn_focus, hwnd, id, taskbar, toast};
 use crate::setup::LEAVE;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
+use std::time::Duration;
 use windows::core::{w, Error, Result, BOOL, GUID, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
@@ -379,6 +380,18 @@ pub fn pump() {
 /// Until something arrives, or so many milliseconds.
 pub fn doze(most: u32) {
     unsafe { MsgWaitForMultipleObjectsEx(None, most, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+}
+/// The same for a short time that has to be kept: `doze` can be late by the whole time between two ticks of Windows.
+pub fn nap(most: Duration) {
+    thread_local!(static TIMER: OnceCell<Option<HANDLE>> = const { OnceCell::new() });
+    let made = || unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).ok() };
+    let Some(timer) = TIMER.with(|t| *t.get_or_init(made)) else { return doze(most.as_millis() as u32) };
+    // Negative means from now, in tenths of a microsecond.
+    let due = -(most.as_nanos() as i64 / 100);
+    unsafe {
+        let _ = SetWaitableTimer(timer, &due, 0, None, None, false);
+        MsgWaitForMultipleObjectsEx(Some(&[timer]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
 }
 
 #[cfg(test)]

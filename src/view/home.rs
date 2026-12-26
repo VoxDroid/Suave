@@ -39,8 +39,7 @@ impl Shell {
         self.turning("song", title, true, rect(r.x, y0 + 2.0, r.w, 28.0), 20.0, 700, t.text, Left);
         self.turning("artist", artist, true, rect(r.x, y0 + 32.0, r.w, 22.0), 14.0, 500, t.dim, Left);
         self.part(p, 2, from);
-        self.spectrum(rect(r.x, y0 + 64.0, r.w, 48.0));
-        self.progress(rect(r.x, y0 + 122.0, r.w, 22.0));
+        self.draw_song_strip();
         self.part(p, 3, from);
         let c = rect(r.x, y0 + TALL - 48.0, r.w, 48.0).split(3, 8.0);
         let playing = track.as_ref().is_some_and(|t| t.playing);
@@ -56,6 +55,16 @@ impl Shell {
         if self.open != Some(Panel::Home) {
             self.spots.truncate(spots);
         }
+    }
+    /// What of the panel moves as long as the song plays: its spectrum, its line and the times below. Nothing else is in this box.
+    pub(super) fn song_strip(&self) -> Rect {
+        let x = (self.g.w / 2.0 - HOME_W / 2.0).round() + EDGE + TALL + 24.0;
+        rect(x - 2.0, BAR + 8.0 + 62.0, MIDDLE + 4.0, 104.0)
+    }
+    pub(super) fn draw_song_strip(&mut self) {
+        let r = self.song_strip();
+        self.spectrum(rect(r.x + 2.0, r.y + 2.0, MIDDLE, 48.0));
+        self.progress(rect(r.x + 2.0, r.y + 60.0, MIDDLE, 22.0));
     }
     fn spectrum(&mut self, r: Rect) {
         let n = self.levels.len();
