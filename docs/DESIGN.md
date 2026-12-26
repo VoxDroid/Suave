@@ -24,6 +24,7 @@ view/     what the bar and each panel look like                           shell 
 whole     what is only needed when there is no other shell                desk    the desktops of Windows, and the two stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
 setup     installing and removing                                         sys     the threads, and the one line back to the shell
+planner   the list, the timer and the stopwatch of the home panel         ending  the session screen
 ```
 
 ## The shape
@@ -66,6 +67,16 @@ what is under the pointer, is worked out in `shell/overview/layout.rs`, which as
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
+
+## The list, the timer, the colour
+
+A running timer or stopwatch wakes the program only when what is shown changes, once a second, and only the pill's time is painted.
+The end wakes it whether or not anything is seen. The to-do list is read when it is first looked at or added to, and written by a
+thread a moment after a change.
+
+The colour picker is a thread of its own for as long as the picking lasts (`os/pick.rs`): a window over all screens with no picture,
+which only takes the clicks, and a small one beside the pointer that shows the pixels around it. Only those few pixels are copied,
+and nothing is left of it afterwards.
 
 ## Newer versions
 

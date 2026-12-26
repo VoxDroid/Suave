@@ -54,6 +54,11 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 ![The dock](docs/images/dock.webp)
 
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
+- **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
+  the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.
+- **Session screen** behind the power button: lock, sleep, sign out, hibernate, restart, shut down, by mouse or arrow keys, with a
+  second press for what ends the session. It says which programs mark unsaved work in their title or ask Windows to wait.
+- **Colour picker** in quick settings: a loupe follows the pointer on every screen, a click copies the pixel as `#RRGGBB`.
 - **Desktops** glide from one to the next while the wallpaper and the bar stand still.
 - **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
@@ -88,7 +93,8 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 | Memory reserved | about 85 MB, of which 47 MB belong to the graphics driver |
 | The guard | 1 MB |
 
-No browser engine, no service, no account. By itself Suave sends nothing anywhere. It opens your browser when you ask it to
+No browser engine, no service, no account. The to-do list is a small file, `todo.txt`, beside the settings in
+`%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere. It opens your browser when you ask it to
 search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on
 (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.
 
