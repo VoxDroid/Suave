@@ -19,6 +19,17 @@ pub fn row(pins: &[String], open: &[(String, isize)], was: &[App]) -> Vec<App> {
     all
 }
 
+/// A title without the little wheel that some programs turn in front of it. Nobody needs to see that in the bar, and every turn of it
+/// would cost a new picture.
+pub fn steady(title: &str) -> &str {
+    let wheel = |c: char| matches!(c, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}' | '\u{2722}'..='\u{273F}' | '\u{00B7}' | '|' | '/' | '-' | '\\' | '*');
+    let mut rest = title.chars();
+    match (rest.next(), rest.next()) {
+        (Some(c), Some(' ')) if wheel(c) => rest.as_str().trim_start(),
+        _ => title,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,22 +48,6 @@ mod tests {
         assert_eq!(two[3].windows, [3, 9]);
         assert_eq!(ids(&row(&pins, &[], &two)), ["files", "mail"]);
     }
-}
-
-/// A title without the little wheel that some programs turn in front of it. Nobody needs to see that in the bar, and every turn of it
-/// would cost a new picture.
-pub fn steady(title: &str) -> &str {
-    let wheel = |c: char| matches!(c, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}' | '\u{2722}'..='\u{273F}' | '\u{00B7}' | '|' | '/' | '-' | '\\' | '*');
-    let mut rest = title.chars();
-    match (rest.next(), rest.next()) {
-        (Some(c), Some(' ')) if wheel(c) => rest.as_str().trim_start(),
-        _ => title,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::steady;
     #[test]
     fn a_wheel_in_a_title_stands_still() {
         for t in ["\u{280B} Building", "\u{2819} Building", "\u{2733} Building", "- Building", "Building"] {
