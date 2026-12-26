@@ -40,6 +40,10 @@ pub struct Catalogue {
     pub pins: Vec<String>,
     /// Those of the pins that are not among `apps`.
     loose: Vec<Loose>,
+    /// Of Suave's own pins, those that lead nowhere just now: an app that was removed, a file that is gone.
+    pub gone: Vec<String>,
+    /// Suave's own list of pins as it is written down, if it is.
+    pub own: Option<Vec<String>>,
 }
 /// A pin that stands for itself, and how its windows are known.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,10 +53,7 @@ struct Loose {
     app: String,
     exe: String,
 }
-/// Windows does not tell upper from lower case, neither in paths nor in app ids.
-fn same(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b) || (!a.is_ascii() && a.to_lowercase() == b.to_lowercase())
-}
+use crate::base::pins::{self, same};
 fn begins(s: &str, with: &str) -> bool {
     s.get(..with.len()).is_some_and(|s| same(s, with))
 }
@@ -147,6 +148,14 @@ impl Catalogue {
     pub fn name(&self, id: &str) -> Option<&str> {
         self.get(id).map(|a| a.name.as_str())
     }
+    /// The program in a file behind an app, if there is one: it can be run as an administrator, and its folder opened.
+    pub fn exe<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        match self.get(id) {
+            Some(a) => Some(a.exe.as_str()).filter(|e| !e.is_empty()),
+            // A pin or a window that stands for itself.
+            None => Some(id).filter(|id| is_exe(id) && Path::new(id).is_absolute()),
+        }
+    }
 }
 
 /// Is this something to be started, as far as its shortcut tells?
@@ -161,7 +170,7 @@ fn wanted(id: &str, name: &str, target: &str, arguments: &str) -> bool {
     !name.is_empty() && !web(id) && !web(target) && !removes && !shows_folder && !PAPERS.iter().any(|p| same(p, ending))
 }
 /// On a server: one that is not there lets whoever asks wait for some twenty seconds. Nobody is asked for this.
-pub(super) fn remote(path: &str) -> bool {
+pub fn remote(path: &str) -> bool {
     let path = path.strip_prefix(r"\\?\").or_else(|| path.strip_prefix(r"\\.\")).unwrap_or(path);
     match path.as_bytes() {
         [b'\\', b'\\', ..] => true,
@@ -295,7 +304,19 @@ fn pin(apps: &[App], item: &IShellItem2) -> Loose {
 /// Everything, from shell:AppsFolder. Takes a while (aim for below 300 ms); COM is initialised by the caller.
 pub fn load() -> Catalogue {
     let mut apps = installed().unwrap_or_default();
-    let (pins, loose) = pinned(&apps);
+    let (pins, mut loose) = pinned(&apps);
+    let mut gone = vec![];
+    let own = saved_pins();
+    // Suave's own pins that are no apps are found out about here, on a thread that may wait for a disk.
+    for id in own.iter().flatten().cloned() {
+        if apps.iter().any(|a| same(&a.id, &id)) || loose.iter().any(|l| same(&l.pin, &id)) {
+            continue;
+        }
+        match item(&id) {
+            Some(i) => loose.push(Loose { pin: id, ..pin(&apps, &i) }),
+            None => gone.push(id),
+        }
+    }
     // Some installers leave two shortcuts to one program under one name. The one that is pinned stays.
     let is_pinned = |a: &App| pins.contains(&a.id);
     let mut k = 1;
@@ -307,7 +328,23 @@ pub fn load() -> Catalogue {
             _ => k += 1,
         }
     }
-    Catalogue { apps, pins, loose }
+    Catalogue { apps, pins, loose, gone, own }
+}
+
+fn pins_file() -> PathBuf {
+    super::home().join("dock.txt")
+}
+/// Suave's own list of pins. None: there is none yet, and Windows' will do for a beginning.
+pub fn saved_pins() -> Option<Vec<String>> {
+    std::fs::read_to_string(pins_file()).ok().map(|t| pins::read(&t))
+}
+/// The old file stays until the new one is complete.
+pub fn save_pins(all: &[String]) {
+    let file = pins_file();
+    let new = file.with_extension("new");
+    if file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, pins::write(all)).is_ok() {
+        let _ = std::fs::rename(&new, &file);
+    }
 }
 
 const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
@@ -773,6 +810,24 @@ pub fn refresh_variables() {
 /// Start an app by its id, or a program by its path. A second one if it runs already.
 /// Windows may take a moment for it, or ask the user something, so better not from the thread that draws.
 pub fn launch(id: &str) -> bool {
+    start(id, false)
+}
+/// The same with the rights of an administrator, for which Windows asks first.
+pub fn launch_as_admin(id: &str) -> bool {
+    start(id, true)
+}
+/// Show the folder a program lies in, with the program marked. Not on the thread that draws.
+pub fn show_in_folder(path: &str) {
+    unsafe {
+        let mut list = std::ptr::null_mut();
+        if SHParseDisplayName(&HSTRING::from(path), None, &mut list, 0, None).is_ok() && !list.is_null() {
+            window::allow();
+            let _ = SHOpenFolderAndSelectItems(list, None, 0);
+            CoTaskMemFree(Some(list as _));
+        }
+    }
+}
+fn start(id: &str, admin: bool) -> bool {
     let Some(item) = item(id) else { return false };
     let Ok(list) = (unsafe { SHGetIDListFromObject(&item) }) else { return false };
     // A program that is started by its path may expect to be in its own folder; a shortcut knows better.
@@ -786,6 +841,7 @@ pub fn launch(id: &str) -> bool {
         fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpDirectory: if place.is_empty() { PCWSTR::null() } else { PCWSTR(place.as_ptr()) },
         lpIDList: list as _,
+        lpVerb: if admin { windows::core::w!("runas") } else { PCWSTR::null() },
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -817,7 +873,7 @@ mod tests {
             app("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal", ""),
             app(EXPLORER, "File Explorer", r"C:\WINDOWS\explorer.exe"),
         ];
-        Catalogue { apps, pins: vec!["Google.Gravity".into()], loose: vec![] }
+        Catalogue { apps, pins: vec!["Google.Gravity".into()], ..Default::default() }
     }
     #[test]
     fn windows_find_a_pin_that_is_no_app() {
@@ -954,8 +1010,16 @@ mod tests {
         assert_eq!(Catalogue::default().owner("a", "b"), "b");
     }
     #[test]
+    fn only_a_program_in_a_file_has_a_folder_and_an_administrator() {
+        let c = some();
+        assert_eq!(c.exe("brave"), Some(r"C:\Program Files\Brave\brave.exe"));
+        assert_eq!(c.exe("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"), None);
+        assert_eq!(c.exe(r"D:\Tools\foo.exe"), Some(r"D:\Tools\foo.exe"));
+        assert_eq!((c.exe("foo.exe"), c.exe(r"C:\pins\Dark.lnk"), c.exe("")), (None, None, None));
+    }
+    #[test]
     fn letters_of_several_bytes_do_no_harm() {
-        let c = Catalogue { apps: vec![app("ÄÖ", "ä", r"C:\Ä\Öko.exe"), app("é", "e", r"C:\Ä\x\é.exe")], pins: vec![], loose: vec![] };
+        let c = Catalogue { apps: vec![app("ÄÖ", "ä", r"C:\Ä\Öko.exe"), app("é", "e", r"C:\Ä\x\é.exe")], ..Default::default() };
         for exe in [r"C:\ä\öko.exe", r"C:\Ä", r"C:\Ä\ö", "Ä", "\\", r"C:\Ä\x\é\é.exe"] {
             c.owner("Ä", exe);
         }
