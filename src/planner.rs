@@ -334,7 +334,12 @@ impl Shell {
             crate::sys::write_list_now(&self.planner.list.written());
         }
     }
-    pub fn list_read(&mut self, text: String) {
+    pub fn list_read(&mut self, text: Option<String>) {
+        let Some(text) = text else {
+            // Asked again the next time somebody looks.
+            self.planner.wanted = false;
+            return;
+        };
         let early = !self.planner.list.tasks.is_empty();
         self.planner.list.take_over(List::read(&text));
         self.planner.loaded = true;

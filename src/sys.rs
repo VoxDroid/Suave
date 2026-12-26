@@ -35,8 +35,8 @@ pub enum Msg {
     Key(keys::Key),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
-    /// The to-do list as it was written down.
-    Notes(String),
+    /// The to-do list as it was written down; nothing if it could not be read just now.
+    Notes(Option<String>),
     /// What the loupe found.
     Picked(pick::Picked),
     /// Whether this computer can hibernate.
@@ -75,8 +75,18 @@ impl Link {
 fn list_file() -> std::path::PathBuf {
     crate::os::home().join("todo.txt")
 }
-/// Far more than the list can hold; a file that is larger is not ours.
+/// Far more than the list is meant to hold; a file that is larger is left alone.
 const LIST_MOST: u64 = 64 << 10;
+/// The list in a file: empty where there is none yet, and nothing if it cannot be read whole.
+fn read_list_from(file: &std::path::Path) -> Option<String> {
+    let f = match std::fs::File::open(file) {
+        Ok(f) => f,
+        Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then(String::new),
+    };
+    let mut text = String::new();
+    f.take(LIST_MOST + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LIST_MOST).then_some(text)
+}
 /// Which writing is the newest, so that a slow one never puts back what was before.
 static WRITING: (AtomicU32, Mutex<u32>) = (AtomicU32::new(0), Mutex::new(0));
 /// The old file stays until the new one is complete.
@@ -192,16 +202,8 @@ impl Services {
         if self.discreet {
             return;
         }
-        self.link.later("notes", |l| {
-            let mut text = String::new();
-            // One that cannot be read is left alone: nothing is written over it until a read has worked.
-            match std::fs::File::open(list_file()).map(|f| f.take(LIST_MOST).read_to_string(&mut text)) {
-                Ok(Err(_)) => return,
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return,
-                _ => {}
-            }
-            l.tell(Msg::Notes(text));
-        });
+        // One that cannot be read is left alone: nothing is written over it until a read has worked.
+        self.link.later("notes", |l| l.tell(Msg::Notes(read_list_from(&list_file()))));
     }
     pub fn write_list(&self, text: String) {
         let n = WRITING.0.fetch_add(1, SeqCst) + 1;
@@ -281,6 +283,10 @@ mod tests {
         put_list(&file, 2, "second");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "third");
         assert!(!file.with_extension("new").exists());
+        assert_eq!(read_list_from(&file).as_deref(), Some("third"));
+        assert_eq!(read_list_from(&dir.join("none.txt")).as_deref(), Some(""));
+        std::fs::write(&file, "x".repeat(LIST_MOST as usize + 1)).unwrap();
+        assert_eq!(read_list_from(&file), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

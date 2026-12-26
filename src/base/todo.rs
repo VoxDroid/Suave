@@ -1,7 +1,7 @@
 //! The to-do list: what is on it, in which order, and the small file it is kept in. Open ones stand before the ticked ones.
 
+/// No more than this can be added, and no line longer than that. What somebody wrote into the file by hand is all kept.
 pub const MOST: usize = 100;
-/// Letters in one line of it.
 pub const LONGEST: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,10 +18,10 @@ pub struct List {
     next: u32,
 }
 
-/// One line, without what cannot be shown and not too long. Nothing for an empty one.
-fn tidy(text: &str) -> Option<String> {
+/// One line, without what cannot be shown and not longer than `most`. Nothing for an empty one.
+fn tidy(text: &str, most: usize) -> Option<String> {
     let t: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let t: String = t.trim().chars().take(LONGEST).collect();
+    let t: String = t.trim().chars().take(most).collect();
     let t = t.trim_end();
     (!t.is_empty()).then(|| t.to_string())
 }
@@ -42,7 +42,7 @@ impl List {
         if self.tasks.len() >= MOST {
             return None;
         }
-        let t = self.make(tidy(text)?, false);
+        let t = self.make(tidy(text, LONGEST)?, false);
         let key = t.key;
         self.tasks.insert(self.open(), t);
         Some(key)
@@ -75,7 +75,8 @@ impl List {
         self.tasks.insert(to, t);
         true
     }
-    /// "- [ ] buy milk", one to a line. Lines without a box are open ones; what else stands there is left out.
+    /// "- [ ] buy milk", one to a line. A line without a box is an open one; only empty lines are left out, so that nothing that
+    /// was written there is lost when the list is written again.
     pub fn read(text: &str) -> List {
         let mut all = List::default();
         let mut done = vec![];
@@ -87,14 +88,12 @@ impl List {
                 Some("[x]" | "[X]") => (&line[3..], true),
                 _ => (line, false),
             };
-            if all.tasks.len() + done.len() < MOST && !line.starts_with('#') {
-                if let Some(t) = tidy(rest) {
-                    let t = all.make(t, ticked);
-                    if ticked {
-                        done.push(t);
-                    } else {
-                        all.tasks.push(t);
-                    }
+            if let Some(t) = tidy(rest, usize::MAX) {
+                let t = all.make(t, ticked);
+                if ticked {
+                    done.push(t);
+                } else {
+                    all.tasks.push(t);
                 }
             }
         }
@@ -107,11 +106,9 @@ impl List {
     /// What was added before the file had been read goes after what stands in it.
     pub fn take_over(&mut self, mut read: List) {
         for t in std::mem::take(&mut self.tasks) {
-            if let Some(key) = read.add(&t.text) {
-                if t.done {
-                    read.toggle(key);
-                }
-            }
+            let new = read.make(t.text, t.done);
+            let to = if new.done { read.tasks.len() } else { read.open() };
+            read.tasks.insert(to, new);
         }
         *self = read;
     }
@@ -176,13 +173,15 @@ mod tests {
         assert_eq!(texts(&List::read(&text)), texts(&l));
         // Written by hand.
         let l = List::read("\u{feff}# my list\n\n[X] done\n* plain line\n- [ ]   spaced  \r\n- [ ] \n");
-        assert_eq!(texts(&l), [("plain line", false), ("spaced", false), ("done", true)]);
+        assert_eq!(texts(&l), [("# my list", false), ("plain line", false), ("spaced", false), ("done", true)]);
     }
     #[test]
-    fn it_has_an_end() {
-        let many = "x\n".repeat(1000);
+    fn it_has_an_end_but_loses_nothing() {
+        let many = format!("{}{}\n", "x\n".repeat(150), "long ".repeat(80));
         let mut l = List::read(&many);
-        assert_eq!((l.tasks.len(), l.add("more")), (MOST, None));
+        assert_eq!((l.tasks.len(), l.add("more")), (151, None));
+        assert_eq!(List::read(&l.written()).written(), l.written());
+        assert_eq!(l.tasks[150].text.len(), 399);
         let mut l = List::default();
         assert_eq!((l.add("  "), l.add("\t\n")), (None, None));
         l.add(&"é".repeat(500));
