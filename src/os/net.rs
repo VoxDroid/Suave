@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::{IInspectable, Interface, GUID, HSTRING, PCWSTR};
+use windows::core::{w, IInspectable, Interface, GUID, HSTRING, PCWSTR};
 use windows::Devices::Bluetooth::{BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationCollection, DeviceInformationKind};
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
@@ -14,6 +14,7 @@ use windows::Foundation::{IReference, TypedEventHandler};
 use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation, NetworkStatusChangedEventHandler};
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows_collections::{IIterable, IMapView};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -156,8 +157,12 @@ unsafe extern "system" fn notified(data: *mut L2_NOTIFICATION_DATA, context: *mu
 struct Wlan(HANDLE);
 impl Wlan {
     fn open(heard: &Arc<Heard>) -> Option<Wlan> {
+        // Some servers do not have it, and calling a function of a library that is not there ends the program.
+        if unsafe { LoadLibraryExW(w!("wlanapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() {
+            return None;
+        }
         let (mut version, mut handle) = (0, HANDLE::default());
-        // Fails where the service is stopped or missing.
+        // Fails where the service is stopped.
         if unsafe { WlanOpenHandle(2, None, &mut version, &mut handle) } != 0 {
             return None;
         }
