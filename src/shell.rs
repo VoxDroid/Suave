@@ -361,6 +361,12 @@ fn stage_of(m: &Screen) -> (i32, i32, i32, i32) {
     os::room(m.id).unwrap_or((m.x, m.y, m.w, m.h))
 }
 
+/// Where the windows go. A tour that is only there for its pictures (SUAVE_UNSEEN) stays out of the way of whoever sits at the computer.
+fn aside(stage: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let far = if std::env::var_os("SUAVE_UNSEEN").is_some() { -30_000 } else { 0 };
+    (stage.0 + far, stage.1, stage.2, stage.3)
+}
+
 impl Shell {
     /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
     pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
@@ -370,7 +376,7 @@ impl Shell {
         }
         let monitor = os::screens().into_iter().next().ok_or_else(windows::core::Error::empty)?;
         let stage = stage_of(&monitor);
-        let (show, input) = win::pair(stage)?;
+        let (show, input) = win::pair(aside(stage))?;
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
         let dark = os::wishes().dark;
         let prefs = Prefs::load();
@@ -2086,7 +2092,7 @@ impl Shell {
         let made = || {
             let m = os::screens().into_iter().next()?;
             let stage = stage_of(&m);
-            let (show, input) = win::pair(stage).ok()?;
+            let (show, input) = win::pair(aside(stage)).ok()?;
             let Ok(g) = Gfx::new(os::hwnd(show), stage.2, stage.3, m.scale) else {
                 win::destroy(show);
                 win::destroy(input);

@@ -61,5 +61,5 @@ Windows changes them, Suave notices and leaves the change to Windows.
 ## Trying it out
 
 `suave --tour <folder>` opens everything once, checks some of it, saves pictures of what it drew and writes down how long every picture took. It
-takes nothing away from a copy that runs. `cargo test` covers what can be decided without looking; tests that would disturb the person at the
+takes nothing away from a copy that runs, and with `SUAVE_UNSEEN` set it does not even show. `cargo test` covers what can be decided without looking; tests that would disturb the person at the
 computer are marked `ignore`.

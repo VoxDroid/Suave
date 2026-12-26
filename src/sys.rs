@@ -76,6 +76,7 @@ pub struct Services {
     questions: Sender<(u64, String)>,
     pulse: Sender<bool>,
     link: Link,
+    discreet: bool,
 }
 impl Services {
     /// `whole`: the notification area is ours as well.
@@ -131,15 +132,16 @@ impl Services {
         });
         let me = Services {
             sound: sound::start(link.post(Msg::Sound)),
-            media: media::start(link.post(Msg::Track)),
+            // A tour brings its own music, and nobody's notifications are shown on it.
+            media: if discreet { channel().0 } else { media::start(link.post(Msg::Track)) },
             net: net::start(link.post(Msg::Net)),
             light: light::start(link.post(Msg::Light)),
-            // On a tour nobody's notifications are shown.
             toast: if discreet { channel().0 } else { toast::start(link.post(Msg::Toast)) },
             icons,
             questions,
             pulse,
             link,
+            discreet,
         };
         if whole {
             tray::start(me.link.post(Msg::Tray));
@@ -162,7 +164,7 @@ impl Services {
         let _ = self.pulse.send(on);
     }
     pub fn listen(&self, on: bool) {
-        if on {
+        if on && !self.discreet {
             ear::listen(self.link.post(Msg::Bands));
         } else {
             ear::stop();
