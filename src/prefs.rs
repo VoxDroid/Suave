@@ -257,6 +257,8 @@ macro_rules! settings {
             }
             /// Name and value of every setting there is something to say about.
             fn lines(&self) -> Vec<(&'static str, String)> {
+                // A setting that is not named below would never be written down: then this does not build.
+                let Prefs { $($name: _),+ } = self;
                 [$(($key, Kind::in_file(&self.$name))),+].into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
             }
         }

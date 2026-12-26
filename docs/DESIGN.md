@@ -39,6 +39,14 @@ a panel share one speed. The contents are laid out once and scaled with the pane
 A window can let every click through or none. So there are two of the same size: the face that shows and never feels, and the skin that feels
 and never shows. The skin is cut to where something is drawn; everywhere else clicks reach the program below.
 
+## Pictures
+
+Everything is drawn anew for every picture, but not all of it is painted. What is drawn is first written down as a list, and set beside
+the list of the picture before (`base/damage.rs`): only the boxes where the two differ are painted, clipped to, and handed to Windows as
+the parts that changed. Three pictures take turns on the screen, so the one painted next also gets what changed in the two before it. A
+box of the clip that nothing reaches is not clipped to at all, and a picture that would be the same is not handed over. A tour with
+`SUAVE_EXACT` set, and its round `exact`, paint every picture once more as a whole and compare the two, pixel for pixel.
+
 ## Text
 
 Letters are placed by the middle of their capitals and not by the line box, which is why a word and an icon side by side look level. Digits all
@@ -83,7 +91,8 @@ nobody can see any more, is marked on its app until it has been looked at.
 
 ## Settings
 
-`suave.toml` holds them, every line on its own, so that a wrong or unknown one costs nothing else; words that meant a speed or a size
+`suave.toml` holds them, every line on its own, so that a wrong or unknown one costs nothing else. It is TOML and read by
+`base/flat.rs`, which the tests hold to a full TOML parser; words that meant a speed or a size
 before still mean it. A choice counts at once and is written down a moment later, and only what it touches is made anew. A saved look is
 `look.toml` beside it: only what is seen comes out of that file, never where the web is searched or what is asked of GitHub. An address of
 one's own is only opened when it is http or https with `%s` for the words.
