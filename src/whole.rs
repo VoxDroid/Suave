@@ -91,7 +91,7 @@ impl Shell {
     /// Take over the keys. Without the taskbar gone they stay with Windows.
     pub fn begin_whole(&mut self) {
         if self.whole.on {
-            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true });
+            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks() });
         }
     }
     pub fn end_whole(&mut self) {
@@ -240,6 +240,7 @@ impl Shell {
 
     pub fn on_key(&mut self, k: Key) {
         match k {
+            Key::Overview => self.overview(),
             Key::Win | Key::Search => {
                 self.unhide();
                 self.show(Some(Panel::Start));
@@ -309,6 +310,7 @@ impl Shell {
     }
     /// The first press goes to the window before this one, every other one step on, and around at the ends.
     fn switch(&mut self, by: i32) {
+        self.over_drop();
         if self.whole.switch.is_none() {
             let all = self.stack();
             if all.is_empty() {

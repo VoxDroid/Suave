@@ -1,6 +1,7 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod bar;
 mod home;
+mod overview;
 mod quick;
 mod start;
 mod whole;
@@ -83,8 +84,11 @@ impl Shell {
         self.fit = ((0.0, 0.0), 1.0);
         let shape = self.shape();
         let pane = self.pane();
-        let pane = Pane { shade: pane.shade * smooth(self.bar_in.x), ..pane };
+        // Around the overview the frame and what is in it are one surface, without a shadow between them.
+        let open = self.over.as_ref().map_or(0.0, |o| o.openness(self.g.w) * o.alpha);
+        let pane = Pane { shade: pane.shade * smooth(self.bar_in.x) * (1.0 - open), ..pane };
         self.g.liquid(soften(&outline(&shape)), self.theme.body, &pane, self.glass.x)?;
+        self.draw_overview();
         // What stands in the bar comes down with it.
         let flow = smooth(self.bar_in.x);
         self.veil.0 = smooth(flow * 2.5 - 1.5);

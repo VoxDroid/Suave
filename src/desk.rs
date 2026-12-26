@@ -1,5 +1,7 @@
 //! Going from one desktop to another. Windows would slide the whole screen and take our own windows away
 //! while it does, so it is told to switch at once, behind a stage on which only the windows glide.
+//! The overview of all desktops has a stage of its own, in `desk/over.rs`, made of the same things.
+pub mod over;
 use crate::motion::Spring;
 use crate::os::reg::{self, Root};
 use crate::os::{earn_focus, hwnd, id, spawn};
@@ -131,23 +133,23 @@ fn name(d: &IDesktop) -> Result<GUID> {
 }
 
 /// A window as it stands on its desktop.
-#[derive(Clone, Copy, Debug)]
-struct Seen {
-    h: isize,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub h: isize,
     /// `None` for what is shown on every desktop.
-    desk: Option<usize>,
+    pub desk: Option<usize>,
     /// What is seen of it, without the invisible edges that are there to be grabbed.
-    at: RECT,
+    pub at: RECT,
     /// The radius of its corners, and whether it throws a shadow.
-    round: f32,
-    shade: bool,
-    active: bool,
+    pub round: f32,
+    pub shade: bool,
+    pub active: bool,
 }
-struct View {
-    count: usize,
-    now: usize,
+pub struct View {
+    pub count: usize,
+    pub now: usize,
     /// Front to back.
-    windows: Vec<Seen>,
+    pub windows: Vec<Seen>,
 }
 
 fn attribute<T: Default>(h: HWND, what: DWMWINDOWATTRIBUTE) -> Option<T> {
@@ -317,6 +319,19 @@ impl Desks {
     pub fn create(&self) {
         let _ = self.ask.send(Ask::Create);
     }
+    /// What can be seen on every desktop within `area` and below the window `below`. The answer comes later.
+    pub fn look(&self, area: RECT, below: isize) -> Receiver<View> {
+        let (tx, rx) = channel();
+        let _ = self.ask.send(Ask::View(area, below, tx));
+        rx
+    }
+    /// Go there behind a stage, which is above everything. `landed` once it is gone.
+    pub fn switch_behind(&self, to: usize) -> Receiver<bool> {
+        self.change(to, true)
+    }
+    pub fn landed(&self) {
+        let _ = self.ask.send(Ask::Landed);
+    }
     pub fn remove(&self, i: usize) {
         let _ = self.ask.send(Ask::Remove(i));
     }
@@ -339,9 +354,7 @@ impl Desks {
         self.view(EVERYWHERE, 0).map_or(vec![], |v| v.windows.iter().map(|w| (w.h, w.desk)).collect())
     }
     fn view(&self, area: RECT, below: isize) -> Option<View> {
-        let (tx, rx) = channel();
-        self.ask.send(Ask::View(area, below, tx)).ok()?;
-        rx.recv_timeout(Duration::from_millis(150)).ok()
+        self.look(area, below).recv_timeout(Duration::from_millis(150)).ok()
     }
 }
 fn answer(shell: &mut Option<Shell>, a: Ask) {
@@ -839,6 +852,16 @@ pub fn by_keys(from: usize, to: usize) {
 }
 pub fn new_by_keys() {
     crate::os::keys::press(&[VK_LWIN, VK_LCONTROL, VK_D]);
+}
+/// What the desktops are called: the names somebody gave them, or their places.
+pub fn names(n: usize) -> Vec<String> {
+    let (all, _) = noted();
+    let given = |g: &GUID| {
+        let [a, b, c, d, e, f, h, i] = g.data4;
+        let at = format!(r"{KEY}\Desktops\{{{:08X}-{:04X}-{:04X}-{a:02X}{b:02X}-{c:02X}{d:02X}{e:02X}{f:02X}{h:02X}{i:02X}}}", g.data1, g.data2, g.data3);
+        reg::text(Root::User, &at, "Name").filter(|s| !s.is_empty())
+    };
+    (0..n).map(|i| all.get(i).and_then(given).unwrap_or_else(|| format!("Desktop {}", i + 1))).collect()
 }
 /// How many desktops there are and which one is shown, from the registry. Costs next to nothing.
 pub fn noted_now() -> (usize, usize) {

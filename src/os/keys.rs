@@ -26,6 +26,8 @@ pub enum Key {
     App(usize),
     /// Win+Ctrl+Left and Right: -1 or 1
     Desk(i32),
+    /// Win+Tab: all desktops at once.
+    Overview,
     /// Alt+Tab, pressed once or repeated while Alt is held; backwards with Shift.
     Next,
     Back,
@@ -49,6 +51,8 @@ pub struct Take {
     pub desks: bool,
     pub tab: bool,
     pub volume: bool,
+    /// Win+Tab.
+    pub overview: bool,
 }
 
 const LWIN: u16 = VK_LWIN.0;
@@ -192,6 +196,7 @@ impl Machine {
             }
         }
         let key = match VIRTUAL_KEY(vk) {
+            VK_TAB if take.overview && !self.tabbing && win() && !held(SHIFT) && !held(CTRL) && !held(ALT) => return Some(Key::Overview),
             VK_TAB if take.tab => {
                 // Ctrl+Alt+Tab and Win+Tab are something else, and AltGr is Ctrl+Alt.
                 let ours = self.tabbing || held(ALT) && !held(CTRL) && !win();
@@ -232,7 +237,7 @@ struct Wish {
     /// ... and can be sent messages.
     thread: u32,
 }
-static WISH: Mutex<Wish> = Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false }, post: None, alive: false, thread: 0 });
+static WISH: Mutex<Wish> = Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false, overview: false }, post: None, alive: false, thread: 0 });
 
 struct Live {
     machine: Machine,
@@ -429,7 +434,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    const ALL: Take = Take { win: true, desks: true, tab: true, volume: true };
+    const ALL: Take = Take { win: true, desks: true, tab: true, volume: true, overview: false };
     const LSHIFT: u16 = VK_LSHIFT.0;
     const LCTRL: u16 = VK_LCONTROL.0;
     const TAB: u16 = VK_TAB.0;
@@ -542,6 +547,16 @@ mod tests {
         assert_eq!((d.opened.as_slice(), d.down.len()), (&[LALT][..], 0));
     }
     #[test]
+    fn win_and_tab_show_all_desktops() {
+        let mut d = Desk::new(Take { overview: true, ..ALL });
+        // Held, it is still once; and the Start menu stays where it is.
+        assert_eq!(d.keys(&[W, T, T, T, -T, -W]), [Key::Overview]);
+        assert_eq!(d.keys(&[W, T, -W, -T]), [Key::Overview]);
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        // With more keys it is something else, and Alt+Tab is what it was.
+        assert_eq!(d.keys(&[W, SH, T, -T, -SH, -W, W, C, T, -T, -C, -W, A, T, -T, -A]), [Key::Next, Key::Choose]);
+    }
+    #[test]
     fn only_what_was_asked_for() {
         let mut d = Desk::new(Take { volume: true, ..Default::default() });
         assert_eq!(d.keys(&[W, -W, W, 83, -83, -W, A, T, -T, -A, W, C, LEFT, -LEFT, -C, -W]), []);
@@ -610,7 +625,7 @@ mod tests {
                     blind = !blind;
                     whole = false;
                 } else if lossy && roll < 6 {
-                    d.machine.set(Take { win: dice.below(2) == 0, desks: dice.below(2) == 0, tab: dice.below(2) == 0, volume: true });
+                    d.machine.set(Take { win: dice.below(2) == 0, desks: dice.below(2) == 0, tab: dice.below(2) == 0, volume: true, overview: dice.below(2) == 0 });
                     whole = false;
                 } else if roll < 8 {
                     d.now += 3000;
