@@ -54,6 +54,7 @@ pub struct Gfx {
     dc: ID2D1DeviceContext,
     swap: IDXGISwapChain2,
     ready: HANDLE,
+    #[cfg_attr(not(feature = "tour"), allow(dead_code))]
     target: ID2D1Bitmap1,
     pub back: Backing,
     write: IDWriteFactory,
@@ -330,6 +331,7 @@ impl Gfx {
         }
     }
     /// What was drawn last, for looking at it.
+    #[cfg(feature = "tour")]
     pub fn copy(&self) -> Result<Picture> {
         unsafe {
             let size = self.target.GetPixelSize();

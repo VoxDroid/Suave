@@ -394,6 +394,11 @@ impl Shell {
     }
     /// Written by a thread.
     fn write_list(&mut self) {
+        if self.planner.unread {
+            // It could not be read a moment ago, and what stands in it is not lost for that. Once more, and then what is new here
+            // goes after it.
+            return self.want_list();
+        }
         if self.planner.kept && self.planner.loaded {
             self.planner.known = self.planner.list.written();
             self.sys.write_list(self.planner.known.clone());
@@ -401,24 +406,26 @@ impl Shell {
     }
     /// Before the end, at once, if something waits to be written: a thread that is still writing would be ended half way.
     pub fn planner_close(&mut self) {
-        if self.planner.kept && self.planner.loaded && (self.planner.save_at.is_some() || !crate::sys::list_settled()) {
+        if self.planner.kept && self.planner.loaded && !self.planner.unread && (self.planner.save_at.is_some() || !crate::sys::list_settled()) {
             crate::sys::write_list_now(&self.planner.list.written());
         }
     }
     pub fn list_read(&mut self, text: Option<String>) {
         self.planner.asking = false;
         let Some(text) = text else {
-            // Asked again the next time somebody looks. Until it has been read, nothing is written over it.
-            if !self.planner.loaded {
-                self.planner.unread = true;
-                if !self.planner.list.tasks.is_empty() && self.open.is_none() {
-                    self.say("To do", LISTED, "Not written down", "The file todo.txt cannot be read", 6);
-                }
+            // Asked again the next time somebody looks or changes something. Until it has been read, nothing is written over it.
+            self.planner.unread = true;
+            if self.planner.list.written() != self.planner.known && self.open.is_none() {
+                self.say("To do", LISTED, "Not written down", "The file todo.txt cannot be read", 6);
             }
             return;
         };
         self.planner.unread = false;
         if std::mem::replace(&mut self.planner.loaded, true) && text == self.planner.known {
+            if self.planner.list.written() != text {
+                // Kept back while the file could not be read.
+                self.save_list_soon();
+            }
             return;
         }
         let more = self.planner.list.take_over(&self.planner.known, &text);

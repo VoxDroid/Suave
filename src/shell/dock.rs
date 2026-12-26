@@ -521,7 +521,8 @@ impl Shell {
     }
     fn keep_pins(&self) {
         // A tour writes nothing down about what is made up.
-        if let (false, Some(own)) = (self.discreet, &self.dock.pins) {
+        // Nor is a list written over that is there and could not be read.
+        if let (false, Some(own)) = (self.discreet || self.apps.unread, &self.dock.pins) {
             apps::save_pins(own);
         }
     }

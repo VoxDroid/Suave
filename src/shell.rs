@@ -18,7 +18,6 @@ use crate::motion::{lerp, Spring, Swap};
 use crate::newer::Newer;
 use crate::os::keys::Key;
 use crate::os::pick;
-use crate::os::picture::Picture;
 use crate::os::toast::Toast;
 use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
@@ -915,6 +914,8 @@ impl Shell {
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
         let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0 && self.planner.ticking == 0;
+        // A clock or title that has just begun to turn over in the last picture is counted from the next one on.
+        let still = still && !self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving());
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
@@ -1048,6 +1049,7 @@ impl Shell {
         s.x
     }
     /// Let everything arrive that is on its way.
+    #[cfg(feature = "tour")]
     pub fn rest(&mut self) {
         (0..40).for_each(|_| self.advance(0.03));
     }
@@ -1321,6 +1323,10 @@ impl Shell {
         self.seek = None;
         self.settings.typing = false;
         self.deeds(None);
+        if p.is_some() {
+            // The panel gets the pointer now, and with it the end of a pull.
+            self.over_let_go();
+        }
         // A menu goes with its panel, and the pictures of windows make way for whatever else comes out.
         if was == Some(Panel::Menu) && p != was || p.is_some() && p != Some(Panel::Menu) {
             self.bud_close();
@@ -1419,6 +1425,7 @@ impl Shell {
         self.dirty = true;
     }
     /// For pictures of both. Windows itself is left as it is.
+    #[cfg(feature = "tour")]
     pub fn wear(&mut self, dark: bool) {
         self.dark = dark;
         self.recolour();
@@ -1598,6 +1605,7 @@ impl Shell {
         }
     }
     /// For the tour: click on something as a hand would, by way of the same events.
+    #[cfg(feature = "tour")]
     pub fn poke(&mut self, id: &Id) -> bool {
         let Some(r) = self.spots.iter().rev().find(|s| s.0 == *id).map(|s| s.1) else { return false };
         let k = self.monitor.scale;
@@ -1608,6 +1616,7 @@ impl Shell {
         true
     }
     /// Would the invisible window take a click here?
+    #[cfg(feature = "tour")]
     pub fn takes(&self, x: f32, y: f32) -> bool {
         let k = self.monitor.scale;
         let (x, y) = ((x * k) as i32, (y * k) as i32);
@@ -1713,6 +1722,10 @@ impl Shell {
         let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_));
         self.turn(None, ours);
         if !ours {
+            if self.over.is_some() {
+                // As without the overview: what was started gets a moment to come to the front.
+                self.hand_back = Some(Instant::now() + Duration::from_millis(2500));
+            }
             self.over_leave(None, None);
         }
         match h.what {
@@ -2550,8 +2563,10 @@ impl Shell {
             }
             Msg::Apps(mut c) => {
                 // Suave's pins; the first time, those of Windows are taken for them.
-                let first = self.dock.pins.is_none() && c.own.is_none();
-                self.dock.pins = self.dock.pins.take().or(c.own.take()).or_else(|| Some(c.pins.clone()).filter(|p| !p.is_empty()));
+                // While the list cannot be read, Windows' pins are shown and nothing is written.
+                let first = self.dock.pins.is_none() && c.own.is_none() && !c.unread;
+                let mended = self.apps.unread && !c.unread;
+                self.dock.pins = self.dock.pins.take().filter(|_| !mended).or(c.own.take()).or_else(|| Some(c.pins.clone()).filter(|p| !p.is_empty() && !c.unread));
                 self.apps = c;
                 self.show_pins();
                 if let (true, false, Some(pins)) = (first, self.discreet, &self.dock.pins) {
@@ -2791,7 +2806,8 @@ impl Shell {
         win::show(self.input, true);
         self.look();
     }
-    pub fn copy(&self) -> Result<Picture> {
+    #[cfg(feature = "tour")]
+    pub fn copy(&self) -> Result<crate::os::picture::Picture> {
         self.g.copy()
     }
     pub fn today(&self) -> Date {

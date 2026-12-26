@@ -286,10 +286,10 @@ fn uninstall_from(p: &Places, keep: bool) -> Result<(), String> {
     match &p.home {
         Some(home) if !keep && home.exists() => {
             if let Err(e) = std::fs::remove_dir_all(home) {
-                left.push(format!("Your settings in {} could not be deleted: {e}", home.display()));
+                left.push(format!("Your settings and your to-do list in {} could not be deleted: {e}", home.display()));
             }
         }
-        Some(home) if home.exists() => say(&format!("  Your settings are still in {}", home.display())),
+        Some(home) if home.exists() => say(&format!("  Your settings and your to-do list are still in {}", home.display())),
         _ => {}
     }
     if left.is_empty() {

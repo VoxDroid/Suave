@@ -45,6 +45,8 @@ pub struct Catalogue {
     pub gone: Vec<String>,
     /// Suave's own list of pins as it is written down, if it is.
     pub own: Option<Vec<String>>,
+    /// That list is there but cannot be read.
+    pub unread: bool,
 }
 /// A pin that stands for itself, and how its windows are known.
 #[derive(Clone, Debug, PartialEq)]
@@ -307,7 +309,9 @@ pub fn load() -> Catalogue {
     let (pins, mut loose) = pinned(&apps);
     let mut gone = vec![];
     // A list that is there but cannot be read now is not to be taken for none, or Windows' pins would be written over it.
-    let own = saved_pins(&pins_file()).unwrap_or_else(|_| Some(pins.clone()));
+    let own = patiently(|| saved_pins(&pins_file()));
+    let unread = own.is_err();
+    let own = own.unwrap_or_default();
     // Suave's own pins that are no apps are found out about here, on a thread that may wait for a disk.
     for id in own.iter().flatten().cloned() {
         if apps.iter().any(|a| same(&a.id, &id)) || loose.iter().any(|l| same(&l.pin, &id)) {
@@ -329,11 +333,21 @@ pub fn load() -> Catalogue {
             _ => k += 1,
         }
     }
-    Catalogue { apps, pins, loose, gone, own }
+    Catalogue { apps, pins, loose, gone, own, unread }
 }
 
 fn pins_file() -> PathBuf {
     super::home().join("dock.txt")
+}
+/// At signing in somebody else may hold a file for a moment.
+fn patiently<T>(f: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..4 {
+        if let Ok(t) = f() {
+            return Ok(t);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    f()
 }
 /// Suave's own list of pins. None: there is none yet, and Windows' will do for a beginning.
 fn saved_pins(file: &Path) -> std::io::Result<Option<Vec<String>>> {

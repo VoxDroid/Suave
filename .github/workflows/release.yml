@@ -25,7 +25,7 @@ jobs:
         run: |
           $version = ((cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'suave').version
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw "The tag is $env:GITHUB_REF_NAME, but Cargo.toml says $version." }
-      - run: cargo test --locked
+      - run: cargo test --locked --features tour
       - run: cargo build --locked --release --bin suave
       - name: Pack
         id: pack

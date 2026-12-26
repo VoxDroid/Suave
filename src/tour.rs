@@ -579,6 +579,15 @@ impl Tour {
             Part("hum"),
             Wait(9000),
             Shot("26-hum"),
+            // A clock that turns over is not left behind by the bars.
+            Now(|s| {
+                if let Some(w) = s.swaps.get_mut("clock") {
+                    w.now = w.now.chars().map(|c| if c.is_ascii_digit() { '7' } else { c }).collect();
+                }
+                s.touch();
+            }),
+            Wait(900),
+            Check("the clock turns over while music plays", |s| s.swaps.get("clock").is_some_and(|w| w.t.x == 1.0 && !w.now.starts_with("7:77"))),
             // The dock follows the hand all the same.
             Now(|s| {
                 s.near = true;
@@ -805,6 +814,32 @@ impl Tour {
             Wait(600),
             Shot("44-over-dropped"),
             Check("a pulled window is on the other desktop", |s| s.over.as_ref().is_some_and(|o| o.wins[0].h == 1 && o.wins[0].desk == Some(2))),
+            Now(|s| {
+                let (from, to) = (s.over_spot(Zone::Window(1, 2)), s.over_spot(Zone::Desk(0)));
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
+                s.over_hand(Ev::Move, to);
+            }),
+            Wait(200),
+            Check("a window is in the hand", |s| s.over_holds()),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(700),
+            Check("a panel takes it out of the hand", |s| !s.over_holds() && !s.busy() && s.over.as_ref().is_some_and(|o| o.wins.iter().any(|w| w.h == 1 && w.desk == Some(2)))),
+            Now(|s| {
+                s.show(None);
+                s.say("Timer", "a tour", "Time is up", "The timer has ended", 9);
+            }),
+            Wait(900),
+            Now(|s| {
+                let at = mid(s, &Id::News);
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(400),
+            Now(|s| {
+                let at = mid(s, &Id::Hush);
+                click_at(s, at, Button::Left);
+            }),
+            Check("a notification over the miniatures takes a click", |s| s.whole.now.is_none() && s.over_up()),
+            Wait(500),
             Check("the button makes a desktop", |s| s.poke(&Id::Over(Zone::Add)) && s.over.as_ref().is_some_and(|o| o.desks == 4) && s.desks.0 == 4),
             Wait(60),
             Shot("45-over-added-mid"),

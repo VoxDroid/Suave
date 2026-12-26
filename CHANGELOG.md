@@ -4,6 +4,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.2.0
 
+- **Every shortcut on one sheet**: Win + /, with a search
+- **All desktops at once**: Win + Tab, with live windows that can be pulled from one to another
 - **Make it yours**: many more settings, on pages of their own, and looks that are one click away
 - **The dock shows an app's windows live**, and a right click brings its recent files and more
 - Pins of its own, moved by pulling icons, and marks for apps that ask for attention

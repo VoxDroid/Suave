@@ -19,6 +19,7 @@ mod sheet;
 mod shell;
 mod sys;
 mod theme;
+#[cfg_attr(not(feature = "tour"), path = "notour.rs")]
 mod tour;
 mod view;
 mod whole;
@@ -41,16 +42,19 @@ const HELP: &str = "suave [what]
   (nothing)       start; or open the search of the copy that runs already
   --install       take the place of the taskbar and the Start menu of Windows, for good
   --uninstall [--keep]
-                  give them back and remove Suave and its settings; --keep leaves the settings
+                  give them back and remove Suave, its settings and the to-do list; --keep leaves those two
   --update        fetch the newest version from GitHub and put it in the place of the installed one
   --quit          end the copy that runs
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
-  --tour <folder> [panels | pages | music | whole | motion | film | hands | sheet | overview | update | home]
-                  show everything, or one round of it, save pictures, time every frame, and end
-  --tour <folder> show <folder of wallpapers>
-                  the pictures for the project page: nothing in them is from this computer
   --version";
+
+const TOUR: &str = "
+  --tour <folder> [round]
+                  show everything, or one round of it (panels, pages, music, whole, motion, film, hands, sheet, overview,
+                  settings, update, dock, home, and when asked for: hum, idle), save pictures, time every frame, and end
+  --tour <folder> show <folder of wallpapers>
+                  the pictures for the project page: nothing in them is from this computer";
 
 /// After a pause the first picture is one small step on, not as many as the pause was long.
 const FIRST: f32 = 1.0 / 240.0;
@@ -85,7 +89,7 @@ fn main() {
     };
     match args.first().map(String::as_str) {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
-        Some("--help" | "-h" | "/?") => return println!("{HELP}"),
+        Some("--help" | "-h" | "/?") => return println!("{HELP}{}", if cfg!(feature = "tour") { TOUR } else { "" }),
         Some("--update") => std::process::exit(os::update::command()),
         _ => {}
     }

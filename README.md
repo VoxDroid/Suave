@@ -1,13 +1,13 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
-<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 1.5 MB.</p>
+<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 2 MB.</p>
 
 <p align="center"><img src="docs/images/open.webp" width="100%" alt="The bar grows into the home panel with music and a calendar, and flows back again"></p>
 
 The bar, the dock and every panel are **one shape** around your screen. A panel is not a window that pops up: the edge of the screen swells
 until there is room for it, and flows back when you are done. Everything takes its colour from your wallpaper.
 
-> **0.1, early.** It has been tested with one screen. It is careful with your taskbar and brings it back even after a crash, but expect rough edges.
+> **0.2, early.** It has been tested with one screen. It is careful with your taskbar and brings it back even after a crash, but expect rough edges.
 
 ## Install
 
@@ -53,6 +53,8 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 
 ![The dock](docs/images/dock.webp)
 
+![Every shortcut on one sheet](docs/images/keys.webp)
+
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
 - **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
   the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.
@@ -87,7 +89,7 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 
 | | |
 |---|---|
-| The program | 1.5 MB, one file |
+| The program | 2 MB, one file |
 | Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
 | Processor while nothing happens | about 0.1 % of one core |
 | Processor while music plays in the bar | 3 to 4 % of one core |

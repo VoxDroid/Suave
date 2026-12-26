@@ -111,6 +111,6 @@ never an older version. It is not signed, so this trusts whoever can publish a r
 
 ## Trying it out
 
-`suave --tour <folder>` opens everything once, checks some of it, saves pictures of what it drew and writes down how long every picture took. It
+Built with `--features tour`, `suave --tour <folder>` opens everything once, checks some of it, saves pictures of what it drew and writes down how long every picture took. It
 takes nothing away from a copy that runs, and with `SUAVE_UNSEEN` set it does not even show. `cargo test` covers what can be decided without looking; tests that would disturb the person at the
 computer are marked `ignore`.

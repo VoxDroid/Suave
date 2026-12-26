@@ -241,7 +241,7 @@
         $arguments = '--install'
         if ($choice -eq 'R') {
             $arguments = '--uninstall --keep'
-            if (-not $wish -and (Ask 'Keep your settings of Suave, in case you come back? [Y]es [N]o' 'YN' 'Y') -eq 'N') { $arguments = '--uninstall' }
+            if (-not $wish -and (Ask 'Keep your settings and to-do list of Suave, in case you come back? [Y]es [N]o' 'YN' 'Y') -eq 'N') { $arguments = '--uninstall' }
         }
         Write-Host
 

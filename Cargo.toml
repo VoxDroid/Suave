@@ -9,6 +9,10 @@ edition = "2021"
 rust-version = "1.90"
 publish = false
 
+[features]
+# `--tour`: shows everything, checks it and times every picture. Not in what is published, as it is only for working on Suave.
+tour = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde"] }

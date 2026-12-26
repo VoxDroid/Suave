@@ -604,7 +604,7 @@ impl Shell {
                 if let Some(d) = &self.links {
                     d.landed();
                 }
-            } else if ours {
+            } else if ours && self.hand_back.is_none() {
                 self.over_hand_back();
             }
         }
@@ -811,6 +811,18 @@ impl Shell {
         self.touch();
     }
 
+    /// The pointer is somebody else's now. A window in the hand goes back to where it came from.
+    pub fn over_let_go(&mut self) {
+        let Some(o) = &mut self.over else { return };
+        (o.pressed, o.onto) = (None, None);
+        if let Some(d) = o.drag.take().filter(|d| d.on) {
+            let home = o.places.get(d.from).zip(o.wins.iter().find(|w| w.h == d.h)).map(|(c, w)| layout::small(at(c), self.g.w, w.at));
+            if let (Some(home), Some((_, fly))) = (home, &mut o.fly) {
+                aim(fly, home);
+            }
+        }
+    }
+
     /// What happens to the overview. `false`: not its business.
     pub fn over_event(&mut self, e: &Ev) -> bool {
         if self.over.is_none() {
@@ -854,6 +866,10 @@ impl Shell {
                     return false;
                 }
                 self.mouse = Some((x, y));
+                if matches!(self.under(), Some(Id::News | Id::Hush)) {
+                    // A notification hangs over the miniatures.
+                    return false;
+                }
                 self.over_point(x, y);
                 let z = layout::hit(&self.over_zones(), x, y);
                 self.down = self.under();
@@ -873,7 +889,7 @@ impl Shell {
             }
             Ev::Release(b, x, y) => {
                 let (x, y) = units(x, y);
-                if !up || y < BAR && !busy {
+                if !up || y < BAR && !busy || matches!(self.down, Some(Id::News | Id::Hush)) {
                     return false;
                 }
                 win::let_go();
@@ -895,16 +911,7 @@ impl Shell {
             }
             Ev::Lost => {
                 if !win::holds(self.input) {
-                    if let Some(o) = &mut self.over {
-                        (o.pressed, o.onto) = (None, None);
-                        // Back to where it came from.
-                        if let Some(d) = o.drag.take().filter(|d| d.on) {
-                            let home = o.places.get(d.from).zip(o.wins.iter().find(|w| w.h == d.h)).map(|(c, w)| layout::small(at(c), self.g.w, w.at));
-                            if let (Some(home), Some((_, fly))) = (home, &mut o.fly) {
-                                aim(fly, home);
-                            }
-                        }
-                    }
+                    self.over_let_go();
                 }
                 false
             }
@@ -940,11 +947,18 @@ impl Shell {
         }
     }
     /// For the tour: what a pointer would do, in units.
+    #[cfg(feature = "tour")]
     pub fn over_hand(&mut self, e: fn(i32, i32) -> Ev, at: (f32, f32)) {
         let k = self.monitor.scale;
         self.event(e((at.0 * k) as i32, (at.1 * k) as i32));
     }
+    /// For the tour: is a window in the hand, or on its way back?
+    #[cfg(feature = "tour")]
+    pub fn over_holds(&self) -> bool {
+        self.over.as_ref().is_some_and(|o| o.fly.is_some() || o.drag.as_ref().is_some_and(|d| d.on))
+    }
     /// For the tour: the middle of something.
+    #[cfg(feature = "tour")]
     pub fn over_spot(&self, z: Zone) -> (f32, f32) {
         self.spots.iter().rev().find(|s| s.0 == Id::Over(z)).map_or((-1.0, -1.0), |s| s.1.middle())
     }
