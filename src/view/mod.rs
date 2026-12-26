@@ -1,8 +1,10 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod about;
 mod bar;
+mod ending;
 mod home;
 mod overview;
+mod planner;
 mod quick;
 mod sheet;
 mod start;
@@ -80,6 +82,15 @@ mod i {
         SYNC 0xE895
         DOWNLOAD 0xE896
         WARNING 0xE7BA
+        CALENDAR 0xE787
+        LIST 0xE9D5
+        TIMER 0xE916
+        FLAG 0xE7C1
+        REFRESH 0xE72C
+        MINUS 0xE738
+        SIGN_OUT 0xF3B1
+        HIBERNATE 0xE823
+        PICKER 0xEF3C
     }
 }
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -87,6 +98,8 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 
 impl Shell {
     pub fn draw(&mut self) -> windows::core::Result<()> {
+        let now = std::time::Instant::now();
+        self.planner.drawn = (self.tick_now(now), self.face_now(now));
         if self.quiet && self.g.settled() {
             self.draw_parts();
             return Ok(());
@@ -111,6 +124,7 @@ impl Shell {
         self.draw_dock();
         self.draw_home();
         self.draw_sheet();
+        self.draw_session();
         self.draw_song();
         self.draw_switch();
         self.draw_news();
@@ -140,6 +154,14 @@ impl Shell {
             self.g.only(rect(r.x - 4.0, 8.0, r.w + 8.0, 28.0), body, &pane, glass);
             self.headline();
             self.g.done();
+        }
+        // The timer in the pill counts while nothing else moves.
+        if self.planner.ticking > 0 && self.planner.drawn.0.is_some() {
+            let spots = self.spots.len();
+            self.g.only(self.planner.seat, body, &pane, glass);
+            self.island();
+            self.g.done();
+            self.spots.truncate(spots);
         }
         // Every picture that takes a turn has to get the rings as they are now.
         if self.prefs.meters && self.ringing > 0 {

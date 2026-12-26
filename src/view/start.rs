@@ -174,6 +174,8 @@ impl Shell {
                     let g = match other {
                         What::Copy(_) => i::SUM,
                         What::Web(_) => i::GLOBE,
+                        What::Timer(_) | What::Stopwatch => i::TIMER,
+                        What::Todo(_) => i::LIST,
                         _ if h.note == "Folder" => i::FOLDER,
                         _ => i::FILE,
                     };

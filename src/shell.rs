@@ -6,19 +6,23 @@ use crate::base::field::{Field, To};
 use crate::base::find::{address, encode, score};
 use crate::base::rect::Rect;
 use crate::base::sum;
+use crate::base::{clockwork, todo};
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
+use crate::ending::Ending;
 use crate::gfx::Gfx;
 use crate::glass::{plain, Look, Pane};
 use crate::liquid::{Shape, WAVES};
 use crate::motion::{Spring, Swap};
 use crate::newer::{Newer, DAILY};
 use crate::os::keys::Key;
+use crate::os::pick;
 use crate::os::picture::Picture;
 use crate::os::toast::Toast;
 use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
+use crate::planner::{self, Planner};
 use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
 use crate::row::{row, steady, App};
 use crate::sheet::Sheet;
@@ -34,7 +38,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const BAR: f32 = 44.0;
 pub const GAP: f32 = 10.0;
-pub const HOME_W: f32 = 776.0;
+pub const HOME_W: f32 = 836.0;
 pub const HOME_H: f32 = 264.0;
 pub const SONG: (f32, f32) = (440.0, 34.0);
 pub const QUICK_W: f32 = 400.0;
@@ -83,6 +87,8 @@ pub enum Panel {
     Start,
     /// All shortcuts, under the bar.
     Sheet,
+    /// Lock, sleep and the other ways to stop, out of the pill.
+    Session,
 }
 /// What quick settings show: everything at a glance, or one thing in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,6 +168,30 @@ pub enum Id {
     Over(overview::layout::Zone),
     /// The button on the About page: look, or update.
     Update,
+    /// The names beside the pages of the home panel.
+    Rail(usize),
+    /// The timer in the pill.
+    Tick,
+    /// One line of the to-do list, its cross, the field below it and the button that takes the ticked ones away.
+    Task(u32),
+    TaskOff(u32),
+    NewTask,
+    ClearDone,
+    /// Timer or stopwatch.
+    Counting(bool),
+    Preset(u32),
+    Minus,
+    Plus,
+    Longer(u32),
+    Primary,
+    Reset,
+    Lap,
+    /// The power button, which opens the session screen, and what only that screen has.
+    Power,
+    SignOut,
+    Hibernate,
+    /// Pick a colour from the screen.
+    Pick,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +200,10 @@ pub enum What {
     File(String),
     Copy(String),
     Web(String),
+    /// Seconds.
+    Timer(u32),
+    Stopwatch,
+    Todo(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -274,6 +308,10 @@ pub struct Shell {
     pub switch_in: Spring,
     pub news_in: Spring,
     pub sheet: Sheet,
+    pub planner: Planner,
+    pub ending: Ending,
+    /// A tour asked for the loupe; it never takes the screen.
+    pub picking: bool,
     pub whole: Whole,
     /// What was shown last, for the way out.
     pub last_news: Option<Toast>,
@@ -480,6 +518,9 @@ impl Shell {
             switch_in: part(0.0),
             news_in: part(0.0),
             sheet: Sheet::default(),
+            planner: Planner::default(),
+            ending: Ending::default(),
+            picking: false,
             whole: Whole { on: whole, ..Default::default() },
             last_news: None,
             last_switch: None,
@@ -610,7 +651,8 @@ impl Shell {
             .chain(self.save_at)
             .chain(self.leaving)
             .chain(self.whole.due())
-            .chain(self.hand_back);
+            .chain(self.hand_back)
+            .chain(self.planner_due(now));
         for t in times {
             left = left.min(t.saturating_duration_since(now));
         }
@@ -643,6 +685,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.newer_tick(now);
+        self.planner_tick(now);
         if self.renew.is_some_and(|t| t <= now) {
             self.renew = None;
             self.rebuild();
@@ -750,6 +793,10 @@ impl Shell {
             &self.sheet.coming,
             &self.sheet.turn,
             &self.sheet.scroll,
+            &self.planner.turn,
+            &self.planner.scroll,
+            &self.ending.coming,
+            &self.ending.light,
         ];
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
@@ -762,11 +809,12 @@ impl Shell {
                 .chain([&self.music_in])
                 .chain(self.mark.iter().flatten())
                 .chain(self.anims.values())
+                .chain(self.planner.rows.values())
                 .any(|s| s.moving())
     }
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
-        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0;
+        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.planner.ticking == 0;
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
@@ -789,6 +837,7 @@ impl Shell {
         self.quiet = self.is_quiet();
         self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
         self.titling = self.titling.saturating_sub(1);
+        self.planner.ticking = self.planner.ticking.saturating_sub(1);
         self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
@@ -838,6 +887,10 @@ impl Shell {
             &mut self.sheet.coming,
             &mut self.sheet.turn,
             &mut self.sheet.scroll,
+            &mut self.planner.turn,
+            &mut self.planner.scroll,
+            &mut self.ending.coming,
+            &mut self.ending.light,
         ];
         for s in springs
             .into_iter()
@@ -845,6 +898,7 @@ impl Shell {
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
             .chain(self.mark.iter_mut().flatten())
             .chain(self.anims.values_mut())
+            .chain(self.planner.rows.values_mut())
         {
             s.step(dt * pace);
         }
@@ -921,7 +975,7 @@ impl Shell {
         let mut waves = [0.0; WAVES];
         if self.prefs.music == Music::Liquid {
             // They sink as the pill grows.
-            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x) * 2.5).max(0.0);
+            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x) * 2.5).max(0.0);
             for (i, w) in waves.iter_mut().enumerate() {
                 let far = i as f32 / WAVES as f32;
                 let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
@@ -997,6 +1051,8 @@ impl Shell {
         self.home_in.go(home);
         let sheet = is(Panel::Sheet);
         self.sheet.coming.go(sheet);
+        let session = is(Panel::Session);
+        self.ending.coming.go(session);
         self.quick_in.go(quick);
         self.start_in.go(start);
         self.song_in.go(song as u8 as f32);
@@ -1007,6 +1063,8 @@ impl Shell {
             (HOME_W, HOME_H)
         } else if sheet > 0.0 {
             (self.sheet_w(), self.sheet_h())
+        } else if session > 0.0 {
+            (self.session_w(), self.session_h())
         } else if song {
             SONG
         } else {
@@ -1069,6 +1127,7 @@ impl Shell {
             Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
             Some(Panel::Start) => mid(START_W, h - side - self.start_h(), h),
             Some(Panel::Sheet) => mid(self.sheet_w(), 0.0, BAR + self.sheet_h()),
+            Some(Panel::Session) => mid(self.session_w(), 0.0, BAR + self.session_h()),
             _ => {}
         }
         if self.song.is_some() {
@@ -1134,6 +1193,9 @@ impl Shell {
             self.icons.retain(|k, _| apps.contains(k.as_str()));
             self.asked.retain(|k| apps.contains(k.as_str()));
         }
+        if was == Some(Panel::Home) && p != was {
+            self.planner_turn(false);
+        }
         self.open = p;
         self.seek = None;
         if was == Some(Panel::Quick) && p != was {
@@ -1163,8 +1225,13 @@ impl Shell {
                     self.sys.choices(4);
                 }
             }
-            Some(Panel::Home) => self.month = 0,
+            Some(Panel::Home) => {
+                self.month = 0;
+                self.want_list();
+                self.planner_turn(true);
+            }
             Some(Panel::Sheet) => self.sheet_open(),
+            Some(Panel::Session) => self.session_open(),
             None => {}
         }
         if p.is_some() && !self.discreet {
@@ -1504,6 +1571,15 @@ impl Shell {
     /// Best first.
     fn rank(&mut self, q: &str) {
         let mut out = vec![];
+        // What is asked of Suave itself comes first.
+        if let Some(text) = todo::asked(q) {
+            out.push(Hit { title: format!("Add to the list: {text}"), note: "To do".into(), what: What::Todo(text.into()) });
+        }
+        match clockwork::asked(q) {
+            Some(clockwork::Asked::Timer(secs)) => out.push(Hit { title: format!("Start a timer of {}", clockwork::spoken(secs)), note: "Timer".into(), what: What::Timer(secs) }),
+            Some(clockwork::Asked::Stopwatch) => out.push(Hit { title: "Start the stopwatch".into(), note: "Timer".into(), what: What::Stopwatch }),
+            None => {}
+        }
         if let Some(v) = sum::eval(q) {
             let s = sum::show(v);
             out.push(Hit { title: s.clone(), note: "Copy".into(), what: What::Copy(s) });
@@ -1528,8 +1604,9 @@ impl Shell {
     fn pick(&mut self, i: usize) {
         let Some(h) = self.hits.get(i).cloned() else { return };
         // Whatever is started may only come to the front while the keyboard is still ours to give.
-        self.turn(None, matches!(h.what, What::Copy(_)));
-        if !matches!(h.what, What::Copy(_)) {
+        let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_));
+        self.turn(None, ours);
+        if !ours {
             self.over_leave(None, None);
         }
         match h.what {
@@ -1542,6 +1619,15 @@ impl Shell {
             }
             What::Copy(s) => {
                 clip::write(&s);
+            }
+            What::Timer(secs) => self.start_timer(secs),
+            What::Stopwatch => self.start_stopwatch(),
+            What::Todo(text) => {
+                if self.add_task(&text) {
+                    self.say("To do", planner::LISTED, "Added to your list", &text, 3);
+                } else {
+                    self.say("To do", planner::LISTED, "The list is full", "Take some away first", 4);
+                }
             }
         }
     }
@@ -1584,6 +1670,8 @@ impl Shell {
                 // Written down when we let go ourselves, and by now the next click may have begun.
                 if !win::holds(self.input) {
                     self.down = None;
+                    self.planner.grab = None;
+                    self.planner.reflow();
                     self.dirty = true;
                 }
             }
@@ -1593,6 +1681,11 @@ impl Shell {
                 self.dirty = true;
                 win::hold(self.input);
                 if b == Button::Left {
+                    if let Some(Id::Task(k)) = self.down {
+                        if let Some(r) = self.spots.iter().rev().find(|s| s.0 == Id::Task(k)).map(|s| s.1) {
+                            self.planner_press(k, at(x, y).1, r);
+                        }
+                    }
                     self.drag();
                 }
             }
@@ -1602,7 +1695,9 @@ impl Shell {
                 let was = self.down.take();
                 win::let_go();
                 self.dirty = true;
-                if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
+                // The end of a pull is no click.
+                if self.planner_drop() {
+                } else if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
                     if let Some(t) = &mut self.track {
                         (t.position, t.at) = (v as f64 * t.length, Instant::now());
                         let _ = self.sys.media.send(media::Cmd::Seek(t.position));
@@ -1638,6 +1733,8 @@ impl Shell {
                         }
                     }
                     Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
+                    Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone) => self.planner_wheel(part, clicks),
+                    Some(Id::Preset(_) | Id::Minus | Id::Plus | Id::Primary) if self.open == Some(Panel::Home) => self.planner_wheel(part, clicks),
                     Some(Id::Desk(_) | Id::NewDesk) => {
                         let (n, now) = self.desks;
                         self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
@@ -1658,6 +1755,7 @@ impl Shell {
             Ev::Key(k) => self.key(VIRTUAL_KEY(k)),
             Ev::Char(c) => {
                 self.sheet_type(c);
+                self.planner_type(c);
                 if self.open == Some(Panel::Start) && !c.is_control() {
                     self.query.insert(&c.to_string());
                     self.find();
@@ -1712,6 +1810,7 @@ impl Shell {
             Some(Panel::Quick) => x > w - self.prefs.frame - QUICK_W && y > BAR && y < BAR + self.quick_h(),
             Some(Panel::Start) => (x - w / 2.0).abs() < START_W / 2.0 && y > h - self.prefs.frame - self.start_h(),
             Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
+            Some(Panel::Session) => (x - w / 2.0).abs() < self.session_w() / 2.0 && y < BAR + self.session_h(),
             None => false,
         }
     }
@@ -1737,6 +1836,9 @@ impl Shell {
                 self.sel = None;
             }
             let island = [&hot, &self.hot].iter().any(|h| **h == Some(Id::Island));
+            if let (Some(id), true) = (&hot, moved) {
+                self.session_point(&id.clone());
+            }
             self.hot = hot;
             self.dirty = true;
             if island {
@@ -1753,6 +1855,10 @@ impl Shell {
     }
     /// The button is held on something that can be pulled.
     fn drag(&mut self) {
+        if let (Some(Id::Task(_)), Some((_, y))) = (&self.down, self.mouse) {
+            let top = self.planner.top;
+            return self.planner_drag(y, top);
+        }
         let (Some(id), Some((x, _))) = (self.down.clone(), self.mouse) else { return };
         let Some((_, a, b)) = self.tracks.iter().find(|t| t.0 == id).cloned() else { return };
         let v = ((x - a) / (b - a).max(1.0)).clamp(0.0, 1.0);
@@ -1807,7 +1913,7 @@ impl Shell {
         let _ = self.sys.light.send(light::Cmd::Set(v));
         self.dirty = true;
     }
-    fn turn_month(&mut self, by: i32) {
+    pub(crate) fn turn_month(&mut self, by: i32) {
         self.month_was = self.month;
         self.month += by;
         self.month_in.set(0.0);
@@ -1836,10 +1942,21 @@ impl Shell {
         // AltGr comes as Ctrl and Alt together, and makes letters.
         let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
         if k == VK_ESCAPE {
+            // First what was typed into the list, then the panel.
+            if self.open == Some(Panel::Home) && !self.planner.field.is_empty() {
+                self.planner.field = Field::default();
+                return self.touch();
+            }
             return self.show(None);
         }
         if self.open == Some(Panel::Sheet) {
             return self.sheet_key(k, ctrl, shift);
+        }
+        if self.open == Some(Panel::Home) {
+            return self.planner_key(k, ctrl, shift);
+        }
+        if self.open == Some(Panel::Session) {
+            return self.session_key(k, shift);
         }
         if self.open != Some(Panel::Start) {
             return;
@@ -1884,7 +2001,7 @@ impl Shell {
 
     pub fn act(&mut self, id: Id) {
         // What ends the session asks for a second click.
-        if matches!(id, Id::Restart | Id::Off | Id::Sleep) {
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate) {
             match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
                 Sure::Ask => {
                     self.armed = Some((id, Instant::now() + ASKED));
@@ -1916,6 +2033,9 @@ impl Shell {
                 }
             }
             Id::Hush => {
+                if self.whole.now.as_ref().is_some_and(|n| n.0.source == planner::RANG) {
+                    self.hush_timer();
+                }
                 self.whole.now = None;
                 self.settle();
             }
@@ -2048,9 +2168,12 @@ impl Shell {
                     self.sys.set_paper(&f.clone());
                 }
             }
+            // A tour must not lock the one who watches either.
             Id::Lock => {
                 self.show(None);
-                session::lock();
+                if !self.discreet {
+                    session::lock();
+                }
             }
             Id::Sleep => {
                 self.show(None);
@@ -2065,9 +2188,56 @@ impl Shell {
                 session::shut_down();
             }
             Id::Hit(i) => self.pick(i),
+            Id::Power => self.show(Some(Panel::Session)),
+            Id::SignOut => {
+                self.show(None);
+                session::sign_out();
+            }
+            Id::Hibernate => {
+                self.show(None);
+                session::hibernate();
+            }
+            Id::Pick => self.pick_colour(),
+            Id::Rail(_)
+            | Id::Tick
+            | Id::Task(_)
+            | Id::TaskOff(_)
+            | Id::NewTask
+            | Id::ClearDone
+            | Id::Counting(_)
+            | Id::Preset(_)
+            | Id::Minus
+            | Id::Plus
+            | Id::Longer(_)
+            | Id::Primary
+            | Id::Reset
+            | Id::Lap => self.planner_act(&id),
             Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Frame | Id::Seek | Id::Field | Id::Over(_) => {}
         }
         self.dirty = true;
+    }
+
+    /// Out of the way first, so that the screen is what is picked from. The keyboard goes back to whoever had it.
+    fn pick_colour(&mut self) {
+        self.show(None);
+        if self.discreet {
+            self.picking = true;
+            return;
+        }
+        self.sys.pick(self.loupe_colours());
+    }
+    pub fn loupe_colours(&self) -> pick::Colours {
+        let t = self.theme;
+        pick::Colours { body: Colour { a: 1.0, ..t.body }, text: t.text, ring: t.higher }
+    }
+    fn picked(&mut self, found: pick::Picked) {
+        let Some((c, copied)) = found else { return };
+        let value = pick::hex(c);
+        if let Some(b) = self.g.bitmap(&pick::swatch(c, (36.0 * self.monitor.scale) as u32)) {
+            self.whole.senders.insert(planner::PICKED.into(), b);
+        }
+        let title = if copied { format!("{value} copied") } else { format!("Could not copy {value}") };
+        self.say("Colour picker", planner::PICKED, &title, &format!("red {}, green {}, blue {}", c[0], c[1], c[2]), 4);
     }
 
     fn settings(&mut self, what: &'static str) {
@@ -2098,6 +2268,14 @@ impl Shell {
     /// Nobody looks: the display is off, or the session is locked.
     fn unseen(&self) -> bool {
         (self.asleep || self.locked) && !self.discreet
+    }
+    /// Not on the screen at all, so nothing needs to be drawn anew.
+    pub(crate) fn hidden_or_unseen(&self) -> bool {
+        self.hidden || self.unseen() || self.leaving.is_some()
+    }
+    /// Something small has changed, and the next picture paints only that.
+    pub(crate) fn unpaint(&mut self) {
+        self.unpainted = true;
     }
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
@@ -2202,6 +2380,12 @@ impl Shell {
                 self.begin_whole();
             }
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
+            Msg::Notes(text) => self.list_read(text),
+            Msg::Picked(found) => self.picked(found),
+            Msg::Hibernate(can) => {
+                self.ending.hibernate = Some(can);
+                self.settle();
+            }
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
@@ -2370,6 +2554,7 @@ impl Shell {
         if self.save_at.take().is_some() {
             self.prefs.save();
         }
+        self.planner_close();
         self.sys.listen(false);
         self.end_whole();
         self.edge = None;

@@ -1,4 +1,5 @@
-//! The pill, grown: the song and the month. Three columns of the same height, on whole pixels.
+//! The pill, grown: the song, and beside it the month, the list or the timer. All of one height, on whole pixels.
+use super::planner::RAIL;
 use super::*;
 
 const EDGE: f32 = 28.0;
@@ -47,8 +48,9 @@ impl Shell {
         self.round_button(Id::Play, c[1], if playing { i::PAUSE } else { i::PLAY }, 17.0, true, track.is_some());
         self.round_button(Id::Next, c[2], i::NEXT, 16.0, false, track.as_ref().is_some_and(|t| t.next));
 
-        self.part(p, 2, from);
-        self.calendar(rect(x0 + HOME_W - EDGE - DAY.0 * 7.0, y0, DAY.0 * 7.0, TALL));
+        let rail = rect(r.x + MIDDLE + 16.0, y0, RAIL, TALL);
+        self.rail(rail, p);
+        self.pages(rect(rail.right() + 16.0, y0, DAY.0 * 7.0, TALL), p);
         self.whole();
         self.g.unclip();
         if self.open != Some(Panel::Home) {
@@ -103,7 +105,7 @@ impl Shell {
             }
         }
     }
-    fn calendar(&mut self, r: Rect) {
+    pub(super) fn calendar(&mut self, r: Rect) {
         let t = self.theme;
         let today = self.today();
         let month = |n: i32| today.first_of(n);

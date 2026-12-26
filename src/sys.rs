@@ -3,8 +3,10 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, keys, light, load, media, net, paper, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, files, keys, light, load, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
+use std::io::Read;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +35,12 @@ pub enum Msg {
     Key(keys::Key),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
+    /// The to-do list as it was written down.
+    Notes(String),
+    /// What the loupe found.
+    Picked(pick::Picked),
+    /// Whether this computer can hibernate.
+    Hibernate(bool),
 }
 
 /// The way back to the thread that draws.
@@ -60,6 +68,31 @@ impl Link {
     fn later(&self, name: &str, work: impl FnOnce(&Link) + Send + 'static) {
         let me = self.clone();
         spawn(name, move || work(&me));
+    }
+}
+
+/// The to-do list: a small file that can be read and written by hand.
+fn list_file() -> std::path::PathBuf {
+    crate::os::home().join("todo.txt")
+}
+/// Far more than the list can hold; a file that is larger is not ours.
+const LIST_MOST: u64 = 64 << 10;
+/// Which writing is the newest, so that a slow one never puts back what was before.
+static WRITING: (AtomicU32, Mutex<u32>) = (AtomicU32::new(0), Mutex::new(0));
+/// The old file stays until the new one is complete.
+pub fn write_list_now(text: &str) {
+    let n = WRITING.0.fetch_add(1, SeqCst) + 1;
+    put_list(&list_file(), n, text);
+}
+fn put_list(file: &std::path::Path, n: u32, text: &str) {
+    let Ok(mut last) = WRITING.1.lock() else { return };
+    if n < *last {
+        return;
+    }
+    *last = n;
+    let new = file.with_extension("new");
+    if file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, text).is_ok() {
+        let _ = std::fs::rename(&new, file);
     }
 }
 
@@ -154,6 +187,35 @@ impl Services {
         me.look_at_paper();
         me
     }
+    /// A tour brings its own list and writes none down.
+    pub fn read_list(&self) {
+        if self.discreet {
+            return;
+        }
+        self.link.later("notes", |l| {
+            let mut text = String::new();
+            // One that cannot be read is left alone: nothing is written over it until a read has worked.
+            match std::fs::File::open(list_file()).map(|f| f.take(LIST_MOST).read_to_string(&mut text)) {
+                Ok(Err(_)) => return,
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return,
+                _ => {}
+            }
+            l.tell(Msg::Notes(text));
+        });
+    }
+    pub fn write_list(&self, text: String) {
+        let n = WRITING.0.fetch_add(1, SeqCst) + 1;
+        self.link.later("notes", move |_| put_list(&list_file(), n, &text));
+    }
+    pub fn ask_hibernate(&self) {
+        self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));
+    }
+    /// Let the loupe loose; it says what it found.
+    pub fn pick(&self, colours: pick::Colours) {
+        if !self.discreet {
+            pick::start(colours, self.link.post(Msg::Picked));
+        }
+    }
     /// Ask or fetch from GitHub, on a thread that ends with it. Never on a tour.
     pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
         if !self.discreet {
@@ -204,5 +266,21 @@ impl Services {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_late_writing_never_puts_back_what_was_before() {
+        let dir = std::env::temp_dir().join(format!("suave-test-list-{}", std::process::id()));
+        let file = dir.join("todo.txt");
+        put_list(&file, 1, "first");
+        put_list(&file, 3, "third");
+        put_list(&file, 2, "second");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "third");
+        assert!(!file.with_extension("new").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
