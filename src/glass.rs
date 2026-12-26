@@ -78,7 +78,10 @@ const TINT: f32 = 0.35;
 /// Below the first the picture is only shadow and has no glass under it, above the second it is body and has all of
 /// it. `Pane::body` has to stay above, and the shadow in the corners is up to a third deeper than `Pane::shade`.
 const BARE: f32 = 0.26;
-const FULL: f32 = 0.54;
+const FULL: f32 = 0.44;
+/// How much body there is on the clearest glass that can be chosen, and on the most frosted.
+pub const CLEAREST: f32 = 0.46;
+pub const FROSTED: f32 = 0.86;
 
 /// Why there is no glass to be had. Windows then puts one flat colour in its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -657,6 +660,14 @@ fn pt(p: (f32, f32)) -> Vector2 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn even_the_clearest_body_has_all_of_the_glass() {
+        for (bare, full) in [(BARE, FULL)] {
+            for body in [CLEAREST, DARK.body, LIGHT.body, FROSTED] {
+                assert!(bare < full && body > full, "{body}");
+            }
+        }
+    }
     #[test]
     fn both_ends_of_a_piece_get_the_light_of_their_own_direction() {
         let (from, to) = ((300.0, 40.0), (340.0, 95.0));

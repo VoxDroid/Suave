@@ -49,7 +49,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
 | **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness (external screens too) and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for every program. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
-| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Solid or glass, your own colour, calm or instant, a thinner frame, a larger dock. |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Four looks are one click away, and yours can be saved. |
 
 ![The dock](docs/images/dock.webp)
 

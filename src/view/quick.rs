@@ -1,12 +1,13 @@
 //! Quick settings: one page with everything at a glance, and a page for each thing that has more to it.
 use super::*;
-use crate::prefs::{Clock, Dock, Material, Music, Pace, Size, MOST_FRAME};
+use crate::prefs::Material;
+use crate::settings::Opt;
 use crate::shell::quick::*;
-use crate::theme::oklch;
 
-/// Where the pages lie beside each other; the way they slide follows from that.
+/// Where the pages lie beside each other; the way they slide follows from that. Those of the settings come last, in their order.
 fn rank(p: Page) -> i32 {
-    [Page::Main, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News, Page::Look, Page::About].iter().position(|q| *q == p).unwrap_or(0) as i32
+    let at = [Page::Main, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News].iter().position(|q| *q == p);
+    at.or_else(|| p.setting().map(|n| 6 + n)).unwrap_or(0) as i32
 }
 const FROM: (f32, f32) = (0.0, -6.0);
 
@@ -21,22 +22,38 @@ impl Shell {
         // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife.
         let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h());
         self.g.clip_soft(inside, 34.0, (to_go * 1.5).clamp(0.0, 40.0));
+        // By the narrowest there is: what is wider is uncovered as the panel widens, and is not made small first.
         self.grown((right, BAR), self.quick_w.x, QUICK_W, p);
         let spots = self.spots.len();
-        let (x, w) = (right - QUICK_W + 18.0, QUICK_W - 36.0);
-        let y = BAR + TOP - self.page_up.x;
+        let y = BAR + TOP;
         let t = self.page_in.x;
         let way = (rank(self.page) - rank(self.page_was)).signum() as f32;
-        if t < 1.0 {
-            self.veil = (smooth(1.0 - t * 2.2), -34.0 * way * t);
-            if self.veil.0 > 0.01 {
-                self.leaf(self.page_was, p, x, y + self.page_up.x, w);
-            }
-            self.spots.truncate(spots);
-            self.tracks.clear();
+        // From one page of the settings to another the list stays, and only what is beside it changes.
+        let beside = self.page.setting().is_some() && self.page_was.setting().is_some() && t < 1.0;
+        if beside {
+            self.page_list(p, right - SETTINGS_W + 18.0, y);
         }
-        self.veil = (smooth(t * 1.5 - 0.5), 34.0 * way * (1.0 - t));
-        self.leaf(self.page, p, x, y, w);
+        if t < 1.0 {
+            self.veil = (smooth(1.0 - t * 2.2), if beside { 0.0 } else { -34.0 * way * t });
+            if self.veil.0 > 0.01 {
+                let (kept, pulled) = (self.spots.len(), self.tracks.len());
+                if beside {
+                    self.setting(self.page_was, p, right - SETTINGS_W + 18.0, y - 14.0 * way * t, 0.0);
+                } else {
+                    self.leaf(self.page_was, p, right, 0.0);
+                }
+                self.spots.truncate(kept);
+                self.tracks.truncate(pulled);
+            }
+        }
+        let up = self.page_up.x;
+        if beside {
+            self.veil = (smooth(t * 1.5 - 0.5), 0.0);
+            self.setting(self.page, p, right - SETTINGS_W + 18.0, y + 14.0 * way * (1.0 - t), up);
+        } else {
+            self.veil = (smooth(t * 1.5 - 0.5), 34.0 * way * (1.0 - t));
+            self.leaf(self.page, p, right, up);
+        }
         self.veil = (1.0, 0.0);
         self.whole();
         self.g.unclip();
@@ -50,16 +67,20 @@ impl Shell {
             (s.1.y, s.1.h) = (top, (end - top).max(0.0));
         }
     }
-    fn leaf(&mut self, page: Page, p: f32, x: f32, y: f32, w: f32) {
+    /// `right`: the right end of the panel. `up`: how far the page is scrolled.
+    fn leaf(&mut self, page: Page, p: f32, right: f32, up: f32) {
+        let (x, w) = (right - page.wide() + 18.0, page.wide() - 36.0);
+        let top = BAR + TOP;
+        let y = top - up;
         let end = match page {
             Page::Main => self.leaf_main(p, x, y, w),
             Page::Net => self.leaf_net(p, x, y, w),
             Page::Blue => self.leaf_blue(p, x, y, w),
             Page::Sound => self.leaf_sound(p, x, y, w),
-            Page::Look => self.leaf_look(p, x, y, w),
             Page::Tray => self.leaf_tray(p, x, y, w),
             Page::News => self.leaf_news(p, x, y, w),
-            Page::About => self.leaf_about(p, x, y, w),
+            // The list of the settings does not scroll with them.
+            _ => self.leaf_settings(page, p, x, top, up) - up,
         };
         debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5, "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
         self.leaf_end = (page, end - y + TOP + END);
@@ -75,7 +96,7 @@ impl Shell {
         self.g.text(title, rect(x + 48.0, y, w - 48.0, 36.0), 17.0, 700, t.text, Left);
         y + HEAD
     }
-    fn group(&mut self, name: &str, note: &str, x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn group(&mut self, name: &str, note: &str, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         let r = rect(x + 4.0, y + 12.0, w - 8.0, NAME - 16.0);
         self.g.text(name, r, 13.0, 600, t.dim, Left);
@@ -143,7 +164,7 @@ impl Shell {
         self.tracks.push((id, a, b));
     }
     /// A small slider between `a` and `b`.
-    fn thin(&mut self, id: Id, a: f32, b: f32, y: f32, v: f32) {
+    pub(super) fn thin(&mut self, id: Id, a: f32, b: f32, y: f32, v: f32) {
         let t = self.theme;
         let (hot, down) = self.feel(&id);
         let x = lerp(a + 2.0, b - 2.0, v.clamp(0.0, 1.0));
@@ -155,30 +176,30 @@ impl Shell {
         self.tracks.push((id, a + 2.0, b - 2.0));
     }
     /// Some words of which one counts. The light glides to it.
-    fn segment(&mut self, line: usize, right: f32, y: f32, words: &[&str], on: usize) {
+    pub(super) fn segment(&mut self, what: Opt, right: f32, y: f32, words: &[&str], on: usize) {
         let t = self.theme;
         let wide: Vec<f32> = words.iter().map(|w| self.g.width(w, 13.0, 600).ceil() + 24.0).collect();
         let all: f32 = wide.iter().sum();
         let r = rect(right - all - 6.0, y + (SET - 34.0) / 2.0, all + 6.0, 34.0);
         self.g.fill(r, 17.0, t.raised);
         let start = |n: usize| r.x + 3.0 + wide[..n].iter().sum::<f32>();
-        let id = Id::Set(line, usize::MAX);
+        let id = Id::Set(what, usize::MAX);
         let key = |s: &mut Self, part: u8, goal: f32| s.anim(&id, part, goal / 400.0, false) * 400.0;
         let (off, w) = (key(self, 0, start(on) - r.x), key(self, 1, wide[on]));
         let lit = rect(r.x + off, r.y + 3.0, w, 28.0);
         self.g.fill(lit, 14.0, t.accent);
         for (n, word) in words.iter().enumerate() {
             let b = rect(start(n), r.y, wide[n], r.h);
-            let id = Id::Set(line, n);
+            let id = Id::Set(what, n);
             let (hot, _) = self.feel(&id);
             let near = (1.0 - (b.cx() - lit.cx()).abs() / b.w).clamp(0.0, 1.0);
             self.g.text(word, b, 13.0, 600, t.dim.mix(t.text, hot).mix(t.on_accent, near), Centre);
             self.spot(&id, b.inset(0.0, -5.0));
         }
     }
-    pub(super) fn toggle(&mut self, line: usize, right: f32, y: f32, on: bool) {
+    pub(super) fn toggle(&mut self, what: Opt, right: f32, y: f32, on: bool) {
         let t = self.theme;
-        let id = Id::Set(line, 0);
+        let id = Id::Set(what, 0);
         let (hot, down) = self.feel(&id);
         let o = self.anim(&id, 2, on as u8 as f32, false);
         let r = rect(right - 50.0, y + (SET - 30.0) / 2.0, 50.0, 30.0);
@@ -414,81 +435,10 @@ impl Shell {
         }
         self.foot(p, 5, "Sound settings", x, y, w)
     }
-    fn leaf_look(&mut self, p: f32, x: f32, y: f32, w: f32) -> f32 {
-        let t = self.theme;
-        let mut y = self.head(p, "Suave", x, y, w);
-        let right = x + w;
-        self.about_pill(right, y - HEAD + 2.0);
-        let words = ["Material", "Colour", "Music", "Movement", "Frame", "Dock", "Dock icons", "Clock", "Processor and memory", "Suave moves the desktops"];
-        for (n, word) in words.into_iter().enumerate() {
-            self.part(p, 1 + n / 2, FROM);
-            self.g.text(word, rect(x + 4.0, y, w - 60.0, SET), 14.0, 500, t.text, Left);
-            let q = self.prefs.clone();
-            match n {
-                0 => self.segment(n, right, y, Material::WORDS, q.material.at()),
-                1 => self.hues(n, right, y),
-                2 => self.segment(n, right, y, Music::WORDS, q.music.at()),
-                3 => self.segment(n, right, y, Pace::WORDS, q.pace.at()),
-                4 => {
-                    let v = self.anim(&Id::Frame, 3, q.frame / MOST_FRAME, true);
-                    self.g.text(&format!("{}", q.frame), rect(right - 226.0, y, 30.0, SET), 13.0, 600, t.dim, Right);
-                    self.thin(Id::Frame, right - 182.0, right - 4.0, y + SET / 2.0, v);
-                }
-                5 => self.segment(n, right, y, Dock::WORDS, q.dock.at()),
-                6 => self.segment(n, right, y, Size::WORDS, q.icons.at()),
-                7 => self.segment(n, right, y, Clock::WORDS, q.clock.at()),
-                _ => {
-                    self.toggle(n, right, y, [q.meters, q.glide][n - 8]);
-                    self.spot(&Id::Set(n, 0), rect(x, y, w, SET));
-                }
-            }
-            y += SET;
-        }
-        self.foot(p, 6, "All Windows settings", x, y, w)
-    }
-    /// Beside the name of the settings: what version this is, and whether there is a newer one.
-    fn about_pill(&mut self, right: f32, y: f32) {
-        let t = self.theme;
-        let id = Id::Go(Page::About);
-        let (hot, down) = self.feel(&id);
-        let wide = self.g.width("About", 13.0, 600).ceil() + 28.0;
-        let r = rect(right - wide, y, wide, 32.0);
-        self.g.fill(r.inset(down, down), 16.0, t.raised.mix(t.higher, hot));
-        self.g.text("About", r, 13.0, 600, t.text, Centre);
-        self.news_dot((r.right() - 5.0, r.y + 5.0));
-        self.spot(&id, r);
-    }
     /// A small mark on the way to the About page while a newer version is known.
-    fn news_dot(&mut self, at: (f32, f32)) {
+    pub(super) fn news_dot(&mut self, at: (f32, f32)) {
         if self.newer.step.release().is_some() {
             self.g.fill(rect(at.0 - 4.0, at.1 - 4.0, 8.0, 8.0), 4.0, self.theme.accent);
-        }
-    }
-    /// The wallpaper's own colour first, then some to choose from.
-    fn hues(&mut self, line: usize, right: f32, y: f32) {
-        const STEP: f32 = 30.0;
-        let t = self.theme;
-        let on = self.prefs.hue.and_then(|h| HUES.iter().position(|q| *q == h)).map_or(0, |k| k + 1);
-        let left = right - STEP * (HUES.len() + 1) as f32;
-        let at = self.anim(&Id::Set(line, usize::MAX), 0, on as f32, false);
-        let c = |k: f32| (left + (k + 0.5) * STEP, y + SET / 2.0);
-        let ring = c(at);
-        self.g.ring(rect(ring.0 - 13.0, ring.1 - 13.0, 26.0, 26.0), 13.0, 2.0, t.accent);
-        for k in 0..=HUES.len() {
-            let id = Id::Set(line, k);
-            let (hot, down) = self.feel(&id);
-            let (cx, cy) = c(k as f32);
-            let s = 18.0 + hot * 2.0 - down * 2.0;
-            let r = rect(cx - s / 2.0, cy - s / 2.0, s, s);
-            if k == 0 {
-                match self.papers.iter().find(|q| q.0.eq_ignore_ascii_case(&self.paper)) {
-                    Some(b) => self.g.cover(&b.1, r, s / 2.0),
-                    None => self.g.fill(r, s / 2.0, t.higher),
-                }
-            } else {
-                self.g.fill(r, s / 2.0, if self.dark { oklch(0.80, 0.115, HUES[k - 1] as f32) } else { oklch(0.60, 0.13, HUES[k - 1] as f32) });
-            }
-            self.spot(&id, rect(cx - STEP / 2.0, y, STEP, SET));
         }
     }
 }

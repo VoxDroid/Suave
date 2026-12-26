@@ -1,6 +1,7 @@
 //! What lives at the lower edge, the dock and the search it turns into, and the level that shows at the right.
 use super::*;
 use crate::motion::Spring;
+use crate::prefs::Marks;
 
 impl Shell {
     pub(super) fn draw_dock(&mut self) {
@@ -29,10 +30,21 @@ impl Shell {
             let on = self.anim(&id, 3, (front || begun) as u8 as f32, false);
             // While an app starts, its mark wanders from side to side until there is a window.
             let busy = self.anim(&id, 4, (begun && task.windows.is_empty()) as u8 as f32, false);
-            let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
             let off = (self.wander * 7.0).sin() * 8.0 * busy;
-            self.g.fill(rect(c + off - w / 2.0, base + 4.0, w, 4.0 * open), 2.0, t.dim.mix(t.accent, on));
-            if hot > 0.01 {
+            let ink = t.dim.mix(t.accent, on);
+            if self.prefs.marks == Marks::Dots {
+                // One for each window, up to three.
+                let n = task.windows.len().clamp(1, 3);
+                let d = lerp(4.0, 5.0, on) * open;
+                for k in 0..n {
+                    let x = c + off + (k as f32 - (n - 1) as f32 / 2.0) * 8.0;
+                    self.g.fill(rect(x - d / 2.0, base + 6.0 - d / 2.0, d, d), d / 2.0, ink);
+                }
+            } else {
+                let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
+                self.g.fill(rect(c + off - w / 2.0, base + 4.0, w, 4.0 * open), 2.0, ink);
+            }
+            if hot > 0.01 && self.prefs.labels {
                 label = Some((self.name(&slot.id), c, base - size, hot));
             }
             if clickable && slot.there.goal > 0.0 {
@@ -62,9 +74,10 @@ impl Shell {
         self.g.clip(rect((self.g.w - wide) / 2.0, bottom - deep, wide, deep + 34.0), 34.0);
         let spots = self.spots.len();
         let from = (0.0, 6.0);
-        self.grown((self.g.w / 2.0, bottom), wide, START_W, p);
-        let x = self.g.w / 2.0 - START_W / 2.0 + 20.0;
-        let w = START_W - 40.0;
+        let all = self.start_wide();
+        self.grown((self.g.w / 2.0, bottom), wide, all, p);
+        let x = self.g.w / 2.0 - all / 2.0 + APPS_EDGE;
+        let w = all - 2.0 * APPS_EDGE;
 
         let field = rect(x, bottom - 14.0 - 54.0, w, 54.0);
         self.part(p, 0, from);
@@ -76,7 +89,8 @@ impl Shell {
         // What is longer than the field moves along with the caret.
         let off = (caret - text.w + 4.0).max(0.0);
         if q.is_empty() {
-            self.g.text("Search apps and files, or type a sum", text.moved(5.0, 0.0), 17.0, 500, t.dim, Left);
+            let hint = if self.prefs.files { "Search apps and files, or type a sum" } else { "Search apps, or type a sum" };
+            self.g.text(hint, text.moved(5.0, 0.0), 17.0, 500, t.dim, Left);
         } else {
             self.g.clip(Rect { x: text.x - 2.0, w: text.w + 4.0, ..text }, 0.0);
             let (a, b) = q.range();
@@ -127,8 +141,9 @@ impl Shell {
         let tall = self.start_h() - 18.0 - FIELD;
         let view = rect(x, bottom - tall, w, tall);
         self.g.clip(view, 22.0);
-        let cw = w / COLUMNS as f32;
-        let place = |k: usize, up: f32| rect(view.x + (k % COLUMNS) as f32 * cw, view.y + (k / COLUMNS) as f32 * CELL - up, cw, CELL);
+        let n = self.columns();
+        let cw = w / n as f32;
+        let place = |k: usize, up: f32| rect(view.x + (k % n) as f32 * cw, view.y + (k / n) as f32 * CELL - up, cw, CELL);
         let up = self.scroll.x;
         // Relative to the scrolled page, so that it does not lag behind while scrolling.
         let to = self.sel.filter(|k| *k < self.hits.len()).map(|k| place(k, 0.0).inset(3.0, 2.0));
@@ -137,8 +152,8 @@ impl Shell {
         let a = self.g.alpha;
         self.part(self.start_in.x, 1, (0.0, 6.0));
         self.g.alpha = a;
-        let first = (up / CELL).floor().max(0.0) as usize * COLUMNS;
-        let last = (first + COLUMNS * 5).min(self.hits.len());
+        let first = (up / CELL).floor().max(0.0) as usize * n;
+        let last = (first + n * 5).min(self.hits.len());
         for k in first..last {
             let r = place(k, up);
             if r.y > view.bottom() || r.bottom() < view.y {
@@ -162,6 +177,9 @@ impl Shell {
         // The best answer is next to the field.
         let place = |k: usize| rect(x, bottom - (k + 1) as f32 * ROW, w, ROW - 3.0);
         let sel = self.sel;
+        if self.hits.is_empty() {
+            self.g.text("Nothing found", place(0), 14.0, 500, t.dim, Centre);
+        }
         self.glide(sel.map(place), 25.0, t.held);
         for (k, h) in self.hits.clone().into_iter().enumerate() {
             let r = place(k);

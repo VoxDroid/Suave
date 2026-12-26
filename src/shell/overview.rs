@@ -544,7 +544,7 @@ impl Shell {
         let (w, k) = (self.g.w, self.monitor.scale);
         let Some(o) = &mut self.over else { return };
         let (s, x, y) = o.camera(w);
-        let round = o.openness(w) * ROUND;
+        let round = o.openness(w) * ROUND * self.prefs.round;
         let px = |r: Rect| rect(r.x * k, r.y * k, r.w * k, r.h * k);
         let cells: Vec<Rect> = o.places.iter().map(|p| px(at(p))).collect();
         let lift = o.fly.as_ref().map(|f| px(at(&f.1)));

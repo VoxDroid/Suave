@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 
-/// A notification that has just come hangs from the bar for so long, and longer while the pointer is on it.
+/// So long it says that an icon will not answer.
 const READ: Duration = Duration::from_millis(5200);
 /// Alt+Tab pressed and let go faster than this only changes the window; nobody has to see how.
 const GLANCE: Duration = Duration::from_millis(110);
@@ -114,7 +114,7 @@ impl Shell {
         }
         if self.whole.now.as_ref().is_some_and(|n| n.1 <= now) {
             if matches!(self.hot, Some(Id::News | Id::Hush)) {
-                self.whole.now.as_mut().unwrap().1 = now + READ / 3;
+                self.whole.now.as_mut().unwrap().1 = now + Duration::from_secs_f32(self.prefs.stays / 3.0);
             } else {
                 self.whole.now = None;
                 self.settle();
@@ -166,7 +166,9 @@ impl Shell {
             return;
         }
         self.whole.unseen += 1;
-        self.whole.now = Some((t, Instant::now() + READ));
+        if self.prefs.banners {
+            self.whole.now = Some((t, Instant::now() + Duration::from_secs_f32(self.prefs.stays)));
+        }
         self.settle();
     }
     /// Open what the notification is about, and put it away.

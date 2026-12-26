@@ -11,6 +11,7 @@ mod newer;
 mod os;
 mod prefs;
 mod row;
+mod settings;
 mod setup;
 mod sheet;
 mod shell;

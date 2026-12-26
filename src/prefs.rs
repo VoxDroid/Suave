@@ -1,5 +1,7 @@
 //! What can be chosen, kept in one small file. Whatever is missing or wrong in it is as it was made.
-use serde::{Deserialize, Serialize};
+use crate::base::date::{Date, DAYS, DAYS_LONG, MONTHS};
+use crate::base::find::encode;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::PathBuf;
 
 /// A question with a few answers. The first word after the name is the answer nobody had to give.
@@ -11,10 +13,15 @@ macro_rules! choice {
         pub enum $question { $($answer),+ }
         impl $question {
             /// As they stand in the settings.
+            #[allow(dead_code)]
             pub const WORDS: &'static [&'static str] = &[$($word),+];
             pub const ALL: &'static [Self] = &[$(Self::$answer),+];
             pub fn at(self) -> usize {
                 self as usize
+            }
+            /// The nth answer; past the end it is the last one.
+            pub fn nth(n: usize) -> Self {
+                Self::ALL[n.min(Self::ALL.len() - 1)]
             }
         }
         impl Default for $question {
@@ -26,35 +33,123 @@ macro_rules! choice {
 }
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
+    /// Dark or light, or whatever Windows is.
+    Mode, System { System = "As Windows", Dark = "Dark", Light = "Light" }
+);
+choice!(
     /// What the bar does while music plays.
     Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid" }
 );
-choice!(Pace, Quick { Calm = "Calm", Quick = "Quick", Instant = "Instant" });
 choice!(
     /// When the dock is there: while nothing covers it, all the time, or only when the pointer asks for it.
     Dock, Free { Touch = "On touch", Free = "When free", Always = "Always" }
 );
-choice!(Size, Medium { Small = "Small", Medium = "Medium", Large = "Large" });
+choice!(
+    /// What stands under an app that is open.
+    Marks, Lines { Lines = "Lines", Dots = "Dots" }
+);
 choice!(Clock, System { System = "Windows", H12 = "12 h", H24 = "24 h" });
+choice!(
+    /// How the date is written in the bar.
+    Dated, DayMonth { DayMonth = "Sat 26 Dec", Month = "26 Dec", Day = "Saturday 26", Slash = "26/12", Us = "12/26", Iso = "2026-12-26" }
+);
+impl Dated {
+    pub fn write(self, d: Date) -> String {
+        let (day, month) = (DAYS[d.weekday()], &MONTHS[d.m as usize - 1][..3]);
+        match self {
+            Dated::DayMonth => format!("{day} {} {month}", d.d),
+            Dated::Month => format!("{} {month}", d.d),
+            Dated::Day => format!("{} {}", DAYS_LONG[d.weekday()], d.d),
+            Dated::Slash => format!("{}/{}", d.d, d.m),
+            Dated::Us => format!("{}/{}", d.m, d.d),
+            Dated::Iso => format!("{}-{:02}-{:02}", d.y, d.m, d.d),
+        }
+    }
+}
+choice!(
+    /// Who is asked when something is looked for on the web.
+    Engine, Google { Google = "Google", DuckDuckGo = "DuckDuckGo", Bing = "Bing", Kagi = "Kagi", Own = "Own address" }
+);
+impl Engine {
+    fn address(self) -> &'static str {
+        match self {
+            Engine::Google | Engine::Own => "https://www.google.com/search?q=%s",
+            Engine::DuckDuckGo => "https://duckduckgo.com/?q=%s",
+            Engine::Bing => "https://www.bing.com/search?q=%s",
+            Engine::Kagi => "https://kagi.com/search?q=%s",
+        }
+    }
+}
+/// An address of one's own is only used when it is a web address with a place for the words: it is handed to Windows to open.
+pub fn own_fits(s: &str) -> bool {
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
+    let plain = !s.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"');
+    plain && s.len() <= OWN_LONGEST && rest.is_some_and(|r| !r.starts_with(['/', '?', '#', '%']) && !r.is_empty()) && s.contains("%s")
+}
+pub const OWN_LONGEST: usize = 300;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Prefs {
+    // How it looks.
     pub material: Material,
+    pub mode: Mode,
     /// The hue of everything, in degrees. None: from the wallpaper.
     pub hue: Option<u16>,
-    pub music: Music,
-    pub pace: Pace,
+    /// How strong that colour is: 1 as it was made, below it muted, above it vivid.
+    pub vivid: f32,
+    /// How clear the glass is, from frosted to clear.
+    pub clear: f32,
+    /// How round the corners are, 1 as it was made.
+    pub round: f32,
+    pub shadow: f32,
     /// How wide the frame is beside and below the windows.
     pub frame: f32,
-    pub dock: Dock,
-    pub icons: Size,
-    pub clock: Clock,
+    /// How fast things move, 1 as it was made.
+    #[serde(deserialize_with = "pace")]
+    pub pace: f32,
+    // The bar.
+    pub mark: bool,
+    pub desktops: bool,
+    pub title: bool,
     pub date: bool,
-    /// How busy the processor and the memory are, in the bar.
+    pub dated: Dated,
+    pub seconds: bool,
+    pub clock: Clock,
+    /// How busy the processor is, in the bar.
     pub meters: bool,
+    pub memory: bool,
+    pub network: bool,
+    pub sound: bool,
+    pub bell: bool,
+    pub music: Music,
+    pub lively: f32,
+    // The dock.
+    pub dock: Dock,
+    /// The size of its icons.
+    #[serde(deserialize_with = "icons")]
+    pub icons: f32,
+    pub magnify: bool,
+    pub swell: f32,
+    pub labels: bool,
+    pub marks: Marks,
+    // Search.
+    pub columns: u8,
+    pub files: bool,
+    pub web: bool,
+    pub engine: Engine,
+    /// An address of one's own, with %s where the words go.
+    pub own: String,
+    // Notifications.
+    pub banners: bool,
+    /// For how many seconds a banner stays.
+    pub stays: f32,
+    // Desktops.
     /// Suave glides from desktop to desktop itself; Windows would take the bar along.
     pub glide: bool,
+    /// There at once instead of gliding.
+    pub at_once: bool,
+    pub names: bool,
     /// Ask GitHub once a day for a newer version. Only for those who choose it: by itself Suave sends nothing.
     pub update_daily: bool,
 }
@@ -62,29 +157,109 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             material: Default::default(),
+            mode: Default::default(),
             hue: None,
-            music: Default::default(),
-            pace: Default::default(),
+            vivid: 1.0,
+            clear: 0.5,
+            round: 1.0,
+            shadow: 1.0,
             frame: 10.0,
-            dock: Default::default(),
-            icons: Default::default(),
-            clock: Default::default(),
+            pace: 1.0,
+            mark: true,
+            desktops: true,
+            title: true,
             date: true,
+            dated: Default::default(),
+            seconds: false,
+            clock: Default::default(),
             meters: true,
+            memory: true,
+            network: true,
+            sound: true,
+            bell: true,
+            music: Default::default(),
+            lively: 1.0,
+            dock: Default::default(),
+            icons: 44.0,
+            magnify: true,
+            swell: 0.42,
+            labels: true,
+            marks: Default::default(),
+            columns: 5,
+            files: true,
+            web: true,
+            engine: Default::default(),
+            own: String::new(),
+            banners: true,
+            stays: 5.2,
             glide: true,
+            at_once: false,
+            names: true,
             update_daily: false,
         }
     }
 }
 
 pub const MOST_FRAME: f32 = 20.0;
+/// From and to, for everything that is chosen on a slider.
+pub const VIVID: (f32, f32) = (0.2, 1.7);
+pub const ROUND: (f32, f32) = (0.55, 1.45);
+pub const SHADOW: (f32, f32) = (0.0, 2.0);
+pub const PACE: (f32, f32) = (0.55, 3.0);
+pub const LIVELY: (f32, f32) = (0.4, 1.8);
+pub const ICONS: (f32, f32) = (32.0, 64.0);
+pub const SWELL: (f32, f32) = (0.1, 0.8);
+pub const COLUMNS: (u8, u8) = (4, 7);
+/// How long a banner can be asked to stay, in seconds.
+pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
+/// What a look is made of: these go into a saved one, and nothing else comes out of it.
+pub const LOOK: [&str; 27] = [
+    "material", "mode", "hue", "vivid", "clear", "round", "shadow", "frame", "pace", "mark", "desktops", "title", "date", "dated", "seconds", "clock", "meters", "memory",
+    "network", "sound", "bell", "music", "lively", "icons", "magnify", "swell", "marks",
+];
+/// Looks that are one click away. They leave the bar and the dock as they are arranged.
+pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
+
+/// Speeds were words once.
+fn pace<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    named(d, &[("calm", 0.68), ("quick", 1.0), ("instant", 3.0)])
+}
+/// So were the sizes of the dock.
+fn icons<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    named(d, &[("small", 36.0), ("medium", 44.0), ("large", 54.0)])
+}
+fn named<'de, D: Deserializer<'de>>(d: D, names: &[(&str, f32)]) -> Result<f32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Number(f64),
+        Word(String),
+    }
+    match Value::deserialize(d)? {
+        Value::Number(v) => Ok(v as f32),
+        Value::Word(w) => names.iter().find(|n| n.0 == w).map(|n| n.1).ok_or_else(|| serde::de::Error::custom("no such word")),
+    }
+}
 
 impl Prefs {
     /// Every line on its own, so that one mistake does not cost all the others.
     fn read(s: &str) -> Self {
-        let mut p = Self::default();
+        Self::default().onto(s, None)
+    }
+    /// What `s` says, laid onto these. `only`: nothing but these keys.
+    fn onto(&self, s: &str, only: Option<&[&str]>) -> Self {
+        let mut p = self.clone();
         let Ok(all) = s.parse::<toml::Table>() else { return p };
-        for (k, v) in all {
+        // Both rings were one choice once.
+        let both_off = all.get("meters").and_then(|v| v.as_bool()) == Some(false) && !all.contains_key("memory");
+        // A file with nothing wrong in it, as nearly all are, is read in one go: line by line would cost the start some time.
+        let at_once = only.is_none().then(|| toml::from_str::<Prefs>(s).ok()).flatten();
+        let lines = if at_once.is_some() { toml::Table::new() } else { all };
+        p = at_once.unwrap_or(p);
+        for (k, v) in lines {
+            if only.is_some_and(|keys| !keys.contains(&k.as_str())) {
+                continue;
+            }
             let one = toml::Table::from_iter([(k, v)]);
             let mut whole = toml::Table::try_from(&p).unwrap_or_default();
             whole.extend(one);
@@ -92,39 +267,202 @@ impl Prefs {
                 p = q;
             }
         }
-        p.frame = if p.frame.is_finite() { p.frame.clamp(0.0, MOST_FRAME) } else { 10.0 };
-        p.hue = p.hue.map(|h| h % 360);
+        p.memory &= !both_off;
+        p.kept();
         p
+    }
+    /// Everything within its bounds.
+    pub fn kept(&mut self) {
+        let keep = |v: &mut f32, (low, high): (f32, f32), usual: f32| *v = if v.is_finite() { v.clamp(low, high) } else { usual };
+        keep(&mut self.frame, (0.0, MOST_FRAME), 10.0);
+        keep(&mut self.vivid, VIVID, 1.0);
+        keep(&mut self.clear, (0.0, 1.0), 0.5);
+        keep(&mut self.round, ROUND, 1.0);
+        keep(&mut self.shadow, SHADOW, 1.0);
+        keep(&mut self.pace, PACE, 1.0);
+        keep(&mut self.lively, LIVELY, 1.0);
+        keep(&mut self.icons, ICONS, 44.0);
+        keep(&mut self.swell, SWELL, 0.42);
+        keep(&mut self.stays, (STAYS[0], 60.0), 5.2);
+        self.columns = self.columns.clamp(COLUMNS.0, COLUMNS.1);
+        self.hue = self.hue.map(|h| h % 360);
+        if self.own.len() > OWN_LONGEST {
+            self.own.clear();
+        }
+    }
+    /// Where the words are looked for, if the web is offered at all.
+    pub fn web_for(&self, words: &str) -> Option<String> {
+        let own = self.engine == Engine::Own && own_fits(&self.own);
+        let at = if own { self.own.as_str() } else { self.engine.address() };
+        self.web.then(|| at.replace("%s", &encode(words)))
+    }
+    /// The preset with this number, with everything else as it is here.
+    pub fn preset(&self, n: usize) -> Prefs {
+        let usual = Prefs::default();
+        let plain = Prefs {
+            material: usual.material,
+            mode: usual.mode,
+            hue: None,
+            vivid: usual.vivid,
+            clear: usual.clear,
+            round: usual.round,
+            shadow: usual.shadow,
+            frame: usual.frame,
+            pace: usual.pace,
+            ..self.clone()
+        };
+        match n {
+            1 => Prefs { material: Material::Glass, clear: 0.8, round: 1.25, vivid: 1.2, shadow: 0.8, frame: 8.0, ..plain },
+            2 => Prefs { mode: Mode::Dark, hue: Some(255), vivid: 0.3, round: 0.65, shadow: 1.3, frame: 4.0, pace: 1.6, ..plain },
+            3 => Prefs { mode: Mode::Light, hue: Some(350), vivid: 1.5, round: 1.45, frame: 14.0, ..plain },
+            _ => plain,
+        }
+    }
+    /// A file with only the look in it.
+    pub fn look_text(&self) -> String {
+        let all = toml::Table::try_from(self).unwrap_or_default();
+        toml::to_string(&toml::Table::from_iter(all.into_iter().filter(|(k, _)| LOOK.contains(&k.as_str())))).unwrap_or_default()
+    }
+    /// These with the look from such a file; None if there is none in it. What it does not say is as it was made, not as it is now.
+    pub fn with_look(&self, s: &str) -> Option<Prefs> {
+        if !s.parse::<toml::Table>().is_ok_and(|t| t.keys().any(|k| LOOK.contains(&k.as_str()))) {
+            return None;
+        }
+        let usual = toml::Table::try_from(Prefs::default()).unwrap_or_default();
+        let mut base = toml::Table::try_from(self).unwrap_or_default();
+        for k in LOOK {
+            match usual.get(k) {
+                Some(v) => base.insert(k.into(), v.clone()),
+                // The hue: from the wallpaper is said by saying nothing.
+                None => base.remove(k),
+            };
+        }
+        let base: Prefs = base.try_into().unwrap_or_default();
+        Some(base.onto(s, Some(&LOOK)))
     }
     fn file() -> PathBuf {
         crate::os::home().join("suave.toml")
+    }
+    pub fn look_file() -> PathBuf {
+        crate::os::home().join("look.toml")
     }
     pub fn load() -> Self {
         std::fs::read_to_string(Self::file()).map(|s| Self::read(&s)).unwrap_or_default()
     }
     /// The old file stays until the new one is complete.
     pub fn save(&self) {
-        let (Ok(s), f) = (toml::to_string(self), Self::file()) else { return };
-        let new = f.with_extension("new");
-        if f.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, s).is_ok() {
-            let _ = std::fs::rename(&new, &f);
+        if let Ok(s) = toml::to_string(self) {
+            write(Self::file(), &s);
         }
     }
+    pub fn save_look(&self) -> bool {
+        write(Self::look_file(), &self.look_text())
+    }
+}
+fn write(f: PathBuf, s: &str) -> bool {
+    let new = f.with_extension("new");
+    f.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, s).is_ok() && std::fs::rename(&new, &f).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn odd() -> Prefs {
+        Prefs {
+            material: Material::Glass,
+            mode: Mode::Light,
+            hue: Some(200),
+            vivid: 1.5,
+            round: 0.7,
+            music: Music::Off,
+            frame: 4.0,
+            date: false,
+            dated: Dated::Iso,
+            dock: Dock::Touch,
+            icons: 58.0,
+            columns: 7,
+            engine: Engine::Own,
+            own: "https://example.org/?q=%s".into(),
+            network: false,
+            ..Default::default()
+        }
+    }
     #[test]
     fn comes_back_as_it_was_written() {
-        let p = Prefs { material: Material::Glass, hue: Some(200), music: Music::Off, frame: 4.0, date: false, dock: Dock::Touch, ..Default::default() };
+        let p = odd();
         assert_eq!(Prefs::read(&toml::to_string(&p).unwrap()), p);
         assert_eq!(Prefs::read(""), Prefs::default());
         assert_eq!(Prefs::read("this is = = not toml"), Prefs::default());
     }
     #[test]
     fn one_mistake_does_not_cost_the_rest() {
-        let p = Prefs::read("material = 'glass'\npace = 'backwards'\nframe = 900\nhue = 725\nunknown = 3\ndate = false");
+        let p = Prefs::read("material = 'glass'\npace = 'backwards'\nframe = 900\nhue = 725\nunknown = 3\ndate = false\ncolumns = 900\nmode = 7");
         assert_eq!(p, Prefs { material: Material::Glass, frame: MOST_FRAME, hue: Some(5), date: false, ..Default::default() });
+        let p = Prefs::read("vivid = 90\nround = -3\nshadow = nan\nicons = 9000\ncolumns = 1\nstays = 0\nclear = 'x'");
+        assert_eq!(p, Prefs { vivid: VIVID.1, round: ROUND.0, icons: ICONS.1, columns: 4, stays: STAYS[0], ..Default::default() });
+    }
+    #[test]
+    fn old_files_still_mean_the_same() {
+        let p = Prefs::read("pace = 'calm'\nicons = 'large'\nmeters = false\nglide = false\nclock = 'h12'\ndock = 'always'\nmusic = 'liquid'");
+        assert_eq!((p.pace, p.icons, p.meters, p.memory, p.glide), (0.68, 54.0, false, false, false));
+        assert_eq!((p.clock, p.dock, p.music), (Clock::H12, Dock::Always, Music::Liquid));
+        assert_eq!(Prefs::read("pace = 'instant'\nicons = 'small'").pace, 3.0);
+        assert_eq!(Prefs::read("pace = 2\nicons = 40").pace, 2.0);
+        // Turned off one by one, the other stays.
+        assert!(Prefs::read("meters = false\nmemory = true").memory);
+    }
+    #[test]
+    fn the_web_is_asked_where_it_was_chosen() {
+        let p = Prefs::default();
+        assert_eq!(p.web_for("a b&c").unwrap(), "https://www.google.com/search?q=a%20b%26c");
+        for e in Engine::ALL {
+            let got = Prefs { engine: *e, own: "https://example.org/s/%s".into(), ..Default::default() }.web_for("x").unwrap();
+            assert!(got.starts_with("https://") && got.ends_with('x') && !got.contains("%s"), "{got}");
+        }
+        assert_eq!(Prefs { web: false, ..Default::default() }.web_for("x"), None);
+        // An address that does not fit is not opened.
+        for bad in ["", "example.org/%s", "file:///c:/x%s", "https:///%s", "https://a.example/search", "https://a.example/ %s", "calc.exe %s", "https://%s"] {
+            assert!(!own_fits(bad), "{bad}");
+            assert!(Prefs { engine: Engine::Own, own: bad.into(), ..Default::default() }.web_for("x").unwrap().starts_with("https://www.google.com/"));
+        }
+        assert!(own_fits("http://localhost:8080/?q=%s"));
+    }
+    #[test]
+    fn a_look_is_only_the_look() {
+        let p = odd();
+        let text = p.look_text();
+        assert!(!text.contains("own") && !text.contains("engine") && !text.contains("update"), "{text}");
+        let here = Prefs { engine: Engine::Kagi, update_daily: true, vivid: 0.5, ..Default::default() };
+        let back = here.with_look(&text).unwrap();
+        assert_eq!((back.material, back.hue, back.vivid, back.network, back.icons), (p.material, p.hue, p.vivid, p.network, p.icons));
+        assert_eq!((back.engine, back.update_daily), (Engine::Kagi, true));
+        // A look with the colour of the wallpaper takes an own one away.
+        assert_eq!(p.with_look(&Prefs::default().look_text()).unwrap().hue, None);
+        // Nothing else comes out of such a file, whatever stands in it.
+        let sly = here.with_look("hue = 9\nown = 'https://bad.example/%s'\nweb = false").unwrap();
+        assert_eq!((sly.hue, sly.own.as_str(), sly.web), (Some(9), "", true));
+        // A file that is broken, or about something else, takes nothing away.
+        for bad in ["", "hue = = 3", "web = false", "\u{0}\u{1}"] {
+            assert_eq!(here.with_look(bad), None, "{bad:?}");
+        }
+    }
+    #[test]
+    fn presets_change_the_look_and_nothing_else() {
+        let p = Prefs { engine: Engine::Bing, network: false, hue: Some(3), ..Default::default() };
+        for n in 0..PRESETS.len() {
+            let q = p.preset(n);
+            let mut kept = q.clone();
+            kept.kept();
+            assert_eq!(q, kept, "{n} is out of bounds");
+            assert_eq!((q.engine, q.network), (Engine::Bing, false));
+        }
+        assert_eq!(p.preset(0), Prefs { hue: None, ..p.clone() });
+        assert!((1..4).all(|n| p.preset(n) != p.preset(0) && p.preset(n) != p.preset((n % 3) + 1)));
+    }
+    #[test]
+    fn dates_are_written() {
+        let d = Date { y: 2026, m: 1, d: 5 };
+        let all: Vec<String> = Dated::ALL.iter().map(|s| s.write(d)).collect();
+        assert_eq!(all, ["Mon 5 Jan", "5 Jan", "Monday 5", "5/1", "1/5", "2026-01-05"]);
     }
 }

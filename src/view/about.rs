@@ -1,6 +1,7 @@
 //! The page about Suave: which version this is, whether there is a newer one, and the way to it.
 use super::*;
-use crate::newer::{Step, DAILY};
+use crate::newer::Step;
+use crate::settings::Opt;
 use crate::shell::quick::*;
 
 const CARD: f32 = 72.0;
@@ -9,6 +10,8 @@ const STATE: f32 = 52.0;
 const NOTE_LINE: f32 = 22.0;
 const MOST_LINES: usize = 4;
 const BUTTON: f32 = 46.0;
+/// The way back to how it was made, and the air above it.
+const RESET: f32 = 52.0;
 
 impl Shell {
     /// What has changed: the lines that are shown, and how many are not.
@@ -30,12 +33,12 @@ impl Shell {
     }
     /// How long the page is, below its name.
     pub fn about_h(&self) -> f32 {
-        CARD + 8.0 + self.state_h() + 12.0 + BUTTON + 8.0 + SET + TIP + FOOT
+        CARD + 8.0 + self.state_h() + 12.0 + BUTTON + 8.0 + SET + TIP + FOOT + RESET
     }
     pub(super) fn leaf_about(&mut self, p: f32, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         let from = (0.0, -6.0);
-        let mut y = self.head(p, "About", x, y, w);
+        let mut y = y;
 
         self.part(p, 1, from);
         self.g.fill(rect(x, y, w, CARD), 24.0, t.raised);
@@ -56,12 +59,27 @@ impl Shell {
 
         self.part(p, 4, from);
         self.g.text("Look by itself once a day", rect(x + 4.0, y, w - 60.0, SET), 14.0, 500, t.text, Left);
-        self.toggle(DAILY, x + w, y, self.prefs.update_daily);
-        self.spot(&Id::Set(DAILY, 0), rect(x, y, w, SET));
+        self.toggle(Opt::Daily, x + w, y, self.prefs.update_daily);
+        self.spot(&Id::Set(Opt::Daily, 0), rect(x, y, w, SET));
         y += SET;
-        self.g.text("It asks github.com which version is the newest", rect(x, y, w, TIP), 12.0, 500, t.dim, Centre);
+        self.g.text("It asks github.com which version is the newest", rect(x + 4.0, y, w - 8.0, TIP), 12.0, 500, t.dim, Left);
         y += TIP;
-        self.foot(p, 5, "Project page", x, y, w)
+        y = self.foot(p, 5, "Project page", x, y, w);
+        self.part(p, 6, from);
+        self.reset_button(rect(x, y + 8.0, w, RESET - 8.0));
+        y + RESET
+    }
+    /// It asks first, as what ends the session does.
+    fn reset_button(&mut self, r: Rect) {
+        let t = self.theme;
+        let id = Id::Reset;
+        let (hot, down) = self.feel(&id);
+        let sure = self.armed.as_ref().is_some_and(|a| a.0 == id);
+        let g = self.anim(&id, 3, sure as u8 as f32, false);
+        self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(r.h / 2.0, 14.0, g.max(down)), t.raised.mix(t.higher, hot).mix(t.accent, g));
+        let words = if sure { "Click again: everything as it was made" } else { "Back to how it was made" };
+        self.turning("reset", words, true, r, 13.5, 600, t.text.mix(t.on_accent, g), Centre);
+        self.spot(&id, r);
     }
     /// How things stand, and what a newer version brings.
     fn about_state(&mut self, x: f32, y: f32, w: f32) -> f32 {
