@@ -8,18 +8,26 @@ pub fn same(a: &str, b: &str) -> bool {
 pub fn has(pins: &[String], id: &str) -> bool {
     pins.iter().any(|p| same(p, id))
 }
-/// Each line one id; what stands twice counts once.
-pub fn read(text: &str) -> Vec<String> {
+/// Each line one id; what stands twice counts once. None: it says nothing.
+pub fn read(text: &str) -> Option<Vec<String>> {
+    if text.trim_matches('\0').is_empty() {
+        return None;
+    }
     let mut all: Vec<String> = vec![];
     for line in text.lines().map(|l| l.trim_start_matches('\u{feff}').trim()) {
         if !line.is_empty() && !has(&all, line) {
             all.push(line.to_owned());
         }
     }
-    all
+    Some(all)
 }
+/// Also with no pins there is something in it: an empty file is what a power cut leaves behind, and says nothing.
 pub fn write(pins: &[String]) -> String {
-    pins.iter().map(|p| format!("{p}\n")).collect()
+    if pins.is_empty() {
+        "\n".into()
+    } else {
+        pins.iter().map(|p| format!("{p}\n")).collect()
+    }
 }
 /// A new pin goes to the end.
 pub fn pinned(pins: &[String], id: &str, on: bool) -> Vec<String> {
@@ -63,9 +71,11 @@ mod tests {
     #[test]
     fn comes_back_as_it_was_written() {
         let all = v(&["Microsoft.Windows.Explorer", r"C:\Tools\a b.exe", "Ünï!App"]);
-        assert_eq!(read(&write(&all)), all);
-        assert_eq!(read("\u{feff}a\r\n\r\n  b  \nA\n"), v(&["a", "b"]));
-        assert_eq!(read(""), v(&[]));
+        assert_eq!(read(&write(&all)), Some(all));
+        assert_eq!(read("\u{feff}a\r\n\r\n  b  \nA\n"), Some(v(&["a", "b"])));
+        // Nobody wants any is one thing, a file that was never finished another.
+        assert_eq!(read(&write(&[])), Some(vec![]));
+        assert_eq!((read(""), read("\0\0\0")), (None, None));
     }
     #[test]
     fn pinning_twice_changes_nothing() {
