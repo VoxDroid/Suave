@@ -483,35 +483,20 @@ const LEAD: f32 = 0.011;
 /// Seconds for the stage to go when the windows below it are where their pictures are.
 const FADE: f32 = 0.06;
 
-/// A window over the work area, right below the one that shows the shell. While it is up, the picture of the desktop
-/// stands still on it and the windows of every desktop hang on one long strip that is pulled past.
-pub struct Slide {
+/// What a stage is made of: a window over the screen that lets every click through, and what puts live pictures of other windows on
+/// it. When it goes, the window goes; whoever holds pictures drops them first.
+struct Kit {
     win: HWND,
-    below: isize,
-    area: RECT,
-    pitch: f32,
     shared: Shared,
     dev: IDCompositionDesktopDevice,
     _target: IDCompositionTarget,
     root: IDCompositionVisual3,
-    strip: Option<IDCompositionVisual2>,
     shades: [IDCompositionSurface; 2],
     reach: f32,
-    live: Vec<Live>,
-    /// Where on the strip the look rests, as it was at `began`, and where it wants to be.
-    camera: Spring,
-    began: Instant,
-    /// How much of the stage is visible.
-    alpha: f32,
-    up: bool,
-    to: usize,
-    reply: Option<(Receiver<bool>, Instant)>,
-    desks: Option<Sender<Ask>>,
 }
-
-impl Slide {
-    /// `area` in pixels: left, top, width, height. `below` is the window that has to stay in front.
-    pub fn new(area: (i32, i32, i32, i32), scale: f32, below: isize, gpu: &ID3D11Device) -> Result<Slide> {
+impl Kit {
+    /// `area` in pixels: left, top, width, height. The window is not shown yet.
+    fn new(area: (i32, i32, i32, i32), scale: f32, gpu: &ID3D11Device) -> Result<Kit> {
         let (x, y, w, h) = area;
         unsafe {
             let shared = shared().ok_or(E_NOINTERFACE)?;
@@ -539,28 +524,153 @@ impl Slide {
                 Ok((dev, target, root, shades))
             })();
             let (dev, _target, root, shades) = made.inspect_err(|_| drop(DestroyWindow(win)))?;
-            Ok(Slide {
-                win,
-                below,
-                area: RECT { left: x, top: y, right: x + w, bottom: y + h },
-                pitch: w as f32 + GAP * scale,
-                shared,
-                dev,
-                _target,
-                root,
-                strip: None,
-                shades,
-                reach: (REACH * scale).round(),
-                live: vec![],
-                camera: Spring::px(0.0, SPEED),
-                began: Instant::now(),
-                alpha: 1.0,
-                up: false,
-                to: 0,
-                reply: None,
-                desks: None,
-            })
+            Ok(Kit { win, shared, dev, _target, root, shades, reach: (REACH * scale).round() })
         }
+    }
+    /// Right below this window.
+    fn show(&self, below: isize) {
+        unsafe {
+            let _ = SetWindowPos(self.win, Some(hwnd(below)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+        }
+    }
+    /// A live picture of a window with its corners and its shadow, placed where it is on a screen whose corner is `from`. `live`
+    /// keeps the pictures coming.
+    fn card(&self, w: &Seen, from: (i32, i32), live: &mut Vec<Live>) -> Result<IDCompositionVisual2> {
+        const ENABLE_3D: u32 = 0x400_0000;
+        unsafe {
+            let size = DwmQueryThumbnailSourceSize(Live(DwmRegisterThumbnail(self.win, hwnd(w.h))?).0)?;
+            // For one it has no picture of, Windows offers a sign with an icon.
+            if (size.cx, size.cy) != (w.at.right - w.at.left, w.at.bottom - w.at.top) {
+                return Err(E_BOUNDS.into());
+            }
+            // The picture also has the invisible edges around it, and is cut to what is seen.
+            let mut all = RECT::default();
+            GetWindowRect(hwnd(w.h), &mut all)?;
+            let seen = RECT { right: all.right - all.left, bottom: all.bottom - all.top, ..Default::default() };
+            let mut p = DWM_THUMBNAIL_PROPERTIES { fVisible: TRUE, opacity: u8::MAX, rcSource: seen, rcDestination: seen, ..Default::default() };
+            p.dwFlags = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;
+            let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
+            (self.shared)(self.win, hwnd(w.h), 2, &p, self.dev.as_raw(), &mut v, &mut id).ok()?;
+            live.push(Live(id));
+            if v.is_null() {
+                return Err(E_POINTER.into());
+            }
+            let picture: IDCompositionVisual2 = IUnknown::from_raw(v).cast()?;
+            let card = self.dev.CreateVisual()?;
+            card.SetOffsetX2((w.at.left - from.0) as f32)?;
+            card.SetOffsetY2((w.at.top - from.1) as f32)?;
+            if w.shade {
+                self.surround(&card, &self.shades[w.active as usize], size.cx as f32, size.cy as f32)?;
+            }
+            let cut = self.dev.CreateVisual()?;
+            cut.SetClip(&self.rounded(size.cx as f32, size.cy as f32, w.round)?)?;
+            picture.SetOffsetX2((all.left - w.at.left) as f32)?;
+            picture.SetOffsetY2((all.top - w.at.top) as f32)?;
+            cut.AddVisual(&picture, false, None)?;
+            card.AddVisual(&cut, false, None)?;
+            Ok(card)
+        }
+    }
+    /// The eight outer parts of a shadow around a window of that size.
+    fn surround(&self, card: &IDCompositionVisual2, pic: &IDCompositionSurface, w: f32, h: f32) -> Result<()> {
+        let r = self.reach;
+        // Where each third begins and how long it is, in the picture and around the window.
+        let thirds = |len: f32| {
+            let inside = r.min((len / 2.0).floor());
+            [(0.0, r + inside, -r, r + inside), (2.0 * r, 1.0, inside, len - 2.0 * inside), (3.0 * r + 1.0 - inside, r + inside, len - inside, r + inside)]
+        };
+        for (i, (x, w, to_x, to_w)) in thirds(w).into_iter().enumerate() {
+            for (j, (y, h, to_y, to_h)) in thirds(h).into_iter().enumerate() {
+                if (i, j) == (1, 1) || to_w <= 0.0 || to_h <= 0.0 {
+                    continue;
+                }
+                let (kx, ky) = (to_w / w, to_h / h);
+                unsafe {
+                    let v = self.dev.CreateVisual()?;
+                    v.SetContent(pic)?;
+                    v.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                    v.SetClip2(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h })?;
+                    v.SetTransform2(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: to_x - x * kx, M32: to_y - y * ky })?;
+                    card.AddVisual(&v, false, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// A box with four equal round corners.
+    fn rounded(&self, w: f32, h: f32, r: f32) -> Result<IDCompositionRectangleClip> {
+        let c = unsafe { self.dev.CreateRectangleClip()? };
+        round_off(&c, w, h, r)?;
+        Ok(c)
+    }
+}
+impl Drop for Kit {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ShowWindow(self.win, SW_HIDE);
+            let _ = self.root.RemoveAllVisuals();
+            let _ = self.dev.Commit();
+            let _ = DestroyWindow(self.win);
+        }
+    }
+}
+/// Make a box of this clip. Each corner wants to be told twice.
+fn round_off(c: &IDCompositionRectangleClip, w: f32, h: f32, r: f32) -> Result<()> {
+    type Clip = IDCompositionRectangleClip;
+    unsafe {
+        c.SetRight2(w).and_then(|_| c.SetBottom2(h))?;
+        for corner in [
+            |c: &Clip, r| c.SetTopLeftRadiusX2(r).and_then(|_| c.SetTopLeftRadiusY2(r)),
+            |c: &Clip, r| c.SetTopRightRadiusX2(r).and_then(|_| c.SetTopRightRadiusY2(r)),
+            |c: &Clip, r| c.SetBottomLeftRadiusX2(r).and_then(|_| c.SetBottomLeftRadiusY2(r)),
+            |c: &Clip, r| c.SetBottomRightRadiusX2(r).and_then(|_| c.SetBottomRightRadiusY2(r)),
+        ] {
+            corner(c, r)?;
+        }
+    }
+    Ok(())
+}
+
+/// A window over the work area, right below the one that shows the shell. While it is up, the picture of the desktop
+/// stands still on it and the windows of every desktop hang on one long strip that is pulled past.
+pub struct Slide {
+    below: isize,
+    area: RECT,
+    pitch: f32,
+    strip: Option<IDCompositionVisual2>,
+    live: Vec<Live>,
+    /// Where on the strip the look rests, as it was at `began`, and where it wants to be.
+    camera: Spring,
+    began: Instant,
+    /// How much of the stage is visible.
+    alpha: f32,
+    up: bool,
+    to: usize,
+    reply: Option<(Receiver<bool>, Instant)>,
+    desks: Option<Sender<Ask>>,
+    /// Last, so that the pictures are gone before the window is.
+    kit: Kit,
+}
+
+impl Slide {
+    /// `area` in pixels: left, top, width, height. `below` is the window that has to stay in front.
+    pub fn new(area: (i32, i32, i32, i32), scale: f32, below: isize, gpu: &ID3D11Device) -> Result<Slide> {
+        let (x, y, w, h) = area;
+        Ok(Slide {
+            below,
+            area: RECT { left: x, top: y, right: x + w, bottom: y + h },
+            pitch: w as f32 + GAP * scale,
+            strip: None,
+            live: vec![],
+            camera: Spring::px(0.0, SPEED),
+            began: Instant::now(),
+            alpha: 1.0,
+            up: false,
+            to: 0,
+            reply: None,
+            desks: None,
+            kit: Kit::new(area, scale, gpu)?,
+        })
     }
     /// Glide to that desktop, also in the middle of another movement. `false` if it cannot be done; nothing has happened then.
     pub fn go(&mut self, to: usize, desks: &Desks) -> bool {
@@ -603,7 +713,7 @@ impl Slide {
         // How fast it is there, in one step of the curve.
         let speed = |s: &Spring| (after(s, 1e-3).x - s.x) / 1e-3 * STEP;
         unsafe {
-            let curve = self.dev.CreateAnimation()?;
+            let curve = self.kit.dev.CreateAnimation()?;
             curve.SetAbsoluteBeginTime(clock())?;
             let at = |n: usize| (lead + n as f32 * STEP) as f64;
             curve.AddCubic(0.0, -s.x, 0.0, 0.0, 0.0)?;
@@ -617,7 +727,7 @@ impl Slide {
             }
             curve.End(at(n), -s.x)?;
             strip.SetOffsetX(&curve)?;
-            self.dev.Commit()
+            self.kit.dev.Commit()
         }
     }
     /// The desktop it goes to, while it does.
@@ -654,8 +764,8 @@ impl Slide {
     }
     fn put(&self) -> Result<()> {
         unsafe {
-            self.root.SetOpacity2(self.alpha)?;
-            self.dev.Commit()
+            self.kit.root.SetOpacity2(self.alpha)?;
+            self.kit.dev.Commit()
         }
     }
     fn raise(&mut self, to: usize, desks: &Desks) -> bool {
@@ -674,19 +784,17 @@ impl Slide {
             self.lower();
             return false;
         }
-        unsafe {
-            let _ = SetWindowPos(self.win, Some(hwnd(self.below)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-        }
+        self.kit.show(self.below);
         self.up = true;
         true
     }
     fn lower(&mut self) {
         unsafe {
-            let _ = ShowWindow(self.win, SW_HIDE);
-            let _ = self.root.RemoveAllVisuals();
+            let _ = ShowWindow(self.kit.win, SW_HIDE);
+            let _ = self.kit.root.RemoveAllVisuals();
             self.live.clear();
             self.strip = None;
-            let _ = self.dev.Commit();
+            let _ = self.kit.dev.Commit();
         }
         self.up = false;
     }
@@ -695,113 +803,32 @@ impl Slide {
             let paper = FindWindowW(w!("Progman"), None)?;
             let mut at = RECT::default();
             GetWindowRect(paper, &mut at)?;
-            let back = self.card(&Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false })?;
-            self.root.AddVisual(&back, false, None)?;
-            let strip = self.dev.CreateVisual()?;
+            let from = (self.area.left, self.area.top);
+            let back = self.kit.card(&Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false }, from, &mut self.live)?;
+            self.kit.root.AddVisual(&back, false, None)?;
+            let strip = self.kit.dev.CreateVisual()?;
             strip.SetOffsetX2(-self.camera.x)?;
-            self.root.AddVisual(&strip, false, None)?;
+            self.kit.root.AddVisual(&strip, false, None)?;
             // Back to front, each on top of the last one.
             for w in v.windows.iter().rev() {
                 // A window that has just been closed is no reason to give up.
-                let Ok(card) = self.card(w) else { continue };
+                let Ok(card) = self.kit.card(w, from, &mut self.live) else { continue };
                 match w.desk {
                     Some(d) => {
                         card.SetOffsetX2((w.at.left - self.area.left) as f32 + d as f32 * self.pitch)?;
                         strip.AddVisual(&card, false, None)?;
                     }
-                    None => self.root.AddVisual(&card, false, None)?,
+                    None => self.kit.root.AddVisual(&card, false, None)?,
                 }
             }
             self.strip = Some(strip);
         }
         Ok(())
     }
-    fn card(&mut self, w: &Seen) -> Result<IDCompositionVisual2> {
-        const ENABLE_3D: u32 = 0x400_0000;
-        unsafe {
-            let size = DwmQueryThumbnailSourceSize(Live(DwmRegisterThumbnail(self.win, hwnd(w.h))?).0)?;
-            // For one it has no picture of, Windows offers a sign with an icon.
-            if (size.cx, size.cy) != (w.at.right - w.at.left, w.at.bottom - w.at.top) {
-                return Err(E_BOUNDS.into());
-            }
-            // The picture also has the invisible edges around it, and is cut to what is seen.
-            let mut all = RECT::default();
-            GetWindowRect(hwnd(w.h), &mut all)?;
-            let seen = RECT { right: all.right - all.left, bottom: all.bottom - all.top, ..Default::default() };
-            let mut p = DWM_THUMBNAIL_PROPERTIES { fVisible: TRUE, opacity: u8::MAX, rcSource: seen, rcDestination: seen, ..Default::default() };
-            p.dwFlags = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;
-            let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
-            (self.shared)(self.win, hwnd(w.h), 2, &p, self.dev.as_raw(), &mut v, &mut id).ok()?;
-            self.live.push(Live(id));
-            if v.is_null() {
-                return Err(E_POINTER.into());
-            }
-            let picture: IDCompositionVisual2 = IUnknown::from_raw(v).cast()?;
-            let card = self.dev.CreateVisual()?;
-            card.SetOffsetX2((w.at.left - self.area.left) as f32)?;
-            card.SetOffsetY2((w.at.top - self.area.top) as f32)?;
-            if w.shade {
-                self.surround(&card, &self.shades[w.active as usize], size.cx as f32, size.cy as f32)?;
-            }
-            let cut = self.dev.CreateVisual()?;
-            cut.SetClip(&self.rounded(size.cx as f32, size.cy as f32, w.round)?)?;
-            picture.SetOffsetX2((all.left - w.at.left) as f32)?;
-            picture.SetOffsetY2((all.top - w.at.top) as f32)?;
-            cut.AddVisual(&picture, false, None)?;
-            card.AddVisual(&cut, false, None)?;
-            Ok(card)
-        }
-    }
-    /// The eight outer parts of a shadow around a window of that size.
-    fn surround(&self, card: &IDCompositionVisual2, pic: &IDCompositionSurface, w: f32, h: f32) -> Result<()> {
-        let r = self.reach;
-        // Where each third begins and how long it is, in the picture and around the window.
-        let thirds = |len: f32| {
-            let inside = r.min((len / 2.0).floor());
-            [(0.0, r + inside, -r, r + inside), (2.0 * r, 1.0, inside, len - 2.0 * inside), (3.0 * r + 1.0 - inside, r + inside, len - inside, r + inside)]
-        };
-        for (i, (x, w, to_x, to_w)) in thirds(w).into_iter().enumerate() {
-            for (j, (y, h, to_y, to_h)) in thirds(h).into_iter().enumerate() {
-                if (i, j) == (1, 1) || to_w <= 0.0 || to_h <= 0.0 {
-                    continue;
-                }
-                let (kx, ky) = (to_w / w, to_h / h);
-                unsafe {
-                    let v = self.dev.CreateVisual()?;
-                    v.SetContent(pic)?;
-                    v.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
-                    v.SetClip2(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h })?;
-                    v.SetTransform2(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: to_x - x * kx, M32: to_y - y * ky })?;
-                    card.AddVisual(&v, false, None)?;
-                }
-            }
-        }
-        Ok(())
-    }
-    /// A box with four equal round corners. Each corner wants to be told twice.
-    fn rounded(&self, w: f32, h: f32, r: f32) -> Result<IDCompositionRectangleClip> {
-        type Clip = IDCompositionRectangleClip;
-        unsafe {
-            let c = self.dev.CreateRectangleClip()?;
-            c.SetRight2(w).and_then(|_| c.SetBottom2(h))?;
-            for corner in [
-                |c: &Clip, r| c.SetTopLeftRadiusX2(r).and_then(|_| c.SetTopLeftRadiusY2(r)),
-                |c: &Clip, r| c.SetTopRightRadiusX2(r).and_then(|_| c.SetTopRightRadiusY2(r)),
-                |c: &Clip, r| c.SetBottomLeftRadiusX2(r).and_then(|_| c.SetBottomLeftRadiusY2(r)),
-                |c: &Clip, r| c.SetBottomRightRadiusX2(r).and_then(|_| c.SetBottomRightRadiusY2(r)),
-            ] {
-                corner(&c, r)?;
-            }
-            Ok(c)
-        }
-    }
 }
 impl Drop for Slide {
     fn drop(&mut self) {
         self.lower();
-        unsafe {
-            let _ = DestroyWindow(self.win);
-        }
     }
 }
 
