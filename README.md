@@ -103,3 +103,8 @@ target\release\suave.exe
 ## Not there yet
 
 More than one screen, tiling, an overview of all desktops, a menu for a right click in the dock, and names for screen readers.
+
+## Licence
+
+Copyright (C) 2026 VoxDroid. Suave is free software under the [GNU General Public License, version 3](LICENSE): use it, change it and pass it on, but
+whoever passes on a changed version has to publish its code under the same licence.
