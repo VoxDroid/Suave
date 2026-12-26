@@ -312,6 +312,8 @@ struct Watch {
     place: Cell<(isize, RECT, bool)>,
     /// The hook for the moves of the window in front, and its thread and process.
     moves: Cell<(HWINEVENTHOOK, (u32, u32))>,
+    /// The last window in front that is not ours: its title stays in the bar while one of our panels has the keyboard.
+    theirs: Cell<isize>,
 }
 thread_local!(static WATCH: OnceCell<Watch> = const { OnceCell::new() });
 fn watching(then: impl FnOnce(&Watch)) {
@@ -382,6 +384,7 @@ impl Watch {
     fn event(&self, what: u32, h: HWND) {
         match what {
             EVENT_SYSTEM_FOREGROUND => {
+                self.theirs.set(id(h));
                 self.follow(h);
                 self.tell(Change::Front);
             }
@@ -430,7 +433,7 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     if m == *SHELL.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) }) {
         watching(|w| match wp.0 {
             // Some programs write their progress into their title many times a second. Only the one in front is seen.
-            RETITLED if lp.0 == front() || lp.0 == lead(front()) => w.tell(Change::Title),
+            RETITLED if [front(), w.theirs.get()].iter().any(|f| lp.0 == *f || lp.0 == lead(*f)) => w.tell(Change::Title),
             n if REPLACED.contains(&n) => w.tell(Change::List),
             _ => {}
         });
@@ -449,7 +452,7 @@ pub fn watch(post: Post<Change>) {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hear), hInstance: ours, lpszClassName: name, ..Default::default() });
         // Not a message-only window: those do not hear the shell.
         let Ok(own) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(ours), None) else { return };
-        let watch = Watch { post, own, last: Default::default(), due: Default::default(), place: Default::default(), moves: Default::default() };
+        let watch = Watch { post, own, last: Default::default(), due: Default::default(), place: Default::default(), moves: Default::default(), theirs: Cell::new(front()) };
         WATCH.with(|w| _ = w.set(watch));
         // Titles come from here: the event for them is sent for every control of every program.
         let _ = RegisterShellHookWindow(own);

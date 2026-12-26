@@ -13,6 +13,11 @@ impl Shell {
     pub(super) fn draw_bar(&mut self, up: f32) {
         let seen = self.veil.0;
         if seen < 0.01 {
+            if self.beams() {
+                // Nothing may be left hanging in the air.
+                self.veil.0 = 0.0;
+                self.sway(up);
+            }
             return;
         }
         self.g.alpha = seen;

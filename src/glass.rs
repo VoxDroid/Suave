@@ -229,7 +229,7 @@ impl Bars {
         let half = high.min(at.h).round() / 2.0;
         let new = (at.h / 2.0 - half, at.h / 2.0 + half, (seen * 100.0).round() / 100.0);
         let old = b.told.replace(new);
-        if old.0 != new.0 {
+        if (old.0, old.1) != (new.0, new.1) {
             b.cut.SetTop(new.0)?;
             b.cut.SetBottom(new.1)?;
         }
