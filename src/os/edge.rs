@@ -5,6 +5,7 @@
 //! because Explorer may take seconds to answer.
 use super::Screen;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::core::w;
@@ -101,10 +102,15 @@ struct Bar {
     window: HWND,
     top: Cell<i32>,
 }
+/// Such a question is under way. When the tray is ours it arrives there, and points to our own memory; from anybody else at any other
+/// time, that is not to be believed.
+pub(super) static ASKING: AtomicBool = AtomicBool::new(false);
 impl Bar {
     fn ask(&self, what: u32, rc: RECT) -> RECT {
         let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.window, uCallbackMessage: NEWS, uEdge: ABE_TOP, rc, ..Default::default() };
+        ASKING.store(true, SeqCst);
         unsafe { SHAppBarMessage(what, &mut d) };
+        ASKING.store(false, SeqCst);
         d.rc
     }
     fn take(&self) {

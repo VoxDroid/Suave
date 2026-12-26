@@ -2006,7 +2006,8 @@ impl Shell {
         self.edge = None;
         edge::settle(Duration::from_secs(2));
         if self.whole.on || !self.discreet && taskbar::hidden() {
-            taskbar::restore();
+            // It says no while Explorer hangs. Whoever ends us in the meantime is the installer, which goes on with it.
+            let _ = (0..5).any(|_| taskbar::restore());
         }
         win::destroy(self.show);
         win::destroy(self.input);

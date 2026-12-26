@@ -1,9 +1,9 @@
 //! Our windows, and what happens to them. A window procedure can be called at the most awkward moments, in the middle of
 //! almost any call to Windows, so it decides nothing: it translates what it is told and puts it in line. The program reads the line
 //! when it is ready.
-use crate::os::{earn_focus, hwnd, id};
+use crate::os::{earn_focus, hwnd, id, taskbar, toast};
 use crate::setup::LEAVE;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use windows::core::{w, Error, Result, BOOL, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -161,6 +161,12 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             DESK.with_borrow_mut(|d| d.say(Ev::Wheel((w.0 >> 16) as i16 as i32, p.x, p.y)));
             return LRESULT(0);
         }
+        // Windows may end us as soon as we have answered this, so what would outlive us is given back here.
+        WM_ENDSESSION if w.0 != 0 && taskbar::hidden() && DESK.with_borrow(|d| d.ears) == me => {
+            toast::banners(true);
+            taskbar::restore();
+            taskbar::goodbye();
+        }
         WM_ACTIVATE => DESK.with_borrow_mut(|d| d.say(Ev::Active(w.0 as u16 != WA_INACTIVE as u16))),
         WM_MOUSELEAVE => {
             DESK.with_borrow_mut(|d| {
@@ -303,6 +309,23 @@ pub fn go_first() {
     }
 }
 
+/// Are we the only copy? True until we end, once it has been said.
+pub fn only_one() -> bool {
+    thread_local!(static MINE: Cell<bool> = const { Cell::new(false) });
+    if !MINE.get() {
+        unsafe {
+            // Never closed: Windows does that when we end, however we end.
+            if let Ok(h) = CreateMutexW(None, false, w!("Local\\Suave.Only")) {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(h);
+                    return false;
+                }
+            }
+        }
+        MINE.set(true);
+    }
+    true
+}
 /// The copy that is running already, if there is one.
 pub fn other() -> Option<isize> {
     unsafe { FindWindowW(EARS, None) }.ok().map(id)

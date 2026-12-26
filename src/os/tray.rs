@@ -890,6 +890,9 @@ fn bar(w: WPARAM, b: &[u8]) -> Option<isize> {
     if b.len() < 64 || word(b, 56) != us || memory >> 32 == 0 {
         return None;
     }
+    if !super::edge::ASKING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Some(0);
+    }
     let explorer = pid(hwnd(with(|t| t.real)?));
     if explorer == 0 {
         return Some(0);

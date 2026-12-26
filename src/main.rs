@@ -45,6 +45,8 @@ const HELP: &str = "suave [what]
 const FIRST: f32 = 1.0 / 240.0;
 /// Longer than this and a movement would seem to jump; better a moment late.
 const LONGEST: f32 = 0.034;
+/// How often to look for another copy that is there but cannot be asked.
+const PATIENCE: u32 = 60;
 /// Still for so long, it is worth tidying up.
 const LULL: Duration = Duration::from_secs(3);
 
@@ -74,11 +76,26 @@ fn main() {
     }
     let tour = args.iter().position(|a| a == "--tour").and_then(|i| Some(Tour::new(args.get(i + 1)?, args.get(i + 2).map(String::as_str), args.get(i + 3).map(String::as_str))));
     // A tour takes nothing away from the copy that runs.
-    if let (Some(other), None) = (win::other(), &tour) {
-        return win::ask_other(other, said("--quit"));
-    }
-    if said("--quit") {
-        return;
+    if tour.is_none() {
+        for _ in 0..PATIENCE {
+            if let Some(other) = win::other() {
+                if said(taskbar::WATCHED) {
+                    std::process::exit(taskbar::SURPLUS);
+                }
+                return win::ask_other(other, said("--quit"));
+            }
+            if said("--quit") {
+                return;
+            }
+            if win::only_one() {
+                break;
+            }
+            // Another was started in the same moment and has no window yet, or is just on its way out.
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !win::only_one() {
+            std::process::exit(if said(taskbar::WATCHED) { taskbar::SURPLUS } else { 0 });
+        }
     }
     done(run(tour, said("--over"), said("--whole") || setup::installed()).map_err(|e| format!("Suave could not start: {e}")));
 }
@@ -88,13 +105,15 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     win::go_first();
     let ears = win::begin()?;
     let (link, post) = sys::Link::new(ears);
-    let mut s = Shell::new(link, whole && tour.is_none(), !over && tour.is_none(), tour.is_some())?;
+    let whole = whole && tour.is_none();
+    if whole {
+        // Before anything is taken: whatever goes wrong from here on is a fall that somebody sees, who picks us up, or gives the
+        // taskbar back.
+        taskbar::watch_over();
+    }
+    let mut s = Shell::new(link, whole, !over && tour.is_none(), tour.is_some())?;
     if tour.is_none() {
         win::hotkey(ears);
-    }
-    if s.whole.on {
-        // If we fall over, somebody has to pick us up, or give the taskbar back.
-        taskbar::watch_over();
     }
     let mut last: Option<Instant> = None;
     // The first time when the icons have come.

@@ -455,7 +455,9 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
         }
     };
     let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
-    wait(&open(PROCESS_SYNCHRONIZE));
+    // Held until the end: as long as somebody holds one, Windows gives its number to nobody else.
+    let held = open(PROCESS_SYNCHRONIZE);
+    wait(&held);
     let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
     for h in &rest {
         let _ = unsafe { TerminateProcess(**h, 0) };
@@ -477,9 +479,11 @@ fn start(exe: &Path) -> Result<(), String> {
     // It must not have our rights, or everything that is started from it would have them too. Explorer passes on its own.
     let explorer: OsString = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     taskbar::start(&PathBuf::from(explorer).join("explorer.exe"), &format!("\"{}\"", exe.display())).ok_or_else(failed)?;
-    let folder = exe.parent().ok_or_else(failed)?;
-    unsafe { Sleep(WHILE * 2) };
-    if running(folder).is_empty() {
+    unsafe { Sleep(WHILE) };
+    // The one with the window, and not its guard, which would also be there if Suave itself had fallen.
+    let p = owners(EARS).into_iter().find_map(|p| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, p) }.ok()).ok_or_else(failed)?;
+    let p = unsafe { Owned::new(p) };
+    if unsafe { WaitForSingleObject(*p, WHILE * 2) } != WAIT_TIMEOUT {
         return Err(failed());
     }
     Ok(())

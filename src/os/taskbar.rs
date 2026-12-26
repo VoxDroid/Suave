@@ -43,11 +43,25 @@ impl Note {
         super::home().join("taskbar")
     }
     fn read() -> Option<Note> {
-        let s = std::fs::read_to_string(Note::place()).ok()?;
+        Note::find().ok().flatten()
+    }
+    /// An error is not the same as no note: whoever takes it for that would write down our own state as the one before us.
+    fn find() -> std::io::Result<Option<Note>> {
+        let mut tries = 0;
+        let s = loop {
+            match std::fs::read(Note::place()) {
+                Ok(b) => break String::from_utf8_lossy(&b).into_owned(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                // Somebody looks for viruses in it, or it is just being replaced.
+                Err(_) if tries < 10 => sleep(Duration::from_millis(20)),
+                Err(e) => return Err(e),
+            }
+            tries += 1;
+        };
         let mut words = s.split_whitespace();
         // Should it be unreadable after a power cut, the bars were most likely as nearly everybody has them.
         let state = words.next().and_then(|w| w.parse().ok()).unwrap_or(ABS_ALWAYSONTOP);
-        Some(Note { state, back: words.next() == Some("back") })
+        Ok(Some(Note { state, back: words.next() == Some("back") }))
     }
     /// In one step, so that there is never half a note.
     fn write(self) -> std::io::Result<()> {
@@ -166,15 +180,18 @@ fn appear(bar: HWND) -> bool {
         GetWindowLongPtrW(bar, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize == 0 && RemovePropW(bar, GLASS).is_ok()
     }
 }
-/// None when Explorer does not answer or has no bar yet.
-fn put_away() -> Option<()> {
+/// None when Explorer does not answer or has no bar yet. `begun`: has it been written down that they are away?
+fn put_away(begun: &mut bool) -> Option<()> {
     let bar = main_bar()?;
     let now = ask(bar, ABM_GETSTATE, 0)? as u32;
-    let note = Note::read();
-    if note.is_none_or(|n| n.back) && (Note { state: note.map_or(now, |n| n.state), back: false }).write().is_err() {
-        // What cannot be written down cannot be put back.
-        return Some(());
+    let note = Note::find().ok()?;
+    if note.is_none_or(|n| n.back) {
+        // What cannot be written down cannot be put back. And if it was us who wrote it, another process gives them back right now.
+        if *begun || (Note { state: note.map_or(now, |n| n.state), back: false }).write().is_err() {
+            return Some(());
+        }
     }
+    *begun = true;
     let all = bars();
     all.iter().for_each(|b| vanish(*b));
     if now & ABS_AUTOHIDE == 0 {
@@ -273,12 +290,12 @@ fn keep_away(ready: mpsc::Sender<u32>) {
     };
     let Ok(h) = made else { return };
     let mut ear = Ear::default();
-    let mut look = true;
+    let (mut look, mut begun) = (true, false);
     loop {
         if std::mem::take(&mut look) {
             // The ear first, so that nothing is missed in between.
             ear.turn();
-            if put_away().is_none() {
+            if put_away(&mut begun).is_none() {
                 // Explorer tells us when it has made its bars, but not when it has found its breath again.
                 soon(h, 2000);
             }
@@ -326,7 +343,7 @@ pub fn restore() -> bool {
         let _ = unsafe { PostThreadMessageW(w.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
         let _ = w.thread.join();
     }
-    let note = Note::read();
+    let Ok(note) = Note::find() else { return false };
     if let Some(n) = note {
         // Stays until all is done, but tells another process of ours not to hide them again.
         let _ = Note { back: true, ..n }.write();
@@ -458,6 +475,9 @@ pub(crate) fn dismiss(exe: &Path) {
 /// Kept open so that the guard and the installer find it.
 static BYE: AtomicIsize = AtomicIsize::new(0);
 
+/// With this a copy ends that was started by the guard and found another one running.
+pub const SURPLUS: i32 = 77;
+
 /// Start the guard for our process, a copy of this program that only sleeps and waits for us (below 1 MB of private memory if possible).
 /// If we end without having said goodbye, it starts us again at once. After the third time within two minutes it gives the
 /// taskbar back with `restore`, shows one plain message box that says what happened and how to try again, and ends.
@@ -504,7 +524,7 @@ pub fn guard(args: &[String]) {
     let Ok(exe) = std::env::current_exe() else { return };
     let Ok(bye) = (unsafe { CreateEventW(None, true, false, &farewell(&exe)) }) else { return };
     let bye = unsafe { Owned::new(bye) };
-    let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok().map(|h| Owned::new(h)) };
+    let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Owned::new(h)) };
     // What it took to start is not needed for sleeping.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
     let mut falls = vec![];
@@ -513,11 +533,21 @@ pub fn guard(args: &[String]) {
             if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
                 return;
             }
+            let mut code = 0;
+            if unsafe { GetExitCodeProcess(**p, &mut code) }.is_ok() && code == SURPLUS as u32 {
+                // That one has a guard of its own.
+                return;
+            }
         } else if unsafe { WaitForSingleObject(*bye, 0) } == WAIT_OBJECT_0 {
             return;
         }
         // Windows ends everybody when the person signs out.
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+            // It did not get to it itself. The note stays: should Explorer write its state once more, we still know the one before.
+            super::toast::banners(true);
+            if let Some(n) = Note::read() {
+                leave_word(n.state);
+            }
             return;
         }
         ours = if enough(&mut falls, unsafe { GetTickCount64() }) { None } else { start(&exe, &again) };
