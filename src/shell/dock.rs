@@ -270,8 +270,16 @@ impl Shell {
             d.deeds_of.clear();
         }
         if !d.up && d.shown.is_some() && d.h.x == 0.0 && d.come.x == 0.0 {
-            (d.shown, d.was, d.jumps) = (None, None, None);
+            (d.shown, d.was) = (None, None);
+            self.forget_jumps();
             self.bud_dark();
+        }
+    }
+    /// The recent files go, and the pictures of their kinds with them.
+    fn forget_jumps(&mut self) {
+        for j in self.dock.jumps.take().into_iter().flat_map(|j| j.1) {
+            self.icons.remove(&j.target);
+            self.asked.remove(&j.target);
         }
     }
     /// The live pictures go at once.
@@ -305,8 +313,9 @@ impl Shell {
         if self.open == Some(Panel::Menu) {
             self.open = None;
         }
+        self.forget_jumps();
         let d = &mut self.dock;
-        (d.shown, d.was, d.jumps, d.up, d.drag, d.hover) = (None, None, None, false, None, Hover::Idle);
+        (d.shown, d.was, d.up, d.drag, d.hover) = (None, None, false, None, Hover::Idle);
         d.h.set(0.0);
         d.come.set(0.0);
         self.bud_dark();
@@ -512,7 +521,7 @@ impl Shell {
             return;
         }
         if self.dock.jumps.as_ref().is_none_or(|j| j.0 != app) {
-            self.dock.jumps = None;
+            self.forget_jumps();
             self.sys.jumps(app);
         }
         self.dock.hover = Hover::Idle;

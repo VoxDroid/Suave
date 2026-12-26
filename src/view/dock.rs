@@ -139,6 +139,10 @@ impl Shell {
             let glyph_at = (r.x + 20.0, r.cy());
             let words = rect(r.x + 42.0, r.y, r.w - 52.0, r.h);
             let down = if row.chooses() { self.feel(&Id::Row(k)).1 } else { 0.0 };
+            // Written down before the cross on it, so that the cross is in front.
+            if row.chooses() {
+                self.spot(&Id::Row(k), r);
+            }
             match row {
                 Row::Head => {
                     self.picture(app, rect(r.x + 7.0, r.y + 3.0, 28.0, 28.0));
@@ -168,14 +172,6 @@ impl Shell {
                     let (glyph, word) = self.deed_words(app, act, windows.len());
                     self.g.icon(glyph, (glyph_at.0, glyph_at.1 + down), 15.0, t.text);
                     self.g.text(word, words.moved(0.0, down), 13.5, 500, t.text, Left);
-                }
-            }
-            if row.chooses() {
-                // Below the cross, which was written down first: the line is put in front of it in the list.
-                let before = self.spots.iter().rposition(|s| matches!(s.0, Id::CardClose(h) if s.1.cy() == r.cy() && windows.contains(&h)));
-                match before {
-                    Some(i) => self.spots.insert(i, (Id::Row(k), r)),
-                    None => self.spot(&Id::Row(k), r),
                 }
             }
         }

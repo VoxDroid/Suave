@@ -1001,6 +1001,16 @@ impl Tour {
                 s.open.is_none() && !s.dock.up
             }),
             Wait(600),
+            Now(|s| menu_of(s, "Calculator")),
+            Wait(700),
+            Check("so does a click on something else of the shell, which then does its own", |s| {
+                let at = mid(s, &Id::Island);
+                click_at(s, at, Button::Left);
+                s.open == Some(Panel::Home) && !s.dock.up
+            }),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(600),
             Now(|s| menu_of(s, "Paint")),
             Wait(700),
             Check("pin to dock pins it", |s| s.poke(&Id::Row(row_of(s, "Paint", Row::Act(Act::Pin)))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator", "Paint"])),

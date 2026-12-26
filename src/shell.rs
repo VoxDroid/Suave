@@ -1670,6 +1670,10 @@ impl Shell {
                 if self.dock.deeds.is_some() && !matches!(hit, Some(Id::Deed(_))) && !matches!((b, &hit), (Button::Right, Some(Id::Hit(_)))) {
                     return self.deeds(None);
                 }
+                // So does the menu of the dock, and then what was clicked is done. The dock sees to it itself.
+                if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_))) {
+                    self.turn(None, true);
+                }
                 if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
                     if let Some(t) = &mut self.track {
                         (t.position, t.at) = (v as f64 * t.length, Instant::now());
@@ -1686,12 +1690,14 @@ impl Shell {
                             self.launch(&id);
                         }
                         (Button::Middle, Id::Card(h) | Id::CardClose(h)) => self.close_one(h),
-                        (Button::Right, Id::Hit(i)) => {
-                            if let Some(What::App(app)) = self.hits.get(i).map(|h| h.what.clone()) {
+                        (Button::Right, Id::Hit(i)) => match self.hits.get(i).map(|h| h.what.clone()) {
+                            Some(What::App(app)) => {
                                 self.sel = Some(i);
                                 self.deeds(Some(app));
                             }
-                        }
+                            // A file has none.
+                            _ => self.deeds(None),
+                        },
                         (Button::Right, Id::Card(_) | Id::CardClose(_) | Id::Row(_)) => {}
                         (Button::Right | Button::Middle, Id::Desk(_) | Id::NewDesk) => self.overview(),
                         (b, Id::Tray(i)) => self.click_tray(i, b),
