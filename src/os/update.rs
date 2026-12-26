@@ -384,7 +384,7 @@ fn command_with(src: &Source, installed: Option<Version>, say: &mut dyn FnMut(&s
     Ok(())
 }
 /// Wait for the installer, but not for ever.
-fn ended(mut child: Child) -> Result<ExitStatus, &'static str> {
+pub fn ended(mut child: Child) -> Result<ExitStatus, &'static str> {
     let until = Instant::now() + FOR_THE_INSTALLER;
     while Instant::now() < until {
         if let Some(how) = child.try_wait().map_err(|_| "The installer did not come back.")? {

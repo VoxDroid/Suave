@@ -99,7 +99,7 @@ impl Shell {
             let done = fetched.and_then(|checked| {
                 tell(Step::Starting(release.clone()));
                 // It ends us on the way, so whatever comes after this line is about something that did not work.
-                update::install(checked, false)?.wait().map_err(|_| "The installer did not come back.")
+                update::ended(update::install(checked, false)?)
             });
             match done {
                 Ok(code) if code.success() => {}
