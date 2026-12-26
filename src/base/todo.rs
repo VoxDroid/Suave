@@ -1,0 +1,212 @@
+//! The to-do list: what is on it, in which order, and the small file it is kept in. Open ones stand before the ticked ones.
+
+pub const MOST: usize = 100;
+/// Letters in one line of it.
+pub const LONGEST: usize = 200;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    /// Stays with it while it moves about; not written down.
+    pub key: u32,
+    pub text: String,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct List {
+    pub tasks: Vec<Task>,
+    next: u32,
+}
+
+/// One line, without what cannot be shown and not too long. Nothing for an empty one.
+fn tidy(text: &str) -> Option<String> {
+    let t: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let t: String = t.trim().chars().take(LONGEST).collect();
+    let t = t.trim_end();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+impl List {
+    pub fn open(&self) -> usize {
+        self.tasks.iter().filter(|t| !t.done).count()
+    }
+    pub fn at(&self, key: u32) -> Option<usize> {
+        self.tasks.iter().position(|t| t.key == key)
+    }
+    fn make(&mut self, text: String, done: bool) -> Task {
+        self.next += 1;
+        Task { key: self.next, text, done }
+    }
+    /// Put it after the other open ones. Says which it is, or nothing if there is nothing to put there or no room.
+    pub fn add(&mut self, text: &str) -> Option<u32> {
+        if self.tasks.len() >= MOST {
+            return None;
+        }
+        let t = self.make(tidy(text)?, false);
+        let key = t.key;
+        self.tasks.insert(self.open(), t);
+        Some(key)
+    }
+    /// Tick it, or take the tick away. A ticked one goes to the end, an open one back to the end of the open ones.
+    pub fn toggle(&mut self, key: u32) -> bool {
+        let Some(i) = self.at(key) else { return false };
+        let mut t = self.tasks.remove(i);
+        t.done = !t.done;
+        let to = if t.done { self.tasks.len() } else { self.open() };
+        self.tasks.insert(to, t);
+        true
+    }
+    pub fn remove(&mut self, key: u32) -> bool {
+        self.at(key).map(|i| self.tasks.remove(i)).is_some()
+    }
+    pub fn clear_done(&mut self) {
+        self.tasks.retain(|t| !t.done);
+    }
+    /// Pull it to this place, as far as its own kind reaches. Says whether anything moved.
+    pub fn move_to(&mut self, key: u32, to: usize) -> bool {
+        let Some(i) = self.at(key) else { return false };
+        let open = self.open();
+        let (from, past) = if self.tasks[i].done { (open, self.tasks.len()) } else { (0, open) };
+        let to = to.clamp(from, past - 1);
+        if to == i {
+            return false;
+        }
+        let t = self.tasks.remove(i);
+        self.tasks.insert(to, t);
+        true
+    }
+    /// "- [ ] buy milk", one to a line. Lines without a box are open ones; what else stands there is left out.
+    pub fn read(text: &str) -> List {
+        let mut all = List::default();
+        let mut done = vec![];
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let line = line.trim();
+            let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line).trim_start();
+            let (rest, ticked) = match line.get(..3) {
+                Some("[ ]") => (&line[3..], false),
+                Some("[x]" | "[X]") => (&line[3..], true),
+                _ => (line, false),
+            };
+            if all.tasks.len() + done.len() < MOST && !line.starts_with('#') {
+                if let Some(t) = tidy(rest) {
+                    let t = all.make(t, ticked);
+                    if ticked {
+                        done.push(t);
+                    } else {
+                        all.tasks.push(t);
+                    }
+                }
+            }
+        }
+        all.tasks.append(&mut done);
+        all
+    }
+    pub fn written(&self) -> String {
+        self.tasks.iter().map(|t| format!("- [{}] {}\n", if t.done { 'x' } else { ' ' }, t.text)).collect()
+    }
+    /// What was added before the file had been read goes after what stands in it.
+    pub fn take_over(&mut self, mut read: List) {
+        for t in std::mem::take(&mut self.tasks) {
+            if let Some(key) = read.add(&t.text) {
+                if t.done {
+                    read.toggle(key);
+                }
+            }
+        }
+        *self = read;
+    }
+}
+
+/// "todo buy milk", "to do: buy milk": what is to be added, if that was typed.
+pub fn asked(typed: &str) -> Option<&str> {
+    let t = typed.trim_start();
+    for word in ["todo", "to do", "to-do"] {
+        if t.get(..word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word)) {
+            let rest = &t[word.len()..];
+            let rest = rest.strip_prefix(':').or_else(|| rest.starts_with(' ').then_some(rest))?;
+            return Some(rest.trim()).filter(|r| !r.is_empty());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn texts(l: &List) -> Vec<(&str, bool)> {
+        l.tasks.iter().map(|t| (t.text.as_str(), t.done)).collect()
+    }
+    #[test]
+    fn ticked_ones_go_to_the_end_and_come_back() {
+        let mut l = List::default();
+        let a = l.add("a").unwrap();
+        let b = l.add("b").unwrap();
+        let c = l.add("c").unwrap();
+        assert!(l.toggle(a) && l.toggle(b));
+        assert_eq!(texts(&l), [("c", false), ("a", true), ("b", true)]);
+        l.add("d");
+        assert_eq!(texts(&l), [("c", false), ("d", false), ("a", true), ("b", true)]);
+        l.toggle(b);
+        assert_eq!(texts(&l), [("c", false), ("d", false), ("b", false), ("a", true)]);
+        assert_eq!(l.open(), 3);
+        l.clear_done();
+        assert_eq!(l.tasks.len(), 3);
+        assert!(l.remove(c) && !l.remove(c) && !l.toggle(c));
+    }
+    #[test]
+    fn pulled_ones_stay_among_their_kind() {
+        let mut l = List::default();
+        let keys: Vec<u32> = ["a", "b", "c", "d"].iter().map(|t| l.add(t).unwrap()).collect();
+        l.toggle(keys[3]);
+        assert!(l.move_to(keys[0], 2));
+        assert_eq!(texts(&l), [("b", false), ("c", false), ("a", false), ("d", true)]);
+        assert!(!l.move_to(keys[0], 9), "not below the ticked ones");
+        assert!(l.move_to(keys[0], 0));
+        assert!(!l.move_to(keys[3], 0), "a ticked one does not go up among the open ones");
+        assert!(!l.move_to(999, 0));
+    }
+    #[test]
+    fn the_file_is_plain_and_comes_back() {
+        let mut l = List::default();
+        l.add("buy milk");
+        let b = l.add("call [x] Ana").unwrap();
+        l.toggle(b);
+        let text = l.written();
+        assert_eq!(text, "- [ ] buy milk\n- [x] call [x] Ana\n");
+        assert_eq!(texts(&List::read(&text)), texts(&l));
+        // Written by hand.
+        let l = List::read("\u{feff}# my list\n\n[X] done\n* plain line\n- [ ]   spaced  \r\n- [ ] \n");
+        assert_eq!(texts(&l), [("plain line", false), ("spaced", false), ("done", true)]);
+    }
+    #[test]
+    fn it_has_an_end() {
+        let many = "x\n".repeat(1000);
+        let mut l = List::read(&many);
+        assert_eq!((l.tasks.len(), l.add("more")), (MOST, None));
+        let mut l = List::default();
+        assert_eq!((l.add("  "), l.add("\t\n")), (None, None));
+        l.add(&"é".repeat(500));
+        assert_eq!(l.tasks[0].text.chars().count(), LONGEST);
+        l.add("two\nlines");
+        assert_eq!(l.tasks[1].text, "two lines");
+    }
+    #[test]
+    fn what_was_added_early_is_not_lost() {
+        let mut l = List::default();
+        let k = l.add("early").unwrap();
+        l.toggle(k);
+        l.add("early open");
+        l.take_over(List::read("- [ ] old\n- [x] older\n"));
+        assert_eq!(texts(&l), [("old", false), ("early open", false), ("older", true), ("early", true)]);
+    }
+    #[test]
+    fn what_asks_for_the_list() {
+        assert_eq!(asked("todo buy milk"), Some("buy milk"));
+        assert_eq!(asked("  To do: call Ana "), Some("call Ana"));
+        assert_eq!(asked("to-do x"), Some("x"));
+        assert_eq!(asked("todo:x"), Some("x"));
+        for q in ["todo", "todo ", "todoist", "today", "to dos x", "é", "toé"] {
+            assert_eq!(asked(q), None, "{q}");
+        }
+    }
+}
