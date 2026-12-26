@@ -71,8 +71,11 @@ what is under the pointer, is worked out in `shell/overview/layout.rs`, which as
 ## The list, the timer, the colour
 
 A running timer or stopwatch wakes the program only when what is shown changes, once a second, and only the pill's time is painted.
-The end wakes it whether or not anything is seen. The to-do list is read when it is first looked at or added to, and written by a
-thread a moment after a change.
+The end wakes it whether or not anything is seen.
+
+The to-do list is read each time it is looked at or added to, because it can be edited by hand as well, and written by a thread a
+moment after a change. What the file says counts; what was added in the meantime goes after it. A file that cannot be read is never
+written over.
 
 The colour picker is a thread of its own for as long as the picking lasts (`os/pick.rs`): a window over all screens with no picture,
 which only takes the clicks, and a small one beside the pointer that shows the pixels around it. Only those few pixels are copied,
@@ -83,8 +86,8 @@ and nothing is left of it afterwards.
 Suave sends nothing by itself. Somebody presses *Look for a new version*, or chooses a look once a day, which is off. The newest version is
 read from where github.com sends `releases/latest`, the changes from the `CHANGELOG.md` of that release. An update is fetched into a new
 folder, compared with the SHA-256 beside it and with the version it names, held open so that nobody can change it, and started with
-`--install`, which puts the old one back if the new one does not start. Only https, only GitHub, never an older version. It is not signed, so
-this trusts whoever can publish a release.
+`--install`, which puts the old one back if the new one does not start. Only one at a time installs or removes. Only https, only GitHub,
+never an older version. It is not signed, so this trusts whoever can publish a release.
 
 ## Trying it out
 
