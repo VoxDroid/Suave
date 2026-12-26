@@ -5,7 +5,7 @@ use crate::base::rect::Rect;
 use crate::glass::{Backing, Frame, Pane};
 use crate::liquid::Bend;
 use crate::os::picture::Picture;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::thread::JoinHandle;
@@ -34,6 +34,26 @@ struct Text {
     h: f32,
     /// From the top of the layout to the middle of its capital letters.
     middle: f32,
+}
+
+/// A picture kept in memory, and on the graphics card only from when it is first drawn until things come to rest. There a
+/// small one takes far more than its size, and on many computers all of it counts twice.
+pub struct Kept {
+    picture: Picture,
+    card: OnceCell<Option<ID2D1Bitmap1>>,
+}
+impl Kept {
+    pub fn new(picture: Picture) -> Option<Kept> {
+        whole(&picture).then(|| Kept { picture, card: OnceCell::new() })
+    }
+    /// It goes to the card again when it is next drawn.
+    pub fn let_go(&mut self) {
+        self.card.take();
+    }
+}
+
+fn whole(p: &Picture) -> bool {
+    p.w > 0 && p.bgra.len() >= (p.w * p.h * 4) as usize
 }
 
 /// One cut of the typeface, made for sizes up to `most`, and how high its capitals are for every unit of size.
@@ -316,8 +336,12 @@ impl Gfx {
         }
     }
     /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
-    /// afterwards takes no longer than others.
-    pub fn rest(&self) {
+    /// afterwards takes a millisecond or two longer at most.
+    pub fn rest(&mut self) {
+        // Every line of text that was ever shown is kept laid out, and each takes some kilobytes. Laying out the few of a picture
+        // again is quickly done.
+        self.texts.clear();
+        self.texts.shrink_to_fit();
         unsafe {
             if let Ok(d) = self.dc.GetDevice() {
                 d.ClearResources(0);
@@ -441,9 +465,11 @@ impl Gfx {
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap1> {
         let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
-        (p.bgra.len() >= (p.w * p.h * 4) as usize && p.w > 0)
-            .then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() })
-            .flatten()
+        whole(p).then(|| unsafe { self.dc.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr() as _), p.w * 4, &props).ok() }).flatten()
+    }
+    /// The one of a kept picture that is on the card, put there now if it is not.
+    pub fn kept<'a>(&self, k: &'a Kept) -> Option<&'a ID2D1Bitmap1> {
+        k.card.get_or_init(|| self.bitmap(&k.picture)).as_ref()
     }
     pub fn image(&self, b: &ID2D1Bitmap1, r: Rect) {
         unsafe { self.dc.DrawBitmap(b, Some(&quad(r)), self.alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };

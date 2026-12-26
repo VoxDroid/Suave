@@ -375,7 +375,7 @@ const PROPS: [&str; 9] = [
 pub struct Frame {
     size: (f32, f32),
     scale: f32,
-    /// The body in black at half the size, and the same blurred: that is the shadow. A stroke for every layer of it
+    /// The body in black at a quarter of the size, and the same blurred: that is the shadow. A stroke for every layer of it
     /// would keep the processor busy for longer than a picture may take.
     small: ID2D1Bitmap1,
     shadow: ID2D1Bitmap1,
@@ -394,7 +394,9 @@ pub struct Frame {
 }
 /// How soft the shadow is.
 const SOFT: f32 = 7.0;
-const HALF: f32 = 0.5;
+/// The shadow and the light in it are so soft that a quarter of the size shows all there is of them, for a quarter of the
+/// memory and of the blurring.
+const PART: f32 = 0.25;
 
 impl Frame {
     /// `w` and `h` are pixels.
@@ -407,12 +409,13 @@ impl Frame {
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
                 ..Default::default()
             };
-            let size = D2D_SIZE_U { width: (w as u32).div_ceil(2), height: (h as u32).div_ceil(2) };
+            let part = (1.0 / PART) as u32;
+            let size = D2D_SIZE_U { width: (w as u32).div_ceil(part), height: (h as u32).div_ceil(part) };
             let make = || dc.CreateBitmap(size, None, 0, &how);
             let (small, shadow, light) = (make()?, make()?, make()?);
             let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
             blur.SetInput(0, &small, true);
-            blur.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &(SOFT * scale * HALF).to_le_bytes())?;
+            blur.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &(SOFT * scale * PART).to_le_bytes())?;
             // Or the shadow would fade towards the edges of the screen.
             blur.SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &D2D1_BORDER_MODE_HARD.0.to_le_bytes())?;
             let invert = dc.CreateEffect(&CLSID_D2D1ColorMatrix)?;
@@ -423,7 +426,7 @@ impl Frame {
             m[16..20].fill(1.0);
             invert.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_MATRIX_5X4, &m.map(f32::to_le_bytes).concat())?;
             invert.SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0.to_le_bytes())?;
-            let k = 1.0 / (HALF * scale);
+            let k = 1.0 / (PART * scale);
             let stretch = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: 0.0, M32: 0.0 };
             let glow = dc.CreateBitmapBrush(
                 &light,
@@ -494,7 +497,7 @@ impl Frame {
         let Some(shape) = &self.body else { return Ok(()) };
         unsafe {
             self.ink.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
-            paint(dc, &self.small, HALF * self.scale, || {
+            paint(dc, &self.small, PART * self.scale, || {
                 dc.DrawGeometryRealization(shape, &self.ink);
                 Ok(())
             })?;

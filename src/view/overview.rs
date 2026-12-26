@@ -35,8 +35,8 @@ impl Shell {
             for (i, cell) in cells.iter().enumerate() {
                 let round = ROUND * q;
                 self.g.clip(*cell, round);
-                match paper {
-                    Some(p) => self.g.cover(&self.papers[p].1, *cell, round),
+                match paper.and_then(|p| self.g.kept(&self.papers[p].1)) {
+                    Some(b) => self.g.cover(b, *cell, round),
                     None => self.g.fill(*cell, round, t.higher),
                 }
                 for win in o.wins.iter().rev().filter(|x| x.on(i) && flying.is_none_or(|f| f.0 != x.h)) {
