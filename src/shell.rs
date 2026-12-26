@@ -625,8 +625,7 @@ impl Shell {
             .chain(self.leaving)
             .chain(self.whole.due())
             .chain(self.hand_back)
-            .chain(self.dock.hover.due())
-            .chain(self.dock.call_until);
+            .chain(self.dock_due());
         for t in times {
             left = left.min(t.saturating_duration_since(now));
         }

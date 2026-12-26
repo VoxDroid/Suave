@@ -77,6 +77,8 @@ pub struct Docking {
     pub stage: Option<Peek>,
     /// The windows the stage has pictures of.
     filled: Vec<isize>,
+    /// The stage could not be made or has been tried: not again for this rest.
+    tried: bool,
 }
 impl Default for Docking {
     fn default() -> Self {
@@ -102,6 +104,7 @@ impl Default for Docking {
             pins: None,
             stage: None,
             filled: vec![],
+            tried: false,
         }
     }
 }
@@ -275,6 +278,27 @@ impl Shell {
     pub fn bud_dark(&mut self) {
         self.dock.stage = None;
         self.dock.filled.clear();
+        self.dock.tried = false;
+    }
+    /// An empty stage is not seen. What a tour makes up has no windows behind it.
+    fn bud_prepare(&mut self) {
+        if self.discreet || self.dock.stage.is_some() || self.dock.tried {
+            return;
+        }
+        self.dock.tried = true;
+        if let Ok(stage) = Peek::new(self.stage, self.monitor.scale, self.g.device()) {
+            stage.show(self.input);
+            self.dock.stage = Some(stage);
+            self.dock.filled.clear();
+        }
+    }
+    /// When the clock has something to do for the dock.
+    pub fn dock_due(&self) -> impl Iterator<Item = Instant> {
+        let ahead = match self.dock.hover {
+            Hover::Waiting(_, t) if !self.discreet && !self.dock.tried && self.dock.stage.is_none() => t.checked_sub(layout::AHEAD),
+            _ => None,
+        };
+        self.dock.hover.due().into_iter().chain(ahead).chain(self.dock.call_until)
     }
     /// Everything of the dock that comes out goes back in without a movement.
     pub fn bud_drop(&mut self) {
@@ -290,16 +314,10 @@ impl Shell {
 
     /// Put the pictures where the cards were drawn. `shots`: window, box on the screen, and how visible.
     pub fn bud_pictures(&mut self, shots: &[(isize, Rect, f32)]) {
-        // What is made up for a tour has no windows behind it.
-        if self.discreet || shots.is_empty() {
+        if shots.is_empty() {
             return self.bud_dark();
         }
-        if self.dock.stage.is_none() {
-            let Ok(stage) = Peek::new(self.stage, self.monitor.scale, self.g.device()) else { return };
-            stage.show(self.input);
-            self.dock.stage = Some(stage);
-            self.dock.filled.clear();
-        }
+        self.bud_prepare();
         let want: Vec<isize> = shots.iter().map(|s| s.0).collect();
         let k = self.monitor.scale;
         let px = |r: Rect| rect((r.x * k).round(), (r.y * k).round(), (r.w * k).round(), (r.h * k).round());
@@ -329,6 +347,9 @@ impl Shell {
                 self.bud_close();
             }
             self.dock.hover = Hover::Idle;
+            if self.dock.shown.is_none() {
+                self.bud_dark();
+            }
             return;
         }
         let over = match &self.hot {
@@ -336,7 +357,8 @@ impl Shell {
             _ => None,
         };
         let inside = self.on_bud();
-        let next = self.dock.hover.next(over.as_ref().map(|o| (o.0.as_str(), o.1)), inside, Instant::now());
+        let now = Instant::now();
+        let next = self.dock.hover.next(over.as_ref().map(|o| (o.0.as_str(), o.1)), inside, now);
         self.dock.hover = next;
         match self.dock.hover.open().map(str::to_owned) {
             Some(app) => self.bud_open(&app, false),
@@ -344,12 +366,20 @@ impl Shell {
                 if self.dock.shown.as_ref().is_some_and(|s| !s.menu) {
                     self.bud_close();
                 }
+                match self.dock.hover {
+                    Hover::Waiting(_, t) if now + layout::AHEAD >= t => self.bud_prepare(),
+                    Hover::Waiting(..) => {}
+                    // Passed by: nothing is kept.
+                    _ if self.dock.shown.is_none() => self.bud_dark(),
+                    _ => {}
+                }
             }
         }
     }
     /// What `tick` does for the dock.
     pub fn dock_tick(&mut self, now: Instant) {
-        if self.dock.hover.due().is_some_and(|t| t <= now) {
+        // A little early: the stage for the pictures is made ahead of time.
+        if self.dock.hover.due().is_some_and(|t| t <= now + layout::AHEAD) {
             self.bud_hover();
         }
         if self.dock.call_until.is_some_and(|t| t <= now) {

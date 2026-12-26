@@ -1,7 +1,7 @@
 //! What swells out of the dock: the pictures of an app's windows, or its menu. And the deeds that take the place of the search field.
 use super::*;
 use crate::desk::peek::fit;
-use crate::shell::dock::layout::{self, Act, Previews, Row};
+use crate::shell::dock::layout::{self, Act, Hover, Previews, Row};
 use crate::shell::dock::Shown;
 
 /// From where the contents come.
@@ -16,7 +16,11 @@ impl Shell {
     pub(super) fn draw_bud(&mut self) {
         let b = self.bud_box();
         let Some(shown) = self.dock.shown.clone().filter(|_| b.h >= 1.0 && self.dock_d.x >= 1.0 && self.start_in.x < 0.4) else {
-            return self.bud_dark();
+            // While somebody rests on an icon, the stage that is being made ready stays.
+            if !matches!(self.dock.hover, Hover::Waiting(..)) && !self.dock.up {
+                self.bud_dark();
+            }
+            return;
         };
         // The contents come up out of the dock, and go down into it.
         self.g.clip(rect(b.x, b.y, b.w, b.h + 12.0), 30.0);

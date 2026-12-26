@@ -168,6 +168,9 @@ pub fn step(rows: &[Row], at: Option<usize>, by: i32) -> Option<usize> {
 /// How long the pointer rests on an icon before its windows come out, and how long they stay when it has gone, so that it can get
 /// to them.
 pub const DWELL: Duration = Duration::from_millis(320);
+/// So long before the windows come out, what will hold their pictures is made: the icons are at rest by then, and nothing waits for it
+/// when the movement begins.
+pub const AHEAD: Duration = Duration::from_millis(100);
 pub const GRACE: Duration = Duration::from_millis(260);
 
 #[derive(Clone, Debug, Default, PartialEq)]
