@@ -25,6 +25,8 @@ const SPEED: f32 = 20.0;
 const LEAD: f32 = 0.012;
 /// Seconds for the stage to go when what is below it looks the same.
 const FADE: f32 = 0.06;
+/// The mark follows the hand more closely than the camera moves.
+const MARK: f32 = 34.0;
 /// So many pixels from the end, nobody sees the difference.
 const THERE: f32 = 0.6;
 /// How long Windows may take for an answer.
@@ -99,6 +101,9 @@ pub struct Overview {
     lead: f32,
 }
 
+fn quick(r: Rect) -> [Spring; 4] {
+    [r.x, r.y, r.w, r.h].map(|v| Spring::px(v, MARK))
+}
 fn springs(r: Rect) -> [Spring; 4] {
     [r.x, r.y, r.w, r.h].map(|v| Spring::px(v, SPEED))
 }
@@ -139,7 +144,7 @@ impl Overview {
             on: (None, None),
             sel: 0,
             pick: None,
-            ring: springs(Rect::default()),
+            ring: quick(Rect::default()),
             hint: Spring::unit(1.0, 26.0),
             onto: None,
             pressed: None,
@@ -324,7 +329,7 @@ impl Shell {
         let (w, n) = (self.g.w, o.desks);
         o.places = self.over_grid(n).cells.into_iter().map(springs).collect();
         o.sel = o.now.min(n - 1);
-        o.ring = springs(at(&o.places[o.sel]));
+        o.ring = quick(at(&o.places[o.sel]));
         o.look_to(w, Some(at(&o.places[o.sel])));
         for s in [&mut o.wide, &mut o.x, &mut o.y] {
             s.set(s.goal);
@@ -402,7 +407,11 @@ impl Shell {
     pub fn over_refresh(&mut self) {
         let (area, below) = (self.area(), self.show);
         let (Some(o), Some(links)) = (&mut self.over, &self.links) else { return };
-        if o.real && o.ready && o.up() && o.asked.is_none() && o.drag.is_none() && o.fly.is_none() {
+        if o.real && o.ready && o.up() && o.drag.is_none() && o.fly.is_none() {
+            if o.asked.is_some() {
+                // The answer on its way may be older than what has happened now.
+                return self.look_soon(80);
+            }
             if Instant::now() < o.unsure {
                 return self.look_soon(UNSURE.as_millis() as u64);
             }
