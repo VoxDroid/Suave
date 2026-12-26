@@ -55,7 +55,8 @@ Windows changes them, Suave notices and leaves the change to Windows.
   it on, so Explorer knows everything too and has it when Suave ends.
 - **Room for the bar** is asked of Explorer as any program may. When the program dies, Explorer takes it back.
 - **Notifications** are read with the permission Windows asks for. Banners of Windows are switched off only while Suave shows its own.
-- **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows.
+- **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
+  (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
 
 ## Trying it out

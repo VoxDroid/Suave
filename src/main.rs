@@ -11,6 +11,7 @@ mod os;
 mod prefs;
 mod row;
 mod setup;
+mod sheet;
 mod shell;
 mod sys;
 mod theme;
@@ -40,7 +41,7 @@ const HELP: &str = "suave [what]
   --quit          end the copy that runs
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
-  --tour <folder> [panels | pages | music | whole | motion | film | hands]
+  --tour <folder> [panels | pages | music | whole | motion | film | hands | sheet]
                   show everything, or one round of it, save pictures, time every frame, and end
   --tour <folder> show <folder of wallpapers>
                   the pictures for the project page: nothing in them is from this computer

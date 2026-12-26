@@ -57,6 +57,19 @@ fn ask(s: &mut Shell, q: &str) {
 fn note(id: u32, title: &str, body: &str) -> Toast {
     Toast { id, app: "Messages".into(), source: String::new(), title: title.into(), body: body.into(), icon: None, at: crate::os::now() - id as i64 * 400 }
 }
+/// Type into the sheet of shortcuts, from an empty field.
+fn typed(s: &mut Shell, q: &str) {
+    s.sheet.query = Field::default();
+    q.chars().for_each(|c| s.event(Ev::Char(c)));
+}
+/// Dark or light, whatever this computer has chosen, and another colour with it so that all of it is made anew.
+fn lit(s: &mut Shell, dark: bool) {
+    s.dark = dark;
+    s.message(Msg::Paper(String::new(), Some(crate::theme::oklch(0.6, 0.12, if dark { 265.0 } else { 40.0 }))));
+}
+fn found(s: &Shell) -> usize {
+    s.sheet_lists(&crate::base::shortcuts::words(&s.sheet.query.text), s.sheet.part).0.iter().map(|f| f.0.lines.len()).sum()
+}
 fn fits(s: &mut Shell) -> bool {
     s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
 }
@@ -341,6 +354,129 @@ impl Tour {
             Part("opening search"),
             Now(|s| s.show(Some(Panel::Start))),
             Wait(700),
+            Round("sheet"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Dress("tide"),
+            Now(|s| lit(s, true)),
+            Wait(1500),
+            Part("sheet"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Shot("30-sheet-button"),
+            Check("the button in quick settings opens the sheet", |s| s.poke(&Id::Sheet) && s.open == Some(Panel::Sheet)),
+            Wait(80),
+            Shot("31-sheet-mid"),
+            Wait(900),
+            Shot("32-sheet"),
+            Check("Suave's half is all there without scrolling", |s| s.sheet.part == 0 && s.sheet_most() == 0.0),
+            Check("it takes clicks, and what is below it does not", |s| s.takes(s.g.w / 2.0, BAR + s.sheet_h() - 20.0) && !s.takes(s.g.w / 2.0, BAR + s.sheet_h() + 40.0)),
+            Check("Enter does nothing", |s| {
+                s.event(Ev::Key(0x0D));
+                s.open == Some(Panel::Sheet) && s.sheet.query.is_empty()
+            }),
+            // Said when Suave only runs beside the taskbar, which a tour is not.
+            Now(|s| {
+                s.sheet.beside = true;
+                s.settle();
+            }),
+            Wait(600),
+            Shot("46-sheet-beside"),
+            Now(|s| {
+                s.sheet.beside = false;
+                s.settle();
+            }),
+            Wait(500),
+            Check("the other name can be clicked", |s| s.poke(&Id::Half(1)) && s.sheet.part == 1),
+            Wait(70),
+            Shot("33-sheet-turning"),
+            Wait(900),
+            Shot("34-sheet-windows"),
+            Check("that half is longer than the screen", |s| s.sheet_most() > 0.0),
+            Now(|s| s.event(Ev::Wheel(-600, (s.g.w * s.monitor.scale / 2.0) as i32, (400.0 * s.monitor.scale) as i32))),
+            Wait(600),
+            Shot("35-sheet-scrolled"),
+            Now(|s| s.event(Ev::Wheel(-12000, (s.g.w * s.monitor.scale / 2.0) as i32, (400.0 * s.monitor.scale) as i32))),
+            Wait(600),
+            Shot("36-sheet-end"),
+            Check("the wheel stops at the end", |s| (s.sheet.scroll.x - s.sheet_most()).abs() < 0.5),
+            Now(|s| typed(s, "desk")),
+            Wait(500),
+            Shot("37-sheet-found"),
+            Check("typing searches both halves, from the top", |s| found(s) > 4 && s.sheet.scroll.x == 0.0),
+            Now(|s| typed(s, "win shift")),
+            Wait(400),
+            Shot("38-sheet-keys"),
+            Now(|s| typed(s, "ctrl")),
+            Wait(400),
+            Shot("39-sheet-many"),
+            Now(|s| typed(s, "no such thing")),
+            Wait(400),
+            Shot("40-sheet-none"),
+            Check("nothing is found and it says so", |s| found(s) == 0 && s.sheet_most() == 0.0),
+            Check("Escape closes it", |s| {
+                s.event(Ev::Key(0x1B));
+                s.open.is_none()
+            }),
+            Wait(600),
+            Check("and nothing of it takes clicks", |s| !s.takes(s.g.w / 2.0, 300.0)),
+            Check("Win+/ opens it, empty again", |s| {
+                s.on_key(Key::Sheet);
+                s.open == Some(Panel::Sheet) && s.sheet.query.is_empty()
+            }),
+            Wait(700),
+            Now(|s| s.event(Ev::Key(0x09))),
+            Wait(600),
+            Check("Tab goes to the other half", |s| s.sheet.part == 0),
+            Check("and Win+/ closes it", |s| {
+                s.on_key(Key::Sheet);
+                s.open.is_none()
+            }),
+            Wait(500),
+            Now(|s| lit(s, false)),
+            Wait(900),
+            Now(|s| s.on_key(Key::Sheet)),
+            Wait(900),
+            Shot("41-sheet-light"),
+            Now(|s| {
+                s.poke(&Id::Half(1));
+            }),
+            Wait(900),
+            Shot("42-sheet-light-windows"),
+            Now(|s| typed(s, "snip")),
+            Wait(400),
+            Shot("43-sheet-light-found"),
+            Check("a click beside it closes it", |s| {
+                let y = (s.g.h * s.monitor.scale / 2.0) as i32;
+                for e in [Ev::Move(30, y), Ev::Press(crate::win::Button::Left, 30, y), Ev::Release(crate::win::Button::Left, 30, y)] {
+                    s.event(e);
+                }
+                s.open.is_none()
+            }),
+            Wait(500),
+            // As on a screen of 1280 by 720, which 1920 by 1080 is at 150 %. The picture has it in its corner.
+            Now(|s| {
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                s.sheet.part = 0;
+                lit(s, true);
+                s.settle();
+            }),
+            Wait(700),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Sheet);
+            }),
+            Wait(120),
+            Shot("44-sheet-small-mid"),
+            Wait(900),
+            Shot("45-sheet-small"),
+            Check("on a small screen it still fits", |s| s.sheet_h() <= s.g.h - BAR && s.sheet_w() <= s.g.w),
+            Now(|s| {
+                s.show(None);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
+                s.settle();
+            }),
+            Wait(600),
             Round("show"),
             Now(|s| {
                 s.staged = true;
