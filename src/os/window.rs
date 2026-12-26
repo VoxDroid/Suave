@@ -671,9 +671,15 @@ mod tests {
     fn a_list_is_quick_and_keeps_its_order() {
         let mut w = Windows::default();
         let first: Vec<isize> = w.list().iter().map(|w| w.id).collect();
-        let begun = Instant::now();
-        let second: Vec<isize> = w.list().iter().map(|w| w.id).collect();
-        assert!(begun.elapsed() < Duration::from_millis(50));
+        let mut second: Vec<isize> = vec![];
+        // The best of a few: on a busy computer any one of them may have to wait for the processor.
+        let quickest = (0..5).map(|_| {
+            let begun = Instant::now();
+            second = w.list().iter().map(|w| w.id).collect();
+            begun.elapsed()
+        });
+        let quickest = quickest.min().unwrap_or(Duration::MAX);
+        assert!(quickest < Duration::from_millis(50), "{quickest:?}");
         // Other programs may open and close windows in between, but those that stay keep their places.
         let a: Vec<_> = first.iter().filter(|i| second.contains(i)).collect();
         let b: Vec<_> = second.iter().filter(|i| first.contains(i)).collect();
