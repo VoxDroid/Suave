@@ -316,6 +316,24 @@ fn choose(seats: &[(u64, bool, u64, bool)], shown: Option<u64>, windows: Option<
     latest.or_else(|| open(shown)).or_else(|| open(windows)).or_else(|| seats.iter().find(|s| !s.3).map(|s| s.0))
 }
 
+/// How long a player that agreed has to follow. The shell shows what a button does before the player has done it, so after
+/// that it is told again what is true. A new position comes with the timeline, which many send only every five seconds.
+fn patience(c: Cmd) -> Option<Duration> {
+    match c {
+        Cmd::Toggle => Some(Duration::from_secs(2)),
+        Cmd::Seek(_) => Some(Duration::from_secs(6)),
+        Cmd::Next | Cmd::Previous => None,
+    }
+}
+/// Is it time to tell? Whatever is told is the truth of that moment, so it settles the doubt as well.
+fn due(news: bool, doubt: &mut Option<Instant>, when: Instant) -> bool {
+    let tell = news || doubt.is_some_and(|t| when >= t);
+    if tell {
+        *doubt = None;
+    }
+    tell
+}
+
 // ---- The thread ----
 
 /// The program the buttons speak to, and where its timeline begins.
@@ -333,6 +351,8 @@ struct Player {
     shown: Option<u64>,
     target: Target,
     told: Option<Option<Track>>,
+    /// From when on the shell has to be told again although nothing is new: a button was pressed and the player may not follow.
+    doubt: Arc<Mutex<Option<Instant>>>,
     tokens: [Option<i64>; 2],
 }
 impl Player {
@@ -461,7 +481,10 @@ impl Player {
             None => (None, None),
         };
         *lock(&self.target) = target;
-        if self.told.as_ref().is_none_or(|told| news(told, &track, now)) {
+        let news = self.told.as_ref().is_none_or(|told| news(told, &track, now));
+        // Settled before it is posted: a button pressed after that is a doubt of its own.
+        let tell = due(news, &mut lock(&self.doubt), now);
+        if tell {
             self.told = Some(track.clone());
             (self.post)(track);
         }
@@ -515,14 +538,21 @@ fn track(seat: &mut Seat, now: Instant) -> (Option<Track>, Option<(Session, i64)
     };
     (Some(track), Some((seat.session.clone(), raw.start)))
 }
-/// Ask and do not wait: the answer comes back through the events, and a program that hangs holds nobody up.
-fn command((session, start): &(Session, i64), c: Cmd) {
-    let _ = match c {
+/// Ask and do not wait: what comes of it is told by the events, and a program that hangs holds nobody up. `refused` runs, on
+/// any thread, when the program says no or cannot be asked.
+fn command((session, start): &(Session, i64), c: Cmd, refused: impl FnOnce() + Send + 'static) {
+    let asked = match c {
         Cmd::Toggle => session.TryTogglePlayPauseAsync(),
         Cmd::Next => session.TrySkipNextAsync(),
         Cmd::Previous => session.TrySkipPreviousAsync(),
         Cmd::Seek(s) => session.TryChangePlaybackPositionAsync(start.saturating_add((s.max(0.0) * SECOND) as i64)),
     };
+    let Ok(op) = asked else { return refused() };
+    let _ = op.when(move |followed| {
+        if !followed.unwrap_or(false) {
+            refused();
+        }
+    });
 }
 
 fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
@@ -539,7 +569,7 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
             p.refresh();
         };
     });
-    let target = Target::default();
+    let (target, doubt) = (Target::default(), Arc::<Mutex<Option<Instant>>>::default());
     {
         let mut slot = lock(&player);
         let mut p = Player {
@@ -553,6 +583,7 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
             shown: None,
             target: target.clone(),
             told: None,
+            doubt: doubt.clone(),
             tokens: [None; 2],
         };
         p.listen();
@@ -571,7 +602,19 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
         }
         let Some(to) = lock(&target).clone() else { continue };
         for c in waiting {
-            command(&to, c);
+            if let Some(wait) = patience(c) {
+                let until = Some(Instant::now() + wait);
+                {
+                    let mut doubt = lock(&doubt);
+                    *doubt = until.max(*doubt);
+                }
+                nudge.after(wait + Duration::from_millis(50));
+            }
+            let (doubt, nudge) = (doubt.clone(), nudge.clone());
+            command(&to, c, move || {
+                *lock(&doubt) = Some(Instant::now());
+                nudge.now();
+            });
         }
     }
     let last = lock(&player).take();
@@ -605,6 +648,26 @@ mod tests {
         assert!(news(&track(10.0, true, t), &track(15.0, false, later), later));
         assert!(news(&None, &track(1.0, true, t), t));
         assert!(!news(&None, &None, t));
+    }
+    #[test]
+    fn a_player_that_does_not_follow_is_told_of_once() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        // Nothing pressed: only news is told.
+        assert!(!due(false, &mut None, t));
+        assert!(due(true, &mut None, t));
+        // Pressed, and the player does nothing: once the time is up it is told again, and then no more.
+        let mut doubt = Some(at(2));
+        assert!(!due(false, &mut doubt, at(1)));
+        assert!(due(false, &mut doubt, at(2)));
+        assert!(!due(false, &mut doubt, at(60)));
+        // The player followed: that was news, and there is nothing left to say.
+        let mut doubt = Some(at(2));
+        assert!(due(true, &mut doubt, at(1)));
+        assert!(!due(false, &mut doubt, at(3)));
+        // Only what the shell shows ahead of the player can be wrong.
+        assert!(patience(Cmd::Toggle).is_some() && patience(Cmd::Seek(1.0)).is_some());
+        assert!(patience(Cmd::Next).is_none() && patience(Cmd::Previous).is_none());
     }
     #[test]
     fn a_pause_without_a_new_timeline_stops_where_it_is() {

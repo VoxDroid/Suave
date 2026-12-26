@@ -4,7 +4,7 @@
 use crate::base::colour::Colour;
 use crate::liquid::Bend;
 use std::cell::{Cell, OnceCell};
-use std::collections::HashMap;
+use std::f32::consts::TAU;
 use windows::core::*;
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
@@ -363,21 +363,8 @@ impl Frame {
                 Some(&D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: stretch }),
             )?;
             let ink = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
-            Ok(Frame {
-                size: (w as f32 / scale, h as f32 / scale),
-                scale,
-                small,
-                shadow,
-                blur,
-                light,
-                invert,
-                glow,
-                ink,
-                last: vec![],
-                body: None,
-                lit: false,
-                edge: Edge { turns: HashMap::new() },
-            })
+            let edge = Edge::new(dc)?;
+            Ok(Frame { size: (w as f32 / scale, h as f32 / scale), scale, small, shadow, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge })
         }
     }
     /// Has to be the first thing in an empty picture. `glass` is 0 for an opaque body and 1 for one on glass.
@@ -470,8 +457,9 @@ unsafe fn paint(dc: &ID2D1DeviceContext, on: &ID2D1Bitmap1, scale: f32, draw: im
 /// The light comes from the top left; the edges that face it are bright, those that face away catch a little from
 /// the inside, and those along it are nearly dark.
 struct Edge {
-    /// One brush for every turn from one direction to another.
-    turns: HashMap<[i8; 4], ID2D1LinearGradientBrush>,
+    /// The light for every direction once around. One brush serves every piece, laid anew for each: the directions never
+    /// stop changing while the edge moves, so brushes kept for them would pile up on the graphics card.
+    around: ID2D1LinearGradientBrush,
 }
 const SUN: (f32, f32) = (-0.55, -0.835);
 
@@ -481,55 +469,66 @@ fn shine(n: (f32, f32)) -> f32 {
 }
 
 impl Edge {
+    fn new(dc: &ID2D1DeviceContext) -> Result<Edge> {
+        const STEPS: usize = 64;
+        let stops: [D2D1_GRADIENT_STOP; STEPS + 1] = std::array::from_fn(|i| {
+            let position = i as f32 / STEPS as f32;
+            let (y, x) = (position * TAU).sin_cos();
+            D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: shine((x, y)) } }
+        });
+        unsafe {
+            let stops = dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_WRAP)?;
+            Ok(Edge { around: dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)? })
+        }
+    }
+    /// The brush with the light of direction `n` at `from` and that of `m` at `to`.
+    fn lit(&self, from: (f32, f32), to: (f32, f32), n: (f32, f32), m: (f32, f32)) -> &ID2D1LinearGradientBrush {
+        let (start, end) = lay(from, to, n, m);
+        unsafe {
+            self.around.SetStartPoint(pt(start));
+            self.around.SetEndPoint(pt(end));
+        }
+        &self.around
+    }
     /// Draw it `width` wide, inside the glass and right at its edge. Meant to be added to what is there: that way the
     /// pieces meet without a gap.
-    fn draw(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], strength: f32, width: f32) -> Result<()> {
+    fn draw(&self, dc: &ID2D1DeviceContext, opening: &[Bend], strength: f32, width: f32) -> Result<()> {
         let opening = &inset(opening, width / 2.0)[..];
         let factory: ID2D1Factory = unsafe { dc.GetFactory()? };
+        unsafe { self.around.SetOpacity(strength) };
         for (i, b) in opening.iter().enumerate() {
             let before = opening[(i + opening.len() - 1) % opening.len()].to;
             if let Some(n) = way(before, b.from) {
-                let brush = self.brush(dc, n, n)?;
-                unsafe {
-                    brush.SetOpacity(strength);
-                    dc.DrawLine(pt(before), pt(b.from), brush, width, None);
-                }
+                unsafe { dc.DrawLine(pt(before), pt(b.from), self.lit(before, b.from, n, n), width, None) };
             }
             if let (Some(n), Some(m)) = (way(b.from, b.c1), way(b.c2, b.to)) {
-                let brush = self.brush(dc, n, m)?;
                 unsafe {
-                    brush.SetOpacity(strength);
-                    brush.SetStartPoint(pt(b.from));
-                    brush.SetEndPoint(pt(b.to));
                     let g = factory.CreatePathGeometry()?;
                     let s = g.Open()?;
                     s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_HOLLOW);
                     s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
                     s.EndFigure(D2D1_FIGURE_END_OPEN);
                     s.Close()?;
-                    dc.DrawGeometry(&g, brush, width, None);
+                    dc.DrawGeometry(&g, self.lit(b.from, b.to, n, m), width, None);
                 }
             }
         }
         Ok(())
     }
-    fn brush(&mut self, dc: &ID2D1DeviceContext, a: (f32, f32), b: (f32, f32)) -> Result<&ID2D1LinearGradientBrush> {
-        let key = [a.0, a.1, b.0, b.1].map(|v| (v * 60.0).round() as i8);
-        if !self.turns.contains_key(&key) {
-            let stops: [D2D1_GRADIENT_STOP; 7] = std::array::from_fn(|i| {
-                let t = i as f32 / 6.0;
-                let n = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-                let l = n.0.hypot(n.1).max(0.01);
-                D2D1_GRADIENT_STOP { position: t, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: shine((n.0 / l, n.1 / l)) } }
-            });
-            let made = unsafe {
-                let stops = dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-                dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)?
-            };
-            self.turns.insert(key, made);
-        }
-        Ok(&self.turns[&key])
-    }
+}
+/// Where a gradient that holds every direction once around has to begin and end, so that `from` gets what it holds for
+/// direction `n` and `to` what it holds for `m`.
+fn lay(from: (f32, f32), to: (f32, f32), n: (f32, f32), m: (f32, f32)) -> ((f32, f32), (f32, f32)) {
+    let part = |n: (f32, f32)| n.1.atan2(n.0) / TAU;
+    let begin = part(n);
+    // The short way round.
+    let turn = part(m) - begin;
+    let turn = turn - turn.round();
+    // A straight piece has one light, but the gradient has to have an end: it turns too little to be seen.
+    let turn = if turn.abs() < 0.001 { 0.001 } else { turn };
+    let all = ((to.0 - from.0) / turn, (to.1 - from.1) / turn);
+    let start = (from.0 - all.0 * begin, from.1 - all.1 * begin);
+    (start, (start.0 + all.0, start.1 + all.1))
 }
 /// Which way is out of the glass and into the opening, on the way from `a` to `b`.
 fn way(a: (f32, f32), b: (f32, f32)) -> Option<(f32, f32)> {
@@ -549,4 +548,35 @@ fn inset(opening: &[Bend], d: f32) -> Vec<Bend> {
 }
 fn pt(p: (f32, f32)) -> Vector2 {
     Vector2 { X: p.0, Y: p.1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_ends_of_a_piece_get_the_light_of_their_own_direction() {
+        let (from, to) = ((300.0, 40.0), (340.0, 95.0));
+        // What the gradient holds at a point: the part of the way from its beginning to its end.
+        let held = |p: (f32, f32), (a, b): ((f32, f32), (f32, f32))| {
+            let all = (b.0 - a.0, b.1 - a.1);
+            ((p.0 - a.0) * all.0 + (p.1 - a.1) * all.1) / (all.0 * all.0 + all.1 * all.1)
+        };
+        for i in 0..36 {
+            let n = (i as f32 / 36.0 * TAU).sin_cos();
+            // Straight on, a hair to either side, and round corners both ways, also across the seam of the circle.
+            for turn in [0.0, 0.0002, -0.0002, 0.05, -0.05, 0.25, -0.25, 0.45, -0.45] {
+                let m = ((i as f32 / 36.0 + turn) * TAU).sin_cos();
+                let laid = lay(from, to, n, m);
+                let light = |p| {
+                    let (y, x) = (held(p, laid) * TAU).sin_cos();
+                    shine((x, y))
+                };
+                assert!((light(from) - shine(n)).abs() < 0.01, "{i} {turn}");
+                assert!((light(to) - shine(m)).abs() < 0.01, "{i} {turn}");
+                // Never the long way round.
+                assert!((held(to, laid) - held(from, laid)).abs() < 0.46, "{i} {turn}");
+            }
+        }
+    }
 }
