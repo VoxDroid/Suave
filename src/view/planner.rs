@@ -332,9 +332,11 @@ impl Shell {
 
     // ---------------------------------------------------------------- in the pill
 
-    /// How wide the timer is in the pill, with the air before it.
+    /// How wide the timer is in the pill, with the air before it. Measured with zeros: some digits stand a hair closer together than
+    /// others, and the pill must not move with every second.
     pub(super) fn tick_width(&mut self, k: &Tick) -> f32 {
-        14.0 + 14.0 + 6.0 + self.g.width(&k.text, 13.5, 600).ceil()
+        let even: String = k.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        14.0 + 14.0 + 6.0 + self.g.width(&even, 13.5, 600).ceil()
     }
     /// Small and calm: a ring and the time, from `x` on.
     pub(super) fn draw_tick(&mut self, k: &Tick, x: f32) {
