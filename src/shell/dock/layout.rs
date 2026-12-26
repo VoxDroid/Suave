@@ -14,7 +14,7 @@ const BELOW: f32 = 4.0;
 /// The picture of a window: as large as this, and smaller when there are many, but never so small that nothing is seen.
 const PICTURE: f32 = 200.0;
 const SMALLEST: f32 = 112.0;
-const SHAPE: f32 = 0.62;
+const SHAPE: f32 = 0.58;
 /// Too many for pictures are a list of this width, of no more lines than this.
 const LIST: f32 = 320.0;
 const LINES: usize = 12;
@@ -57,7 +57,7 @@ pub fn previews(n: usize, wide: f32, deep: f32) -> Previews {
 }
 
 /// What can be done with an app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Act {
     New,
     Admin,
@@ -65,7 +65,7 @@ pub enum Act {
     Pin,
     Close,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     /// The picture and the name of the app.
     Head,
@@ -154,8 +154,8 @@ pub fn places(rows: &[Row]) -> Vec<Rect> {
         .collect()
 }
 /// The arrow keys: to the next line that can be chosen, around at the ends.
-pub fn step(rows: &[Row], at: Option<usize>, by: i32) -> Option<usize> {
-    let can: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].chooses()).collect();
+pub fn step(rows: &[Row], at: Option<Row>, by: i32) -> Option<Row> {
+    let can: Vec<Row> = rows.iter().copied().filter(|r| r.chooses()).collect();
     let n = can.len() as i32;
     let to = match at.and_then(|a| can.iter().position(|c| *c == a)) {
         Some(k) => (k as i32 + by).rem_euclid(n.max(1)),
@@ -248,7 +248,7 @@ mod tests {
         }
         let one = previews(1, 1860.0, 900.0);
         let (title, picture) = Previews::parts(one.cards[0]);
-        assert_eq!((picture.w, picture.h), (200.0, 124.0));
+        assert_eq!((picture.w, picture.h), (200.0, 116.0));
         assert!(title.bottom() < picture.y && picture.bottom() + PAD == one.cards[0].bottom());
         assert!(!previews(7, 1860.0, 900.0).list && previews(30, 1860.0, 900.0).list);
     }
@@ -278,11 +278,13 @@ mod tests {
     #[test]
     fn the_arrows_go_round_the_lines_that_can_be_chosen() {
         let rows = menu(&Offer { recent: 0, windows: 1, file: false }, 900.0);
-        let first = step(&rows, None, 1).unwrap();
-        assert_eq!(rows[first], Row::Window(0));
-        let last = step(&rows, None, -1).unwrap();
-        assert_eq!((rows[last], step(&rows, Some(last), 1)), (Row::Act(Act::Close), Some(first)));
-        assert_eq!(step(&rows, Some(first), -1), Some(last));
+        let (first, last) = (Row::Window(0), Row::Act(Act::Close));
+        assert_eq!((step(&rows, None, 1), step(&rows, None, -1)), (Some(first), Some(last)));
+        assert_eq!((step(&rows, Some(last), 1), step(&rows, Some(first), -1)), (Some(first), Some(last)));
+        // The recent files come a moment after the menu, and what was chosen stays chosen. A line that has gone is begun anew.
+        let more = menu(&Offer { recent: 3, windows: 1, file: false }, 900.0);
+        assert_eq!(step(&more, Some(Row::Act(Act::New)), -1), Some(first));
+        assert_eq!(step(&rows, Some(Row::Recent(1)), 1), Some(first));
         assert_eq!(step(&[Row::Head], None, 1), None);
     }
     #[test]

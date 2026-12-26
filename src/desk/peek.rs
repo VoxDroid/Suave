@@ -148,12 +148,8 @@ impl Peek {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Graphics::Direct3D::*;
-    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-
-    windows_core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR, mode: *const c_void, flags: u32, access: u32, rights: *const c_void) -> isize);
-    windows_core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: isize) -> BOOL);
-    windows_core::link!("user32.dll" "system" fn CloseDesktop(desktop: isize) -> BOOL);
+    use crate::desk::over::tests::{pump, taken, unseen};
+    use crate::desk::over::{scaled, solid};
 
     #[test]
     fn a_picture_fits_its_box() {
@@ -163,20 +159,6 @@ mod tests {
         assert_eq!(fit(r, (0.0, 0.0)).w, 0.0);
     }
 
-    fn pump(ms: u64) {
-        let end = Instant::now() + Duration::from_millis(ms);
-        let mut m = MSG::default();
-        while Instant::now() < end {
-            unsafe {
-                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                    let _ = TranslateMessage(&m);
-                    DispatchMessageW(&m);
-                }
-            }
-            let _ = unsafe { DwmFlush() };
-            std::thread::sleep(Duration::from_millis(4));
-        }
-    }
     fn window(x: i32, y: i32, w: i32, h: i32) -> HWND {
         unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             unsafe { DefWindowProcW(h, m, w, l) }
@@ -192,22 +174,9 @@ mod tests {
     #[test]
     #[ignore = "speaks to the desktop"]
     fn pictures_of_windows_come_and_leave_nothing() {
-        let desktop = unsafe { CreateDesktopW(w!("SuavePeekTest"), PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null()) };
-        assert_ne!(desktop, 0);
-        let done = std::thread::spawn(move || on(desktop)).join();
-        let _ = unsafe { CloseDesktop(desktop) };
-        done.unwrap();
+        unseen(w!("SuavePeekTest"), on);
     }
-    fn on(desktop: isize) {
-        unsafe {
-            assert!(SetThreadDesktop(desktop).as_bool());
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        let mut gpu = None;
-        unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }
-            .unwrap();
-        let gpu = gpu.unwrap();
+    fn on(gpu: ID3D11Device) {
         let (one, two) = (window(40, 40, 400, 300), window(500, 100, 600, 400));
         pump(150);
         let _ = unsafe { ShowWindow(two, SW_MINIMIZE) };
@@ -226,8 +195,29 @@ mod tests {
         let win = peek.kit.win;
         let within = rect(0.0, 100.0, 800.0, 300.0);
         peek.put(&[(id(one), rect(20.0, 120.0, 200.0, 124.0), 1.0), (id(two), rect(240.0, 120.0, 200.0, 124.0), 0.5)], within).unwrap();
+        // The pictures are only on the screen, so a mark in the middle of one shows where it ends up: as tall as its box, in the middle.
+        let dot = solid(&gpu, &peek.kit.dev, [0, 255, 255, 255]).unwrap();
+        let shot = peek.shots.iter().find(|s| s.h == id(one)).unwrap();
+        let (w, h) = shot.size;
+        unsafe {
+            let v = peek.kit.dev.CreateVisual().unwrap();
+            v.SetContent(&dot).unwrap();
+            v.SetTransform2(&scaled(8.0, w / 2.0 - 32.0, h / 2.0 - 32.0)).unwrap();
+            shot.content.AddVisual(&v, false, None).unwrap();
+            peek.kit.dev.Commit().unwrap();
+        }
         peek.show(0);
         pump(200);
+        let marked = |out: &[u8], x: i32, y: i32| out[((y * 800 + x) * 4) as usize..][..3] == [0, 255, 255];
+        let half = (32.0 * 124.0 / h) as i32;
+        let out = taken(win, 800, 600);
+        assert!(marked(&out, 120, 182) && marked(&out, 120 - half + 3, 182) && marked(&out, 120, 182 + half - 3), "the mark is not in the middle");
+        assert!(!marked(&out, 120 - half - 3, 182) && !marked(&out, 120, 182 - half - 3) && !marked(&out, 340, 182), "the mark is too large");
+        // What has not come out of the dock yet is not seen.
+        peek.put(&[(id(one), rect(20.0, 120.0, 200.0, 124.0), 1.0)], rect(0.0, 182.0, 800.0, 200.0)).unwrap();
+        pump(100);
+        let out = taken(win, 800, 600);
+        assert!(marked(&out, 120, 186) && !marked(&out, 120, 178), "it is not cut");
         peek.fill(&[id(two)]);
         peek.put(&[], within).unwrap();
         let pictures: Vec<isize> = peek.shots.iter().map(|s| s._live.0).collect();

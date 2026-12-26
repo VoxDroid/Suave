@@ -27,7 +27,7 @@ use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::whole::{Whole, NEWS, SWITCH_H};
 use crate::win::{self, Button, Ev};
-use dock::layout::Hover;
+use dock::layout::{Hover, Row};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::Result;
@@ -128,7 +128,7 @@ pub enum Id {
     Card(isize),
     CardClose(isize),
     /// A line of the menu there, and one of the deeds in the search.
-    Row(usize),
+    Row(Row),
     Deed(usize),
     Previous,
     Play,
@@ -715,10 +715,10 @@ impl Shell {
         let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on);
         let near = self.near && !pulled && self.open != Some(Panel::Start);
         let icon = self.icon();
-        // While something stands above an icon, the icons stay as they were when the pointer went up to it.
+        // While the pointer is on what stands above an icon, the icons keep still, and with them what stands there.
         let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| s.app.clone());
         let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
-        let at_pointer = self.mouse.filter(|_| near).map(|m| m.0);
+        let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| m.0);
         let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
         let mut at = (self.g.w - rest) / 2.0;
         for s in &mut self.slots {
@@ -1650,6 +1650,10 @@ impl Shell {
                 self.down = self.hot.clone();
                 self.dirty = true;
                 win::hold(self.input);
+                if let (Some(Id::Dock(app)), false) = (&self.down, self.dock.up) {
+                    // Nothing comes out under a button that is held.
+                    self.dock.hover = Hover::Shut(app.clone());
+                }
                 if b == Button::Left {
                     match self.down.clone() {
                         Some(Id::Dock(app)) => self.dock_press(&app),
@@ -1664,7 +1668,8 @@ impl Shell {
                 win::let_go();
                 self.dirty = true;
                 if self.dock_drop() {
-                    return;
+                    // The hand may have left the dock with it, and nobody else says so.
+                    return self.pointer(self.mouse);
                 }
                 // Deeds close with a click elsewhere, which then does nothing else.
                 if self.dock.deeds.is_some() && !matches!(hit, Some(Id::Deed(_))) && !matches!((b, &hit), (Button::Right, Some(Id::Hit(_)))) {
@@ -1685,8 +1690,7 @@ impl Shell {
                         (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
-                            self.dock.hover = Hover::Shut(id.clone());
-                            self.bud_close();
+                            self.dock_done(&id);
                             self.launch(&id);
                         }
                         (Button::Middle, Id::Card(h) | Id::CardClose(h)) => self.close_one(h),
@@ -1918,6 +1922,7 @@ impl Shell {
     fn leave(&mut self) {
         if self.leaving.is_none() {
             self.over_drop();
+            self.bud_close();
             self.turn(None, true);
             self.leaving = Some(Instant::now() + Duration::from_millis(600));
             self.bar_in.go(0.0);
@@ -2057,17 +2062,12 @@ impl Shell {
             }
             Id::Card(h) => self.go_to_window(h),
             Id::CardClose(h) => self.close_one(h),
-            Id::Row(i) => self.bud_row(i),
+            Id::Row(row) => self.bud_row(row),
             Id::Deed(n) => self.deed(n),
             Id::Dock(id) => {
-                if self.open == Some(Panel::Menu) {
-                    self.turn(None, false);
-                }
-                // What was to be seen above it has been acted on.
-                self.dock.hover = Hover::Shut(id.clone());
-                self.bud_close();
+                self.dock_done(&id);
                 // One that asks for attention: to the window that asks, wherever that is.
-                if let Some(h) = self.dock.calling(&id) {
+                if let Some(h) = self.dock.calling(&id).filter(|h| self.discreet || window::exists(*h)) {
                     return self.go_to_window(h);
                 }
                 let Some(t) = self.tasks.iter().find(|t| t.id == id).cloned() else { return };
@@ -2330,7 +2330,8 @@ impl Shell {
             }
             Msg::Jumps(app, found) => {
                 // Only for the menu that asked, if it is still out.
-                if self.dock.shown.as_ref().is_some_and(|s| s.menu && s.app == app) {
+                if self.dock.up && self.dock.shown.as_ref().is_some_and(|s| s.menu && s.app == app) {
+                    self.forget_jumps();
                     self.dock.jumps = Some((app, found));
                     let files: Vec<String> = self.dock.jumps.iter().flat_map(|j| &j.1).map(|j| j.target.clone()).filter(|p| !apps::remote(p)).collect();
                     files.iter().for_each(|f| self.want(f));
@@ -2513,6 +2514,7 @@ impl Shell {
         if self.save_at.take().is_some() {
             self.prefs.save();
         }
+        apps::finish_pins();
         self.sys.listen(false);
         self.end_whole();
         self.edge = None;

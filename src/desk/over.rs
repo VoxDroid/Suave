@@ -60,7 +60,7 @@ fn pixel(c: Colour) -> [u8; 4] {
 }
 /// A small piece of one colour, to be stretched.
 const DOT: u32 = 8;
-fn solid(gpu: &ID3D11Device, dev: &IDCompositionDesktopDevice, px: [u8; 4]) -> Result<IDCompositionSurface> {
+pub(super) fn solid(gpu: &ID3D11Device, dev: &IDCompositionDesktopDevice, px: [u8; 4]) -> Result<IDCompositionSurface> {
     let all = [px; (DOT * DOT) as usize];
     unsafe {
         let s = dev.CreateSurface(DOT, DOT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED)?;
@@ -72,7 +72,7 @@ fn solid(gpu: &ID3D11Device, dev: &IDCompositionDesktopDevice, px: [u8; 4]) -> R
         Ok(s)
     }
 }
-fn scaled(s: f32, x: f32, y: f32) -> Matrix3x2 {
+pub(super) fn scaled(s: f32, x: f32, y: f32) -> Matrix3x2 {
     Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: x, M32: y }
 }
 
@@ -225,7 +225,7 @@ impl Drop for Stage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::base::rect::rect;
     use windows::Win32::Graphics::Direct3D::*;
@@ -237,7 +237,7 @@ mod tests {
     windows_core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: isize) -> BOOL);
     windows_core::link!("user32.dll" "system" fn CloseDesktop(desktop: isize) -> BOOL);
 
-    fn pump(ms: u64) {
+    pub fn pump(ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
         let mut m = MSG::default();
         while Instant::now() < end {
@@ -264,7 +264,7 @@ mod tests {
     }
     /// What DirectComposition shows in this window, as blue, green, red, alpha. Live pictures of windows are not in it: only the
     /// screen itself has those.
-    fn taken(win: HWND, w: i32, h: i32) -> Vec<u8> {
+    pub fn taken(win: HWND, w: i32, h: i32) -> Vec<u8> {
         unsafe {
             let screen = GetDC(None);
             let dc = CreateCompatibleDC(Some(screen));
@@ -288,21 +288,28 @@ mod tests {
     #[test]
     #[ignore = "speaks to the desktop"]
     fn a_stage_takes_live_pictures_places_them_and_leaves_nothing() {
-        let desktop = unsafe { CreateDesktopW(w!("SuaveOverTest"), PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null()) };
-        assert_ne!(desktop, 0);
-        std::thread::spawn(move || on(desktop)).join().unwrap();
-        let _ = unsafe { CloseDesktop(desktop) };
+        unseen(w!("SuaveOverTest"), on);
     }
-    fn on(desktop: isize) {
-        unsafe {
-            assert!(SetThreadDesktop(desktop).as_bool());
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        let mut gpu = None;
-        unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }
-            .unwrap();
-        let gpu = gpu.unwrap();
+    /// Try something on a desktop of its own that nobody sees.
+    pub fn unseen(name: PCWSTR, work: fn(ID3D11Device)) {
+        let desktop = unsafe { CreateDesktopW(name, PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null()) };
+        assert_ne!(desktop, 0);
+        let done = std::thread::spawn(move || {
+            unsafe {
+                assert!(SetThreadDesktop(desktop).as_bool());
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let mut gpu = None;
+            unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }
+                .unwrap();
+            work(gpu.unwrap());
+        })
+        .join();
+        let _ = unsafe { CloseDesktop(desktop) };
+        done.unwrap();
+    }
+    fn on(gpu: ID3D11Device) {
         let (one, two, all) = (window(40, 40, 240, 160), window(300, 160, 240, 160), window(520, 20, 80, 60));
         pump(100);
         let seen = |h: HWND, desk, x: i32, y: i32, w: i32, t: i32| Seen {

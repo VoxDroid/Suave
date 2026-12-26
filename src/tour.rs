@@ -179,9 +179,7 @@ fn menu_of(s: &mut Shell, name: &str) {
 fn recent(s: &mut Shell) {
     let app = usual(s, "File Explorer");
     let file = |n: &str| Jump { name: n.into(), target: format!("C:\\Nobody\\{n}"), arguments: String::new() };
-    s.dock.jumps = Some((app, ["Notes for Sunday.txt", "A map.png", "Tickets for the train to the lake, both ways.pdf", "Budget.xlsx"].map(file).into()));
-    s.touch();
-    s.settle();
+    s.message(Msg::Jumps(app, ["Notes for Sunday.txt", "A map.png", "Tickets for the train to the lake, both ways.pdf", "Budget.xlsx"].map(file).into()));
 }
 fn out(s: &Shell, name: &str, menu: bool) -> bool {
     s.dock.up && s.dock.shown.as_ref().is_some_and(|b| b.app == usual(s, name) && b.menu == menu)
@@ -201,8 +199,8 @@ fn pinned_order(s: &Shell, names: &[&str]) -> bool {
 fn docked_order(s: &Shell, names: &[&str]) -> bool {
     s.tasks.iter().map(|t| &t.id).eq(names.iter().map(|n| usual(s, n)).collect::<Vec<_>>().iter())
 }
-fn row_of(s: &Shell, name: &str, row: Row) -> usize {
-    s.bud_rows(&usual(s, name)).iter().position(|r| *r == row).unwrap_or(99)
+fn offers(s: &Shell, name: &str, row: Row) -> bool {
+    s.bud_rows(&usual(s, name)).contains(&row)
 }
 
 fn fits(s: &mut Shell) -> bool {
@@ -919,6 +917,14 @@ impl Tour {
             Wait(500),
             Shot("52-previews-card"),
             Check("the pointer can go up into it", |s| out(s, "File Explorer", false) && s.hot == Some(Id::Card(NOBODY + 2))),
+            Check("and moving about in it moves nothing", |s| {
+                let (to, b) = (s.dock.x.goal, s.bud_box());
+                [0.1, 0.5, 0.9].iter().all(|k| {
+                    s.over_hand(Ev::Move, (b.x + b.w * k, b.bottom() - 3.0));
+                    s.swell();
+                    s.dock_places().len() == s.slots.len() && s.dock.x.goal == to && s.slots.iter().all(|x| !x.size.moving())
+                })
+            }),
             Now(|s| rest_on(s, "Notepad")),
             Check("the next icon has it at once", |s| out(s, "Notepad", false)),
             Wait(60),
@@ -956,6 +962,19 @@ impl Tour {
             Check("and then nothing is left", put_away),
             Now(docked),
             Wait(600),
+            Now(|s| {
+                let at = icon_at(s, "File Explorer");
+                s.over_hand(Ev::Move, at);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+            }),
+            Wait(700),
+            Check("nothing comes out under a button that is held", |s| !s.dock.up && s.down.is_some()),
+            Now(|s| {
+                crate::win::let_go();
+                s.event(Ev::Lost);
+                s.event(Ev::Leave);
+            }),
+            Wait(300),
             Part("menu"),
             Now(|s| {
                 menu_of(s, "File Explorer");
@@ -975,16 +994,22 @@ impl Tour {
             Check("the arrows choose a line", |s| {
                 key(s, 0x28);
                 key(s, 0x28);
-                s.dock.sel.is_some_and(|i| s.bud_rows(&usual(s, "File Explorer"))[i] == Row::Recent(1))
+                s.dock.sel == Some(Row::Recent(1))
             }),
             Wait(300),
+            Check("and what is chosen stays chosen when the files come later", |s| {
+                s.dock.sel = Some(Row::Act(Act::New));
+                s.forget_jumps();
+                recent(s);
+                s.dock.sel == Some(Row::Act(Act::New)) && offers(s, "File Explorer", Row::Recent(3))
+            }),
             Now(|s| {
-                let at = mid(s, &Id::Row(row_of(s, "File Explorer", Row::Window(0))));
+                let at = mid(s, &Id::Row(Row::Window(0)));
                 s.over_hand(Ev::Move, at);
             }),
             Wait(400),
             Shot("59-menu-window"),
-            Check("a window's line has its cross", |s| mid(s, &Id::CardClose(NOBODY + 1)).0 > 0.0 && s.dock.sel == Some(row_of(s, "File Explorer", Row::Window(0)))),
+            Check("a window's line has its cross", |s| mid(s, &Id::CardClose(NOBODY + 1)).0 > 0.0 && s.dock.sel == Some(Row::Window(0))),
             Check("Escape closes it", |s| {
                 key(s, ESCAPE);
                 s.open.is_none()
@@ -996,7 +1021,7 @@ impl Tour {
             Now(|s| menu_of(s, "Calculator")),
             Wait(900),
             Shot("60-menu-bare"),
-            Check("an app that does not run can be opened and unpinned", |s| out(s, "Calculator", true) && row_of(s, "Calculator", Row::Act(Act::Close)) == 99),
+            Check("an app that does not run can be opened and unpinned", |s| out(s, "Calculator", true) && !offers(s, "Calculator", Row::Act(Act::Close))),
             Check("a click elsewhere closes it", |s| {
                 click_at(s, (s.g.w / 4.0, s.g.h / 3.0), Button::Left);
                 s.open.is_none() && !s.dock.up
@@ -1014,15 +1039,13 @@ impl Tour {
             Wait(600),
             Now(|s| menu_of(s, "Paint")),
             Wait(700),
-            Check("pin to dock pins it", |s| s.poke(&Id::Row(row_of(s, "Paint", Row::Act(Act::Pin)))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator", "Paint"])),
+            Check("pin to dock pins it", |s| s.poke(&Id::Row(Row::Act(Act::Pin))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator", "Paint"])),
             Check("and the menu is gone", |s| s.open.is_none()),
             Wait(700),
             Now(|s| menu_of(s, "Paint")),
             Wait(700),
             Check("unpinned it stays for its window", |s| {
-                s.poke(&Id::Row(row_of(s, "Paint", Row::Act(Act::Pin))))
-                    && pinned_order(s, &["File Explorer", "Terminal", "Calculator"])
-                    && s.tasks.iter().any(|t| t.id == usual(s, "Paint"))
+                s.poke(&Id::Row(Row::Act(Act::Pin))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator"]) && s.tasks.iter().any(|t| t.id == usual(s, "Paint"))
             }),
             Wait(700),
             Part("drag"),
@@ -1197,7 +1220,7 @@ impl Tour {
             }),
             Wait(900),
             Shot("70-small-menu"),
-            Check("on a small screen the menu still fits", |s| out(s, "File Explorer", true) && in_sight(s) && row_of(s, "File Explorer", Row::Act(Act::Close)) != 99),
+            Check("on a small screen the menu still fits", |s| out(s, "File Explorer", true) && in_sight(s) && offers(s, "File Explorer", Row::Act(Act::Close))),
             Now(|s| {
                 s.show(None);
                 s.event(Ev::Leave);

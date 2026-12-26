@@ -59,8 +59,8 @@ pub struct Docking {
     pub h: Spring,
     /// Is it meant to be out?
     pub up: bool,
-    /// The line of the menu the arrow keys are on.
-    pub sel: Option<usize>,
+    /// The line of the menu the arrow keys are on: what it is and not where, for lines come and go.
+    pub sel: Option<Row>,
     /// The recent files of one app.
     pub jumps: Option<(String, Vec<Jump>)>,
     /// Windows that ask for attention, and their apps.
@@ -283,7 +283,7 @@ impl Shell {
         }
     }
     /// The recent files go, and the pictures of their kinds with them.
-    fn forget_jumps(&mut self) {
+    pub fn forget_jumps(&mut self) {
         for j in self.dock.jumps.take().into_iter().flat_map(|j| j.1) {
             // Not the picture of an app that stands in the dock.
             if self.tasks.iter().any(|t| t.id == j.target) {
@@ -321,12 +321,13 @@ impl Shell {
     }
     /// Everything of the dock that comes out goes back in without a movement.
     pub fn bud_drop(&mut self) {
+        self.dock_let_go();
         if self.open == Some(Panel::Menu) {
             self.open = None;
         }
         self.forget_jumps();
         let d = &mut self.dock;
-        (d.shown, d.was, d.up, d.drag, d.hover) = (None, None, false, None, Hover::Idle);
+        (d.shown, d.was, d.up, d.hover) = (None, None, false, Hover::Idle);
         d.h.set(0.0);
         d.come.set(0.0);
         self.bud_dark();
@@ -335,7 +336,11 @@ impl Shell {
     /// Put the pictures where the cards were drawn. `shots`: window, box on the screen, and how visible.
     pub fn bud_pictures(&mut self, shots: &[(isize, Rect, f32)]) {
         if shots.is_empty() {
-            return self.bud_dark();
+            // What is being made ready for the icon somebody rests on stays.
+            if !matches!(self.dock.hover, Hover::Waiting(..)) {
+                self.bud_dark();
+            }
+            return;
         }
         self.bud_prepare();
         let want: Vec<isize> = shots.iter().map(|s| s.0).collect();
@@ -386,8 +391,12 @@ impl Shell {
                 if self.dock.shown.as_ref().is_some_and(|s| !s.menu) {
                     self.bud_close();
                 }
-                match self.dock.hover {
-                    Hover::Waiting(_, t) if now + layout::AHEAD >= t => self.bud_prepare(),
+                match &self.dock.hover {
+                    // A list of titles needs no stage.
+                    Hover::Waiting(a, t) if now + layout::AHEAD >= *t => match self.bud_previews(a).list {
+                        true => self.dock.tried = true,
+                        false => self.bud_prepare(),
+                    },
                     Hover::Waiting(..) => {}
                     // Passed by: nothing is kept.
                     _ if self.dock.shown.is_none() => self.bud_dark(),
@@ -490,6 +499,8 @@ impl Shell {
         if d.on {
             let (pins, tasks) = d.was;
             self.arrange(tasks, pins);
+            // Windows may have come and gone since.
+            self.relay();
             self.settle();
         }
     }
@@ -536,7 +547,7 @@ impl Shell {
             return;
         }
         if self.dock.jumps.as_ref().is_none_or(|j| j.0 != app) {
-            self.forget_jumps();
+            // Those of the menu that gives way go when the answer comes, or its lines would jump on its way out.
             self.sys.jumps(app);
         }
         self.dock.hover = Hover::Idle;
@@ -545,23 +556,19 @@ impl Shell {
     }
     pub fn dock_key(&mut self, k: VIRTUAL_KEY) {
         let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
-        let rows = self.bud_rows(&app);
-        match k {
-            VK_UP => self.dock.sel = layout::step(&rows, self.dock.sel, -1),
-            VK_DOWN | VK_TAB => self.dock.sel = layout::step(&rows, self.dock.sel, if k == VK_TAB && win::held(VK_SHIFT) { -1 } else { 1 }),
-            VK_RETURN => {
-                if let Some(i) = self.dock.sel {
-                    return self.bud_row(i);
-                }
-            }
-            _ => {}
-        }
+        let by = match k {
+            VK_UP => -1,
+            VK_TAB if win::held(VK_SHIFT) => -1,
+            VK_DOWN | VK_TAB => 1,
+            VK_RETURN => return self.dock.sel.into_iter().for_each(|row| self.bud_row(row)),
+            _ => return,
+        };
+        self.dock.sel = layout::step(&self.bud_rows(&app), self.dock.sel, by);
         self.touch();
     }
     /// A line of the menu was chosen.
-    pub fn bud_row(&mut self, i: usize) {
+    pub fn bud_row(&mut self, row: Row) {
         let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
-        let Some(row) = self.bud_rows(&app).get(i).copied() else { return };
         let exe = self.apps.exe(&app).map(str::to_owned);
         match row {
             Row::Recent(n) => {
@@ -633,6 +640,15 @@ impl Shell {
             self.look_soon(120);
         }
     }
+    /// An icon was clicked, so what stands above it has been acted on. Whatever is started next may only come to the front while the
+    /// keyboard is still ours to give.
+    pub fn dock_done(&mut self, app: &str) {
+        if self.open == Some(Panel::Menu) {
+            self.turn(None, false);
+        }
+        self.dock.hover = Hover::Shut(app.into());
+        self.bud_close();
+    }
     /// Its cross.
     pub fn close_one(&mut self, h: isize) {
         if self.discreet {
@@ -681,10 +697,12 @@ impl Shell {
         }
         let about = self.wins.iter().find(|w| w.id == h).cloned().unwrap_or_else(|| self.windows.about(h));
         let app = self.apps.owner(&about.app, &about.exe);
-        if !self.slots.iter().any(|s| s.id == app) {
+        let there = self.slots.iter().any(|s| s.id == app);
+        self.dock.calls.push((h, app));
+        if !there {
+            // On another desktop. It is marked when that one is shown.
             return;
         }
-        self.dock.calls.push((h, app));
         if self.dock_d.goal == 0.0 {
             self.dock.call_until = Some(Instant::now() + CALLED);
         }

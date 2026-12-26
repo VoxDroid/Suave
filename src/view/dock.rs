@@ -105,13 +105,14 @@ impl Shell {
             }
             let (head, picture) = Previews::parts(r);
             self.picture(app, rect(head.x + 2.0, head.cy() - 9.0, 18.0, 18.0));
-            self.g.text(&title, rect(head.x + 28.0, head.y, head.w - 28.0 - CROSS - 8.0, head.h), 13.0, 600, ink, Left);
+            // The title only makes way for the cross while that is there.
+            let way = if near > 0.0 { CROSS + 8.0 } else { 0.0 };
+            self.g.text(&title, rect(head.x + 28.0, head.y, head.w - 28.0 - way, head.h), 13.0, 600, ink, Left);
             self.closer(h, (head.right() - CROSS / 2.0, head.cy()), near);
-            // The live picture lies over this. Where there is none, or not yet, it says whose window it is.
-            self.g.fill(picture, 10.0, t.body);
+            // The live picture lies over this. Where there is none, or not yet, the icon says whose window it is.
             if self.discreet {
                 let plate = fit(picture, MADE_UP);
-                self.g.fill(plate, 8.0, t.higher);
+                self.g.fill(plate, 9.0, t.body);
                 self.picture(app, plate.centred(36.0, 36.0));
             } else {
                 self.picture(app, picture.centred(32.0, 32.0));
@@ -131,17 +132,17 @@ impl Shell {
         let places: Vec<Rect> = layout::places(&rows).into_iter().map(|r| r.moved(at.0, at.1)).collect();
         let windows = self.bud_windows(app);
         let come = self.dock.come.x;
-        let sel = self.dock.sel.filter(|i| rows.get(*i).is_some_and(|r| r.chooses()));
+        let sel = self.dock.sel.and_then(|s| rows.iter().position(|r| *r == s));
         self.part(come, 0, FROM);
         self.glide(sel.map(|i| places[i]), 13.0, t.raised);
         for (k, (row, r)) in rows.iter().copied().zip(places).enumerate() {
             self.part(come, k / 2, FROM);
             let glyph_at = (r.x + 20.0, r.cy());
             let words = rect(r.x + 42.0, r.y, r.w - 52.0, r.h);
-            let down = if row.chooses() { self.feel(&Id::Row(k)).1 } else { 0.0 };
+            let down = if row.chooses() { self.feel(&Id::Row(row)).1 } else { 0.0 };
             // Written down before the cross on it, so that the cross is in front.
             if row.chooses() {
-                self.spot(&Id::Row(k), r);
+                self.spot(&Id::Row(row), r);
             }
             match row {
                 Row::Head => {
