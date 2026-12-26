@@ -27,6 +27,7 @@ use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_SETFOREGROUND};
 
@@ -187,5 +188,10 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     }
     s.close();
     taskbar::goodbye();
+    // All is written down and given back. Taking everything apart in order can keep a busy graphics driver occupied for seconds, and
+    // whoever updates us is waiting for this file.
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
     Ok(())
 }

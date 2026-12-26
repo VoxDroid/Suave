@@ -161,7 +161,7 @@ impl Tour {
                     let picture = Some(Picture { w: 32, h: 32, bgra: (0..32 * 32).flat_map(dot).collect() });
                     Icon { which: Which::Window(n as isize, 0), tip: format!("Program number {n}"), picture, exe: String::new(), hidden: n == 9, chosen }
                 };
-                s.on_tray((0..12).map(|n| icon(n, n < 3)).collect());
+                s.message(Msg::Tray((0..12).map(|n| icon(n, n < 3)).collect()));
             }),
             Wait(500),
             Shot("20-tray-bar"),
@@ -176,7 +176,7 @@ impl Tour {
             Now(|s| s.show(None)),
             Wait(400),
             Part("news"),
-            Now(|s| s.on_toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday? We would leave at nine and be back before it gets dark.")))),
+            Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday? We would leave at nine and be back before it gets dark."))))),
             Wait(80),
             Shot("22-news-mid"),
             Wait(700),
@@ -186,11 +186,11 @@ impl Tour {
             Wait(500),
             Check("and it is gone", |s| !s.takes(s.g.w - 200.0, BAR + 40.0) && s.whole.unseen == 1),
             Now(|s| {
-                s.on_toast(Event::All(
+                s.message(Msg::Toast(Event::All(
                     (1..5)
                         .map(|n| note(n, ["Ana", "Build finished", "Mum", "Update ready"][n as usize - 1], "A short text that says what it is about, and then some more."))
                         .collect(),
-                ))
+                )))
             }),
             Wait(400),
             Check("the bell opens the list", |s| s.poke(&Id::Status(Page::News))),
@@ -367,7 +367,7 @@ impl Tour {
                     ("Build finished", "Everything passed, in two minutes and ten seconds."),
                     ("Update ready", "It will be there the next time you start."),
                 ];
-                s.on_toast(Event::All(say.iter().enumerate().map(|(n, (a, b))| note(n as u32 + 1, a, b)).collect()));
+                s.message(Msg::Toast(Event::All(say.iter().enumerate().map(|(n, (a, b))| note(n as u32 + 1, a, b)).collect())));
             }),
             Wait(900),
             Now(|s| {
