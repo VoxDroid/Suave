@@ -64,6 +64,8 @@ const LONGEST: f32 = 0.034;
 const PATIENCE: u32 = 60;
 /// Still for so long, it is worth tidying up.
 const LULL: Duration = Duration::from_secs(3);
+/// Music after so long without any is a new time of it.
+const SILENCE: Duration = Duration::from_secs(60);
 
 fn main() {
     // Before anything else: this program may lie among downloads, and what lies beside it there is not to be loaded in place of Windows' own.
@@ -158,6 +160,8 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     let mut begun = false;
     // The first time when the icons have come.
     let mut tidy = Some(Instant::now() + 2 * LULL);
+    // When there last was music.
+    let mut sang: Option<Instant> = None;
     loop {
         let woke = Instant::now();
         win::pump();
@@ -177,6 +181,11 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         // While music plays and nothing else moves, there is no need to ask all the rest every time.
         let swaying = s.swaying();
         let asleep = !swaying && !s.restless();
+        // Music brings back much of what was let go, and can go on for hours: once it has begun it is tidied up again. Not after
+        // every pause between two songs.
+        if (swaying || s.levels.iter().any(|l| l.moving())) && sang.replace(woke).is_none_or(|t| woke - t > SILENCE) {
+            tidy = Some(woke + LULL);
+        }
         // The meters in the bar move now and then, and music or a dock that just stands there is no reason either: in all of that,
         // which can go on for hours, it is tidied up once, a while after the last thing that was more.
         if !asleep && (s.open.is_some() || s.near || s.over.is_some() || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d, &s.switch_in].iter().any(|d| d.moving())) {
