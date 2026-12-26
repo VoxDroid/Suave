@@ -495,7 +495,7 @@ impl Gfx {
             reshaped(&was.opening, &now.opening, self.scale, |a| add(&mut all, a.both(&screen)));
         }
         differ(&self.was, &self.list, |a, b| a.iter().chain(b).for_each(|i| add(&mut all, i.at.both(&screen))));
-        self.loose.iter().for_each(|a| add(&mut all, *a));
+        self.loose.iter().for_each(|a| add(&mut all, a.both(&screen)));
         all
     }
     /// Paint what was written down, as far as the picture at hand lacks it, and hand it over.
@@ -503,8 +503,9 @@ impl Gfx {
         let t = std::time::Instant::now();
         let changed = self.changes();
         if changed.is_empty() {
-            // Nothing to see, so nothing to paint. The beat of the screen is waited for in place of the handing over.
-            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_millis() < 1 {
+            // Nothing to see, so nothing to paint. The beat of the screen is waited for in place of the handing over; a moment before
+            // one that takes next to no time, but without a compositor it takes none at all.
+            if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_micros() < 30 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             self.held = true;

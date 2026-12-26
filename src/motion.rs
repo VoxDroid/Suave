@@ -12,9 +12,9 @@ pub struct Spring {
 }
 
 impl Spring {
-    /// For lengths in pixels.
+    /// For lengths in pixels. A fifth of one is not seen; waiting for less would draw an eighth more pictures of every movement.
     pub fn px(x: f32, speed: f32) -> Self {
-        Self { x, goal: x, v: 0.0, speed, grain: 0.05 }
+        Self { x, goal: x, v: 0.0, speed, grain: 0.2 }
     }
     /// For anything that goes from 0 to 1.
     pub fn unit(x: f32, speed: f32) -> Self {
@@ -101,6 +101,21 @@ mod tests {
             assert!(s.x <= 100.0);
         }
         assert!(!s.moving());
+    }
+    #[test]
+    fn rests_as_soon_as_nothing_more_can_be_seen() {
+        // A panel of 400 pixels, at 180 pictures a second.
+        let mut s = Spring::px(0.0, 23.0);
+        s.go(400.0);
+        let mut n = 0;
+        let mut last = 0.0;
+        while s.moving() {
+            last = s.x;
+            s.step(1.0 / 180.0);
+            n += 1;
+        }
+        assert!((400.0 - last).abs() < 0.3, "the last step is not a jump: {last}");
+        assert!((60..80).contains(&n), "{n}");
     }
     #[test]
     fn keeps_its_speed_when_it_turns() {
