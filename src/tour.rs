@@ -3,14 +3,17 @@ use crate::base::colour::dominant;
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
 use crate::base::release::Version;
+use crate::base::todo::List;
 use crate::newer::{Step, DAILY};
 use crate::os::keys::Key;
 use crate::os::media::Track;
 use crate::os::paper;
+use crate::os::pick;
 use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
 use crate::os::tray::{Icon, Which};
 use crate::os::update::Release;
+use crate::os::window::Window;
 use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, BAR};
 use crate::sys::Msg;
@@ -34,6 +37,8 @@ enum Do {
     Music(bool),
     /// Put this wallpaper behind everything, and have its colour. In the round "show" only.
     Dress(&'static str),
+    /// A picture with the loupe over this point, in parts of the screen: what it shows is what is there.
+    Loupe(&'static str, (f32, f32)),
     /// From here on it is another round, for those who want only one of them.
     Round(&'static str),
 }
@@ -113,6 +118,33 @@ fn key(s: &mut Shell, k: u16) {
     s.event(Ev::Key(k));
 }
 const ENTER: u16 = 0x0D;
+/// Type into whatever takes letters.
+fn write(s: &mut Shell, words: &str) {
+    words.chars().for_each(|c| s.event(Ev::Char(c)));
+}
+/// The words of the list, ticked ones with a mark.
+fn listed(s: &Shell) -> Vec<String> {
+    s.planner.list.tasks.iter().map(|t| format!("{}{}", if t.done { "x " } else { "" }, t.text)).collect()
+}
+fn line(s: &Shell, n: usize) -> Id {
+    Id::Task(s.planner.list.tasks[n].key)
+}
+fn middle(s: &Shell, id: &Id) -> (f32, f32) {
+    s.spots.iter().rev().find(|p| p.0 == *id).map_or((-1.0, -1.0), |p| p.1.middle())
+}
+/// The pointer at this place, in units.
+fn hand(s: &mut Shell, e: fn(i32, i32) -> Ev, at: (f32, f32)) {
+    s.over_hand(e, at);
+}
+/// Windows that nobody has, for the question of what may be lost.
+fn windows(titles: &[(&str, &str)], s: &mut Shell) {
+    let app = |s: &Shell, n: &str| s.apps.apps.iter().find(|a| a.name == n).map_or_else(|| n.to_string(), |a| a.id.clone());
+    s.wins = titles
+        .iter()
+        .enumerate()
+        .map(|(k, (n, t))| Window { id: -(k as isize) - 2, title: t.to_string(), exe: String::new(), app: app(s, n), screen: 0, minimised: false, maximised: false })
+        .collect();
+}
 const ESCAPE: u16 = 0x1B;
 const TAB: u16 = 0x09;
 const LEFT: u16 = 0x25;
@@ -379,10 +411,14 @@ impl Tour {
             Check("the right end can be clicked", |s| s.poke(&Id::Status(Page::Main))),
             Wait(400),
             Check("quick settings took over", |s| s.open == Some(Panel::Quick) && s.takes(s.g.w - 200.0, 200.0) && !s.takes(s.g.w / 2.0, 200.0)),
+            Check("the power button opens the session screen", |s| s.poke(&Id::Power) && s.open == Some(Panel::Session)),
+            Wait(400),
             Check("shutting down asks first", |s| s.poke(&Id::Off) && !s.quit && s.armed.is_some()),
             Check("a double click is no answer", |s| s.poke(&Id::Off) && !s.quit),
             Wait(3300),
             Check("the question goes away by itself", |s| s.armed.is_none() && !s.quit),
+            Check("the right end leads back", |s| s.poke(&Id::Status(Page::Main)) && s.open == Some(Panel::Quick)),
+            Wait(400),
             Check("clicked again it closes", |s| s.poke(&Id::Status(Page::Main)) && s.open.is_none()),
             Wait(900),
             Now(|s| s.staged = true),
@@ -793,6 +829,328 @@ impl Tour {
                 s.show(None);
             }),
             Wait(500),
+            Round("home"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                s.ending.hibernate = Some(true);
+                s.planner.loaded = true;
+                s.wear(true);
+            }),
+            Dress("dusk"),
+            Music(true),
+            Wait(1500),
+            Part("home pages"),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(800),
+            Shot("60-month"),
+            Check("the rail leads to the list", |s| s.poke(&Id::Rail(1)) && s.planner.page == 1),
+            Wait(70),
+            Shot("61-turning"),
+            Wait(700),
+            Shot("62-list-empty"),
+            Check("an empty list has nothing to clear", |s| !s.spots.iter().any(|p| p.0 == Id::ClearDone)),
+            Now(|s| write(s, "Buy milk")),
+            Wait(300),
+            Shot("63-list-typing"),
+            Check("Enter adds it", |s| {
+                key(s, ENTER);
+                listed(s) == ["Buy milk"] && s.planner.field.is_empty()
+            }),
+            Check("Escape first empties the field", |s| {
+                write(s, "x");
+                key(s, ESCAPE);
+                s.open == Some(Panel::Home) && s.planner.field.is_empty()
+            }),
+            Now(|s| {
+                for t in ["Call Ana about Sunday", "Water the plants", "A line so long that it cannot fit beside its circle and ends in dots"] {
+                    write(s, t);
+                    key(s, ENTER);
+                }
+            }),
+            Wait(600),
+            Shot("64-list"),
+            Check("a click ticks it", |s| {
+                let first = line(s, 0);
+                s.poke(&first) && s.planner.list.tasks.iter().any(|t| t.done)
+            }),
+            Wait(90),
+            Shot("65-ticking"),
+            Wait(700),
+            Shot("66-ticked"),
+            Check("the ticked one went to the end", |s| listed(s).last().is_some_and(|l| l == "x Buy milk")),
+            Now(|s| {
+                let from = middle(s, &line(s, 0));
+                hand(s, |x, y| Ev::Press(Button::Left, x, y), from);
+                hand(s, Ev::Move, (from.0, from.1 + 20.0));
+                hand(s, Ev::Move, (from.0, from.1 + 62.0));
+            }),
+            Wait(100),
+            Shot("67-pulling"),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                hand(s, |x, y| Ev::Release(Button::Left, x, y), at);
+            }),
+            Wait(600),
+            Shot("68-pulled"),
+            Check("a pulled line takes its new place and is not ticked", |s| listed(s)[2] == "Call Ana about Sunday" && !s.planner.list.tasks[2].done),
+            Now(|s| {
+                let at = middle(s, &line(s, 1));
+                hand(s, Ev::Move, at);
+            }),
+            Wait(300),
+            Shot("69-cross"),
+            Check("its cross takes it away", |s| {
+                let cross = Id::TaskOff(s.planner.list.tasks[1].key);
+                s.poke(&cross) && s.planner.list.tasks.len() == 3
+            }),
+            Now(|s| {
+                s.event(Ev::Leave);
+                for n in 1..15 {
+                    write(s, &format!("Thing number {n}"));
+                    key(s, ENTER);
+                }
+            }),
+            Wait(700),
+            Shot("70-list-long"),
+            Check("what was added is in sight", |s| s.planner.scroll.x > 0.0),
+            Now(|s| {
+                let at = middle(s, &Id::NewTask);
+                let at = (at.0, at.1 - 60.0);
+                s.event(Ev::Wheel(2400, (at.0 * s.monitor.scale) as i32, (at.1 * s.monitor.scale) as i32));
+            }),
+            Wait(600),
+            Check("the wheel turns it back", |s| s.planner.scroll.x == 0.0),
+            Now(|s| {
+                let at = middle(s, &line(s, 2));
+                s.event(Ev::Wheel(-240, (at.0 * s.monitor.scale) as i32, (at.1 * s.monitor.scale) as i32));
+            }),
+            Wait(600),
+            Shot("71-list-scrolled"),
+            Check("the ticked ones can be cleared", |s| s.poke(&Id::ClearDone) && !s.planner.list.tasks.iter().any(|t| t.done)),
+            Check("Tab goes on to the timer", |s| {
+                key(s, TAB);
+                s.planner.page == 2
+            }),
+            Wait(700),
+            Shot("72-timer"),
+            Check("a length is one click", |s| s.poke(&Id::Preset(300)) && s.planner.set == 300),
+            Check("or typed", |s| {
+                write(s, "15");
+                s.planner.set == 900
+            }),
+            Check("and a step more or less", |s| s.poke(&Id::Plus) && s.planner.set == 960 && s.poke(&Id::Minus) && s.planner.set == 900),
+            Wait(400),
+            Shot("73-timer-set"),
+            Check("start", |s| s.poke(&Id::Primary) && s.planner.timer.is_some_and(|t| t.running())),
+            Wait(2400),
+            Shot("74-timer-running"),
+            Check("it counts down", |s| s.planner.drawn.1.starts_with("14:5")),
+            Check("a minute more", |s| s.poke(&Id::Longer(60)) && s.planner.timer.is_some_and(|t| t.total.as_secs() == 960)),
+            Check("pause", |s| s.poke(&Id::Primary) && s.planner.timer.is_some_and(|t| !t.running())),
+            Wait(400),
+            Shot("75-timer-paused"),
+            Check("go on", |s| s.poke(&Id::Primary) && s.planner.timer.is_some_and(|t| t.running())),
+            Now(|s| {
+                s.show(None);
+            }),
+            Music(false),
+            Wait(900),
+            Shot("76-pill-timer"),
+            Check("the pill shows it", |s| s.tick_now(Instant::now()).is_some() && s.spots.iter().any(|p| p.0 == Id::Tick)),
+            // Saving the picture asked for one more.
+            Wait(2000),
+            Check("at rest but for the seconds", |s| !s.busy()),
+            Part("counting"),
+            Wait(10000),
+            Part("home pages"),
+            Shot("77-pill-later"),
+            Check("a click on it leads to the timer", |s| s.poke(&Id::Tick) && s.open == Some(Panel::Home) && s.planner.page == 2 && !s.planner.stop),
+            Wait(700),
+            Check("the cross stops it", |s| s.poke(&Id::Reset) && s.planner.timer.is_none()),
+            Now(|s| {
+                s.show(None);
+            }),
+            Wait(600),
+            Part("time is up"),
+            Now(|s| s.start_timer(2)),
+            Wait(2600),
+            Shot("78-time-up"),
+            Check("the end says so, once so far", |s| s.planner.rung == 1 && s.whole.now.as_ref().is_some_and(|n| n.0.title == "Time is up")),
+            Wait(17500),
+            Check("and at most thrice", |s| s.planner.rung == 3 && s.whole.now.is_some()),
+            Check("a click on it opens the timer", |s| s.poke(&Id::News) && s.open == Some(Panel::Home) && s.planner.page == 2),
+            Wait(800),
+            Shot("79-timer-done"),
+            Check("seen, it is quiet", |s| s.whole.now.is_none() && s.poke(&Id::Primary) && s.planner.timer.is_none()),
+            Check("the stopwatch", |s| s.poke(&Id::Counting(true)) && s.poke(&Id::Primary) && s.planner.watch.running()),
+            Wait(1300),
+            Check("a lap", |s| s.poke(&Id::Lap) && s.planner.watch.laps.len() == 1),
+            Wait(900),
+            Shot("80-stopwatch"),
+            Check("stop and back to nothing", |s| s.poke(&Id::Primary) && !s.planner.watch.running() && s.poke(&Id::Reset) && !s.planner.watch.used()),
+            Check("back to the month", |s| s.poke(&Id::Rail(0)) && s.planner.page == 0),
+            Now(|s| s.show(None)),
+            Wait(600),
+            Part("asked in the search"),
+            Now(|s| {
+                s.show(Some(Panel::Start));
+                ask(s, "timer 10");
+            }),
+            Wait(700),
+            Shot("81-search-timer"),
+            Check("the search offers a timer first", |s| s.hits.first().is_some_and(|h| h.what == What::Timer(600))),
+            Check("Enter starts it", |s| {
+                key(s, ENTER);
+                s.open.is_none() && s.planner.timer.is_some_and(|t| t.total.as_secs() == 600)
+            }),
+            // Or the panel would never have moved, and the picture could be an old one.
+            Wait(600),
+            Now(|s| {
+                s.planner.timer = None;
+                s.show(Some(Panel::Start));
+                ask(s, "todo buy bread");
+            }),
+            Wait(700),
+            Shot("82-search-todo"),
+            Check("and adds to the list", |s| {
+                key(s, ENTER);
+                listed(s).contains(&"buy bread".to_string()) && s.open.is_none()
+            }),
+            Wait(900),
+            Shot("83-added"),
+            Wait(3000),
+            Part("session"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Shot("84-quick"),
+            Check("the power button opens the session screen", |s| s.poke(&Id::Power) && s.open == Some(Panel::Session)),
+            Wait(70),
+            Shot("85-session-mid"),
+            Wait(900),
+            Shot("86-session"),
+            Check("it opens on Lock, and takes clicks only where it is", |s| {
+                s.ending.sel == 0 && s.takes(s.g.w / 2.0, BAR + 60.0) && !s.takes(s.g.w / 2.0, BAR + s.session_h() + 40.0)
+            }),
+            Check("arrows choose", |s| {
+                (0..3).for_each(|_| key(s, RIGHT));
+                s.ending.sel == 3 && s.choices()[3] == Id::Hibernate
+            }),
+            Check("Enter asks first", |s| {
+                key(s, ENTER);
+                s.armed.as_ref().is_some_and(|a| a.0 == Id::Hibernate)
+            }),
+            Wait(300),
+            Shot("87-session-asked"),
+            Check("another one takes the question back", |s| {
+                key(s, RIGHT);
+                s.armed.is_none()
+            }),
+            Check("a second Enter too soon is no answer", |s| {
+                key(s, ENTER);
+                key(s, ENTER);
+                s.armed.is_some()
+            }),
+            Wait(800),
+            Check("a later one is, and a tour ends nothing", |s| {
+                key(s, ENTER);
+                s.armed.is_none() && s.open == Some(Panel::Session) && !s.quit
+            }),
+            Check("Escape closes it", |s| {
+                key(s, ESCAPE);
+                s.open.is_none()
+            }),
+            Wait(600),
+            Now(|s| {
+                windows(&[("Notepad", "*Shopping - Notepad"), ("Paint", "● A map.png - Paint"), ("Settings", "Settings")], s);
+                s.show(Some(Panel::Session));
+            }),
+            Wait(900),
+            Shot("88-session-unsaved"),
+            Check("it says who may lose something", |s| s.ending.warning.as_deref() == Some("Notepad and Paint may have unsaved work")),
+            Now(|s| {
+                s.show(None);
+                s.wins.clear();
+            }),
+            Wait(600),
+            Part("colour"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Check("the picker takes the panel away", |s| s.poke(&Id::Pick) && s.open.is_none() && s.picking),
+            Wait(600),
+            Loupe("89-loupe", (0.62, 0.55)),
+            Now(|s| s.message(Msg::Picked(Some(([58, 123, 213], true))))),
+            Wait(700),
+            Shot("90-picked"),
+            Check("what was copied is said", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title == "#3A7BD5 copied")),
+            Wait(4200),
+            Part("light"),
+            Now(|s| {
+                s.planner.page = 1;
+                s.planner.list = List::default();
+                for t in ["Buy milk", "Call Ana about Sunday", "Water the plants", "Book the boat"] {
+                    s.add_task(t);
+                }
+                let key = s.planner.list.tasks[1].key;
+                s.planner.list.toggle(key);
+                s.planner.reflow();
+                s.wear(false);
+            }),
+            Dress("tide"),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot("91-light-list"),
+            Now(|s| key(s, TAB)),
+            Wait(600),
+            Check("a timer in the light", |s| s.poke(&Id::Primary) && s.planner.timer.is_some()),
+            Wait(1700),
+            Shot("92-light-timer"),
+            Now(|s| s.show(None)),
+            Wait(900),
+            Shot("93-light-pill"),
+            Now(|s| {
+                windows(&[("Notepad", "*Shopping - Notepad")], s);
+                s.show(Some(Panel::Session));
+            }),
+            Wait(900),
+            Shot("94-light-session"),
+            Now(|s| {
+                s.show(None);
+                s.wins.clear();
+            }),
+            Wait(600),
+            Loupe("95-light-loupe", (0.985, 0.97)),
+            // As on a screen of 1280 by 720, which 1920 by 1080 is at 150 %. The picture has it in its corner.
+            Now(|s| {
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                s.wear(true);
+                s.planner.page = 0;
+                s.settle();
+            }),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot("96-small-home"),
+            Now(|s| s.show(Some(Panel::Session))),
+            Wait(900),
+            Shot("97-small-session"),
+            Check("both fit a small screen", |s| s.session_w() < s.g.w - 40.0 && crate::shell::HOME_W < s.g.w - 40.0),
+            Now(|s| {
+                s.show(None);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
+                s.planner.timer = None;
+                s.wear(true);
+                s.settle();
+            }),
+            Wait(1500),
+            Check("and then everything is at rest", |s| !s.restless()),
             Round("show"),
             Now(|s| {
                 s.staged = true;
@@ -978,6 +1336,7 @@ impl Tour {
                     }
                 }
                 Some(Shot(n)) => self.shot(s, n),
+                Some(Loupe(n, at)) => self.loupe(s, n, at),
                 None => return,
             }
         }
@@ -992,6 +1351,39 @@ impl Tour {
     }
     pub fn frame(&mut self, since: Option<Duration>, work: [f32; 4]) {
         self.frames.push((self.part, since, work));
+    }
+    /// The loupe as it would hang beside a pointer there, drawn the way it is drawn in earnest and laid over the picture of the shell.
+    fn loupe(&mut self, s: &mut Shell, name: &str, at: (f32, f32)) {
+        self.shot(s, name);
+        let file = self.dir.join(format!("{name}.png")).to_string_lossy().into_owned();
+        let Some(mut screen) = load(&file, 1 << 14) else { return };
+        let (x, y) = ((at.0 * screen.w as f32) as i32, (at.1 * screen.h as f32) as i32);
+        let mut cells: pick::Cells = [0; pick::CELLS * pick::CELLS * 4];
+        let half = (pick::CELLS / 2) as i32;
+        for (k, cell) in cells.chunks_exact_mut(4).enumerate() {
+            let (cx, cy) = (x - half + (k % pick::CELLS) as i32, y - half + (k / pick::CELLS) as i32);
+            if (0..screen.w as i32).contains(&cx) && (0..screen.h as i32).contains(&cy) {
+                let from = ((cy as u32 * screen.w + cx as u32) * 4) as usize;
+                cell.copy_from_slice(&screen.bgra[from..from + 4]);
+            }
+        }
+        let Some(glass) = pick::picture(&cells, s.monitor.scale, &s.loupe_colours()) else { return };
+        let (w, h) = (screen.w as i32, screen.h as i32);
+        let (left, top) = pick::place((x, y), (0, 0, w, h), (glass.w as i32, glass.h as i32), (24.0 * s.monitor.scale) as i32);
+        for gy in 0..glass.h as i32 {
+            for gx in 0..glass.w as i32 {
+                let (tx, ty) = (left + gx, top + gy);
+                if !(0..w).contains(&tx) || !(0..h).contains(&ty) {
+                    continue;
+                }
+                let (from, to) = (((gy * glass.w as i32 + gx) * 4) as usize, ((ty * w + tx) * 4) as usize);
+                let keep = 255 - glass.bgra[from + 3] as u32;
+                for i in 0..3 {
+                    screen.bgra[to + i] = (glass.bgra[from + i] as u32 + screen.bgra[to + i] as u32 * keep / 255).min(255) as u8;
+                }
+            }
+        }
+        let _ = save(&self.dir.join(format!("{name}.png")), &screen);
     }
     /// What the shell has drawn, on the wallpaper alone. No window of anybody is in it.
     fn shot(&mut self, s: &mut Shell, name: &str) {
