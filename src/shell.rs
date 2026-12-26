@@ -21,7 +21,7 @@ use crate::os::pick;
 use crate::os::toast::Toast;
 use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
-use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
+use crate::os::{self, apps, clip, edge, light, load, media, net, session, sound, taskbar, ways, Screen};
 use crate::planner::{self, Planner};
 use crate::prefs::{Clock, Dock, Material, Mode, Music, Prefs};
 use crate::row::{row, steady, App};
@@ -39,6 +39,10 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const BAR: f32 = 44.0;
+/// How often the load is asked about.
+const PULSE: Duration = Duration::from_secs(2);
+/// How fast the rings go to where a new load puts them, whoever moves them.
+pub const RING: f32 = 8.0;
 pub const GAP: f32 = 10.0;
 pub const HOME_W: f32 = 836.0;
 pub const HOME_H: f32 = 264.0;
@@ -416,6 +420,15 @@ pub struct Shell {
     pub called: HashMap<String, String>,
     pub cpu: Spring,
     pub memory: Spring,
+    meter: load::Meter,
+    /// When to ask about the load next.
+    measure_at: Instant,
+    /// Windows draws the arcs of the rings, not we.
+    pub lent: bool,
+    /// What was painted of the rings last has arcs in it.
+    pub inked: bool,
+    /// For so many more pictures its arcs stay after that.
+    pub lingering: u32,
     pub awake: bool,
     listening: bool,
     pub papers: Vec<(String, ID2D1Bitmap1)>,
@@ -474,7 +487,7 @@ pub struct Shell {
     next_due: Instant,
     /// Every how many beats of the screen the music is painted: 60 to 90 times a second is enough for it.
     pub beats: u32,
-    still: bool,
+    pub still: bool,
     asleep: bool,
     locked: bool,
     /// What the wheel has turned since its last whole click.
@@ -630,8 +643,13 @@ impl Shell {
             levels: [Spring::unit(0.0, 95.0); ear::BANDS],
             music_in: Spring::unit(0.0, 9.0),
             called: HashMap::new(),
-            cpu: Spring::unit(0.0, 8.0),
-            memory: Spring::unit(0.0, 8.0),
+            cpu: Spring::unit(0.0, RING),
+            memory: Spring::unit(0.0, RING),
+            meter: load::Meter::default(),
+            measure_at: Instant::now(),
+            lent: false,
+            inked: false,
+            lingering: 0,
             awake: false,
             listening: false,
             papers: vec![],
@@ -724,6 +742,7 @@ impl Shell {
             .chain(self.leaving)
             .chain(self.whole.due())
             .chain(self.hand_back)
+            .chain(self.metered().then_some(self.measure_at))
             .chain(self.dock_due())
             .chain(self.planner_due(now));
         for t in times {
@@ -759,6 +778,14 @@ impl Shell {
         if self.save_at.is_some_and(|t| t <= now) {
             self.save_at = None;
             self.save();
+        }
+        // A sleep may end a little early, and a second one for the rest would be a wake-up for nothing.
+        if self.metered() && self.measure_at <= now + Duration::from_millis(20) {
+            self.measure_at = now + PULSE;
+            let (cpu, memory) = self.meter.sample();
+            // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
+            let step = |v: f32| (v * 40.0).round() / 40.0;
+            self.load(step(cpu), step(memory));
         }
         self.whole_tick(now);
         self.newer_tick(now);
@@ -808,6 +835,40 @@ impl Shell {
         if self.starting.as_ref().is_some_and(|a| a.1 <= now) {
             self.starting = None;
             self.dirty = true;
+        }
+    }
+    /// The load is only asked about while the rings are there to be seen.
+    fn metered(&self) -> bool {
+        self.sys.measuring() && !self.hidden_or_unseen()
+    }
+    fn load(&mut self, cpu: f32, memory: f32) {
+        let lent = self.lent && self.lends();
+        let mut glide = false;
+        for (ring, v, shown) in [(&mut self.cpu, cpu, self.prefs.meters), (&mut self.memory, memory, self.prefs.memory)] {
+            // Both are asked for at once; the one that is not in the bar costs no picture.
+            if !shown {
+                ring.set(v);
+            } else if ring.goal != v {
+                let far = (ring.goal - v).abs() > 0.25;
+                if lent {
+                    // Windows moves it, and no picture of ours is needed for that.
+                    ring.set(v);
+                    glide |= far;
+                    // Unless an arc of ours is still under the one of Windows.
+                    if self.inked {
+                        (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
+                    }
+                } else if far {
+                    ring.go(v);
+                } else {
+                    // So small a step is not seen as a movement, and one picture is cheaper than forty.
+                    ring.set(v);
+                    (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
+                }
+            }
+        }
+        if lent {
+            self.arcs(glide);
         }
     }
     /// Are the seconds of the clock on the screen?
@@ -1037,6 +1098,11 @@ impl Shell {
         // What has come to rest and may never be seen again.
         if self.anims.len() > 500 {
             self.anims.retain(|_, s| s.moving());
+        }
+        // Who draws the arcs changes: every picture that takes a turn has to hear of it.
+        let lent = self.lends();
+        if std::mem::replace(&mut self.lent, lent) != lent {
+            self.ringing = crate::gfx::TURNS;
         }
     }
     /// A value that follows `goal` from one picture to the next.
@@ -2545,6 +2611,7 @@ impl Shell {
                 return;
             }
             Msg::Windows(Change::Flash(h)) => return self.called(h),
+            Msg::Windows(Change::Went(h)) if !self.windows.knows(h) => return,
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
                 // second one is for the registry and Explorer, which follow later still.
@@ -2649,21 +2716,6 @@ impl Shell {
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
-            Msg::Load(cpu, memory) => {
-                for (ring, v, shown) in [(&mut self.cpu, cpu, self.prefs.meters), (&mut self.memory, memory, self.prefs.memory)] {
-                    // Both are asked for at once; the one that is not in the bar costs no picture.
-                    if !shown {
-                        ring.set(v);
-                    } else if (ring.goal - v).abs() > 0.25 {
-                        ring.go(v);
-                    } else if ring.goal != v {
-                        // So small a step is not seen as a movement, and one picture is cheaper than forty.
-                        ring.set(v);
-                        (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
-                    }
-                }
-                return;
-            }
             Msg::Track(t) => {
                 let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());
                 let same = match (&t, &self.track) {
@@ -2787,6 +2839,7 @@ impl Shell {
         win::destroy(old.0);
         win::destroy(old.1);
         self.swayed = Default::default();
+        (self.lent, self.inked, self.lingering) = (false, false, 0);
         self.beats = beats(m.id);
         self.monitor = m;
         self.stage = stage;

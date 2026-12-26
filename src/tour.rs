@@ -610,10 +610,13 @@ impl Tour {
             Check("and shrink again when it leaves", |s| s.slots.iter().all(|i| i.size.x == 1.0)),
             // Nothing at all for a while: how much does that cost?
             Round("idle"),
+            // As in earnest: Windows shows what it can show by itself.
+            Now(|s| s.humming_only = true),
             Until(|s| !s.apps.apps.is_empty()),
             Wait(9000),
             Part("idle"),
             Wait(10000),
+            Check("the arcs of the rings are left to Windows at rest", |s| s.lent || s.g.back.arcs.is_none()),
             // A new minute turns over in its place, and nothing else is painted for it.
             Part("a new minute"),
             Now(|s| {
@@ -631,6 +634,7 @@ impl Tour {
             Part("opening quick"),
             Now(|s| s.show(Some(Panel::Quick))),
             Wait(700),
+            Check("and painted while something is out", |s| !s.lent),
             Now(|s| s.show(None)),
             Wait(500),
             Part("opening search"),
