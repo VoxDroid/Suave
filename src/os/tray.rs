@@ -512,9 +512,11 @@ fn run(post: Post<Vec<Icon>>) {
         // Explorer listens to programs of a lower rank as well.
         let _ = ChangeWindowMessageFilterEx(own, WM_COPYDATA, MSGFLT_ALLOW, None);
         link();
+        super::trace("tray in place");
         if with(|t| t.real != 0) == Some(true) {
             announce();
         }
+        super::trace("programs asked for their icons");
         // What we remember can be shown at once.
         soon();
         let watch = Watch::new();

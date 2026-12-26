@@ -20,13 +20,15 @@ pub mod tray;
 pub mod ways;
 pub mod window;
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimePreciseAsFileTime};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -43,6 +45,22 @@ pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
         work()
     });
     debug_assert!(begun.is_ok(), "no thread for {name}");
+}
+
+/// For finding out where the time goes at the start: with SUAVE_TRACE set to a file, a line for each step with the milliseconds since the
+/// process was made. Otherwise nothing.
+pub fn trace(what: &str) {
+    let Some(file) = std::env::var_os("SUAVE_TRACE") else { return };
+    let mut t = [FILETIME::default(); 4];
+    let now = unsafe {
+        let [made, b, c, d] = &mut t;
+        let _ = GetProcessTimes(GetCurrentProcess(), made, b, c, d);
+        GetSystemTimePreciseAsFileTime()
+    };
+    let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(file) {
+        let _ = writeln!(f, "{:8.1} ms  {} {what}", n(now).saturating_sub(n(t[0])) as f64 / 1e4, std::process::id());
+    }
 }
 
 /// Handles of windows travel between threads as plain numbers.

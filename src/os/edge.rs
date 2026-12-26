@@ -115,8 +115,10 @@ impl Bar {
     }
     fn take(&self) {
         // One that is known already is left as it is; an Explorer that has just started knows nobody.
+        super::trace("room asked for");
         self.ask(ABM_NEW, RECT::default());
         self.put(self.free());
+        super::trace("room given");
     }
     /// Bars of other programs that were there first push ours down.
     fn free(&self) -> i32 {
