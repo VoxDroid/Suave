@@ -3,8 +3,10 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, jump, keys, light, load, media, net, paper, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, files, jump, keys, light, load, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +37,12 @@ pub enum Msg {
     Key(keys::Key),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
+    /// The to-do list as it stands in its file; nothing if it could not be read just now.
+    Notes(Option<String>),
+    /// What the loupe found.
+    Picked(pick::Picked),
+    /// Whether this computer can hibernate.
+    Hibernate(bool),
 }
 
 /// The way back to the thread that draws.
@@ -63,6 +71,67 @@ impl Link {
         let me = self.clone();
         spawn(name, move || work(&me));
     }
+}
+
+/// The to-do list: a small file that can be read and written by hand.
+fn list_file() -> std::path::PathBuf {
+    crate::os::home().join("todo.txt")
+}
+/// Far more than the list is meant to hold; a file that is larger is left alone.
+const LIST_MOST: u64 = 64 << 10;
+/// The list in a file: empty where there is none yet, and nothing if it cannot be read whole.
+fn read_list_from(file: &std::path::Path) -> Option<String> {
+    let f = match std::fs::File::open(file) {
+        Ok(f) => f,
+        Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then(String::new),
+    };
+    let mut text = String::new();
+    f.take(LIST_MOST + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LIST_MOST).then_some(text)
+}
+/// The writings of the list. Which one was begun last, so that a slow one never puts back what was before, and which one has
+/// arrived.
+struct Writings {
+    asked: AtomicU32,
+    begun: Mutex<u32>,
+    done: AtomicU32,
+}
+static WRITING: Writings = Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) };
+impl Writings {
+    fn next(&self) -> u32 {
+        self.asked.fetch_add(1, SeqCst) + 1
+    }
+    /// The old file stays until the new one is complete.
+    fn put(&self, file: &std::path::Path, n: u32, text: &str) {
+        let Ok(mut last) = self.begun.lock() else { return };
+        if n < *last {
+            return;
+        }
+        *last = n;
+        let new = file.with_extension("new");
+        // On the disk before it takes the name, or a power cut could leave an empty list.
+        let written = || {
+            std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+            let mut f = std::fs::File::create(&new)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&new, file)
+        };
+        if written().is_ok() {
+            self.done.store(n, SeqCst);
+        }
+    }
+    fn settled(&self) -> bool {
+        self.done.load(SeqCst) == self.asked.load(SeqCst)
+    }
+}
+pub fn write_list_now(text: &str) {
+    WRITING.put(&list_file(), WRITING.next(), text);
+}
+/// Does the file say what was written last? Not while a writing is under way, nor after one that failed.
+pub fn list_settled() -> bool {
+    WRITING.settled()
 }
 
 /// How many icons are fetched at the same time. The first start needs a few dozen, and most of the time is spent waiting for the disk.
@@ -156,6 +225,23 @@ impl Services {
         me.look_at_paper();
         me
     }
+    pub fn read_list(&self) {
+        // One that cannot be read is left alone: nothing is written over it until a read has worked.
+        self.link.later("notes", |l| l.tell(Msg::Notes(read_list_from(&list_file()))));
+    }
+    pub fn write_list(&self, text: String) {
+        let n = WRITING.next();
+        self.link.later("notes", move |_| WRITING.put(&list_file(), n, &text));
+    }
+    pub fn ask_hibernate(&self) {
+        self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));
+    }
+    /// Let the loupe loose; it says what it found.
+    pub fn pick(&self, colours: pick::Colours) {
+        if !self.discreet {
+            pick::start(colours, self.link.post(Msg::Picked));
+        }
+    }
     /// Ask or fetch from GitHub, on a thread that ends with it. Never on a tour.
     pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
         if !self.discreet {
@@ -216,5 +302,36 @@ impl Services {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_late_writing_never_puts_back_what_was_before() {
+        let dir = std::env::temp_dir().join(format!("suave-test-list-{}", std::process::id()));
+        let file = dir.join("todo.txt");
+        let w = Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) };
+        let (one, two, three) = (w.next(), w.next(), w.next());
+        w.put(&file, one, "first");
+        assert!(!w.settled());
+        w.put(&file, three, "third");
+        w.put(&file, two, "second");
+        assert!(w.settled());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "third");
+        assert!(!file.with_extension("new").exists());
+        assert_eq!(read_list_from(&file).as_deref(), Some("third"));
+        assert_eq!(read_list_from(&dir.join("none.txt")).as_deref(), Some(""));
+        std::fs::write(&file, "x".repeat(LIST_MOST as usize + 1)).unwrap();
+        assert_eq!(read_list_from(&file), None);
+        // One that cannot be written is not taken for written.
+        let n = w.next();
+        w.put(&file.join("no folder").join("todo.txt"), n, "lost");
+        assert!(!w.settled());
+        let n = w.next();
+        w.put(&file, n, "again");
+        assert!(w.settled());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

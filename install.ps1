@@ -189,8 +189,8 @@
             } elseif ($have -and $new) {
                 Say "Suave $have is installed. You have the newest."
             } else {
-                Say "Suave $have is installed."
-                if ($wish -ne 'remove') { Say 'GitHub did not say which version is the newest.' }
+                if ($have) { Say "Suave $have is installed." } else { Say 'Suave is installed, but its file does not say which version it is.' }
+                if ($wish -ne 'remove' -and -not $new) { Say 'GitHub did not say which version is the newest.' }
             }
         }
 
@@ -199,7 +199,7 @@
                 'remove' { if ($there) { 'R' } }
                 # Never to an older one, and nothing at all where that cannot be known.
                 'update' { if ($newer) { 'U' } }
-                'install' { if (-not $there) { 'I' } elseif ($have -and $new -and -not $ahead) { 'U' } }
+                'install' { if (-not $there) { 'I' } elseif ($new -and -not $ahead) { 'U' } }
             }
             if (-not $choice) {
                 if (-not $there) { Say 'Suave is not installed. Nothing was changed.' }

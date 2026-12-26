@@ -1,4 +1,5 @@
 //! What can be worked out without asking Windows. All of it is tested.
+pub mod clockwork;
 pub mod colour;
 pub mod date;
 pub mod field;
@@ -8,3 +9,5 @@ pub mod rect;
 pub mod release;
 pub mod shortcuts;
 pub mod sum;
+pub mod todo;
+pub mod unsaved;

@@ -128,12 +128,43 @@ pub fn too_old() -> bool {
     let build = reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
     build.and_then(|b| b.parse().ok()).is_some_and(|b: u32| b < 22000)
 }
+/// Only one at a time installs or removes: two of them would take the file from under each other, and none might be left.
+struct Turn(HANDLE);
+impl Turn {
+    fn take(name: PCWSTR) -> Result<Option<Turn>, String> {
+        let busy = || Err("Suave is being installed or removed at this very moment. Please wait for that.".into());
+        unsafe {
+            match CreateMutexW(None, false, name) {
+                // One that has fallen in the middle has given it up.
+                Ok(h) if matches!(WaitForSingleObject(h, 0), WAIT_OBJECT_0 | WAIT_ABANDONED) => Ok(Some(Turn(h))),
+                Ok(h) => {
+                    let _ = CloseHandle(h);
+                    busy()
+                }
+                // It is somebody's with administrator rights.
+                Err(e) if e.code() == E_ACCESSDENIED => busy(),
+                Err(_) => Ok(None),
+            }
+        }
+    }
+}
+impl Drop for Turn {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+const TURN: PCWSTR = w!("Local\\Suave.Setup");
+
 /// Says on the console, in plain words, what it does.
 pub fn install() -> Result<(), String> {
     if too_old() {
         return Err("Suave needs Windows 11.".into());
     }
     right_person()?;
+    let _turn = Turn::take(TURN)?;
     if let Some(waiting) = std::env::var(WAITS).ok().and_then(|p| p.parse().ok()) {
         let _ = SPARED.set(waiting);
         // Whatever is started from here is not to hand it on.
@@ -145,6 +176,7 @@ pub fn install() -> Result<(), String> {
 /// `keep`: leave the settings.
 pub fn uninstall(keep: bool) -> Result<(), String> {
     right_person()?;
+    let _turn = Turn::take(TURN)?;
     uninstall_from(&Places::real()?, keep)
 }
 
@@ -641,6 +673,18 @@ mod tests {
         write(t.places.beside("txt"), "theirs").unwrap();
         uninstall_from(&t.places, false).unwrap();
         assert!(t.places.beside("txt").exists() && !t.places.exe.exists());
+    }
+    #[test]
+    fn only_one_installs_at_a_time() {
+        const NAME: PCWSTR = w!("Local\\Suave.Test.Setup");
+        let taken = || std::thread::spawn(|| Turn::take(NAME).map(|t| t.is_some())).join().unwrap();
+        let first = Turn::take(NAME).unwrap();
+        assert!(taken().unwrap_err().contains("at this very moment"));
+        drop(first);
+        assert_eq!(taken(), Ok(true));
+        // One that ends without a word holds up nobody.
+        std::thread::spawn(|| std::mem::forget(Turn::take(NAME))).join().unwrap();
+        assert_eq!(taken(), Ok(true));
     }
     #[test]
     fn one_that_cannot_be_ended_is_left_alone() {

@@ -2,8 +2,10 @@
 mod about;
 mod bar;
 mod dock;
+mod ending;
 mod home;
 mod overview;
+mod planner;
 mod quick;
 mod settings;
 mod sheet;
@@ -93,6 +95,15 @@ mod i {
         PIN 0xE718
         UNPIN 0xE77A
         SHIELD 0xEA18
+        CALENDAR 0xE787
+        LIST 0xE9D5
+        TIMER 0xE916
+        FLAG 0xE7C1
+        REFRESH 0xE72C
+        MINUS 0xE738
+        SIGN_OUT 0xF3B1
+        HIBERNATE 0xE823
+        PICKER 0xEF3C
     }
 }
 impl Shell {
@@ -123,6 +134,7 @@ impl Shell {
         self.draw_bud();
         self.draw_home();
         self.draw_sheet();
+        self.draw_session();
         self.draw_song();
         self.draw_switch();
         self.draw_news();
@@ -153,11 +165,16 @@ impl Shell {
             self.headline();
             self.g.done();
         }
-        if self.prefs.seconds && self.ticking > 0 {
+        // The seconds of the clock, or of a timer, which has a place of its own in the pill.
+        let timed = self.planner.ticking > 0 && self.planner.drawn.0.is_some();
+        let seconds = self.prefs.seconds && self.ticking > 0;
+        if seconds || timed {
             let r = self.clock_box;
-            self.g.only(rect(r.x, 7.0, r.w, 30.0), body, &pane, glass);
+            let spots = self.spots.len();
+            self.g.only(if seconds { rect(r.x, 7.0, r.w, 30.0) } else { self.planner.seat }, body, &pane, glass);
             self.island();
             self.g.done();
+            self.spots.truncate(spots);
         }
         // Every picture that takes a turn has to get the rings as they are now.
         if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 {

@@ -6,6 +6,7 @@ use crate::os::sound;
 use crate::os::toast::{self, Toast};
 use crate::os::tray::{self, Click, Icon, Which};
 use crate::os::window::{self, Window};
+use crate::planner;
 use crate::shell::{Id, Page, Panel, Shell, BAR};
 use crate::win::Button;
 use std::collections::HashMap;
@@ -174,8 +175,18 @@ impl Shell {
     /// Open what the notification is about, and put it away.
     pub fn answer(&mut self, t: &Toast) {
         self.put_away(t);
-        if !t.source.is_empty() {
-            self.launch(&t.source.clone());
+        // Those of our own lead to where they came from.
+        match t.source.as_str() {
+            "" => {}
+            planner::RANG => self.planner_act(&Id::Tick),
+            planner::LISTED => {
+                if self.open != Some(Panel::Home) {
+                    self.show(Some(Panel::Home));
+                }
+                self.turn_page(planner::TODO);
+            }
+            s if s.starts_with("suave:") => {}
+            _ => self.launch(&t.source.clone()),
         }
     }
     pub fn put_away(&mut self, t: &Toast) {

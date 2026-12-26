@@ -39,9 +39,7 @@ impl Shell {
         self.plate = rect(end + 16.0, 0.0, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), BAR);
         self.headline();
 
-        if let Some(r) = self.island() {
-            self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
-        }
+        self.island();
         let status = self.status();
         self.sea = (end + if self.prefs.title { 76.0 } else { 16.0 }, status - 6.0);
         if self.beams() {
@@ -103,7 +101,8 @@ impl Shell {
     }
     /// How much of the music is seen: it makes way for whatever comes out of the pill.
     fn tuned(&self) -> f32 {
-        self.music_in.x * (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0)
+        let out = self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x).max(self.song_in.x).max(self.switch_in.x);
+        self.music_in.x * (1.0 - out * 2.0).max(0.0)
     }
     /// The music, from the pill outwards: the bass next to it, the treble at the ends.
     /// `room`: from the desktops to the first icon.
@@ -163,8 +162,8 @@ impl Shell {
         }
     }
 
-    /// The pill with the time. Says where it is, while it can be pointed at.
-    pub(super) fn island(&mut self) -> Option<Rect> {
+    /// The pill with the time, and the timer in it while one runs.
+    pub(super) fn island(&mut self) {
         const SIZES: (f32, f32) = (16.0, 13.5);
         let t = self.theme;
         let c = self.g.w / 2.0;
@@ -180,7 +179,12 @@ impl Shell {
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         // Everything keeps its place in the middle while the picture of the song comes and goes.
         let art = self.anim(&Id::Play, 7, playing as u8 as f32, false) * (1.0 - self.home_in.x);
-        let goal = (playing as u8 as f32 * 32.0 + a + b + 32.0).round();
+        let tick = self.planner.drawn.0.clone();
+        let c_tick = tick.as_ref().map_or(0.0, |k| self.tick_width(k));
+        if tick.is_some() {
+            self.planner.faded = tick.clone();
+        }
+        let goal = (playing as u8 as f32 * 32.0 + a + b + c_tick + 32.0).round();
         if (goal - self.island_w).abs() > 0.5 {
             self.island_w = goal;
             self.settle();
@@ -188,7 +192,12 @@ impl Shell {
         let was = self.g.alpha;
         self.g.alpha = was * (1.0 - self.song_in.x.max(self.switch_in.x) * 2.2).max(0.0);
         let shown = self.g.alpha;
-        let wide = art * 32.0 + a + b + 32.0;
+        // It makes room and gives it back in one glide, also when it needs a digit less.
+        let room = self.anim(&Id::Tick, 2, c_tick / 100.0, false) * 100.0;
+        if room == 0.0 {
+            self.planner.faded = None;
+        }
+        let wide = art * 32.0 + a + b + room + 32.0;
         let r = rect(c - wide / 2.0, 5.0, wide, 34.0);
         let (hot, down) = self.feel(&Id::Island);
         self.g.fill(r.inset(down * 2.0, down * 1.5), 17.0, t.raised.faint(hot * (1.0 - self.home_in.x)));
@@ -209,9 +218,19 @@ impl Shell {
             // On the same line as the clock, not in the same middle: they are read as one.
             self.turning("date", &date, true, rect(x + a + 9.0, (SIZES.0 - SIZES.1) * 0.35, b + 2.0, BAR), SIZES.1, 500, t.dim, Left);
         }
-        self.g.alpha = was;
         self.clock_box = r;
-        Some(r)
+        self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
+        if let Some(k) = self.planner.faded.clone() {
+            let from = x + a + b;
+            let wide = self.tick_width(&k);
+            self.g.alpha = shown * smooth(room / wide * 2.0 - 1.0);
+            self.draw_tick(&k, from);
+            if tick.is_some() {
+                self.planner.seat = rect(from + 8.0, 7.0, wide - 6.0, 30.0);
+                self.spot(&Id::Tick, rect(from + 8.0, 0.0, wide - 2.0, BAR));
+            }
+        }
+        self.g.alpha = was;
     }
 
     pub(super) fn headline(&mut self) {

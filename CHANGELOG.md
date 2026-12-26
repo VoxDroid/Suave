@@ -7,6 +7,9 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Make it yours**: many more settings, on pages of their own, and looks that are one click away
 - **The dock shows an app's windows live**, and a right click brings its recent files and more
 - Pins of its own, moved by pulling icons, and marks for apps that ask for attention
+- A to-do list, a timer and a stopwatch beside the calendar
+- A session screen behind the power button
+- A colour picker in quick settings
 - Update from the About page or `suave --update`
 - The install line now says what is new
 - It can look for a new version once a day

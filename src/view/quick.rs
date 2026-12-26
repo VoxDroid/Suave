@@ -263,13 +263,14 @@ impl Shell {
         y += 68.0;
 
         self.part(p, 1, FROM);
-        let c = rect(x, y, w, 52.0).split(5, 8.0);
+        let c = rect(x, y, w, 52.0).split(6, 8.0);
         self.small_tile(Id::Dark, c[0], self.dark, i::MOON);
         self.small_tile(Id::Glass, c[1], self.prefs.material == Material::Glass, i::GLASS);
         self.small_tile(Id::Awake, c[2], self.awake, i::AWAKE);
-        self.small_tile(Id::Sheet, c[3], false, i::KEYBOARD);
-        self.small_tile(Id::Go(Page::Look), c[4], false, i::GEAR);
-        self.news_dot((c[4].cx() + 12.0, c[4].cy() - 10.0));
+        self.small_tile(Id::Pick, c[3], false, i::PICKER);
+        self.small_tile(Id::Sheet, c[4], false, i::KEYBOARD);
+        self.small_tile(Id::Go(Page::Look), c[5], false, i::GEAR);
+        self.news_dot((c[5].cx() + 12.0, c[5].cy() - 10.0));
         y += 64.0;
 
         self.part(p, 2, FROM);
@@ -304,7 +305,8 @@ impl Shell {
         y += 12.0;
 
         self.part(p, 5, FROM);
-        let all = [(Id::Lock, i::LOCK, "Lock"), (Id::Sleep, i::SLEEP, "Sleep?"), (Id::Restart, i::RESTART, "Restart?"), (Id::Off, i::POWER, "Shut down?")];
+        // The last one opens the session screen, where the rest of the ways to stop are.
+        let all = [(Id::Lock, i::LOCK, "Lock"), (Id::Sleep, i::SLEEP, "Sleep?"), (Id::Restart, i::RESTART, "Restart?"), (Id::Power, i::POWER, "")];
         let sure: Vec<f32> = all.iter().map(|a| self.armed.as_ref().is_some_and(|b| b.0 == a.0) as u8 as f32).collect();
         let grow: Vec<f32> = all.iter().zip(&sure).map(|(a, s)| self.anim(&a.0, 3, *s, false)).collect();
         let unit = (w - 8.0 * 3.0) / grow.iter().map(|g| 1.0 + g * 1.4).sum::<f32>();

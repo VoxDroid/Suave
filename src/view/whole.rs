@@ -102,10 +102,16 @@ impl Shell {
         let pic = rect(r.x + 14.0, r.y + 16.0, 36.0, 36.0);
         match self.whole.senders.get(&n.source) {
             Some(b) => self.g.image(b, pic),
-            // Not everybody who has something to say has a face.
-            None if n.source.is_empty() => {
+            // Not everybody who has something to say has a face, and what is our own has a sign.
+            None if n.source.is_empty() || n.source.starts_with("suave:") => {
+                let sign = match n.source.as_str() {
+                    crate::planner::RANG => i::TIMER,
+                    crate::planner::LISTED => i::LIST,
+                    crate::planner::PICKED => i::PICKER,
+                    _ => i::BELL,
+                };
                 self.g.fill(pic, 11.0, t.raised);
-                self.g.icon(i::BELL, pic.middle(), 16.0, t.dim);
+                self.g.icon(sign, pic.middle(), 16.0, t.dim);
             }
             None => self.picture(&n.source, pic),
         }
