@@ -1,6 +1,7 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod about;
 mod bar;
+mod dock;
 mod home;
 mod overview;
 mod quick;
@@ -89,6 +90,9 @@ mod i {
         ABOUT 0xE946
         SAVE 0xE74E
         LOAD 0xE8E5
+        PIN 0xE718
+        UNPIN 0xE77A
+        SHIELD 0xEA18
     }
 }
 impl Shell {
@@ -116,6 +120,7 @@ impl Shell {
         self.draw_bar((flow - 1.0) * BAR);
         self.veil = (1.0, 0.0);
         self.draw_dock();
+        self.draw_bud();
         self.draw_home();
         self.draw_sheet();
         self.draw_song();

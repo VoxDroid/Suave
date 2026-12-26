@@ -300,6 +300,8 @@ pub enum Change {
     Moved,
     /// Of the window in front.
     Title,
+    /// This window asks for attention, as one does that flashes its button on the taskbar. Told every time it does.
+    Flash(isize),
 }
 /// What the thread that watches knows. Its callbacks may come while another one is at work, so nothing here is ever borrowed.
 struct Watch {
@@ -325,7 +327,14 @@ const PACE: [u64; 4] = [0, 40, 100, 100];
 const SETTLED: usize = 9;
 impl Watch {
     fn tell(&self, c: Change) {
-        let k = c as usize;
+        let k = match c {
+            Change::Front => 0,
+            Change::List => 1,
+            Change::Moved => 2,
+            Change::Title => 3,
+            // Which window it is would be lost by waiting, and it does not come often.
+            Change::Flash(_) => return (self.post)(c),
+        };
         let pace = Duration::from_millis(PACE[k]);
         let since = self.last[k].get().map_or(pace, |t| t.elapsed());
         if since >= pace {
@@ -349,7 +358,7 @@ impl Watch {
             _ => Change::List,
         };
         if which != SETTLED {
-            self.due[c as usize].set(false);
+            self.due[which - 1].set(false);
         }
         self.tell(c);
     }
@@ -421,6 +430,8 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     /// HSHELL_REDRAW, HSHELL_WINDOWREPLACED and HSHELL_WINDOWREPLACING: a new title; a program hangs, or does so no more.
     const RETITLED: usize = 6;
     const REPLACED: [usize; 2] = [13, 14];
+    /// HSHELL_FLASH: HSHELL_REDRAW with the high bit.
+    const FLASHED: usize = 0x8006;
     static SHELL: OnceLock<u32> = OnceLock::new();
     // Whoever closes all windows of a program means those that can be seen; without this one we would be deaf.
     if m == WM_CLOSE {
@@ -435,6 +446,7 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             // Some programs write their progress into their title many times a second. Only the one in front is seen.
             RETITLED if [front(), w.theirs.get()].iter().any(|f| lp.0 == *f || lp.0 == lead(*f)) => w.tell(Change::Title),
             n if REPLACED.contains(&n) => w.tell(Change::List),
+            FLASHED => w.tell(Change::Flash(lp.0)),
             _ => {}
         });
         return LRESULT(0);

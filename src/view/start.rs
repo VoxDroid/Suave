@@ -11,25 +11,50 @@ impl Shell {
         }
         let t = self.theme;
         let base = self.g.h - self.side.x - 13.0 + (self.dock_h() - self.dock_d.x);
-        let mut x = self.g.w / 2.0 - (self.dock_w - 32.0) / 2.0;
         let clickable = self.dock_d.goal > 0.0 && self.open != Some(Panel::Start);
         let mut label = None;
-        for slot in self.slots.clone() {
+        // The one in the hand is drawn last, above the others, where the hand has it.
+        let pulled = self.dock.drag.as_ref().filter(|d| d.on).map(|d| (d.app.clone(), d.grab));
+        let mut order: Vec<(crate::shell::Slot, (f32, f32))> = self.slots.clone().into_iter().zip(self.dock_places()).collect();
+        if let (Some((app, grab)), Some((x, _))) = (&pulled, self.mouse) {
+            if let Some(i) = order.iter().position(|o| o.0.id == *app) {
+                let mut held = order.remove(i);
+                let half = (self.dock_w / 2.0 - 16.0 - held.1 .1 / 2.0).max(0.0);
+                held.1 .0 = (x - grab).clamp(self.g.w / 2.0 - half, self.g.w / 2.0 + half);
+                order.push(held);
+            }
+        }
+        for (slot, (c, size)) in order {
             let there = slot.there.x;
-            let size = slot.size.x * self.icon() * there;
             let task = self.tasks.iter().find(|t| t.id == slot.id).cloned().unwrap_or_default();
             let id = Id::Dock(slot.id.clone());
             let (hot, down) = self.feel(&id);
-            let c = x + size / 2.0;
-            let s = size * (1.0 - down * 0.1);
+            let held = pulled.as_ref().is_some_and(|p| p.0 == slot.id);
+            let lift = self.anim(&id, 6, held as u8 as f32, true);
+            let s = size * (1.0 - down * 0.1 + lift * 0.22);
             self.g.alpha = smooth(shown) * smooth(there);
-            self.picture(&slot.id, rect(c - s / 2.0, base - s + (s - size) / 2.0, s, s));
-            let front = task.windows.contains(&self.before);
+            // An app that asks for attention stands on a plate until somebody looks, and so does one whose windows are out.
+            let calls = self.dock.calling(&slot.id).is_some();
+            let called = self.anim(&id, 5, calls as u8 as f32, false);
+            let out = self.anim(&id, 7, (self.dock.up && self.dock.shown.as_ref().is_some_and(|s| s.app == slot.id)) as u8 as f32, false);
+            let plate = rect(c - size / 2.0 - 3.0, base - size - 3.0, size + 6.0, size + 6.0);
+            for (seen, colour) in [(out, t.raised), (called, t.held)] {
+                if seen > 0.01 {
+                    let a = self.g.alpha;
+                    self.g.alpha = a * seen;
+                    self.g.fill(plate, plate.w * 0.28, colour);
+                    self.g.alpha = a;
+                }
+            }
+            self.picture(&slot.id, rect(c - s / 2.0, base - s + (s - size) / 2.0 - lift * 3.0, s, s));
+            let front = task.windows.contains(&self.before) && !calls;
             let begun = self.starting.as_ref().is_some_and(|a| a.0 == slot.id);
             let open = self.anim(&id, 2, (!task.windows.is_empty() || begun) as u8 as f32, false);
             let on = self.anim(&id, 3, (front || begun) as u8 as f32, false);
             // While an app starts, its mark wanders from side to side until there is a window.
             let busy = self.anim(&id, 4, (begun && task.windows.is_empty()) as u8 as f32, false);
+            let open = open.max(called);
+            let on = on.max(called);
             let off = (self.wander * 7.0).sin() * 8.0 * busy;
             let ink = t.dim.mix(t.accent, on);
             if self.prefs.marks == Marks::Dots {
@@ -48,11 +73,11 @@ impl Shell {
                 label = Some((self.name(&slot.id), c, base - size, hot));
             }
             if clickable && slot.there.goal > 0.0 {
-                self.spot(&id, rect(x - GAP / 2.0, base - size - 4.0, size + GAP, size + 20.0));
+                self.spot(&id, rect(c - size / 2.0 - GAP / 2.0, base - size - 4.0, size + GAP, size + 20.0));
             }
-            x += size + GAP * there;
         }
-        if let Some((name, c, top, hot)) = label {
+        // Not where something else stands, or an icon is in the hand.
+        if let Some((name, c, top, hot)) = label.filter(|_| !self.dock.up && pulled.is_none() && self.dock.h.x < 8.0) {
             let w = self.g.width(&name, 13.0, 600) + 26.0;
             let r = rect(c - w / 2.0, top - 44.0 + (1.0 - hot) * 5.0, w, 31.0);
             self.g.alpha = hot * smooth(shown);
@@ -82,6 +107,10 @@ impl Shell {
         let field = rect(x, bottom - 14.0 - 54.0, w, 54.0);
         self.part(p, 0, from);
         self.g.fill(field, 27.0, t.raised);
+        // What can be done with an app takes the place of what was typed.
+        let deeds = self.dock.deeds_in.x;
+        let shown = self.g.alpha;
+        self.g.alpha = shown * (1.0 - deeds * 2.0).max(0.0);
         self.g.icon(i::SEARCH, (field.x + 27.0, field.cy()), 17.0, t.dim);
         let text = rect(field.x + 52.0, field.y, field.w - 76.0, field.h);
         let q = self.query.clone();
@@ -103,7 +132,11 @@ impl Shell {
             self.g.unclip();
         }
         self.g.fill(rect(text.x + (caret - off).round(), field.y + 17.0, 2.0, 20.0), 1.0, t.accent);
-        self.spot(&Id::Field, field);
+        self.g.alpha = shown;
+        if self.dock.deeds.is_none() {
+            self.spot(&Id::Field, field);
+        }
+        self.draw_deeds(field, smooth(deeds * 2.0 - 1.0));
 
         self.part(p, 1, from);
         if self.grid {
@@ -118,7 +151,7 @@ impl Shell {
         }
     }
     /// The highlight glides from one thing to the next.
-    fn glide(&mut self, to: Option<Rect>, radius: f32, c: Colour) {
+    pub(super) fn glide(&mut self, to: Option<Rect>, radius: f32, c: Colour) {
         let Some(r) = to else {
             self.mark = None;
             return;

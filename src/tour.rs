@@ -4,6 +4,7 @@ use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
 use crate::base::release::Version;
 use crate::newer::Step;
+use crate::os::jump::Jump;
 use crate::os::keys::Key;
 use crate::os::media::Track;
 use crate::os::paper;
@@ -11,8 +12,10 @@ use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
 use crate::os::tray::{Icon, Which};
 use crate::os::update::Release;
+use crate::os::window::Window;
 use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
+use crate::shell::dock::layout::{Act, Row};
 use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, BAR, SETTINGS_W};
 use crate::sys::Msg;
@@ -127,7 +130,7 @@ fn as_made(s: &mut Shell) {
     s.apply(&was);
 }
 /// A few apps in the dock, with windows that nobody has, and the dock up.
-fn docked(s: &mut Shell) {
+fn lined_up(s: &mut Shell) {
     let usual = ["File Explorer", "Terminal", "Notepad", "Calculator", "Paint", "Photos", "Settings"];
     let found = usual.iter().filter_map(|n| s.apps.apps.iter().find(|a| a.name == *n));
     let windows = |k: usize| [vec![-1], vec![-1, -2], vec![-1, -2, -3]].get(k).cloned().unwrap_or_default();
@@ -164,6 +167,88 @@ fn inside_the_panel(s: &mut Shell) -> bool {
     let rows = s.spots.iter().filter(|p| matches!(p.0, Id::Set(..) | Id::Slide(_) | Id::Preset(_) | Id::Go(_) | Id::Reset));
     rows.clone().count() > 7 && rows.filter(|p| p.1.h > 0.0 && p.0 != Id::Go(Page::Main)).all(|p| p.1.x >= left && p.1.right() <= s.g.w && p.1.bottom() <= deep + 1.0)
 }
+/// Apps that every Windows has, so that the pictures of the dock show nothing of this computer.
+const USUAL: [&str; 7] = ["File Explorer", "Terminal", "Notepad", "Calculator", "Paint", "Photos", "Settings"];
+fn usual(s: &Shell, name: &str) -> String {
+    s.apps.apps.iter().find(|a| a.name == name).map_or_else(|| name.to_string(), |a| a.id.clone())
+}
+/// A window that nobody has. The numbers are ones that no real window is likely to have.
+const NOBODY: isize = 0x7FF0_0000;
+fn opened(s: &mut Shell, n: isize, name: &str, title: &str) {
+    let app = usual(s, name);
+    let w = Window { id: NOBODY + n, title: title.into(), exe: String::new(), app, screen: s.monitor.id, minimised: false, maximised: false };
+    s.wins.push(w);
+}
+/// A dock of made-up windows: two pinned apps with some, one with none, and two that are only open.
+fn docked(s: &mut Shell) {
+    s.wins.clear();
+    s.tasks.clear();
+    s.slots.clear();
+    s.bud_drop();
+    let pins: Vec<String> = ["File Explorer", "Terminal", "Calculator"].iter().map(|n| usual(s, n)).collect();
+    s.dock.pins = Some(pins);
+    s.show_pins();
+    opened(s, 1, "File Explorer", "Pictures");
+    opened(s, 2, "File Explorer", "Downloads");
+    opened(s, 3, "Terminal", "Windows PowerShell");
+    opened(s, 4, "Notepad", "What to take to the lake on Sunday, and who brings what of it - Notepad");
+    opened(s, 5, "Paint", "A map.png - Paint");
+    s.relay();
+    s.settle();
+}
+fn mid(s: &Shell, id: &Id) -> (f32, f32) {
+    s.spots.iter().rev().find(|p| p.0 == *id).map_or((-1.0, -1.0), |p| p.1.middle())
+}
+fn icon_at(s: &Shell, name: &str) -> (f32, f32) {
+    mid(s, &Id::Dock(usual(s, name)))
+}
+fn rest_on(s: &mut Shell, name: &str) {
+    let at = icon_at(s, name);
+    s.over_hand(Ev::Move, at);
+}
+fn click_at(s: &mut Shell, at: (f32, f32), b: Button) {
+    type Make = fn(i32, i32) -> Ev;
+    s.over_hand(Ev::Move, at);
+    let (down, up): (Make, Make) = match b {
+        Button::Left => (|x, y| Ev::Press(Button::Left, x, y), |x, y| Ev::Release(Button::Left, x, y)),
+        Button::Middle => (|x, y| Ev::Press(Button::Middle, x, y), |x, y| Ev::Release(Button::Middle, x, y)),
+        Button::Right => (|x, y| Ev::Press(Button::Right, x, y), |x, y| Ev::Release(Button::Right, x, y)),
+    };
+    s.over_hand(down, at);
+    s.over_hand(up, at);
+}
+fn menu_of(s: &mut Shell, name: &str) {
+    let at = icon_at(s, name);
+    click_at(s, at, Button::Right);
+}
+/// What Windows would say about the files File Explorer had open.
+fn recent(s: &mut Shell) {
+    let app = usual(s, "File Explorer");
+    let file = |n: &str| Jump { name: n.into(), target: format!("C:\\Nobody\\{n}"), arguments: String::new() };
+    s.message(Msg::Jumps(app, ["Notes for Sunday.txt", "A map.png", "Tickets for the train to the lake, both ways.pdf", "Budget.xlsx"].map(file).into()));
+}
+fn out(s: &Shell, name: &str, menu: bool) -> bool {
+    s.dock.up && s.dock.shown.as_ref().is_some_and(|b| b.app == usual(s, name) && b.menu == menu)
+}
+/// Is all of the bud on the screen, and above the dock?
+fn in_sight(s: &mut Shell) -> bool {
+    let b = s.bud_box();
+    b.x >= 0.0 && b.right() <= s.g.w && b.y >= BAR - 1.0 && b.bottom() <= s.g.h - s.dock_h()
+}
+/// The bud is gone and nothing of it is left, and nothing runs.
+fn put_away(s: &mut Shell) -> bool {
+    !s.dock.up && s.dock.shown.is_none() && s.dock.stage.is_none() && s.dock.h.x == 0.0 && s.open.is_none() && !s.restless()
+}
+fn pinned_order(s: &Shell, names: &[&str]) -> bool {
+    s.apps.pins.iter().eq(names.iter().map(|n| usual(s, n)).collect::<Vec<_>>().iter())
+}
+fn docked_order(s: &Shell, names: &[&str]) -> bool {
+    s.tasks.iter().map(|t| &t.id).eq(names.iter().map(|n| usual(s, n)).collect::<Vec<_>>().iter())
+}
+fn offers(s: &Shell, name: &str, row: Row) -> bool {
+    s.bud_rows(&usual(s, name)).contains(&row)
+}
+
 fn fits(s: &mut Shell) -> bool {
     s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
 }
@@ -872,7 +957,7 @@ impl Tour {
             Shot("75-clear-glass"),
             Now(|s| {
                 set(s, Opt::Material, 0);
-                docked(s);
+                lined_up(s);
             }),
             Wait(1200),
             Check("tight corners", |s| pull(s, Id::Slide(Opt::Round), 0.0) && s.prefs.round < 0.6),
@@ -1245,6 +1330,364 @@ impl Tour {
                 s.show(None);
             }),
             Wait(500),
+            Round("dock"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.apps.apps.retain(|a| USUAL.contains(&a.name.as_str()));
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                s.wear(true);
+                docked(s);
+            }),
+            Dress("dusk"),
+            Wait(1500),
+            Part("previews"),
+            Now(|s| rest_on(s, "File Explorer")),
+            Wait(150),
+            Check("passing over an icon brings nothing out", |s| !s.dock.up && s.dock.h.x == 0.0),
+            Until(|s| s.dock.up),
+            Wait(50),
+            Shot("50-previews-mid"),
+            Wait(900),
+            Shot("51-previews"),
+            Check("resting on it brings its windows out, above the dock", |s| out(s, "File Explorer", false) && in_sight(s)),
+            Check("with a card and a cross for each", |s| {
+                [1, 2].iter().all(|n| mid(s, &Id::Card(NOBODY + n)).0 > 0.0 && mid(s, &Id::CardClose(NOBODY + n)).0 > 0.0) && mid(s, &Id::Card(NOBODY + 3)).0 < 0.0
+            }),
+            Check("and takes clicks there", |s| {
+                let at = mid(s, &Id::Card(NOBODY + 1));
+                s.takes(at.0, at.1)
+            }),
+            Wait(300),
+            Check("standing out, nothing runs", |s| !s.restless()),
+            Now(|s| {
+                let at = mid(s, &Id::Card(NOBODY + 2));
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(500),
+            Shot("52-previews-card"),
+            Check("the pointer can go up into it", |s| out(s, "File Explorer", false) && s.hot == Some(Id::Card(NOBODY + 2))),
+            Check("and moving about in it moves nothing", |s| {
+                let (to, b) = (s.dock.x.goal, s.bud_box());
+                [0.1, 0.5, 0.9].iter().all(|k| {
+                    s.over_hand(Ev::Move, (b.x + b.w * k, b.bottom() - 3.0));
+                    s.swell();
+                    s.dock_places().len() == s.slots.len() && s.dock.x.goal == to && s.slots.iter().all(|x| !x.size.moving())
+                })
+            }),
+            Now(|s| rest_on(s, "Notepad")),
+            Check("the next icon has it at once", |s| out(s, "Notepad", false)),
+            Wait(60),
+            Shot("53-glide-mid"),
+            Wait(800),
+            Shot("54-glide-long-title"),
+            Check("the cross closes the window, and with the last one all of it goes back", |s| s.poke(&Id::CardClose(NOBODY + 4)) && !s.dock.up),
+            Wait(700),
+            Check("the app is gone from the dock", |s| !s.tasks.iter().any(|t| t.id == usual(s, "Notepad"))),
+            Now(|s| {
+                docked(s);
+                (1..=8).for_each(|n| opened(s, 20 + n, "Paint", &format!("Sketch number {n} - Paint")));
+                s.relay();
+                s.settle();
+            }),
+            Wait(600),
+            Now(|s| rest_on(s, "Paint")),
+            Wait(1400),
+            Shot("55-many"),
+            Check("many windows get smaller pictures that fit the screen", |s| out(s, "Paint", false) && in_sight(s) && !s.bud_previews(&usual(s, "Paint")).list),
+            Now(|s| {
+                (1..=30).for_each(|n| opened(s, 40 + n, "Terminal", &format!("Terminal number {n}")));
+                s.relay();
+                s.settle();
+            }),
+            Wait(600),
+            Now(|s| rest_on(s, "Terminal")),
+            Wait(900),
+            Shot("56-list"),
+            Check("too many for pictures are a list", |s| out(s, "Terminal", false) && in_sight(s) && s.bud_previews(&usual(s, "Terminal")).list),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(100),
+            Check("leaving takes a moment", |s| s.dock.up),
+            Wait(900),
+            Check("and then nothing is left", put_away),
+            Now(docked),
+            Wait(600),
+            Now(|s| {
+                let at = icon_at(s, "File Explorer");
+                s.over_hand(Ev::Move, at);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+            }),
+            Wait(700),
+            Check("nothing comes out under a button that is held", |s| !s.dock.up && s.down.is_some()),
+            Now(|s| {
+                crate::win::let_go();
+                s.event(Ev::Lost);
+                s.event(Ev::Leave);
+            }),
+            Wait(300),
+            Part("menu"),
+            Now(|s| {
+                menu_of(s, "File Explorer");
+                recent(s);
+            }),
+            Wait(50),
+            Shot("57-menu-mid"),
+            Wait(900),
+            Shot("58-menu"),
+            Check("a right click brings the menu, and it has the keys", |s| s.open == Some(Panel::Menu) && out(s, "File Explorer", true) && in_sight(s)),
+            Check("with recent files, windows and what can be done", |s| {
+                let rows = s.bud_rows(&usual(s, "File Explorer"));
+                [Row::Recent(3), Row::Window(1), Row::Act(Act::New), Row::Act(Act::Pin), Row::Act(Act::Close)].iter().all(|r| rows.contains(r))
+            }),
+            Wait(300),
+            Check("standing open, nothing runs", |s| !s.restless()),
+            Check("the arrows choose a line", |s| {
+                key(s, 0x28);
+                key(s, 0x28);
+                s.dock.sel == Some(Row::Recent(1))
+            }),
+            Wait(300),
+            Check("and what is chosen stays chosen when the files come later", |s| {
+                s.dock.sel = Some(Row::Act(Act::New));
+                s.forget_jumps();
+                recent(s);
+                s.dock.sel == Some(Row::Act(Act::New)) && offers(s, "File Explorer", Row::Recent(3))
+            }),
+            Now(|s| {
+                let at = mid(s, &Id::Row(Row::Window(0)));
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(400),
+            Shot("59-menu-window"),
+            Check("a window's line has its cross", |s| mid(s, &Id::CardClose(NOBODY + 1)).0 > 0.0 && s.dock.sel == Some(Row::Window(0))),
+            Check("Escape closes it", |s| {
+                key(s, ESCAPE);
+                s.open.is_none()
+            }),
+            Wait(700),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(600),
+            Check("and then nothing is left", put_away),
+            Now(|s| menu_of(s, "Calculator")),
+            Wait(900),
+            Shot("60-menu-bare"),
+            Check("an app that does not run can be opened and unpinned", |s| out(s, "Calculator", true) && !offers(s, "Calculator", Row::Act(Act::Close))),
+            Check("a click elsewhere closes it", |s| {
+                click_at(s, (s.g.w / 4.0, s.g.h / 3.0), Button::Left);
+                s.open.is_none() && !s.dock.up
+            }),
+            Wait(600),
+            Now(|s| menu_of(s, "Calculator")),
+            Wait(700),
+            Check("so does a click on something else of the shell, which then does its own", |s| {
+                let at = mid(s, &Id::Island);
+                click_at(s, at, Button::Left);
+                s.open == Some(Panel::Home) && !s.dock.up
+            }),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(600),
+            Now(|s| menu_of(s, "Paint")),
+            Wait(700),
+            Check("pin to dock pins it", |s| s.poke(&Id::Row(Row::Act(Act::Pin))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator", "Paint"])),
+            Check("and the menu is gone", |s| s.open.is_none()),
+            Wait(700),
+            Now(|s| menu_of(s, "Paint")),
+            Wait(700),
+            Check("unpinned it stays for its window", |s| {
+                s.poke(&Id::Row(Row::Act(Act::Pin))) && pinned_order(s, &["File Explorer", "Terminal", "Calculator"]) && s.tasks.iter().any(|t| t.id == usual(s, "Paint"))
+            }),
+            Wait(700),
+            Part("drag"),
+            Now(|s| {
+                docked(s);
+                s.near = true;
+                s.settle();
+            }),
+            Wait(700),
+            Now(|s| {
+                let from = icon_at(s, "Notepad");
+                let to = icon_at(s, "File Explorer");
+                s.over_hand(Ev::Move, from);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
+                s.over_hand(Ev::Move, ((from.0 + to.0) / 2.0, from.1 - 6.0));
+                s.over_hand(Ev::Move, (to.0 - 20.0, from.1 - 6.0));
+            }),
+            Wait(60),
+            Shot("61-drag-mid"),
+            Wait(500),
+            Shot("62-drag"),
+            Check("an icon pulled among the pins takes its place there", |s| {
+                docked_order(s, &["Notepad", "File Explorer", "Terminal", "Calculator", "Paint"]) && pinned_order(s, &["Notepad", "File Explorer", "Terminal", "Calculator"])
+            }),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                s.over_hand(|x, y| Ev::Release(Button::Left, x, y), at);
+            }),
+            Wait(600),
+            Check("let go it stays, pinned, and nothing was started", |s| {
+                s.dock.drag.is_none() && s.starting.is_none() && pinned_order(s, &["Notepad", "File Explorer", "Terminal", "Calculator"])
+            }),
+            Now(|s| {
+                let from = icon_at(s, "Terminal");
+                let to = (icon_at(s, "Paint").0 + 30.0, from.1);
+                s.over_hand(Ev::Move, from);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
+                s.over_hand(Ev::Move, to);
+                // As when another takes the pointer: it is no longer held.
+                crate::win::let_go();
+                s.event(Ev::Lost);
+            }),
+            Check("a pull that is taken away leaves all as it was", |s| docked_order(s, &["Notepad", "File Explorer", "Terminal", "Calculator", "Paint"])),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.near = false;
+                docked(s);
+            }),
+            Wait(900),
+            Part("calls"),
+            Now(|s| s.called(NOBODY + 5)),
+            Wait(900),
+            Shot("63-calls"),
+            Check("an app that asks for attention is marked", |s| s.dock.calling(&usual(s, "Paint")).is_some()),
+            Wait(300),
+            Check("and nothing runs for it", |s| !s.restless()),
+            Check("its icon leads to that window, and the mark goes", |s| s.poke(&Id::Dock(usual(s, "Paint"))) && s.dock.calls.is_empty()),
+            Wait(500),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.near = false;
+                s.prefs.dock = crate::prefs::Dock::Touch;
+                s.settle();
+            }),
+            Wait(600),
+            Check("a dock that is away", |s| s.dock_d.x == 0.0),
+            Now(|s| s.called(NOBODY + 1)),
+            Wait(600),
+            Check("comes up for a call", |s| s.dock_d.x == s.dock_h()),
+            Wait(4200),
+            Check("and goes again by itself", |s| s.dock_d.x == 0.0 && !s.dock.calls.is_empty()),
+            Now(|s| {
+                s.prefs.dock = crate::prefs::Dock::Free;
+                s.dock.calls.clear();
+                s.settle();
+            }),
+            Wait(500),
+            Part("deeds"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(900),
+            Check("a right click on an app in the search brings what can be done with it", |s| {
+                let paint = usual(s, "Paint");
+                let Some(k) = s.hits.iter().position(|h| h.what == What::App(paint.clone())) else { return false };
+                let at = mid(s, &Id::Hit(k));
+                click_at(s, at, Button::Right);
+                s.dock.deeds.as_ref() == Some(&paint) && s.open == Some(Panel::Start)
+            }),
+            Wait(50),
+            Shot("64-deeds-mid"),
+            Wait(600),
+            Shot("65-deeds"),
+            Check("Escape goes back to the search", |s| {
+                key(s, ESCAPE);
+                s.dock.deeds.is_none() && s.open == Some(Panel::Start)
+            }),
+            Now(|s| {
+                let at = mid(s, &Id::Hit(1));
+                click_at(s, at, Button::Right);
+            }),
+            Wait(600),
+            Check("a click elsewhere closes it and starts nothing", |s| {
+                let at = mid(s, &Id::Hit(3));
+                click_at(s, at, Button::Left);
+                s.dock.deeds.is_none() && s.open == Some(Panel::Start) && s.starting.is_none()
+            }),
+            Now(|s| {
+                let at = mid(s, &Id::Hit(1));
+                click_at(s, at, Button::Right);
+            }),
+            Wait(600),
+            Check("it pins there too", |s| {
+                let on = s.dock.deeds.clone().is_some_and(|a| s.pinned(&a));
+                let app = s.dock.deeds.clone().unwrap_or_default();
+                s.poke(&Id::Deed(0)) && s.pinned(&app) != on && s.dock.deeds.is_none()
+            }),
+            Now(|s| s.show(None)),
+            Wait(700),
+            Part("light"),
+            Now(|s| {
+                docked(s);
+                s.wear(false);
+            }),
+            Wait(900),
+            Now(|s| rest_on(s, "File Explorer")),
+            Wait(1400),
+            Now(|s| {
+                let at = mid(s, &Id::Card(NOBODY + 1));
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(400),
+            Shot("66-light-previews"),
+            Now(|s| {
+                menu_of(s, "File Explorer");
+                recent(s);
+            }),
+            Wait(900),
+            Now(|s| key(s, 0x26)),
+            Wait(400),
+            Shot("67-light-menu"),
+            Now(|s| {
+                s.show(None);
+                s.called(NOBODY + 5);
+            }),
+            Wait(900),
+            Shot("68-light-calls"),
+            Now(|s| {
+                s.dock.calls.clear();
+                s.show(Some(Panel::Start));
+            }),
+            Wait(900),
+            Now(|s| {
+                let at = mid(s, &Id::Hit(0));
+                click_at(s, at, Button::Right);
+            }),
+            Wait(600),
+            Shot("69-light-deeds"),
+            Now(|s| s.show(None)),
+            Wait(700),
+            // As on a screen of 1280 by 720. The picture has it in its corner.
+            Now(|s| {
+                s.wear(true);
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                docked(s);
+                (1..=6).for_each(|n| opened(s, 20 + n, "File Explorer", &format!("Folder number {n}")));
+                s.relay();
+                s.settle();
+            }),
+            Wait(900),
+            Now(|s| {
+                menu_of(s, "File Explorer");
+                recent(s);
+            }),
+            Wait(900),
+            Shot("70-small-menu"),
+            Check("on a small screen the menu still fits", |s| out(s, "File Explorer", true) && in_sight(s) && offers(s, "File Explorer", Row::Act(Act::Close))),
+            Now(|s| {
+                s.show(None);
+                s.event(Ev::Leave);
+            }),
+            Wait(700),
+            Now(|s| rest_on(s, "File Explorer")),
+            Wait(1400),
+            Shot("71-small-previews"),
+            Check("and so do the pictures", |s| out(s, "File Explorer", false) && in_sight(s)),
+            Now(|s| {
+                s.event(Ev::Leave);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
+                s.settle();
+            }),
+            Wait(900),
             Round("show"),
             Now(|s| {
                 s.staged = true;

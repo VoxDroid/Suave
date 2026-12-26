@@ -3,7 +3,7 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, keys, light, load, media, net, paper, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, files, jump, keys, light, load, media, net, paper, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,8 @@ pub enum Msg {
     Desks(Desks),
     Tray(Vec<tray::Icon>),
     Toast(toast::Event),
+    /// The recent files of an app, for the menu of the dock.
+    Jumps(String, Vec<jump::Jump>),
     Key(keys::Key),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
@@ -158,6 +160,16 @@ impl Services {
     pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
         if !self.discreet {
             self.link.later("update", work);
+        }
+    }
+    /// Never on a tour: what somebody had open lately is nobody's business.
+    pub fn jumps(&self, app: &str) {
+        if !self.discreet {
+            let app = app.to_owned();
+            self.link.later("jumps", move |l| {
+                let found = jump::recent(&app, 6);
+                l.tell(Msg::Jumps(app, found));
+            });
         }
     }
     pub fn icon(&self, id: &str, px: i32) {

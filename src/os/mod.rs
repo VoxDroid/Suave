@@ -4,6 +4,7 @@ pub mod apps;
 pub mod clip;
 pub mod edge;
 pub mod files;
+pub mod jump;
 pub mod keys;
 pub mod light;
 pub mod load;

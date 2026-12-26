@@ -3,6 +3,7 @@ pub mod colour;
 pub mod date;
 pub mod field;
 pub mod find;
+pub mod pins;
 pub mod rect;
 pub mod release;
 pub mod shortcuts;

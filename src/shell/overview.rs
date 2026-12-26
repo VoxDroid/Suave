@@ -298,6 +298,7 @@ impl Shell {
         if self.open.is_some() {
             self.show(None);
         }
+        self.bud_drop();
         self.over = Some(o);
         self.over_taken();
     }

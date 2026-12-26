@@ -50,6 +50,8 @@ pub struct Shape {
     pub pill: (f32, f32),
     pub quick: (f32, f32),
     pub dock: (f32, f32),
+    /// What swells out of the top of the dock: its left and right edge, and how far it stands above the dock.
+    pub bud: (f32, f32, f32),
     /// Depth and height of what comes out on the right.
     pub level: (f32, f32),
     /// How deep the lower edge of the bar swings, from the pill outwards on both sides.
@@ -112,7 +114,10 @@ pub fn outline(s: &Shape) -> Vec<Corner> {
     }
     p.push(at(r, b, 26.0));
     let (w, d) = (s.dock.0 / 2.0, s.dock.1);
-    if d > LEAST {
+    let (from, to, up) = s.bud;
+    if d > LEAST && up > LEAST && to - from > LEAST {
+        p.extend(budding(c - w, c + w, d, (from, to, up), b));
+    } else if d > LEAST {
         let q = lean(d);
         p.extend([at(c + w + q, b, 24.0), at(c + w - q, b - d, 32.0), at(c - w + q, b - d, 32.0), at(c - w - q, b, 24.0)]);
     }
@@ -121,6 +126,36 @@ pub fn outline(s: &Shape) -> Vec<Corner> {
         p.iter_mut().for_each(|c| c.r *= s.round);
     }
     p
+}
+
+/// A step of the dock and its bud that is narrower than this turns into a slope, or the line would have a nick in it.
+const STEPS: f32 = 48.0;
+
+/// The dock and what swells out of it, as one: both stand on the lower edge at `b`, so where the bud is wider than the dock it
+/// reaches down to the edge. From right to left, as the outline runs there.
+fn budding(left: f32, right: f32, d: f32, (from, to, up): (f32, f32, f32), b: f32) -> Vec<Corner> {
+    let top = b - d - up;
+    let (tall, low, q) = (lean(d + up), lean(up), lean(d));
+    // One side, seen as the right one: `edge` of the dock and of the bud, `way` 1.0 to the right and -1.0 to the left. From the
+    // lower edge upwards.
+    let side = |edge: f32, mine: f32, way: f32| -> Vec<Corner> {
+        let inside = (edge - mine) * way;
+        if inside <= 0.0 {
+            return vec![at(mine + tall * way, b, 24.0), at(mine - tall * way, top, 32.0)];
+        }
+        let mut p = vec![at(edge + q * way, b, 24.0), at(edge - q * way, b - d, 32.0)];
+        let lift = (STEPS - inside).clamp(0.0, up);
+        // The corner inside the step. Where it would come to stand right above the end of the dock, one slope does it all.
+        let wide = (inside - q - low).max(0.0);
+        if lift < up || wide >= up.min(STEPS) / 2.0 {
+            p.push(at(mine + low.min(inside - q) * way, b - d - lift, 24.0));
+        }
+        p.push(at(mine - low * way, top, 32.0));
+        p
+    };
+    let mut all = side(right, to, 1.0);
+    all.extend(side(left, from, -1.0).into_iter().rev());
+    all
 }
 
 /// Half of the S; the other half is the same, turned around. The same shape is in `res/icon.svg`.
@@ -173,6 +208,35 @@ mod tests {
             assert!((flat - now).abs() <= 2.0 * WAVES as f32 * STEP * d, "{d}: {flat} {now}");
         }
     }
+    #[test]
+    fn a_bud_grows_out_of_the_dock_without_a_jump() {
+        let base = Shape { dock: (500.0, 66.0), ..shape() };
+        let flat = area(&soften(&outline(&base)));
+        for up in [0.0, 0.04, 0.06, 1.0] {
+            let s = Shape { bud: (900.0, 1100.0, up), ..base };
+            let now = area(&soften(&outline(&s)));
+            assert!((flat - now).abs() <= 500.0 * up + 1.0, "{up}: {flat} {now}");
+        }
+        // Past the end of the dock it reaches down to the edge of the screen, from nothing: no step appears at once.
+        let near = |to: f32| area(&soften(&outline(&Shape { bud: (900.0, to, 180.0), ..base })));
+        for edge in [1209.0, 1210.0, 1211.0] {
+            assert!((near(edge) - near(edge + 0.5)).abs() < 400.0, "{edge}: {} {}", near(edge), near(edge + 0.5));
+        }
+    }
+    #[test]
+    fn a_bud_is_never_sharp() {
+        let (c, w) = (960.0, 500.0);
+        for up in [2.0, 6.0, 20.0, 60.0, 190.0, 500.0] {
+            // Well inside the dock, about to reach its end, at its end, beyond it, and wider than all of it.
+            for (from, to) in
+                [(860.0, 1060.0), (800.0, c + w / 2.0 - 40.0), (800.0, c + w / 2.0 - 20.0), (800.0, c + w / 2.0 - 3.0), (800.0, c + w / 2.0), (700.0, 1500.0), (300.0, 1620.0)]
+            {
+                let s = Shape { dock: (w, 66.0), bud: (from, to, up), ..shape() };
+                smooth_everywhere(&s, &format!("{from} {to} {up}"));
+            }
+        }
+    }
+
     /// How sharply the line turns, at worst, over any six pixels of it.
     #[test]
     fn nothing_is_ever_sharp() {
@@ -185,21 +249,24 @@ mod tests {
             // While the sea is up the pill rests.
             let pill = if waves == calm { (300.0 + d, d) } else { (300.0, 0.0) };
             let s = Shape { w, waves, round, pill, quick: (210.0 + d, d), dock: (500.0, d), level: (d.min(62.0), 250.0), ..shape() };
-            let mut line = vec![];
-            for b in soften(&outline(&s)) {
-                for i in 0..=40 {
-                    let (t, u) = (i as f32 / 40.0, 1.0 - i as f32 / 40.0);
-                    let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
-                    line.push((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
-                }
+            smooth_everywhere(&s, &format!("{d} deep"));
+        }
+    }
+    fn smooth_everywhere(s: &Shape, what: &str) {
+        let mut line = vec![];
+        for b in soften(&outline(s)) {
+            for i in 0..=40 {
+                let (t, u) = (i as f32 / 40.0, 1.0 - i as f32 / 40.0);
+                let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                line.push((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
             }
-            for i in 0..line.len() {
-                let back = (0..line.len()).map(|j| line[(i + line.len() - j) % line.len()]).find(|q| (q.0 - line[i].0).hypot(q.1 - line[i].1) > 3.0).unwrap();
-                let on = (0..line.len()).map(|j| line[(i + j) % line.len()]).find(|q| (q.0 - line[i].0).hypot(q.1 - line[i].1) > 3.0).unwrap();
-                let (a, b) = ((line[i].0 - back.0, line[i].1 - back.1), (on.0 - line[i].0, on.1 - line[i].1));
-                let turn = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1).abs().to_degrees();
-                assert!(turn < 40.0, "{d} deep: {turn:.0} degrees at {:?}", line[i]);
-            }
+        }
+        for i in 0..line.len() {
+            let back = (0..line.len()).map(|j| line[(i + line.len() - j) % line.len()]).find(|q| (q.0 - line[i].0).hypot(q.1 - line[i].1) > 3.0).unwrap();
+            let on = (0..line.len()).map(|j| line[(i + j) % line.len()]).find(|q| (q.0 - line[i].0).hypot(q.1 - line[i].1) > 3.0).unwrap();
+            let (a, b) = ((line[i].0 - back.0, line[i].1 - back.1), (on.0 - line[i].0, on.1 - line[i].1));
+            let turn = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1).abs().to_degrees();
+            assert!(turn < 40.0, "{what}: {turn:.0} degrees at {:?}", line[i]);
         }
     }
     #[test]
