@@ -65,7 +65,7 @@ const PATIENCE: u32 = 60;
 /// Still for so long, it is worth tidying up.
 const LULL: Duration = Duration::from_secs(3);
 /// Music after so long without any is a new time of it.
-const SILENCE: Duration = Duration::from_secs(60);
+const SILENCE: Duration = Duration::from_secs(600);
 
 fn main() {
     // Before anything else: this program may lie among downloads, and what lies beside it there is not to be loaded in place of Windows' own.
