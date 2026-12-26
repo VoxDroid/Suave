@@ -58,13 +58,21 @@ impl Shell {
         self.island();
         let end = self.status();
         self.sea = (pill.right() + 76.0, end - 6.0);
-        self.music(self.sea);
+        if self.beams() {
+            self.sway(up);
+        } else {
+            self.music(self.sea);
+        }
         self.whole();
     }
 
+    /// Does Windows show the bars? For pictures of the shell they have to be painted.
+    pub fn beams(&self) -> bool {
+        (!self.discreet || self.humming_only) && self.g.back.bars.is_some()
+    }
     /// The boxes in which its bars move, if they are there at all. They touch neither the edge of the bar nor anything else in it.
     pub(super) fn music_strips(&self) -> Vec<Rect> {
-        if self.prefs.music != crate::prefs::Music::Bars || self.music_in.x < 0.01 {
+        if self.beams() || self.prefs.music != crate::prefs::Music::Bars || self.music_in.x < 0.01 {
             return vec![];
         }
         let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
@@ -80,21 +88,55 @@ impl Shell {
             return;
         }
         let a = self.g.alpha;
-        let c = self.g.w / 2.0;
-        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
         for k in 0..self.levels.len() {
-            let far = k as f32 / self.levels.len() as f32;
-            let h = 3.0 + self.levels[k].x * 25.0;
-            self.g.alpha = a * smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8);
-            for side in [-1.0, 1.0] {
-                let x = c + side * (from + k as f32 * BEAT + 1.5);
-                if x < room.0 || x > room.1 {
-                    continue;
-                }
-                self.g.fill(rect(x - 1.5, BAR / 2.0 - h / 2.0, 3.0, h), 1.5, self.theme.accent);
+            let (h, seen) = self.beam(k, shown);
+            self.g.alpha = a * seen;
+            for r in self.stands(k, room).into_iter().flatten() {
+                self.g.fill(r.centred(3.0, h), 1.5, self.theme.accent);
             }
         }
         self.g.alpha = a;
+    }
+    /// How high one bar of the music is, and how visible.
+    fn beam(&self, k: usize, shown: f32) -> (f32, f32) {
+        let far = k as f32 / self.levels.len() as f32;
+        (3.0 + self.levels[k].x * 25.0, smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
+    }
+    /// Its two places at full height, left and right of the pill; none where something else has the room.
+    fn stands(&self, k: usize, room: (f32, f32)) -> [Option<Rect>; 2] {
+        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
+        [-1.0, 1.0].map(|side| {
+            let x = self.g.w / 2.0 + side * (from + k as f32 * BEAT + 1.5);
+            (x >= room.0 && x <= room.1).then(|| rect(x - 1.5, BAR / 2.0 - 14.0, 3.0, 28.0))
+        })
+    }
+    /// Let Windows show the bars as they are now. `up`: how far the whole bar is above its place. Costs next to nothing, and nothing
+    /// at all for bars that have not changed.
+    pub fn sway(&mut self, up: f32) {
+        let shown =
+            if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x * (1.0 - self.home_in.x.max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0) } else { 0.0 };
+        let (room, k, accent, veil) = (self.sea, self.g.scale, self.theme.accent, self.veil.0);
+        let all: Vec<_> = (0..self.levels.len()).map(|n| (self.beam(n, shown), self.stands(n, room))).collect();
+        let Some(bars) = &mut self.g.back.bars else { return };
+        if self.swayed.0 != accent {
+            self.swayed.0 = accent;
+            let _ = bars.colour(accent);
+        }
+        for (n, ((h, seen), at)) in all.into_iter().enumerate() {
+            for (side, r) in at.into_iter().enumerate() {
+                let i = n * 2 + side;
+                let r = r.map(|r| rect(((r.x) * k).round(), ((r.y + up) * k).round(), (r.w * k).round(), (r.h * k).round()));
+                let place = r.unwrap_or(rect(-99.0, -99.0, 3.0, 28.0));
+                let _ = bars.set(i, place, h * k, if r.is_some() { seen * veil } else { 0.0 });
+                if self.swayed.1.len() <= i {
+                    self.swayed.1.push(Rect::default());
+                }
+                if self.swayed.1[i] != place {
+                    self.swayed.1[i] = place;
+                    let _ = bars.stand(i, place);
+                }
+            }
+        }
     }
 
     fn island(&mut self) {

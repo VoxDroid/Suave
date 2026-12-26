@@ -21,9 +21,10 @@ use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICom
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
-use windows_numerics::{Matrix3x2, Vector2};
+use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
@@ -190,7 +191,70 @@ impl IGraphicsEffectD2D1Interop_Impl for Node_Impl {
     }
 }
 
+/// The bars of the music as things of their own above the picture. Windows moves them: we only say how high they are, and the graphics
+/// card is not asked for a new picture as long as nothing else changes.
+pub struct Bars {
+    all: ContainerVisual,
+    ink: CompositionColorBrush,
+    each: Vec<Bar>,
+}
+struct Bar {
+    body: SpriteVisual,
+    cut: RectangleClip,
+    /// Told last: from the top, down to, and how visible.
+    told: Cell<(f32, f32, f32)>,
+}
+impl Bars {
+    fn new(c: &Compositor) -> Result<Bars> {
+        let all = c.CreateContainerVisual()?;
+        all.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        Ok(Bars { all, ink: c.CreateColorBrush()?, each: vec![] })
+    }
+    pub fn colour(&self, c: Colour) -> Result<()> {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.ink.SetColor(Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) })
+    }
+    /// One of them: its box at full height in pixels, how much of that height it has now, and how visible it is.
+    pub fn set(&mut self, k: usize, at: Rect, high: f32, seen: f32) -> Result<()> {
+        while self.each.len() <= k {
+            let c = self.all.Compositor()?;
+            let (body, cut) = (c.CreateSpriteVisual()?, c.CreateRectangleClip()?);
+            body.SetBrush(&self.ink)?;
+            body.SetClip(&cut)?;
+            self.all.Children()?.InsertAtTop(&body)?;
+            self.each.push(Bar { body, cut, told: Cell::new((-1.0, -1.0, -1.0)) });
+        }
+        let b = &self.each[k];
+        // In whole pixels: at this pace nobody sees less than that.
+        let half = high.min(at.h).round() / 2.0;
+        let new = (at.h / 2.0 - half, at.h / 2.0 + half, (seen * 100.0).round() / 100.0);
+        let old = b.told.replace(new);
+        if old.0 != new.0 {
+            b.cut.SetTop(new.0)?;
+            b.cut.SetBottom(new.1)?;
+        }
+        if old.2 != new.2 {
+            b.body.SetOpacity(new.2)?;
+        }
+        Ok(())
+    }
+    /// Where they stand. Only when that has changed.
+    pub fn stand(&self, k: usize, at: Rect) -> Result<()> {
+        let Some(b) = self.each.get(k) else { return Ok(()) };
+        b.body.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+        b.body.SetSize(Vector2 { X: at.w, Y: at.h })?;
+        b.cut.SetRight(at.w)?;
+        let round = Vector2 { X: at.w / 2.0, Y: at.w / 2.0 };
+        b.cut.SetTopLeftRadius(round)?;
+        b.cut.SetTopRightRadius(round)?;
+        b.cut.SetBottomLeftRadius(round)?;
+        b.cut.SetBottomRightRadius(round)
+    }
+}
+
 pub struct Backing {
+    /// None if this Windows cannot; they are painted then like everything else.
+    pub bars: Option<Bars>,
     _compositor: Compositor,
     _target: DesktopWindowTarget,
     sprite: SpriteVisual,
@@ -219,9 +283,13 @@ impl Backing {
             let sprite = compositor.CreateSpriteVisual()?;
             sprite.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             sprite.SetBrush(&picture)?;
-            target.SetRoot(&sprite)?;
+            let root = compositor.CreateContainerVisual()?;
+            root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            root.Children()?.InsertAtTop(&sprite)?;
+            let bars = Bars::new(&compositor).and_then(|b| root.Children()?.InsertAtTop(&b.all).map(|_| b)).ok();
+            target.SetRoot(&root)?;
             let glass = make(&compositor, &picture).ok();
-            Ok(Backing { _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
+            Ok(Backing { bars, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
         }
     }
 

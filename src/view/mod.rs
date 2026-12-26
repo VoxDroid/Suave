@@ -111,6 +111,9 @@ impl Shell {
     /// While music plays this is all that happens, for hours. The rest of the picture is right already.
     fn draw_parts(&mut self) {
         self.g.begin_parts();
+        if self.beams() {
+            self.sway(0.0);
+        }
         let (body, pane, glass) = (self.theme.body, self.pane(), self.glass.x);
         for r in self.music_strips() {
             self.g.only(r, body, &pane, glass);

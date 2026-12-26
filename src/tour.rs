@@ -320,6 +320,7 @@ impl Tour {
             // Music for a while and nothing else: how much does that cost?
             Round("hum"),
             Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| s.humming_only = true),
             Music(true),
             Wait(5000),
             Part("hum"),

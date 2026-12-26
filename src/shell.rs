@@ -1,4 +1,5 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
+use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
 use crate::base::find::{address, encode, score};
@@ -352,6 +353,11 @@ pub struct Shell {
     pub rings: f32,
     /// For so many more pictures the rings are new.
     pub ringing: u32,
+    /// What Windows was told about the bars last: their colour and their places.
+    pub swayed: (Colour, Vec<Rect>),
+    /// For the tour: show the bars as they are shown in earnest.
+    pub humming_only: bool,
+    next_due: Instant,
     /// Every how many beats of the screen the music is painted: 60 to 90 times a second is enough for it.
     pub beats: u32,
     still: bool,
@@ -528,6 +534,9 @@ impl Shell {
             sea: (0.0, 0.0),
             rings: 0.0,
             ringing: 0,
+            swayed: Default::default(),
+            humming_only: false,
+            next_due: Instant::now(),
             beats: 1,
             asleep: false,
             locked: false,
@@ -570,6 +579,17 @@ impl Shell {
             left = left.min(t.saturating_duration_since(now));
         }
         left.as_millis() as u32 + 1
+    }
+    /// Is it time for something that `tick` does?
+    pub fn due(&mut self) -> bool {
+        // Asked a hundred times a second, so the answer is only looked up when it can have changed.
+        let now = Instant::now();
+        if now < self.next_due {
+            return false;
+        }
+        self.tick();
+        self.next_due = now + Duration::from_millis(self.patience().min(50) as u64);
+        self.busy()
     }
     fn tick(&mut self) {
         let now = Instant::now();
@@ -684,11 +704,22 @@ impl Shell {
                 .chain(self.anims.values())
                 .any(|s| s.moving())
     }
+    /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
+    pub fn swaying(&self) -> bool {
+        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0;
+        let loud = self.levels.iter().any(|l| l.moving());
+        still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
+    }
     /// Can the picture stay as it is but for the bars of the music and the two rings?
     fn is_quiet(&self) -> bool {
         // As a liquid the music moves the edge of everything, and in the panel it is seen a second time.
         let small = self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
         !self.busy() && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
+    }
+    /// Let `dt` seconds pass for the bars of the music alone.
+    pub fn hum(&mut self, dt: f32) {
+        self.levels.iter_mut().for_each(|l| l.step(dt));
+        self.sway(0.0);
     }
     /// Let `dt` seconds pass.
     pub fn advance(&mut self, dt: f32) {
@@ -2148,6 +2179,7 @@ impl Shell {
         self.choose_glass();
         win::destroy(old.0);
         win::destroy(old.1);
+        self.swayed = Default::default();
         self.beats = beats(m.id);
         self.monitor = m;
         self.stage = stage;

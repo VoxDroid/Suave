@@ -144,7 +144,9 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         if s.quit {
             break;
         }
-        if !s.restless() {
+        // While music plays and nothing else moves, there is no need to ask all the rest every time.
+        let swaying = s.swaying();
+        if !swaying && !s.restless() {
             last = None;
             if tidy.is_some_and(|t| woke >= t) {
                 tidy = None;
@@ -157,6 +159,17 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         // The meters in the bar move now and then, and a dock that just stands there is no reason either.
         if s.open.is_some() || s.near || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d].iter().any(|d| d.moving()) {
             tidy = Some(woke + LULL);
+        }
+        if swaying && !s.due() {
+            // The compositor's clock is the only one needed here.
+            (0..s.beats).for_each(|_| drop(unsafe { DwmFlush() }));
+            let now = Instant::now();
+            s.hum(last.map_or(FIRST, |l| (now - l).as_secs_f32().min(LONGEST)));
+            if let Some(t) = &mut tour {
+                t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, now.elapsed().as_secs_f32() * 1000.0, 0.0, 0.0]);
+            }
+            last = Some(now);
+            continue;
         }
         if s.beats > 1 && last.is_some() && !s.busy() {
             // Bars and rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
