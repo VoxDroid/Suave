@@ -14,12 +14,12 @@ use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCryptHash, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_SHARE_READ, VS_FIXEDFILEINFO};
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_SHARE_READ, FILE_SHARE_WRITE, VS_FIXEDFILEINFO};
 use windows::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
 
 /// Far more than Suave will ever need, and little enough to do no harm.
@@ -27,6 +27,7 @@ const MOST_EXE: u64 = 32 << 20;
 const MOST_TEXT: u64 = 256 << 10;
 const FOR_A_QUESTION: Duration = Duration::from_secs(30);
 const FOR_THE_PROGRAM: Duration = Duration::from_secs(300);
+const FOR_THE_INSTALLER: Duration = Duration::from_secs(120);
 const HOPS: usize = 5;
 /// Folders of earlier downloads that are older than this belong to nobody any more.
 const LEFT_OVER: Duration = Duration::from_secs(600);
@@ -287,12 +288,21 @@ pub fn fetch(src: &Source, version: Version, have: Version, progress: &mut dyn F
     std::fs::create_dir(&folder).map_err(|_| DISK)?;
     // From here on it is thrown away unless it turns out well.
     let mut checked = Checked { exe: folder.join("suave.exe"), held: None, started: false };
-    {
-        let mut out = std::fs::File::create_new(&checked.exe).map_err(|_| DISK)?;
-        get(src, &file(src, version, "suave.exe"), MOST_EXE, FOR_THE_PROGRAM, &mut out, progress)?;
-        out.sync_all().map_err(|_| DISK)?;
+    let mut out = std::fs::File::create_new(&checked.exe).map_err(|_| DISK)?;
+    // From here to the start there is always a handle on the file, so that neither it nor its folder can be moved away and
+    // another put in its place.
+    let open = |share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(&checked.exe).map_err(|_| DISK);
+    let pinned = open(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)?;
+    get(src, &file(src, version, "suave.exe"), MOST_EXE, FOR_THE_PROGRAM, &mut out, progress)?;
+    out.sync_all().map_err(|_| DISK)?;
+    drop(out);
+    let held = open(FILE_SHARE_READ.0)?;
+    drop(pinned);
+    // Before the file was in it, somebody could have made the folder a way to another place, and turn that way elsewhere later.
+    let real = std::fs::canonicalize(&src.downloads).ok().zip(folder.file_name()).map(|(all, ours)| all.join(ours).join("suave.exe"));
+    if std::fs::canonicalize(&checked.exe).ok() != real {
+        return Err(DISK);
     }
-    let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(&checked.exe).map_err(|_| DISK)?;
     // Read through the handle that stays open: these are the bytes that will be started.
     let mut all = vec![];
     std::io::Read::read_to_end(&mut &held, &mut all).map_err(|_| DISK)?;
@@ -373,12 +383,28 @@ fn command_with(src: &Source, installed: Option<Version>, say: &mut dyn FnMut(&s
     say(&format!("  Suave {now} runs now. Your settings are as they were."));
     Ok(())
 }
+/// Wait for the installer, but not for ever.
+fn ended(mut child: Child) -> Result<ExitStatus, &'static str> {
+    let until = Instant::now() + FOR_THE_INSTALLER;
+    while Instant::now() < until {
+        if let Some(how) = child.try_wait().map_err(|_| "The installer did not come back.")? {
+            return Ok(how);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("The installer does not answer.")
+}
 /// `suave --update`: the same as the About page, on the console. Says with what code to end.
 pub fn command() -> i32 {
     let place = setup::place();
-    let installed = place.exists().then(|| version_of(&place).unwrap_or_else(own));
+    let installed = version_of(&place);
+    if installed.is_none() && place.exists() {
+        // Guessing a version could put an older one in its place.
+        setup::say("  The installed Suave does not say which version it is, so nothing is changed. The install line repairs it.");
+        return 1;
+    }
     let mut put = |checked| {
-        let done = install(checked, true)?.wait().map_err(|_| "The installer did not come back.")?;
+        let done = ended(install(checked, true)?)?;
         if !done.success() {
             return Err("That did not work; the lines above say why.");
         }
@@ -529,6 +555,8 @@ mod tests {
         let checked = fetch(&web.source(&f.0), v("0.2.0"), v("0.1.0"), &mut |p| seen.push(p)).unwrap();
         assert_eq!((std::fs::read(checked.exe()).unwrap().as_slice(), seen.last(), f.count()), (EXE, Some(&100), 1));
         assert!(std::fs::write(checked.exe(), "other").is_err() && std::fs::remove_file(checked.exe()).is_err());
+        // Nor can its folder be moved away to make room for another.
+        assert!(std::fs::rename(checked.exe().parent().unwrap(), f.0.join("moved")).is_err());
         // What is never started is thrown away.
         drop(checked);
         assert_eq!(f.count(), 0);
