@@ -1,4 +1,5 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
+pub mod overview;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
@@ -154,6 +155,8 @@ pub enum Id {
     /// The button in quick settings, and the two halves of the sheet it opens.
     Sheet,
     Half(usize),
+    /// Something in the overview of all desktops.
+    Over(overview::layout::Zone),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -297,6 +300,7 @@ pub struct Shell {
     pub desks: (usize, usize),
     links: Option<Desks>,
     slide: Option<Slide>,
+    pub over: Option<overview::Overview>,
     pub lead: Spring,
     pub trail: Spring,
     look_again: Vec<Instant>,
@@ -496,6 +500,7 @@ impl Shell {
             desks,
             links: None,
             slide: None,
+            over: None,
             lead: Spring::unit(desks.1 as f32, 30.0),
             trail: Spring::unit(desks.1 as f32, 17.0),
             look_again: vec![],
@@ -728,6 +733,7 @@ impl Shell {
         ];
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
+            || self.over_moving()
             || !self.still && self.starting.is_some()
             || own
                 .into_iter()
@@ -776,6 +782,7 @@ impl Shell {
             Pace::Quick => 1.0,
             Pace::Instant => 3.0,
         };
+        self.over_step(dt * pace);
         let springs = [
             &mut self.tint,
             &mut self.night,
@@ -1009,10 +1016,12 @@ impl Shell {
         };
         // A sheet that reaches down to the dock sends it away.
         let low = sheet > 0.0 && BAR + self.sheet_h() > self.g.h - self.prefs.frame - self.dock_h() - 8.0;
-        let dock = start == 0.0 && !low && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
+        // The overview has the whole opening to itself, inside a whole frame.
+        let over = self.over_up();
+        let dock = start == 0.0 && !low && !over && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay.
-        self.side.go(if self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
+        self.side.go(if !over && self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
         // What is shut and stays shut has no width that anybody could see, so it need not glide there. The pill also holds the music
         // apart.
         let quiet = self.prefs.music != Music::Bars || self.music_in.x == 0.0;
@@ -1058,6 +1067,10 @@ impl Shell {
         }
         if self.open == Some(Panel::Quick) {
             v.push((w - side - QUICK_W, 0.0, w, BAR + self.quick_h()));
+        }
+        if self.over_up() {
+            // Every click is for it, also beside the miniatures.
+            v.push((0.0, 0.0, w, h));
         }
         let px: Vec<_> = if self.hidden || self.leaving.is_some() {
             vec![]
@@ -1135,7 +1148,7 @@ impl Shell {
         }
         if p.is_some() && !self.discreet {
             win::focus(self.input);
-        } else if was.is_some() && p.is_none() && window::front() == self.input && window::exists(self.before) {
+        } else if was.is_some() && p.is_none() && self.over.is_none() && window::front() == self.input && window::exists(self.before) {
             if back {
                 window::focus(self.before);
             } else {
@@ -1185,6 +1198,11 @@ impl Shell {
         self.hear();
         self.settle();
         self.dirty = true;
+    }
+    /// For pictures of both. Windows itself is left as it is.
+    pub fn wear(&mut self, dark: bool) {
+        self.dark = dark;
+        self.recolour();
     }
     fn read_clock(&mut self) {
         self.clock24 = match self.prefs.clock {
@@ -1260,9 +1278,15 @@ impl Shell {
         }
         // The registry follows a moment after a switch, and on the way we know better.
         let (n, now) = desk::noted_now();
-        self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).unwrap_or(now)));
+        self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).unwrap_or(now)));
+        self.over_refresh();
         let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
-        let full = !gliding && !self.discreet && self.open.is_none() && self.whole.switch.is_none() && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
+        let full = !gliding
+            && !self.discreet
+            && self.over.is_none()
+            && self.open.is_none()
+            && self.whole.switch.is_none()
+            && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
         if full != self.hidden {
             self.hidden = full;
             self.dirty = true;
@@ -1313,8 +1337,15 @@ impl Shell {
         self.lead.go(d.1 as f32);
         self.trail.go(d.1 as f32);
     }
+    /// Can Windows be asked about its desktops?
+    pub fn has_desks(&self) -> bool {
+        self.links.is_some()
+    }
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
+        if self.over.is_some() {
+            return self.over_leave(Some(to), None);
+        }
         let (n, now) = self.desks;
         if to >= n || to == now {
             return;
@@ -1349,6 +1380,9 @@ impl Shell {
         self.look_soon(450);
     }
     fn new_desk(&mut self) {
+        if self.over.is_some() {
+            return self.over_add();
+        }
         match &self.links {
             Some(d) => d.create(),
             None => desk::new_by_keys(),
@@ -1470,6 +1504,9 @@ impl Shell {
         let Some(h) = self.hits.get(i).cloned() else { return };
         // Whatever is started may only come to the front while the keyboard is still ours to give.
         self.turn(None, matches!(h.what, What::Copy(_)));
+        if !matches!(h.what, What::Copy(_)) {
+            self.over_leave(None, None);
+        }
         match h.what {
             What::App(id) => self.launch(&id),
             What::File(p) | What::Web(p) => {
@@ -1512,6 +1549,9 @@ impl Shell {
     pub fn event(&mut self, e: Ev) {
         let k = self.monitor.scale;
         let at = |x: i32, y: i32| (x as f32 / k, y as f32 / k);
+        if self.over_event(&e) {
+            return;
+        }
         match e {
             Ev::Move(x, y) => self.pointer(Some(at(x, y))),
             Ev::Leave => self.pointer(None),
@@ -1546,6 +1586,7 @@ impl Shell {
                     match (b, id) {
                         (Button::Left, id) if !matches!(id, Id::Tray(_)) => self.act(id),
                         (_, Id::Dock(id)) => self.launch(&id),
+                        (Button::Right | Button::Middle, Id::Desk(_) | Id::NewDesk) => self.overview(),
                         (b, Id::Tray(i)) => self.click_tray(i, b),
                         _ => {}
                     }
@@ -1621,11 +1662,13 @@ impl Shell {
             Ev::Display | Ev::Explorer => self.rebuild_soon(400),
             Ev::Power => self.choose_glass(),
             Ev::Asleep(on) => {
+                self.over_drop();
                 self.asleep = on;
                 self.dirty = true;
                 self.hear();
             }
             Ev::Locked(on) => {
+                self.over_drop();
                 self.locked = on;
                 self.dirty = true;
                 self.hear();
@@ -1745,6 +1788,7 @@ impl Shell {
     /// Let the frame flow out of the picture, then end.
     fn leave(&mut self) {
         if self.leaving.is_none() {
+            self.over_drop();
             self.turn(None, true);
             self.leaving = Some(Instant::now() + Duration::from_millis(600));
             self.bar_in.go(0.0);
@@ -1990,7 +2034,7 @@ impl Shell {
                 session::shut_down();
             }
             Id::Hit(i) => self.pick(i),
-            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Frame | Id::Seek | Id::Field => {}
+            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Frame | Id::Seek | Id::Field | Id::Over(_) => {}
         }
         self.dirty = true;
     }
@@ -2121,7 +2165,11 @@ impl Shell {
                 }
                 self.settle();
             }
-            Msg::Desks(d) => self.links = Some(d),
+            Msg::Desks(d) => {
+                self.links = Some(d);
+                // Win+Tab is ours from now on.
+                self.begin_whole();
+            }
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
@@ -2252,6 +2300,7 @@ impl Shell {
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;
+        self.over = None;
         self.whole.paint(&g);
         self.g = g;
         self.choose_glass();
@@ -2285,6 +2334,7 @@ impl Shell {
     }
     /// Give the edge back before leaving.
     pub fn close(&mut self) {
+        self.over = None;
         if self.save_at.take().is_some() {
             self.prefs.save();
         }

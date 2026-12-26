@@ -111,6 +111,16 @@ impl Windows {
         }
         shown.iter().filter_map(|s| self.known.iter().find(|k| k.id == *s)).map(Known::window).collect()
     }
+    /// What is known about one window, also one on another desktop.
+    pub fn about(&self, id: isize) -> Window {
+        if let Some(k) = self.known.iter().find(|k| k.id == id) {
+            return k.window();
+        }
+        let (thread, pid) = whose(hwnd(id));
+        let mut k = Known::new(hwnd(id), thread, pid);
+        k.refresh();
+        k.window()
+    }
     /// Bring `known` up to date; gives the ones that can be seen on this desktop, from top to bottom.
     fn look(&mut self) -> Vec<isize> {
         let us = unsafe { GetCurrentProcessId() };
