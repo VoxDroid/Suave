@@ -5,8 +5,10 @@ use crate::base::rect::Rect;
 use crate::glass::{Backing, Frame, Pane};
 use crate::liquid::Bend;
 use crate::os::picture::Picture;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::thread::JoinHandle;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -16,7 +18,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize, WaitForSingleObject};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetProcessWorkingSetSize, SetThreadPriority, WaitForSingleObject, THREAD_PRIORITY_HIGHEST};
 use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,20 +92,41 @@ fn pt(p: (f32, f32)) -> Vector2 {
     Vector2 { X: p.0, Y: p.1 }
 }
 
+thread_local!(static EARLY: RefCell<Option<JoinHandle<Result<ID3D11Device>>>> = const { RefCell::new(None) });
+/// Begin to wake the graphics card. It is by far the slowest thing at the start, and needs nobody's help.
+pub fn wake() {
+    EARLY.with(|e| {
+        *e.borrow_mut() = std::thread::Builder::new()
+            .name("card".into())
+            .spawn(|| {
+                // Somebody waits for this, however busy the computer is.
+                let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                device()
+            })
+            .ok()
+    });
+}
+fn device() -> Result<ID3D11Device> {
+    // Without threads of its own the driver needs less of everything, and we have little to draw.
+    let lean = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+    let mut d3d = None;
+    let mut last = Error::empty();
+    for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        match unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), lean, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None) } {
+            Ok(()) => break,
+            Err(e) => last = e,
+        }
+    }
+    d3d.ok_or(last)
+}
+
 impl Gfx {
     pub fn new(window: HWND, w: i32, h: i32, scale: f32) -> Result<Gfx> {
         unsafe {
-            // Without threads of its own the driver needs less of everything, and we have little to draw.
-            let lean = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-            let mut d3d = None;
-            let mut last = Error::empty();
-            for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                match D3D11CreateDevice(None, kind, HMODULE::default(), lean, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None) {
-                    Ok(()) => break,
-                    Err(e) => last = e,
-                }
-            }
-            let d3d = d3d.ok_or(last)?;
+            let d3d = match EARLY.with(|e| e.borrow_mut().take()).and_then(|e| e.join().ok()) {
+                Some(Ok(d)) => d,
+                _ => device()?,
+            };
             let dxgi: IDXGIDevice = d3d.cast()?;
             // The same on the graphics card, where it is allowed.
             let _ = dxgi.SetGPUThreadPriority(5);

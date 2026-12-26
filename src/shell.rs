@@ -373,6 +373,8 @@ pub struct Shell {
     wheel: i32,
     /// The screen or the graphics card changed; start over then. Until then there is nothing to draw on.
     renew: Option<Instant>,
+    /// When to see whether the room for windows is still what we think it is.
+    recheck: Option<Instant>,
     lost: bool,
     /// Something was started from the search. If nothing comes of it, the keyboard goes back then.
     hand_back: Option<Instant>,
@@ -395,11 +397,11 @@ impl Shell {
     /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
     pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
         if whole {
+            // It takes Explorer a while to give the room back, and there is no need to stand and wait for that: it is ours anyway.
             taskbar::hide();
-            taskbar::settle(Duration::from_millis(1500));
         }
         let monitor = os::screens().into_iter().next().ok_or_else(windows::core::Error::empty)?;
-        let stage = stage_of(&monitor);
+        let stage = if whole { (monitor.x, monitor.y, monitor.w, monitor.h) } else { stage_of(&monitor) };
         let (show, input) = win::pair(aside(stage))?;
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
         let dark = os::wishes().dark;
@@ -535,6 +537,8 @@ impl Shell {
             dirty: true,
             still: !os::wishes().motion,
             renew: None,
+            // By then the taskbar has gone, and whatever else takes room is where it stays.
+            recheck: whole.then(|| Instant::now() + Duration::from_millis(1600)),
             lost: false,
             hand_back: None,
             quiet: false,
@@ -580,6 +584,7 @@ impl Shell {
             .chain(self.armed.as_ref().map(|a| a.1))
             .chain(self.starting.as_ref().map(|a| a.1))
             .chain(self.renew)
+            .chain(self.recheck)
             .chain(self.save_at)
             .chain(self.leaving)
             .chain(self.whole.due())
@@ -623,6 +628,15 @@ impl Shell {
             self.hand_back = None;
             if self.open.is_none() && window::front() == self.input && window::exists(self.before) {
                 window::focus(self.before);
+            }
+        }
+        if self.recheck.is_some_and(|t| t <= now) {
+            self.recheck = None;
+            // Our own strip is no news.
+            let bar = (BAR * self.monitor.scale) as i32;
+            let (x, y, w, h) = self.stage;
+            if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
+                self.rebuild_soon(0);
             }
         }
         if self.look_again.iter().any(|t| *t <= now) {
@@ -1576,12 +1590,8 @@ impl Shell {
                 self.still = !os::wishes().motion;
                 self.choose_glass();
                 self.sys.look_at_paper();
-                // The Windows taskbar may have moved. Our own strip is no news.
-                let bar = (BAR * self.monitor.scale) as i32;
-                let (x, y, w, h) = self.stage;
-                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
-                    self.rebuild_soon(400);
-                }
+                // The Windows taskbar may have moved.
+                self.recheck = self.recheck.max(Some(Instant::now() + Duration::from_millis(400)));
             }
             // They come in threes, and the taskbar needs a moment to find its place.
             Ev::Display | Ev::Explorer => self.rebuild_soon(400),

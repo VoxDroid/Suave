@@ -111,8 +111,9 @@ fn main() {
 }
 
 fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
-    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     win::go_first();
+    gfx::wake();
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     let ears = win::begin()?;
     let (link, post) = sys::Link::new(ears);
     let whole = whole && tour.is_none();

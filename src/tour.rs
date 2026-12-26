@@ -332,6 +332,15 @@ impl Tour {
             Wait(9000),
             Part("idle"),
             Wait(10000),
+            // And how quick is it when somebody comes back?
+            Part("opening quick"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(700),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Part("opening search"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(700),
             Round("show"),
             Now(|s| {
                 s.staged = true;
@@ -576,16 +585,18 @@ impl Tour {
             let of: Vec<_> = self.frames.windows(2).filter(|w| w[1].0 == p && w[0].0 != "saving").map(|w| w[1]).collect();
             let (mut gap, mut work): (Vec<f32>, Vec<f32>) =
                 (of.iter().filter_map(|f| f.1).map(|d| d.as_secs_f32() * 1000.0).collect(), of.iter().map(|f| f.2.iter().sum::<f32>()).collect());
+            let first = work.first().copied().unwrap_or(0.0);
             gap.sort_by(f32::total_cmp);
             work.sort_by(f32::total_cmp);
             let q = |v: &[f32], k: f32| if v.is_empty() { 0.0 } else { v[((v.len() - 1) as f32 * k) as usize] };
             out += &format!(
-                "{p:15} frames {:4}  between: middle {:5.2} p95 {:5.2} p99 {:5.2} worst {:6.2} ms   work: middle {:4.2} p99 {:4.2} worst {:5.2} ms\n",
+                "{p:15} frames {:4}  between: middle {:5.2} p95 {:5.2} p99 {:5.2} worst {:6.2} ms   work: first {:5.2} middle {:4.2} p99 {:4.2} worst {:5.2} ms\n",
                 of.len(),
                 q(&gap, 0.5),
                 q(&gap, 0.95),
                 q(&gap, 0.99),
                 q(&gap, 1.0),
+                first,
                 q(&work, 0.5),
                 q(&work, 0.99),
                 q(&work, 1.0)
