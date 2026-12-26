@@ -379,6 +379,9 @@ pub struct Frame {
     /// would keep the processor busy for longer than a picture may take.
     small: ID2D1Bitmap1,
     shadow: ID2D1Bitmap1,
+    /// Pixels of these to a unit of the screen. The whole of each is the whole screen, also where its size does not divide
+    /// by four: what stuck out past the screen would count as frame, and throw a shadow along that edge.
+    fit: (f32, f32),
     blur: ID2D1Effect,
     /// The blurred opening in white, for the light that enters the glass at its edge.
     light: ID2D1Bitmap1,
@@ -426,8 +429,8 @@ impl Frame {
             m[16..20].fill(1.0);
             invert.SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_MATRIX_5X4, &m.map(f32::to_le_bytes).concat())?;
             invert.SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0.to_le_bytes())?;
-            let k = 1.0 / (PART * scale);
-            let stretch = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: 0.0, M32: 0.0 };
+            let fit = (size.width as f32 * scale / w as f32, size.height as f32 * scale / h as f32);
+            let stretch = Matrix3x2 { M11: 1.0 / fit.0, M12: 0.0, M21: 0.0, M22: 1.0 / fit.1, M31: 0.0, M32: 0.0 };
             let glow = dc.CreateBitmapBrush(
                 &light,
                 Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
@@ -439,7 +442,7 @@ impl Frame {
             )?;
             let ink = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
             let edge = Edge::new(dc)?;
-            Ok(Frame { size: (w as f32 / scale, h as f32 / scale), scale, small, shadow, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge })
+            Ok(Frame { size: (w as f32 / scale, h as f32 / scale), scale, small, shadow, fit, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge })
         }
     }
     /// Has to be the first thing in an empty picture. `glass` is 0 for an opaque body and 1 for one on glass.
@@ -458,7 +461,7 @@ impl Frame {
             let dc1: ID2D1DeviceContext1 = dc.cast()?;
             let (Some(shape), lit) = (&self.body, glass > 0.0) else { return Ok(()) };
             if lit && !self.lit {
-                paint(dc, &self.light, 1.0, || {
+                paint(dc, &self.light, (1.0, 1.0), || {
                     dc.DrawImage(&self.invert.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
                     Ok(())
                 })?;
@@ -497,11 +500,11 @@ impl Frame {
         let Some(shape) = &self.body else { return Ok(()) };
         unsafe {
             self.ink.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
-            paint(dc, &self.small, PART * self.scale, || {
+            paint(dc, &self.small, self.fit, || {
                 dc.DrawGeometryRealization(shape, &self.ink);
                 Ok(())
             })?;
-            paint(dc, &self.shadow, 1.0, || {
+            paint(dc, &self.shadow, (1.0, 1.0), || {
                 dc.DrawImage(&self.blur.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_COPY);
                 Ok(())
             })
@@ -531,12 +534,12 @@ impl Frame {
     }
 }
 /// Draw into another bitmap for a moment.
-unsafe fn paint(dc: &ID2D1DeviceContext, on: &ID2D1Bitmap1, scale: f32, draw: impl FnOnce() -> Result<()>) -> Result<()> {
+unsafe fn paint(dc: &ID2D1DeviceContext, on: &ID2D1Bitmap1, scale: (f32, f32), draw: impl FnOnce() -> Result<()>) -> Result<()> {
     unsafe {
         let (target, mut place) = (dc.GetTarget()?, Matrix3x2::default());
         dc.GetTransform(&mut place);
         dc.SetTarget(on);
-        dc.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
+        dc.SetTransform(&Matrix3x2 { M11: scale.0, M12: 0.0, M21: 0.0, M22: scale.1, M31: 0.0, M32: 0.0 });
         dc.Clear(None);
         let done = draw();
         dc.SetTarget(&target);
@@ -663,6 +666,58 @@ fn pt(p: (f32, f32)) -> Vector2 {
 mod tests {
     use super::*;
 
+    /// The frame as it is painted on a screen of `w` by `h` pixels with this opening, solid; says how much is painted at a point.
+    fn painted(w: u32, h: u32, opening: Rect) -> impl Fn(u32, u32) -> u8 {
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+        use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
+        use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+        let corner = |p: (f32, f32)| Bend { from: p, c1: p, c2: p, to: p };
+        let (r, b) = (opening.right(), opening.bottom());
+        let ring = [(opening.x, opening.y), (r, opening.y), (r, b), (opening.x, b)].map(corner).to_vec();
+        let pixels = (|| unsafe {
+            let mut d3d = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None)?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let dc = factory.CreateDevice(&d3d.unwrap().cast::<IDXGIDevice>()?)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let size = D2D_SIZE_U { width: w, height: h };
+            let how = |what| D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: what,
+                ..Default::default()
+            };
+            let target = dc.CreateBitmap(size, None, 0, &how(D2D1_BITMAP_OPTIONS_TARGET))?;
+            let back = dc.CreateBitmap(size, None, 0, &how(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW))?;
+            let mut frame = Frame::new(&dc, w as i32, h as i32, 1.0)?;
+            dc.SetTarget(&target);
+            dc.BeginDraw();
+            dc.Clear(None);
+            frame.draw(&dc, ring, Colour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, &Pane::at(1.0), 0.0)?;
+            dc.EndDraw(None, None)?;
+            back.CopyFromBitmap(None, &target, None)?;
+            let m = back.Map(D2D1_MAP_OPTIONS_READ)?;
+            let alpha: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| *m.bits.add((y * m.pitch + x * 4 + 3) as usize)).collect();
+            back.Unmap()?;
+            Result::Ok(alpha)
+        })()
+        .expect("Windows can always draw without a graphics card");
+        move |x, y| pixels[(y * w + x) as usize]
+    }
+    #[test]
+    fn a_screen_of_any_size_gets_its_shadow_where_the_frame_is() {
+        // Neither side divides by four, as on screens of 1366 or 1050 pixels. Beside a maximised window the opening reaches the
+        // edge of the screen, and nothing may throw a shadow there.
+        let at = painted(202, 102, Rect { x: 20.0, y: 20.0, w: 182.0, h: 82.0 });
+        assert!(at(20, 60) > 20 && at(100, 20) > 20, "the frame has a shadow: {} {}", at(20, 60), at(100, 20));
+        assert_eq!((at(201, 60), at(100, 101)), (0, 0), "the right and the lower edge");
+        // With the frame all around, what is as far from the one side as from the other looks the same.
+        let at = painted(202, 102, Rect { x: 20.0, y: 20.0, w: 160.0, h: 60.0 });
+        for d in 0..16 {
+            let (l, r, t, b) = (at(20 + d, 50), at(179 - d, 50), at(100, 20 + d), at(100, 79 - d));
+            assert!(l.abs_diff(r) <= 6 && t.abs_diff(b) <= 6, "{d}: {l} {r}, {t} {b}");
+        }
+    }
     #[test]
     fn even_the_clearest_body_has_all_of_the_glass() {
         for (bare, full) in [(BARE, FULL)] {

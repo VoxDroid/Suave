@@ -34,13 +34,15 @@ struct Text {
     h: f32,
     /// From the top of the layout to the middle of its capital letters.
     middle: f32,
+    /// The number of the whole picture it was last wanted for.
+    seen: u32,
 }
 
 /// A picture kept in memory, and on the graphics card only from when it is first drawn until things come to rest. There a
 /// small one takes far more than its size, and on many computers all of it counts twice.
 pub struct Kept {
     picture: Picture,
-    card: OnceCell<Option<ID2D1Bitmap1>>,
+    card: OnceCell<ID2D1Bitmap1>,
 }
 impl Kept {
     pub fn new(picture: Picture) -> Option<Kept> {
@@ -86,6 +88,8 @@ pub struct Gfx {
     even: Option<IDWriteTypography>,
     formats: HashMap<(bool, u32, u32), IDWriteTextFormat>,
     texts: HashMap<(String, u32, u32, u32), Text>,
+    /// Counts the whole pictures, to tell which lines of text are still shown.
+    pictures: u32,
     pub scale: f32,
     /// The size in units, not pixels.
     pub w: f32,
@@ -104,6 +108,8 @@ pub struct Gfx {
 }
 /// Pictures that take turns.
 pub const TURNS: u32 = 3;
+/// So many lines of text are kept laid out before those out of sight are let go.
+const LINES: usize = 160;
 
 const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
 const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
@@ -252,6 +258,7 @@ impl Gfx {
                 even,
                 formats: HashMap::new(),
                 texts: HashMap::new(),
+                pictures: 0,
                 scale,
                 w: w as f32 / scale,
                 h: h as f32 / scale,
@@ -277,9 +284,12 @@ impl Gfx {
     }
     /// `alike`: nothing differs from the one before but what could also be painted with `only`.
     pub fn begin(&mut self, alike: bool) {
-        if self.texts.len() > 700 {
-            self.texts.clear();
+        // Each line kept laid out takes some kilobytes, and clocks and titles bring new ones all day. Those of the last picture
+        // stay; the rest are only kept while they are few.
+        if self.texts.len() > LINES {
+            self.texts.retain(|_, t| t.seen == self.pictures);
         }
+        self.pictures = self.pictures.wrapping_add(1);
         self.alike = if alike { self.alike + 1 } else { 1 };
         self.alpha = 1.0;
         self.parts.clear();
@@ -469,7 +479,11 @@ impl Gfx {
     }
     /// The one of a kept picture that is on the card, put there now if it is not.
     pub fn kept<'a>(&self, k: &'a Kept) -> Option<&'a ID2D1Bitmap1> {
-        k.card.get_or_init(|| self.bitmap(&k.picture)).as_ref()
+        // A failure is not remembered: the card may have room again for the next picture.
+        if k.card.get().is_none() {
+            let _ = k.card.set(self.bitmap(&k.picture)?);
+        }
+        k.card.get()
     }
     pub fn image(&self, b: &ID2D1Bitmap1, r: Rect) {
         unsafe { self.dc.DrawBitmap(b, Some(&quad(r)), self.alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
@@ -588,9 +602,11 @@ impl Gfx {
                 let _ = layout.GetLineMetrics(Some(&mut line), &mut n);
             }
             let middle = if icon { m.height / 2.0 } else { line[0].baseline - self.cut(size).capital * size / 2.0 };
-            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle });
+            self.texts.insert(key.clone(), Text { layout, w: m.widthIncludingTrailingWhitespace, h: m.height, middle, seen: 0 });
         }
-        self.texts.get(&key)
+        let t = self.texts.get_mut(&key)?;
+        t.seen = self.pictures;
+        Some(t)
     }
     pub fn width(&mut self, s: &str, size: f32, weight: u32) -> f32 {
         self.lay(s, size, weight, 20_000.0, false).map_or(0.0, |t| t.w)

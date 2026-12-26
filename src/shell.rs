@@ -1058,8 +1058,11 @@ impl Shell {
     }
     /// Things have come to rest: what only stands by to be quick again goes.
     pub fn tidy(&mut self) {
-        self.icons.values_mut().flatten().for_each(Kept::let_go);
-        self.papers.iter_mut().for_each(|p| p.1.let_go());
+        // Somebody who stops typing for a moment has not left: what an open panel shows stays on the card.
+        if self.open.is_none() {
+            self.icons.values_mut().flatten().for_each(Kept::let_go);
+            self.papers.iter_mut().for_each(|p| p.1.let_go());
+        }
         self.g.rest();
     }
 
