@@ -7,8 +7,6 @@ use crate::shell::Shell;
 use crate::sys::Msg;
 use std::time::{Duration, Instant};
 
-/// The line of the toggle among the settings.
-pub const DAILY: usize = 100;
 /// Not in the first moments, when the network may not be there yet and the start should be light.
 const AFTER_START: Duration = Duration::from_secs(90);
 /// How often to see whether the look of the day is due. It asks GitHub at most once in 24 hours.

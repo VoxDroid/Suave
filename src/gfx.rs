@@ -71,6 +71,8 @@ pub struct Gfx {
     pub h: f32,
     /// Everything is drawn this much visible.
     pub alpha: f32,
+    /// How round the corners of boxes are; 1 as it was made.
+    pub corners: f32,
     local: Matrix3x2,
     frame: Frame,
     /// How many whole pictures in a row were the same but for the parts that `only` paints. The screen takes turns with a few of
@@ -85,6 +87,16 @@ pub const TURNS: u32 = 3;
 const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
 const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
 
+/// The corner of a box as round as was chosen. Circles stay circles, and what is only a few pixels thin keeps its round ends.
+fn corner(w: f32, h: f32, radius: f32, round: f32) -> f32 {
+    let half = (w.min(h) / 2.0).max(0.0);
+    let r = radius.min(half).max(0.0);
+    let circle = (w - h).abs() < 1.0 && r >= half - 0.5;
+    if round == 1.0 || circle || w.min(h) <= 8.0 {
+        return r;
+    }
+    (r * round).clamp(r.min(3.0), half)
+}
 fn quad(r: Rect) -> D2D_RECT_F {
     D2D_RECT_F { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h }
 }
@@ -220,6 +232,7 @@ impl Gfx {
                 w: w as f32 / scale,
                 h: h as f32 / scale,
                 alpha: 1.0,
+                corners: 1.0,
                 local: SAME,
                 frame,
                 alike: 0,
@@ -357,10 +370,11 @@ impl Gfx {
     }
 
     pub fn fill(&self, r: Rect, radius: f32, c: Colour) {
-        let q = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+        let q = corner(r.w, r.h, radius, self.corners);
         unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, self.ink(c)) };
     }
     pub fn ring(&self, r: Rect, radius: f32, width: f32, c: Colour) {
+        let radius = corner(r.w, r.h, radius, self.corners);
         unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: radius, radiusY: radius }, self.ink(c), width, None) };
     }
     fn trace(&self, bends: &[Bend]) -> Result<ID2D1PathGeometry1> {
@@ -437,7 +451,7 @@ impl Gfx {
                     interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                 };
                 let brush = self.dc.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: self.alpha, transform: m }))?;
-                let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+                let q = corner(r.w, r.h, radius, self.corners);
                 self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(r), radiusX: q, radiusY: q }, &brush);
                 Ok(())
             }
@@ -445,12 +459,17 @@ impl Gfx {
         let _ = draw();
     }
 
+    /// Boxes that lie side by side have to meet without a seam, which two soft edges would leave. `false` puts the soft ones back.
+    pub fn crisp(&self, on: bool) {
+        unsafe { self.dc.SetAntialiasMode(if on { D2D1_ANTIALIAS_MODE_ALIASED } else { D2D1_ANTIALIAS_MODE_PER_PRIMITIVE }) };
+    }
     /// Until `unclip`, nothing is drawn outside this box.
     pub fn clip(&self, r: Rect, radius: f32) {
         self.clip_soft(r, radius, 0.0);
     }
     /// The same, but at the lower end it fades out over `soft`.
     pub fn clip_soft(&self, r: Rect, radius: f32, soft: f32) {
+        let radius = corner(r.w, r.h, radius, self.corners);
         let fade = (soft > 0.5).then(|| self.fade(r.bottom() - soft, r.bottom()).ok()).flatten();
         unsafe {
             let mask = self
@@ -583,5 +602,21 @@ impl Drop for Gfx {
         unsafe {
             let _ = CloseHandle(self.ready);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn corners_follow_the_choice_and_circles_stay_round() {
+        assert_eq!(corner(200.0, 60.0, 20.0, 1.0), 20.0);
+        assert_eq!(corner(200.0, 60.0, 20.0, 0.5), 10.0);
+        assert_eq!(corner(200.0, 60.0, 30.0, 1.45), 30.0, "never more than half");
+        assert_eq!(corner(200.0, 60.0, 20.0, 1.45), 29.0);
+        assert_eq!(corner(36.0, 36.0, 18.0, 0.55), 18.0, "a circle");
+        assert_eq!(corner(16.0, 4.0, 2.0, 0.55), 2.0, "a mark");
+        assert_eq!(corner(100.0, 40.0, 4.0, 0.55), 3.0, "never sharp");
+        assert_eq!(corner(100.0, 40.0, 0.0, 1.45), 0.0, "what has no corners stays so");
     }
 }

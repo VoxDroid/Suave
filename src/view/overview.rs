@@ -111,7 +111,7 @@ impl Shell {
                 }
             }
             for (i, cell) in cells.iter().enumerate() {
-                let Some(name) = o.names.get(i) else { continue };
+                let Some(name) = o.names.get(i).filter(|_| self.prefs.names) else { continue };
                 let wide = (self.g.width(name, 13.0, 600) + 28.0).min(cell.w).round();
                 let r = rect((cell.cx() - wide / 2.0).round(), cell.bottom() + (LABEL - 28.0), wide, 28.0);
                 let (back, ink) = if i == o.now {

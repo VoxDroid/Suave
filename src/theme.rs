@@ -102,7 +102,7 @@ mod tests {
     fn every_hue_can_be_read() {
         for dark in [true, false] {
             for h in (0..360).step_by(5) {
-                for s in [0.0, 0.5, 1.0] {
+                for s in [0.0, 0.5, 1.0, crate::prefs::VIVID.1] {
                     let t = Theme::new(dark, h as f32, s);
                     for (a, b, least) in
                         [(t.text, t.body, 7.0), (t.dim, t.body, 4.5), (t.dim, t.raised, 4.5), (t.on_accent, t.accent, 4.5), (t.on_held, t.held, 4.5), (t.accent, t.body, 3.0)]

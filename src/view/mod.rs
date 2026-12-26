@@ -4,11 +4,13 @@ mod bar;
 mod home;
 mod overview;
 mod quick;
+mod settings;
 mod sheet;
 mod start;
 mod whole;
 
 use crate::base::colour::Colour;
+use crate::base::date::{DAYS, MONTHS};
 use crate::base::rect::{rect, Rect};
 use crate::gfx::Align::{self, *};
 pub use whole::PER_ROW;
@@ -80,13 +82,18 @@ mod i {
         SYNC 0xE895
         DOWNLOAD 0xE896
         WARNING 0xE7BA
+        COLOUR 0xE790
+        TOP_BAR 0xE737
+        DOCK 0xE90E
+        DESKS 0xE7C4
+        ABOUT 0xE946
+        SAVE 0xE74E
+        LOAD 0xE8E5
     }
 }
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
 impl Shell {
     pub fn draw(&mut self) -> windows::core::Result<()> {
+        self.g.corners = self.prefs.round;
         if self.quiet && self.g.settled() {
             self.draw_parts();
             return Ok(());
@@ -141,9 +148,15 @@ impl Shell {
             self.headline();
             self.g.done();
         }
+        if self.prefs.seconds && self.ticking > 0 {
+            let r = self.clock_box;
+            self.g.only(rect(r.x, 7.0, r.w, 30.0), body, &pane, glass);
+            self.island();
+            self.g.done();
+        }
         // Every picture that takes a turn has to get the rings as they are now.
-        if self.prefs.meters && self.ringing > 0 {
-            self.g.only(rect(self.rings, 7.0, 64.0, 30.0), body, &pane, glass);
+        if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 {
+            self.g.only(rect(self.rings, 7.0, self.rings_wide(), 30.0), body, &pane, glass);
             self.meters(self.rings);
             self.g.done();
         }

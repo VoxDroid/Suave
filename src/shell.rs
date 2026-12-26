@@ -3,24 +3,25 @@ pub mod overview;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
-use crate::base::find::{address, encode, score};
+use crate::base::find::{address, score};
 use crate::base::rect::Rect;
 use crate::base::sum;
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
 use crate::gfx::Gfx;
-use crate::glass::{plain, Look, Pane};
+use crate::glass::{plain, Look, Pane, CLEAREST, FROSTED};
 use crate::liquid::{Shape, WAVES};
-use crate::motion::{Spring, Swap};
-use crate::newer::{Newer, DAILY};
+use crate::motion::{lerp, Spring, Swap};
+use crate::newer::Newer;
 use crate::os::keys::Key;
 use crate::os::picture::Picture;
 use crate::os::toast::Toast;
 use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
-use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
+use crate::prefs::{Clock, Dock, Material, Mode, Music, Prefs};
 use crate::row::{row, steady, App};
+use crate::settings::{Opt, Settings};
 use crate::sheet::Sheet;
 use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
@@ -38,9 +39,12 @@ pub const HOME_W: f32 = 776.0;
 pub const HOME_H: f32 = 264.0;
 pub const SONG: (f32, f32) = (440.0, 34.0);
 pub const QUICK_W: f32 = 400.0;
-pub const START_W: f32 = 660.0;
+/// The settings come with a list of their pages beside them, and take more room than what is at a glance.
+pub const SETTINGS_W: f32 = 660.0;
 pub const LEVEL: (f32, f32) = (62.0, 250.0);
-pub const COLUMNS: usize = 5;
+/// One app of the grid, and what is left and right of them all.
+pub const APP_W: f32 = 124.0;
+pub const APPS_EDGE: f32 = 20.0;
 pub const CELL: f32 = 104.0;
 pub const ROW: f32 = 54.0;
 /// The field and what is around it.
@@ -59,7 +63,6 @@ pub mod quick {
     pub const NAME: f32 = 38.0;
     pub const SLIDE: f32 = 46.0;
     pub const FOOT: f32 = 56.0;
-    pub const SETS: usize = 10;
     /// One notification, and what is written below the icons.
     pub const NOTE: f32 = 84.0;
     pub const MOST_NEWS: usize = 6;
@@ -91,12 +94,34 @@ pub enum Page {
     Net,
     Blue,
     Sound,
+    /// The first of the settings; the others follow below.
     Look,
     /// The icons of the notification area that are not in the bar.
     Tray,
     News,
     /// Which version this is, and the way to a newer one.
     About,
+    // The other pages of the settings.
+    Bar,
+    Dock,
+    Search,
+    Notes,
+    Desks,
+}
+impl Page {
+    /// The pages of the settings, in the order they are listed.
+    pub const SETTINGS: [Page; 7] = [Page::Look, Page::Bar, Page::Dock, Page::Search, Page::Notes, Page::Desks, Page::About];
+    /// Its place in that list.
+    pub fn setting(self) -> Option<usize> {
+        Page::SETTINGS.iter().position(|p| *p == self)
+    }
+    pub fn wide(self) -> f32 {
+        if self.setting().is_some() {
+            SETTINGS_W
+        } else {
+            QUICK_W
+        }
+    }
 }
 
 /// Everything that can be pointed at.
@@ -143,9 +168,20 @@ pub enum Id {
     App(usize),
     AppMute(usize),
     Join(usize),
-    /// Line and choice in the settings of Suave.
-    Set(usize, usize),
-    Frame,
+    /// A setting and which of its answers, one that is pulled, and the line of colours.
+    Set(Opt, usize),
+    Slide(Opt),
+    Hue,
+    Wallpaper,
+    Preset(usize),
+    SaveLook,
+    LoadLook,
+    Reset,
+    /// Where an address of one's own is written.
+    Own,
+    /// The settings of Windows, from the list of pages.
+    Windows,
+    AllDesks,
     /// The place in Windows where the rest is.
     More,
     Paper(usize),
@@ -177,9 +213,6 @@ pub struct Hit {
     pub note: String,
     pub what: What,
 }
-
-/// The colours that can be chosen instead of the wallpaper's.
-pub const HUES: [u16; 7] = [25, 55, 95, 150, 215, 265, 340];
 
 /// How long a question stands, and how long its answer has to wait: the second half of a double click is no answer.
 const ASKED: Duration = Duration::from_secs(3);
@@ -227,6 +260,7 @@ pub struct Shell {
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
     pub prefs: Prefs,
+    pub settings: Settings,
     pub newer: Newer,
     save_at: Option<Instant>,
     /// For looking at pictures of it: names of windows are left out.
@@ -240,11 +274,14 @@ pub struct Shell {
     to: Theme,
     tint: Spring,
     pub dark: bool,
+    /// What Windows says, which is not what is worn when something else was chosen.
+    pub windows_dark: bool,
     /// 1 for dark, 0 for light, and how much of the body is glass.
     night: Spring,
     pub glass: Spring,
-    hue: f32,
-    strength: f32,
+    /// The colour of the wallpaper, and how much of one it is.
+    pub hue: f32,
+    pub strength: f32,
 
     pub open: Option<Panel>,
     pub pill_w: Spring,
@@ -358,6 +395,8 @@ pub struct Shell {
     pub titled: isize,
     /// Where the title of the window in front stands.
     pub plate: Rect,
+    /// And the pill with the time, which alone is new while its seconds run.
+    pub clock_box: Rect,
     /// How visible the page is that is being drawn, and how far to the side it still is.
     pub veil: (f32, f32),
     /// The point a panel grows from, and how much of its size it has.
@@ -374,6 +413,8 @@ pub struct Shell {
     pub ringing: u32,
     /// The same for the title of the window in front.
     pub titling: u32,
+    /// And for the clock while it shows seconds.
+    pub ticking: u32,
     /// Something small has changed since the last picture.
     unpainted: bool,
     /// What Windows was told about the bars last: their colour and their places.
@@ -422,9 +463,13 @@ impl Shell {
         os::trace("windows");
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
         os::trace("graphics");
-        let dark = os::wishes().dark;
         let prefs = Prefs::load();
-        let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 });
+        let windows_dark = os::wishes().dark;
+        let dark = match prefs.mode {
+            Mode::System => windows_dark,
+            mode => mode == Mode::Dark,
+        };
+        let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
         let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, (BAR * monitor.scale) as i32));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
@@ -451,6 +496,7 @@ impl Shell {
             to: theme,
             tint: Spring::unit(1.0, 9.0),
             dark,
+            windows_dark,
             night: Spring::unit(dark as u8 as f32, 9.0),
             glass: Spring::unit(0.0, 9.0),
             hue: 260.0,
@@ -551,6 +597,7 @@ impl Shell {
             wander: 0.0,
             titled: 0,
             plate: Rect::default(),
+            clock_box: Rect::default(),
             veil: (1.0, 0.0),
             fit: ((0.0, 0.0), 1.0),
             leaf_end: (Page::Main, 0.0),
@@ -567,6 +614,7 @@ impl Shell {
             rings: 0.0,
             ringing: 0,
             titling: 0,
+            ticking: 0,
             unpainted: false,
             swayed: Default::default(),
             humming_only: false,
@@ -576,11 +624,12 @@ impl Shell {
             locked: false,
             wheel: 0,
             newer: Default::default(),
+            settings: Default::default(),
             prefs,
         };
         s.beats = beats(s.monitor.id);
         s.read_clock();
-        s.sys.measure(s.prefs.meters);
+        s.sys.measure(s.prefs.meters || s.prefs.memory);
         s.bar_in.go(1.0);
         s.begin_whole();
         s.choose_glass();
@@ -597,6 +646,11 @@ impl Shell {
     pub fn patience(&self) -> u32 {
         let now = Instant::now();
         let mut left = Duration::from_secs((60 - os::now().rem_euclid(60)) as u64) + Duration::from_millis(30);
+        if self.counting() {
+            // To the next second.
+            let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.subsec_millis());
+            left = Duration::from_millis(1010 - u64::from(into.min(999)));
+        }
         let times = self
             .look_again
             .iter()
@@ -632,6 +686,9 @@ impl Shell {
         let local = os::now();
         if local / 60 != self.now / 60 {
             self.dirty = true;
+        } else if local != self.now && self.counting() {
+            // Only the clock is new: one more than there are pictures, as the next one counts it down before it is painted.
+            (self.unpainted, self.ticking) = (true, crate::gfx::TURNS + 1);
         }
         self.now = local;
         if self.leaving.is_some_and(|t| t <= now || !self.bar_in.moving()) {
@@ -639,7 +696,7 @@ impl Shell {
         }
         if self.save_at.is_some_and(|t| t <= now) {
             self.save_at = None;
-            self.prefs.save();
+            self.save();
         }
         self.whole_tick(now);
         self.newer_tick(now);
@@ -689,6 +746,16 @@ impl Shell {
             self.dirty = true;
         }
     }
+    /// Are the seconds of the clock on the screen?
+    fn counting(&self) -> bool {
+        self.prefs.seconds && !self.hidden && !self.unseen()
+    }
+    /// A tour changes what it likes, and nothing of it is written down.
+    fn save(&self) {
+        if !self.discreet {
+            self.prefs.save();
+        }
+    }
     /// The line of the song waves while it can be seen.
     pub fn waving(&self) -> bool {
         self.open == Some(Panel::Home) && self.track.as_ref().is_some_and(|t| t.playing)
@@ -702,7 +769,8 @@ impl Shell {
         for s in &mut self.slots {
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + GAP);
-            s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + 0.42 * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
+            let most = if self.prefs.magnify { self.prefs.swell } else { 0.0 };
+            s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + most * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
         }
     }
     /// Do what is due, and say whether there is anything to draw.
@@ -713,7 +781,7 @@ impl Shell {
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
-        self.unpainted || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+        self.unpainted || self.ticking > 1 || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
     }
     /// Is there anything else to draw than that?
     pub fn busy(&self) -> bool {
@@ -766,7 +834,7 @@ impl Shell {
     }
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
-        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0;
+        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0;
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
@@ -789,6 +857,7 @@ impl Shell {
         self.quiet = self.is_quiet();
         self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
         self.titling = self.titling.saturating_sub(1);
+        self.ticking = self.ticking.saturating_sub(1);
         self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
@@ -797,11 +866,7 @@ impl Shell {
             // Only now may we step aside for a film over there.
             self.look_soon(0);
         }
-        let pace = match self.prefs.pace {
-            Pace::Calm => 0.68,
-            Pace::Quick => 1.0,
-            Pace::Instant => 3.0,
-        };
+        let pace = self.prefs.pace;
         self.over_step(dt * pace);
         let springs = [
             &mut self.tint,
@@ -897,11 +962,7 @@ impl Shell {
 
     /// As large as was chosen, or as there is room for.
     pub fn icon(&self) -> f32 {
-        let wish: f32 = match self.prefs.icons {
-            Size::Small => 36.0,
-            Size::Medium => 44.0,
-            Size::Large => 54.0,
-        };
+        let wish = self.prefs.icons;
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
         let room = self.g.w - 2.0 * self.prefs.frame - 122.0;
@@ -925,7 +986,7 @@ impl Shell {
             for (i, w) in waves.iter_mut().enumerate() {
                 let far = i as f32 / WAVES as f32;
                 let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
-                *w = loud * 26.0 * (1.0 - far * far) * self.music_in.x * calm;
+                *w = (loud * self.prefs.lively).min(1.2) * 26.0 * (1.0 - far * far) * self.music_in.x * calm;
             }
         }
         let flow = crate::motion::smooth(self.bar_in.x);
@@ -939,6 +1000,7 @@ impl Shell {
             quick: (self.quick_w.x, self.quick_d.x),
             dock: (w, sd.max(dd)),
             level: (self.level_d.x, LEVEL.1),
+            round: self.prefs.round,
         }
     }
     /// How long a page of quick settings is.
@@ -960,8 +1022,7 @@ impl Shell {
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
-                Page::Look => HEAD + SETS as f32 * SET + FOOT,
-                Page::About => HEAD + self.about_h(),
+                Page::Look | Page::Bar | Page::Dock | Page::Search | Page::Notes | Page::Desks | Page::About => self.settings_h(p),
             }
     }
     pub fn quick_h(&self) -> f32 {
@@ -971,8 +1032,16 @@ impl Shell {
     pub fn heard(&self) -> &[sound::Voice] {
         &self.sound.voices[..self.sound.voices.len().min(quick::MOST_APPS)]
     }
+    pub fn columns(&self) -> usize {
+        self.prefs.columns.into()
+    }
+    /// The search is as wide as its grid of apps.
+    pub fn start_wide(&self) -> f32 {
+        self.columns() as f32 * APP_W + 2.0 * APPS_EDGE
+    }
     pub fn start_h(&self) -> f32 {
-        let list = if self.grid { (self.hits.len().div_ceil(COLUMNS) as f32).min(MOST_ROWS) * CELL } else { self.hits.len() as f32 * ROW + 4.0 };
+        // An empty list says so.
+        let list = if self.grid { (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL } else { self.hits.len().max(1) as f32 * ROW + 4.0 };
         18.0 + list + FIELD
     }
     fn covered(&self) -> bool {
@@ -1015,7 +1084,7 @@ impl Shell {
         self.pill_w.go(w);
         self.pill_d.go(d);
         self.quick_w.go(if quick > 0.0 {
-            QUICK_W
+            self.page.wide()
         } else if news {
             NEWS.0
         } else {
@@ -1028,7 +1097,7 @@ impl Shell {
         } else {
             0.0
         });
-        self.start_w.go(if start > 0.0 { START_W } else { self.dock_w });
+        self.start_w.go(if start > 0.0 { self.start_wide() } else { self.dock_w });
         self.start_d.go(if start > 0.0 { self.start_h() } else { 0.0 });
         let wanted = match self.prefs.dock {
             Dock::Always => true,
@@ -1067,7 +1136,7 @@ impl Shell {
         let mut mid = |w_: f32, y0: f32, y1: f32| v.push(((w - w_) / 2.0, y0, (w + w_) / 2.0, y1));
         match self.open {
             Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
-            Some(Panel::Start) => mid(START_W, h - side - self.start_h(), h),
+            Some(Panel::Start) => mid(self.start_wide(), h - side - self.start_h(), h),
             Some(Panel::Sheet) => mid(self.sheet_w(), 0.0, BAR + self.sheet_h()),
             _ => {}
         }
@@ -1087,7 +1156,7 @@ impl Shell {
             v.push(((w - wide) / 2.0, 0.0, (w + wide) / 2.0, SWITCH_H));
         }
         if self.open == Some(Panel::Quick) {
-            v.push((w - side - QUICK_W, 0.0, w, BAR + self.quick_h()));
+            v.push((w - side - self.page.wide(), 0.0, w, BAR + self.quick_h()));
         }
         if self.over_up() {
             // Every click is for it, also beside the miniatures.
@@ -1136,6 +1205,7 @@ impl Shell {
         }
         self.open = p;
         self.seek = None;
+        self.settings.typing = false;
         if was == Some(Panel::Quick) && p != was {
             // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
             let _ = self.sys.sound.send(sound::Cmd::Watch(false));
@@ -1192,6 +1262,10 @@ impl Shell {
         self.page_in.go(1.0);
         self.page_up.set(0.0);
         self.armed = None;
+        self.settings.typing = false;
+        if p.setting().is_some() {
+            self.settings_open();
+        }
         let _ = self.sys.sound.send(sound::Cmd::Watch(p == Page::Sound));
         let _ = self.sys.net.send(net::Cmd::Watch(matches!(p, Page::Net | Page::Blue)));
         if p == Page::News {
@@ -1213,7 +1287,7 @@ impl Shell {
         self.dirty = true;
     }
     /// Something was chosen. It counts at once and is written down a moment later.
-    fn chosen(&mut self) {
+    pub fn kept_chosen(&mut self) {
         self.save_at = Some(Instant::now() + Duration::from_millis(600));
         self.read_clock();
         self.hear();
@@ -1232,44 +1306,6 @@ impl Shell {
             Clock::H24 => true,
         };
     }
-    /// The settings, in the order they are shown.
-    fn set(&mut self, line: usize, n: usize) {
-        fn nth<T: Copy>(all: &[T], n: usize) -> T {
-            all[n.min(all.len() - 1)]
-        }
-        let p = &mut self.prefs;
-        match line {
-            0 => {
-                p.material = nth(Material::ALL, n);
-                self.choose_glass();
-            }
-            1 => {
-                p.hue = (n > 0).then(|| nth(&HUES, n - 1));
-                self.recolour();
-            }
-            2 => p.music = nth(Music::ALL, n),
-            3 => p.pace = nth(Pace::ALL, n),
-            5 => p.dock = nth(Dock::ALL, n),
-            6 => p.icons = nth(Size::ALL, n),
-            7 => p.clock = nth(Clock::ALL, n),
-            8 => {
-                p.meters = !p.meters;
-                self.sys.measure(p.meters);
-            }
-            9 => {
-                p.glide = !p.glide;
-                // The keys for it are ours or not.
-                self.begin_whole();
-            }
-            DAILY => {
-                p.update_daily = !p.update_daily;
-                self.newer_daily();
-            }
-            _ => {}
-        }
-        self.chosen();
-    }
-
     // ---------------------------------------------------------------- windows and apps
 
     /// See which windows there are and what they cover.
@@ -1375,7 +1411,7 @@ impl Shell {
         if to >= n || to == now {
             return;
         }
-        if self.still && self.prefs.glide {
+        if (self.still || self.prefs.at_once) && self.prefs.glide {
             if let Some(d) = &self.links {
                 // No animations are wished: there at once.
                 drop(d.switch(to));
@@ -1441,7 +1477,7 @@ impl Shell {
         self.region.iter().any(|b| x >= b.0 && x < b.2 && y >= b.1 && y < b.3)
     }
     pub fn title(&self) -> String {
-        if self.discreet {
+        if self.discreet || !self.prefs.title {
             return String::new();
         }
         self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| steady(&w.title).to_string()).unwrap_or_default()
@@ -1471,7 +1507,7 @@ impl Shell {
             self.sel = None;
             self.mark = None;
         } else {
-            if q.chars().count() >= 2 {
+            if q.chars().count() >= 2 && self.prefs.files {
                 self.sys.find(self.search, &q);
             } else {
                 self.files.clear();
@@ -1512,13 +1548,13 @@ impl Shell {
         found.sort_by_key(|f| (-f.0, f.1.name.len()));
         out.extend(found.iter().take(5).map(|(_, a)| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) }));
         out.extend(self.files.iter().take(6usize.saturating_sub(out.len())).cloned());
-        let web = match address(q) {
-            Some(u) => Hit { title: q.into(), note: "Open".into(), what: What::Web(u) },
-            None => Hit { title: q.into(), note: "Search the web".into(), what: What::Web(format!("https://www.google.com/search?q={}", encode(q))) },
+        let web = match address(q).filter(|_| self.prefs.web) {
+            Some(u) => Some(Hit { title: q.into(), note: "Open".into(), what: What::Web(u) }),
+            None => self.prefs.web_for(q).map(|u| Hit { title: q.into(), note: "Search the web".into(), what: What::Web(u) }),
         };
-        out.push(web);
+        out.extend(web);
+        self.sel = (!out.is_empty()).then_some(0);
         self.hits = out;
-        self.sel = Some(0);
         for h in self.hits.clone() {
             if let What::App(id) | What::File(id) = &h.what {
                 self.want(id);
@@ -1553,7 +1589,7 @@ impl Shell {
         let i = self.sel.map_or(0, |s| (s as i32 + by).clamp(0, last));
         self.sel = Some(i as usize);
         if self.grid {
-            let y = (i as usize / COLUMNS) as f32 * CELL;
+            let y = (i as usize / self.columns()) as f32 * CELL;
             let (top, room) = (self.scroll.goal, MOST_ROWS * CELL);
             self.scroll.go(if y < top {
                 y
@@ -1566,7 +1602,7 @@ impl Shell {
         self.dirty = true;
     }
     fn most_scroll(&self) -> f32 {
-        ((self.hits.len().div_ceil(COLUMNS) as f32 - MOST_ROWS) * CELL).max(0.0)
+        ((self.hits.len().div_ceil(self.columns()) as f32 - MOST_ROWS) * CELL).max(0.0)
     }
 
     // ---------------------------------------------------------------- what happens
@@ -1658,6 +1694,9 @@ impl Shell {
             Ev::Key(k) => self.key(VIRTUAL_KEY(k)),
             Ev::Char(c) => {
                 self.sheet_type(c);
+                if self.open == Some(Panel::Quick) && self.settings.typing {
+                    self.address_type(c);
+                }
                 if self.open == Some(Panel::Start) && !c.is_control() {
                     self.query.insert(&c.to_string());
                     self.find();
@@ -1672,7 +1711,8 @@ impl Shell {
             Ev::Settings => {
                 self.read_clock();
                 self.monday = ways::monday();
-                let dark = os::wishes().dark;
+                self.windows_dark = os::wishes().dark;
+                let dark = self.wanted_dark();
                 if dark != self.dark {
                     self.dark = dark;
                     self.recolour();
@@ -1709,8 +1749,8 @@ impl Shell {
         let (w, h) = (self.g.w, self.g.h);
         match self.open {
             Some(Panel::Home) => (x - w / 2.0).abs() < HOME_W / 2.0 && y < BAR + HOME_H,
-            Some(Panel::Quick) => x > w - self.prefs.frame - QUICK_W && y > BAR && y < BAR + self.quick_h(),
-            Some(Panel::Start) => (x - w / 2.0).abs() < START_W / 2.0 && y > h - self.prefs.frame - self.start_h(),
+            Some(Panel::Quick) => x > w - self.prefs.frame - self.page.wide() && y > BAR && y < BAR + self.quick_h(),
+            Some(Panel::Start) => (x - w / 2.0).abs() < self.start_wide() / 2.0 && y > h - self.prefs.frame - self.start_h(),
             Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
             None => false,
         }
@@ -1770,10 +1810,8 @@ impl Shell {
                     let _ = self.sys.sound.send(sound::Cmd::Voice(s.exe.clone(), v));
                 }
             }
-            Id::Frame => {
-                self.prefs.frame = (v * prefs::MOST_FRAME).round();
-                self.chosen();
-            }
+            Id::Slide(o) => self.slide_to(o, v),
+            Id::Hue => self.hue_to(v),
             _ => {}
         }
         self.dirty = true;
@@ -1841,10 +1879,13 @@ impl Shell {
         if self.open == Some(Panel::Sheet) {
             return self.sheet_key(k, ctrl, shift);
         }
+        if self.open == Some(Panel::Quick) && self.settings.typing {
+            return self.address_key(k, ctrl, shift);
+        }
         if self.open != Some(Panel::Start) {
             return;
         }
-        let step = if self.grid { COLUMNS as i32 } else { 1 };
+        let step = if self.grid { self.columns() as i32 } else { 1 };
         // In the list the best answer is at the bottom, next to the field.
         let down = if self.grid { step } else { -step };
         match k {
@@ -1884,7 +1925,7 @@ impl Shell {
 
     pub fn act(&mut self, id: Id) {
         // What ends the session asks for a second click.
-        if matches!(id, Id::Restart | Id::Off | Id::Sleep) {
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::Reset) {
             match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
                 Sure::Ask => {
                     self.armed = Some((id, Instant::now() + ASKED));
@@ -1892,7 +1933,7 @@ impl Shell {
                 }
                 Sure::Wait => return,
                 // A tour must not end the day of the one who watches.
-                Sure::Yes if self.discreet => return self.armed = None,
+                Sure::Yes if self.discreet && id != Id::Reset => return self.armed = None,
                 Sure::Yes => self.armed = None,
             }
         }
@@ -1908,6 +1949,8 @@ impl Shell {
                 });
             }
             Id::Island => self.show(Some(Panel::Home)),
+            // The page that is up is already up; clicked in the list of the settings it does not close them.
+            Id::Go(p) if p == self.page && p.setting().is_some() && self.open == Some(Panel::Quick) => {}
             Id::Status(p) | Id::Go(p) => self.quick(p),
             Id::Tray(_) => {}
             Id::News => {
@@ -1937,7 +1980,7 @@ impl Shell {
                 }
                 self.on_key(Key::Choose);
             }
-            Id::Back => self.quick(if self.page == Page::About { Page::Look } else { Page::Main }),
+            Id::Back => self.quick(Page::Main),
             Id::Sheet => self.show(Some(Panel::Sheet)),
             Id::Half(n) => self.sheet_half(n),
             Id::Update => self.newer_click(),
@@ -1995,6 +2038,12 @@ impl Shell {
             }
             Id::Dark => {
                 self.dark = !self.dark;
+                self.windows_dark = self.dark;
+                // One that was chosen for Suave alone goes along.
+                if self.prefs.mode != Mode::System {
+                    self.prefs.mode = if self.dark { Mode::Dark } else { Mode::Light };
+                    self.kept_chosen();
+                }
                 self.recolour();
                 ways::set_dark(self.dark);
             }
@@ -2002,7 +2051,7 @@ impl Shell {
                 self.sound.out.muted = !self.sound.out.muted;
                 let _ = self.sys.sound.send(sound::Cmd::Mute(self.sound.out.muted));
             }
-            Id::Glass => self.set(0, 1 - self.prefs.material.at()),
+            Id::Glass => self.set(Opt::Material, 1 - self.prefs.material.at()),
             Id::Awake => {
                 self.awake = !self.awake;
                 ways::stay_awake(self.awake);
@@ -2034,14 +2083,23 @@ impl Shell {
                     self.settings("ms-availablenetworks:");
                 }
             }
-            Id::Set(line, n) => self.set(line, n),
+            Id::Set(o, n) => self.set(o, n),
+            Id::Wallpaper => self.wallpaper_hue(),
+            Id::Preset(n) => self.preset(n),
+            Id::SaveLook => self.save_look(),
+            Id::LoadLook => self.load_look(),
+            Id::Reset => self.reset(),
+            Id::Own => self.settings.typing = true,
+            Id::Windows => self.settings("ms-settings:"),
+            Id::AllDesks => self.overview(),
             Id::More => self.settings(match self.page {
                 Page::Sound => "ms-settings:sound",
                 Page::Net => "ms-settings:network",
                 Page::Blue => "ms-settings:bluetooth",
                 Page::News => "ms-settings:notifications",
+                Page::Notes => "ms-settings:notifications",
                 Page::About => "https://github.com/VoxDroid/Suave",
-                Page::Main | Page::Look | Page::Tray => "ms-settings:",
+                _ => "ms-settings:",
             }),
             Id::Paper(i) => {
                 if let Some((f, _)) = self.papers.get(i) {
@@ -2065,7 +2123,7 @@ impl Shell {
                 session::shut_down();
             }
             Id::Hit(i) => self.pick(i),
-            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Frame | Id::Seek | Id::Field | Id::Over(_) => {}
+            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) => {}
         }
         self.dirty = true;
     }
@@ -2075,19 +2133,26 @@ impl Shell {
         window::allow();
         os::open(what);
     }
+    /// The glass as it is now: as clear and with as deep a shadow as was chosen.
     pub fn pane(&self) -> Pane {
-        Pane::at(self.night.x)
+        let mut p = Pane::at(self.night.x);
+        let c = self.prefs.clear;
+        p.body = if c > 0.5 { lerp(p.body, CLEAREST, c * 2.0 - 1.0) } else { lerp(FROSTED, p.body, c * 2.0) };
+        // On glass a deeper shadow than it was made with would bring out glass where there is only shadow.
+        let deep = p.shade * self.prefs.shadow;
+        p.shade = lerp(deep, deep.min(p.shade), self.glass.x);
+        p
     }
     /// Glass if it was chosen and can be had. It is laid under the picture before the body gets thin, or the bare screen would
     /// flash through.
-    fn choose_glass(&mut self) {
+    pub fn choose_glass(&mut self) {
         let on = self.prefs.material == Material::Glass && plain().is_none();
         let on = on && self.g.back.tone(self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
         self.glass.go(on as u8 as f32);
         self.dirty = true;
     }
     pub fn recolour(&mut self) {
-        let (h, s) = self.prefs.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
+        let (h, s) = self.colouring();
         self.from = self.from.mix(&self.to, crate::motion::smooth(self.tint.x));
         self.to = Theme::new(self.dark, h, s);
         self.tint.set(0.0);
@@ -2115,6 +2180,7 @@ impl Shell {
 
     pub fn message(&mut self, m: Msg) {
         match m {
+            Msg::Windows(Change::Title) if !self.prefs.title => return,
             Msg::Windows(Change::Title) => {
                 let (now, was) = (window::caption(self.before), self.title());
                 if let Some(w) = self.wins.iter_mut().find(|w| w.id == self.before) {
@@ -2273,7 +2339,7 @@ impl Shell {
                 self.settle();
             }
             Msg::Files(n, v) => {
-                if n == self.search && !self.grid {
+                if n == self.search && !self.grid && self.prefs.files {
                     self.files = v.into_iter().map(|f| Hit { note: if f.folder { "Folder" } else { "File" }.into(), title: f.name, what: What::File(f.path) }).collect();
                     let q = self.query.text.trim().to_string();
                     self.keeping(|s| s.rank(&q));
@@ -2368,7 +2434,7 @@ impl Shell {
     pub fn close(&mut self) {
         self.over = None;
         if self.save_at.take().is_some() {
-            self.prefs.save();
+            self.save();
         }
         self.sys.listen(false);
         self.end_whole();

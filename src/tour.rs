@@ -3,7 +3,7 @@ use crate::base::colour::dominant;
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
 use crate::base::release::Version;
-use crate::newer::{Step, DAILY};
+use crate::newer::Step;
 use crate::os::keys::Key;
 use crate::os::media::Track;
 use crate::os::paper;
@@ -11,8 +11,10 @@ use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
 use crate::os::tray::{Icon, Which};
 use crate::os::update::Release;
+use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
+use crate::settings::Opt;
 use crate::shell::overview::layout::{Win, Zone};
-use crate::shell::{Id, Page, Panel, Shell, What, BAR};
+use crate::shell::{Id, Page, Panel, Shell, What, BAR, SETTINGS_W};
 use crate::sys::Msg;
 use crate::win::{Button, Ev};
 use std::path::PathBuf;
@@ -118,6 +120,49 @@ const TAB: u16 = 0x09;
 const LEFT: u16 = 0x25;
 const RIGHT: u16 = 0x27;
 
+/// The settings as they are made, whatever an earlier run has left.
+fn as_made(s: &mut Shell) {
+    let was = std::mem::take(&mut s.prefs);
+    s.apply(&was);
+}
+/// A few apps in the dock, with windows that nobody has, and the dock up.
+fn docked(s: &mut Shell) {
+    let usual = ["File Explorer", "Terminal", "Notepad", "Calculator", "Paint", "Photos", "Settings"];
+    let found = usual.iter().filter_map(|n| s.apps.apps.iter().find(|a| a.name == *n));
+    let windows = |k: usize| [vec![-1], vec![-1, -2], vec![-1, -2, -3]].get(k).cloned().unwrap_or_default();
+    s.tasks = found.enumerate().map(|(k, a)| crate::row::App { id: a.id.clone(), windows: windows(k) }).collect();
+    s.make_room(&s.tasks.clone());
+    for id in s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>() {
+        s.want(&id);
+    }
+    s.near = true;
+    s.settle();
+}
+fn pointed(s: &mut Shell) {
+    s.mouse = Some((s.g.w / 2.0 - 40.0, s.g.h - 40.0));
+    s.touch();
+}
+/// Click on a slider at `v` of its way.
+fn pull(s: &mut Shell, id: Id, v: f32) -> bool {
+    let Some((_, a, b)) = s.tracks.iter().find(|t| t.0 == id).cloned() else { return false };
+    let Some(r) = s.spots.iter().rev().find(|p| p.0 == id).map(|p| p.1) else { return false };
+    let k = s.monitor.scale;
+    let (x, y) = (((a + (b - a) * v) * k).round() as i32, (r.cy() * k) as i32);
+    for e in [Ev::Move(x, y), Ev::Press(Button::Left, x, y), Ev::Release(Button::Left, x, y)] {
+        s.event(e);
+    }
+    true
+}
+fn set(s: &mut Shell, o: Opt, n: usize) -> bool {
+    s.poke(&Id::Set(o, n))
+}
+/// Every line of the settings can be reached: nothing stands outside the panel.
+fn inside_the_panel(s: &mut Shell) -> bool {
+    let left = s.g.w - s.prefs.frame - SETTINGS_W;
+    let deep = BAR + s.quick_h();
+    let rows = s.spots.iter().filter(|p| matches!(p.0, Id::Set(..) | Id::Slide(_) | Id::Preset(_) | Id::Go(_) | Id::Reset));
+    rows.clone().count() > 7 && rows.filter(|p| p.1.h > 0.0 && p.0 != Id::Go(Page::Main)).all(|p| p.1.x >= left && p.1.right() <= s.g.w && p.1.bottom() <= deep + 1.0)
+}
 fn fits(s: &mut Shell) -> bool {
     s.leaf_end.0 == s.page && (s.leaf_end.1 - s.page_h(s.page)).abs() < 0.5
 }
@@ -696,6 +741,339 @@ impl Tour {
             Check("asked again it goes away", |s| s.over.is_none()),
             Now(|s| s.wear(true)),
             Wait(600),
+            Round("settings"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                as_made(s);
+                s.sys.measure(false);
+                lit(s, true);
+            }),
+            Dress("dusk"),
+            Wait(1500),
+            Part("settings"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Check("the gear leads to the settings", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(70),
+            Shot("60-set-opening"),
+            Wait(900),
+            Shot("61-look"),
+            Check("the look is as deep as it says", fits),
+            Check("all of it stands in the panel", inside_the_panel),
+            Check("the panel takes clicks over its whole width", |s| s.takes(s.g.w - SETTINGS_W + 4.0, BAR + 200.0) && !s.takes(s.g.w - SETTINGS_W - 40.0, BAR + 200.0)),
+            Check("the list leads to the bar", |s| s.poke(&Id::Go(Page::Bar))),
+            Wait(70),
+            Shot("62-turning"),
+            Wait(800),
+            Shot("63-bar"),
+            Check("the bar page is as deep as it says", fits),
+            Check("all of the bar page stands in the panel", inside_the_panel),
+            Check("to the dock", |s| s.poke(&Id::Go(Page::Dock))),
+            Wait(800),
+            Shot("64-dock-page"),
+            Check("the dock page is as deep as it says", fits),
+            Check("to the search", |s| s.poke(&Id::Go(Page::Search))),
+            Wait(800),
+            Shot("65-search-page"),
+            Check("the search page is as deep as it says", fits),
+            Check("to the notifications", |s| s.poke(&Id::Go(Page::Notes))),
+            Wait(800),
+            Shot("66-notes-page"),
+            Check("the notifications page is as deep as it says", fits),
+            Check("to the desktops", |s| s.poke(&Id::Go(Page::Desks))),
+            Wait(800),
+            Shot("67-desks-page"),
+            Check("the desktops page is as deep as it says", fits),
+            Check("to the page about Suave", |s| s.poke(&Id::Go(Page::About))),
+            Wait(800),
+            Shot("68-about-page"),
+            Check("the about page is as deep as it says", fits),
+            Check("the page that is up does not close when its name is clicked", |s| s.poke(&Id::Go(Page::About)) && s.open == Some(Panel::Quick)),
+            // The look: presets, colours, glass, corners.
+            Check("back to the look", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(700),
+            Check("a preset is one click", |s| s.poke(&Id::Preset(1)) && s.prefs.material == Material::Glass),
+            Wait(1200),
+            Shot("69-preset-glass"),
+            Check("another one", |s| s.poke(&Id::Preset(2)) && s.prefs.hue == Some(255) && s.dark),
+            Wait(1200),
+            Shot("70-preset-ink"),
+            Check("a light one", |s| s.poke(&Id::Preset(3)) && !s.dark),
+            Wait(1200),
+            Shot("71-preset-bloom"),
+            Check("the look can be saved", |s| s.poke(&Id::SaveLook) && s.settings.saved),
+            Check("as it was made again", |s| s.poke(&Id::Preset(0)) && s.prefs == Prefs::default()),
+            Wait(1200),
+            Shot("72-preset-suave"),
+            Check("and the saved one loaded", |s| s.poke(&Id::LoadLook) && s.prefs.round > 1.4 && s.prefs.mode == Mode::Light && s.prefs.hue == Some(350)),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Preset(0));
+            }),
+            Wait(900),
+            Check("the line of colours gives an own one", |s| pull(s, Id::Hue, 0.4) && s.prefs.hue.is_some_and(|h| (130..160).contains(&h))),
+            Wait(900),
+            Shot("73-own-colour"),
+            Check("strength can be pulled", |s| pull(s, Id::Slide(Opt::Vivid), 1.0) && s.prefs.vivid > 1.6),
+            Wait(900),
+            Shot("74-vivid"),
+            Check("and the wallpaper's comes back", |s| s.poke(&Id::Wallpaper) && s.prefs.hue.is_none()),
+            Check("light can be chosen", |s| set(s, Opt::Mode, 2) && !s.dark),
+            Wait(900),
+            Check("and as Windows has it", |s| set(s, Opt::Mode, 0) && s.dark == s.windows_dark),
+            Now(|s| lit(s, true)),
+            Wait(900),
+            Check("glass can be had", |s| set(s, Opt::Material, 1) && s.prefs.material == Material::Glass),
+            Wait(700),
+            Check("and made clearer", |s| pull(s, Id::Slide(Opt::Clear), 1.0) && s.pane().body < 0.47),
+            Wait(900),
+            Shot("75-clear-glass"),
+            Now(|s| {
+                set(s, Opt::Material, 0);
+                docked(s);
+            }),
+            Wait(1200),
+            Check("tight corners", |s| pull(s, Id::Slide(Opt::Round), 0.0) && s.prefs.round < 0.6),
+            Check("and a thin frame", |s| pull(s, Id::Slide(Opt::Frame), 0.2) && s.prefs.frame == 4.0),
+            Wait(900),
+            Shot("76-tight"),
+            Check("very round corners", |s| pull(s, Id::Slide(Opt::Round), 1.0) && s.prefs.round > 1.4),
+            Check("a wide frame and a deep shadow", |s| pull(s, Id::Slide(Opt::Frame), 1.0) && pull(s, Id::Slide(Opt::Shadow), 1.0) && s.prefs.shadow > 1.9),
+            Wait(900),
+            Shot("77-round"),
+            Check("instant", |s| pull(s, Id::Slide(Opt::Pace), 1.0) && s.prefs.pace > 2.9),
+            Wait(300),
+            Check("back to how it looked", |s| s.poke(&Id::Preset(0)) && s.prefs.pace == 1.0),
+            // The bar.
+            Check("to the bar again", |s| s.poke(&Id::Go(Page::Bar))),
+            Wait(900),
+            Check("everything in the bar can be turned off", |s| {
+                let all = [Opt::Mark, Opt::Desktops, Opt::Title, Opt::Meters, Opt::Memory, Opt::Network, Opt::Sound, Opt::Bell, Opt::Date];
+                all.iter().all(|o| set(s, *o, 0)) && !s.prefs.mark && !s.prefs.date && !s.prefs.meters
+            }),
+            Wait(900),
+            Shot("78-bar-bare"),
+            Check("and nothing of it takes clicks", |s| {
+                !s.spots.iter().any(|p| matches!(p.0, Id::Logo | Id::Desk(_) | Id::NewDesk | Id::Load | Id::Status(Page::Net | Page::Sound | Page::News)))
+                    && s.spots.iter().any(|p| p.0 == Id::Status(Page::Main))
+            }),
+            Check("one ring alone", |s| set(s, Opt::Memory, 0)),
+            Check("the date in another way", |s| set(s, Opt::Dated, 5) && s.prefs.date && s.prefs.dated == Dated::Iso),
+            Check("and seconds", |s| set(s, Opt::Seconds, 0) && s.prefs.seconds),
+            Wait(900),
+            Shot("79-bar-seconds"),
+            Now(|s| s.show(None)),
+            Wait(1500),
+            // Only the clock is painted while the seconds run.
+            Part("seconds"),
+            Wait(3000),
+            Part("settings"),
+            Shot("80-seconds"),
+            Now(|s| {
+                as_made(s);
+                s.sys.measure(false);
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(700),
+            // The dock.
+            Check("the dock page", |s| s.poke(&Id::Go(Page::Dock))),
+            Wait(800),
+            Check("a larger dock with dots", |s| pull(s, Id::Slide(Opt::Icons), 1.0) && set(s, Opt::Marks, 1) && s.prefs.icons == 64.0 && s.prefs.marks == Marks::Dots),
+            Check("how much it grows can be pulled", |s| pull(s, Id::Slide(Opt::Swell), 1.0) && s.prefs.swell > 0.79),
+            Now(docked),
+            Wait(900),
+            Now(pointed),
+            Wait(700),
+            Shot("81-dock-large"),
+            Check("growing and names can be turned off", |s| set(s, Opt::Magnify, 0) && set(s, Opt::Labels, 0)),
+            Wait(300),
+            Check("then there is no slider for it", |s| !s.tracks.iter().any(|t| t.0 == Id::Slide(Opt::Swell))),
+            Now(|s| {
+                pull(s, Id::Slide(Opt::Icons), 0.0);
+                pointed(s);
+            }),
+            Wait(900),
+            Shot("82-dock-small"),
+            Check("and none grows", |s| s.slots.iter().all(|i| i.size.goal == 1.0)),
+            // The search.
+            Now(|s| {
+                as_made(s);
+                s.sys.measure(false);
+                s.near = false;
+                s.mouse = None;
+                s.settle();
+            }),
+            Check("the search page", |s| s.poke(&Id::Go(Page::Search))),
+            Wait(800),
+            Check("seven apps in a row", |s| set(s, Opt::Columns, 3) && s.prefs.columns == 7),
+            Check("an own address can be chosen", |s| set(s, Opt::Engine, 4) && s.prefs.engine == Engine::Own),
+            Wait(700),
+            Shot("83-own-empty"),
+            Check("the page grows for it", fits),
+            Check("and written", |s| {
+                let ok = s.poke(&Id::Own);
+                "https://search.example.org/a/rather/long/way/to/it?with=words&q=%s".chars().for_each(|c| s.event(Ev::Char(c)));
+                ok && s.settings.typing && s.prefs.own.ends_with("q=%s") && s.prefs.web_for("x").is_some_and(|u| u.starts_with("https://search.example.org/") && u.ends_with("q=x"))
+            }),
+            Wait(500),
+            Shot("84-own-long"),
+            Check("Enter ends the writing", |s| {
+                key(s, ENTER);
+                !s.settings.typing && s.open == Some(Panel::Quick)
+            }),
+            Wait(300),
+            Shot("85-own-written"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(900),
+            Shot("86-seven"),
+            Check("the grid has seven in a row and takes clicks", |s| s.takes(s.g.w / 2.0 - 400.0, s.g.h - 150.0)),
+            Now(|s| s.show(None)),
+            Wait(400),
+            Now(|s| {
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(700),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(500),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Search));
+            }),
+            Wait(700),
+            Check("web and files can be turned off", |s| set(s, Opt::Web, 0) && set(s, Opt::Files, 0) && !s.prefs.web && !s.prefs.files),
+            Wait(500),
+            Shot("87-search-off"),
+            Now(|s| {
+                s.show(Some(Panel::Start));
+                ask(s, "qqzzxx");
+            }),
+            Wait(900),
+            Shot("88-nothing"),
+            Check("nothing is found and nothing is offered", |s| s.hits.is_empty() && s.sel.is_none()),
+            Check("Enter does nothing then", |s| {
+                key(s, ENTER);
+                s.open == Some(Panel::Start)
+            }),
+            Now(|s| {
+                as_made(s);
+                s.sys.measure(false);
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(600),
+            // Notifications and desktops.
+            Check("the notifications page", |s| s.poke(&Id::Go(Page::Notes))),
+            Wait(800),
+            Check("banners can be turned off", |s| set(s, Opt::Banners, 0) && !s.prefs.banners),
+            Wait(500),
+            Shot("89-no-banners"),
+            Now(|s| {
+                s.show(None);
+                s.message(Msg::Toast(Event::New(note(7, "Ana", "Are you coming?"))));
+            }),
+            Wait(600),
+            Check("then none hangs from the bar", |s| s.whole.now.is_none() && !s.takes(s.g.w - 200.0, BAR + 40.0)),
+            Now(|s| {
+                s.whole.unseen = 0;
+                as_made(s);
+                s.sys.measure(false);
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(600),
+            Check("the desktops page", |s| s.poke(&Id::Go(Page::Desks))),
+            Wait(800),
+            Check("there at once", |s| set(s, Opt::Turn, 1) && s.prefs.glide && s.prefs.at_once),
+            Check("or left to Windows", |s| set(s, Opt::Turn, 2) && !s.prefs.glide),
+            Wait(500),
+            Shot("90-windows-turns"),
+            Check("all desktops can be shown from there", |s| s.poke(&Id::AllDesks) && s.over_up()),
+            Wait(900),
+            Now(|s| s.over_drop()),
+            Wait(300),
+            // Back to how it was made asks twice.
+            Now(|s| {
+                s.show(Some(Panel::Quick));
+            }),
+            Wait(900),
+            Now(|s| {
+                s.poke(&Id::Go(Page::Look));
+            }),
+            Wait(600),
+            Now(|s| {
+                s.poke(&Id::Preset(3));
+            }),
+            Wait(600),
+            Check("to the page about Suave again", |s| s.poke(&Id::Go(Page::About))),
+            Wait(800),
+            Check("one click only asks", |s| s.poke(&Id::Reset) && s.prefs.hue == Some(350)),
+            Check("a double click is no answer", |s| s.poke(&Id::Reset) && s.prefs.hue == Some(350)),
+            Wait(900),
+            Shot("91-reset-asks"),
+            Check("the second click does it", |s| s.poke(&Id::Reset) && s.prefs == Prefs::default()),
+            Wait(900),
+            // Light.
+            Now(|s| lit(s, false)),
+            Wait(900),
+            Shot("92-light-about"),
+            Check("light look", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(900),
+            Shot("93-light-look"),
+            Check("light bar", |s| s.poke(&Id::Go(Page::Bar))),
+            Wait(900),
+            Shot("94-light-bar"),
+            Check("light dock", |s| s.poke(&Id::Go(Page::Dock))),
+            Wait(900),
+            Shot("95-light-dock"),
+            Check("light search", |s| s.poke(&Id::Go(Page::Search))),
+            Wait(900),
+            Shot("96-light-search"),
+            Check("light notifications", |s| s.poke(&Id::Go(Page::Notes))),
+            Wait(900),
+            Shot("97-light-notes"),
+            Check("light desktops", |s| s.poke(&Id::Go(Page::Desks))),
+            Wait(900),
+            Shot("98-light-desks"),
+            // As on a screen of 1280 by 720, which 1920 by 1080 is at 150 %. The picture has it in its corner.
+            Now(|s| {
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                lit(s, true);
+                s.settle();
+            }),
+            Check("small look", |s| s.poke(&Id::Go(Page::Look))),
+            Wait(900),
+            Shot("99-small-look"),
+            Check("a long page can be scrolled", |s| s.page_h(s.page) > s.quick_h()),
+            Now(|s| s.event(Ev::Wheel(-1200, ((s.g.w - 200.0) * s.monitor.scale) as i32, (400.0 * s.monitor.scale) as i32))),
+            Wait(900),
+            Shot("99-small-look-end"),
+            Check("to its end", |s| (s.page_up.x - (s.page_h(s.page) - s.quick_h())).abs() < 0.5),
+            Check("the list stays where it was", |s| s.spots.iter().any(|p| p.0 == Id::Go(Page::Bar) && p.1.h > 30.0)),
+            Now(|s| {
+                s.show(None);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
+                as_made(s);
+                s.settle();
+            }),
+            Wait(600),
             Round("update"),
             Until(|s| !s.apps.apps.is_empty()),
             Dress("dusk"),
@@ -753,10 +1131,10 @@ impl Tour {
             Now(|s| told(s, Step::Newest)),
             Wait(700),
             Shot("39-newest"),
-            Check("the day's look can be chosen", |s| s.poke(&Id::Set(DAILY, 0)) && s.prefs.update_daily),
+            Check("the day's look can be chosen", |s| set(s, Opt::Daily, 0) && s.prefs.update_daily),
             Wait(500),
             Shot("40-daily"),
-            Check("and taken back", |s| s.poke(&Id::Set(DAILY, 0)) && !s.prefs.update_daily),
+            Check("and taken back", |s| set(s, Opt::Daily, 0) && !s.prefs.update_daily),
             Now(|s| {
                 s.newer.installed = false;
                 told(s, Step::Out(release(2)));
@@ -776,10 +1154,10 @@ impl Tour {
             Shot("43-light-fetching"),
             Now(|s| told(s, Step::Out(release(3)))),
             Wait(500),
-            Check("back leads to the settings", |s| s.poke(&Id::Back) && s.page == Page::Look),
+            Check("the list leads to the look", |s| s.poke(&Id::Go(Page::Look)) && s.page == Page::Look),
             Wait(600),
             Shot("44-light-look"),
-            Check("and from there to everything", |s| s.poke(&Id::Back) && s.page == Page::Main),
+            Check("back leads to everything", |s| s.poke(&Id::Back) && s.page == Page::Main),
             Wait(600),
             Shot("45-light-main"),
             Now(|s| {

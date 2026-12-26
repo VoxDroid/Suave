@@ -54,6 +54,8 @@ pub struct Shape {
     pub level: (f32, f32),
     /// How deep the lower edge of the bar swings, from the pill outwards on both sides.
     pub waves: [f32; WAVES],
+    /// How round the corners are; 1 as it was made, which is also what nothing means.
+    pub round: f32,
 }
 
 pub const WAVES: usize = 7;
@@ -115,6 +117,9 @@ pub fn outline(s: &Shape) -> Vec<Corner> {
         p.extend([at(c + w + q, b, 24.0), at(c + w - q, b - d, 32.0), at(c - w + q, b - d, 32.0), at(c - w - q, b, 24.0)]);
     }
     p.push(at(l, b, 26.0));
+    if s.round > 0.0 {
+        p.iter_mut().for_each(|c| c.r *= s.round);
+    }
     p
 }
 
@@ -171,13 +176,15 @@ mod tests {
     /// How sharply the line turns, at worst, over any six pixels of it.
     #[test]
     fn nothing_is_ever_sharp() {
+        use crate::prefs::ROUND;
         let calm = [0.0; WAVES];
         let loud = [20.0; WAVES];
-        for (k, w, waves) in (1..=130).flat_map(|k| [(k, 1920.0, calm), (k, 1920.0, loud), (k, 1536.0, loud), (k, 1280.0, loud)]) {
+        let kinds = [(1920.0, calm, 0.0), (1920.0, loud, 0.0), (1536.0, loud, 0.0), (1280.0, loud, 0.0), (1920.0, calm, ROUND.0), (1280.0, loud, ROUND.0), (1920.0, calm, ROUND.1)];
+        for (k, w, waves, round) in (1..=130).flat_map(|k| kinds.map(|(w, waves, round)| (k, w, waves, round))) {
             let d = k as f32 * 2.0;
             // While the sea is up the pill rests.
             let pill = if waves == calm { (300.0 + d, d) } else { (300.0, 0.0) };
-            let s = Shape { w, waves, pill, quick: (210.0 + d, d), dock: (500.0, d), level: (d.min(62.0), 250.0), ..shape() };
+            let s = Shape { w, waves, round, pill, quick: (210.0 + d, d), dock: (500.0, d), level: (d.min(62.0), 250.0), ..shape() };
             let mut line = vec![];
             for b in soften(&outline(&s)) {
                 for i in 0..=40 {

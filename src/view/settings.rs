@@ -1,0 +1,431 @@
+//! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
+use super::*;
+use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music};
+use crate::settings::{answer, stands, Opt, TURNS};
+use crate::shell::quick::*;
+use crate::theme::{oklch, Theme};
+
+const FROM: (f32, f32) = (0.0, -6.0);
+/// The list of pages, and the air between it and the page.
+const LIST: f32 = 176.0;
+const BESIDE: f32 = 16.0;
+/// One name of the list, and from one to the next.
+const ITEM: f32 = 40.0;
+const PITCH: f32 = 42.0;
+/// The back button, the names, and the way to the settings of Windows below them.
+const LIST_H: f32 = HEAD + Page::SETTINGS.len() as f32 * PITCH + 8.0 + ITEM;
+/// A look that is one click away.
+const LOOK_CARD: f32 = 72.0;
+const BUTTON: f32 = 40.0;
+/// A line of small words below what it is about.
+const SAID: f32 = 24.0;
+const CHIP: f32 = 38.0;
+const CHIP_PITCH: f32 = 44.0;
+const FIELD_H: f32 = 36.0;
+/// Between a line and a block of choices that belong to no line of their own.
+const AIR: f32 = 6.0;
+/// How far the slider of a line reaches from its right end.
+const PULLED: f32 = 170.0;
+
+/// The icon and the name of each page, in the order of `Page::SETTINGS`.
+const PAGES: [(char, &str); 7] =
+    [(i::COLOUR, "Look"), (i::TOP_BAR, "Bar"), (i::DOCK, "Dock"), (i::SEARCH, "Search"), (i::BELL, "Notifications"), (i::DESKS, "Desktops"), (i::ABOUT, "About")];
+
+impl Shell {
+    /// How long a page of the settings is, the list beside it counted.
+    pub fn settings_h(&self, page: Page) -> f32 {
+        let body = match page {
+            Page::Look => NAME + LOOK_CARD + 10.0 + BUTTON + SAID + NAME + 3.0 * SET + NAME + 6.0 * SET,
+            Page::Bar => NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
+            Page::Dock => 6.0 * SET,
+            Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
+            Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
+            Page::Desks => SET + SAID + SET + FOOT,
+            Page::About => self.about_h(),
+            _ => 0.0,
+        };
+        (HEAD + body).max(LIST_H)
+    }
+    /// The whole of it: the list, and one page beside it. Says where it ends.
+    pub(super) fn leaf_settings(&mut self, page: Page, p: f32, x: f32, y: f32, up: f32) -> f32 {
+        let list = self.page_list(p, x, y);
+        list.max(self.setting(page, p, x, y, up))
+    }
+    /// The names of the pages.
+    pub(super) fn page_list(&mut self, p: f32, x: f32, y: f32) -> f32 {
+        let t = self.theme;
+        self.part(p, 0, FROM);
+        self.round_button(Id::Back, rect(x, y, 36.0, 36.0), i::LEFT, 12.0, false, true);
+        self.g.text("Settings", rect(x + 48.0, y, LIST - 48.0, 36.0), 17.0, 700, t.text, Left);
+        let top = y + HEAD;
+        // The light glides to the page that is up.
+        let at = self.page.setting().or(self.page_was.setting()).unwrap_or(0);
+        let lit = self.anim(&Id::Go(Page::Look), 6, at as f32 / 10.0, true) * 10.0;
+        self.g.fill(rect(x, top + lit * PITCH, LIST, ITEM), 20.0, t.held);
+        for (k, (page, (glyph, name))) in Page::SETTINGS.into_iter().zip(PAGES).enumerate() {
+            self.part(p, 1 + k / 2, FROM);
+            let r = rect(x, top + k as f32 * PITCH, LIST, ITEM);
+            let id = Id::Go(page);
+            let (hot, down) = self.feel(&id);
+            let near = (1.0 - (k as f32 - lit).abs()).clamp(0.0, 1.0);
+            self.g.fill(r.inset(down * 1.5, down * 1.5), 20.0, t.raised.faint(hot * (1.0 - near)));
+            let ink = t.text.mix(t.on_held, near);
+            self.g.icon(glyph, (r.x + 22.0, r.cy()), 16.0, ink);
+            self.g.text(name, rect(r.x + 44.0, r.y, r.w - 52.0, r.h), 14.0, 600, ink, Left);
+            if page == Page::About {
+                self.news_dot((r.right() - 18.0, r.cy()));
+            }
+            self.spot(&id, r);
+        }
+        let r = rect(x, top + Page::SETTINGS.len() as f32 * PITCH + 8.0, LIST, ITEM);
+        let (hot, down) = self.feel(&Id::Windows);
+        self.g.fill(r.inset(down * 1.5, down * 1.5), 20.0, t.raised.faint(hot));
+        self.g.icon(i::GEAR, (r.x + 22.0, r.cy()), 16.0, t.dim);
+        self.g.text("Windows settings", rect(r.x + 44.0, r.y, r.w - 48.0, r.h), 13.0, 500, t.dim.mix(t.text, hot), Left);
+        self.spot(&Id::Windows, r);
+        r.bottom()
+    }
+    /// One page, beside the list. `up`: how far it is scrolled; the list and the name of the page stay where they are.
+    pub(super) fn setting(&mut self, page: Page, p: f32, x: f32, y: f32, up: f32) -> f32 {
+        let x = x + LIST + BESIDE;
+        let w = SETTINGS_W - 36.0 - LIST - BESIDE;
+        let t = self.theme;
+        self.part(p, 0, FROM);
+        let name = PAGES[page.setting().unwrap_or(0)].1;
+        self.g.text(name, rect(x + 4.0, y, w, 36.0), 17.0, 700, t.text, Left);
+        // What has gone up does not show over the name, and takes no clicks there.
+        let under = y + HEAD - 6.0;
+        if up > 0.5 {
+            self.g.clip(rect(x - 12.0, under, w + 24.0, self.g.h), 8.0);
+        }
+        let spots = self.spots.len();
+        let top = y - up + HEAD;
+        let end = match page {
+            Page::Bar => self.set_bar(p, x, top, w),
+            Page::Dock => self.set_dock(p, x, top, w),
+            Page::Search => self.set_search(p, x, top, w),
+            Page::Notes => self.set_notes(p, x, top, w),
+            Page::Desks => self.set_desks(p, x, top, w),
+            Page::About => self.leaf_about(p, x, top, w),
+            _ => self.set_look(p, x, top, w),
+        };
+        if up > 0.5 {
+            self.g.unclip();
+            for s in self.spots.iter_mut().skip(spots) {
+                let cut = (under - s.1.y).clamp(0.0, s.1.h);
+                (s.1.y, s.1.h) = (s.1.y + cut, s.1.h - cut);
+            }
+        }
+        end + up
+    }
+
+    // ---------------------------------------------------------------- the lines
+
+    fn word(&mut self, words: &str, x: f32, y: f32, w: f32) {
+        let t = self.theme;
+        self.g.text(words, rect(x + 4.0, y, w, SET), 14.0, 500, t.text, Left);
+    }
+    fn said(&mut self, words: &str, x: f32, y: f32, w: f32) -> f32 {
+        let t = self.theme;
+        self.g.text(words, rect(x + 4.0, y, w - 8.0, SAID), 12.0, 500, t.dim, Left);
+        y + SAID
+    }
+    /// What draws nothing that can be clicked while it has no say, and is paler then.
+    fn muted(&mut self, live: bool, draw: impl FnOnce(&mut Self)) {
+        let (a, spots, tracks) = (self.g.alpha, self.spots.len(), self.tracks.len());
+        if !live {
+            self.g.alpha = a * 0.4;
+        }
+        draw(self);
+        self.g.alpha = a;
+        if !live {
+            self.spots.truncate(spots);
+            self.tracks.truncate(tracks);
+        }
+    }
+    fn choose(&mut self, o: Opt, label: &str, words: &[&str], x: f32, y: f32, w: f32) -> f32 {
+        self.word(label, x, y, w / 2.0);
+        let on = answer(&self.prefs, o);
+        self.segment(o, x + w, y, words, on);
+        y + SET
+    }
+    fn switch_line(&mut self, o: Opt, label: &str, on: bool, x: f32, y: f32, w: f32) -> f32 {
+        self.word(label, x, y, w - 60.0);
+        self.toggle(o, x + w, y, on);
+        self.spot(&Id::Set(o, 0), rect(x, y, w, SET));
+        y + SET
+    }
+    fn pull_line(&mut self, o: Opt, label: &str, live: bool, x: f32, y: f32, w: f32) -> f32 {
+        let (v, value) = stands(&self.prefs, o);
+        self.muted(live, |s| {
+            let t = s.theme;
+            s.word(label, x, y, w - PULLED - 76.0);
+            let v = s.anim(&Id::Slide(o), 3, v, true);
+            s.g.text(&value, rect(x + w - PULLED - 70.0, y, 56.0, SET), 13.0, 600, t.dim, Right);
+            s.thin(Id::Slide(o), x + w - PULLED, x + w - 4.0, y + SET / 2.0, v);
+        });
+        y + SET
+    }
+    /// Choices side by side, `n` in a row. What is on is filled and has a mark.
+    fn chips(&mut self, all: &[(Id, &str, bool)], n: usize, x: f32, y: f32, w: f32) -> f32 {
+        let t = self.theme;
+        let wide = (w - 6.0 * (n - 1) as f32) / n as f32;
+        for (k, (id, words, on)) in all.iter().enumerate() {
+            let r = rect(x + (k % n) as f32 * (wide + 6.0), y + (k / n) as f32 * CHIP_PITCH, wide, CHIP);
+            let (hot, down) = self.feel(id);
+            let o = self.anim(id, 2, *on as u8 as f32, false);
+            self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(CHIP / 2.0, 12.0, o.max(down)), t.raised.mix(t.higher, hot).mix(t.held, o));
+            let ink = t.text.mix(t.on_held, o);
+            // The words make way for the mark.
+            let long = self.g.width(words, 13.0, 600).min(r.w - 36.0);
+            let left = r.cx() - long / 2.0 + 9.0 * o;
+            self.g.text(words, rect(left, r.y, long + 2.0, r.h), 13.0, 600, ink, Left);
+            let a = self.g.alpha;
+            self.g.alpha = a * o;
+            self.g.icon(i::CHECK, (left - 11.0, r.cy()), 11.0, ink);
+            self.g.alpha = a;
+            self.spot(id, r);
+        }
+        y + all.len().div_ceil(n) as f32 * CHIP_PITCH
+    }
+    fn action(&mut self, id: Id, r: Rect, glyph: char, words: &str, strong: f32) {
+        let t = self.theme;
+        let (hot, down) = self.feel(&id);
+        self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(r.h / 2.0, 13.0, down.max(strong)), t.raised.mix(t.higher, hot).mix(t.accent, strong));
+        let ink = t.text.mix(t.on_accent, strong);
+        let long = self.g.width(words, 13.0, 600).min(r.w - 40.0);
+        let left = (r.cx() - (long + 24.0) / 2.0).round();
+        self.g.icon(glyph, (left + 7.0, r.cy()), 14.0, ink);
+        self.g.text(words, rect(left + 24.0, r.y, long + 2.0, r.h), 13.0, 600, ink, Left);
+        self.spot(&id, r);
+    }
+
+    // ---------------------------------------------------------------- the pages
+
+    fn set_look(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        self.part(p, 1, FROM);
+        y = self.group("Looks", "", x, y, w);
+        let wide = (w - 8.0 * 3.0) / 4.0;
+        for n in 0..prefs::PRESETS.len() {
+            self.preset_card(n, rect(x + n as f32 * (wide + 8.0), y, wide, LOOK_CARD));
+        }
+        y += LOOK_CARD + 10.0;
+        let c = rect(x, y, w, BUTTON).split(2, 8.0);
+        self.action(Id::SaveLook, c[0], i::SAVE, "Save this look", 0.0);
+        let saved = self.settings.saved;
+        self.muted(saved, |s| s.action(Id::LoadLook, c[1], i::LOAD, "Load saved look", 0.0));
+        y += BUTTON;
+        let said = self.settings.said.unwrap_or("A saved look is one file, look.toml, beside your settings");
+        y = self.said(said, x, y, w);
+
+        self.part(p, 2, FROM);
+        y = self.group("Colour", if self.prefs.hue.is_none() { "From the wallpaper" } else { "Your own" }, x, y, w);
+        self.hue_line(x, y, w);
+        y += SET;
+        y = self.pull_line(Opt::Vivid, "Strength", true, x, y, w);
+        y = self.choose(Opt::Mode, "Dark or light", Mode::WORDS, x, y, w);
+
+        self.part(p, 3, FROM);
+        y = self.group("Glass and shape", "", x, y, w);
+        y = self.choose(Opt::Material, "Material", Material::WORDS, x, y, w);
+        y = self.pull_line(Opt::Clear, "Clearness", self.prefs.material == Material::Glass, x, y, w);
+        y = self.pull_line(Opt::Round, "Round corners", true, x, y, w);
+        y = self.pull_line(Opt::Shadow, "Shadow", true, x, y, w);
+        y = self.pull_line(Opt::Frame, "Frame", true, x, y, w);
+        self.pull_line(Opt::Pace, "Speed", true, x, y, w)
+    }
+    /// A small picture of what a look is like, and its name.
+    fn preset_card(&mut self, n: usize, r: Rect) {
+        let t = self.theme;
+        let look = self.prefs.preset(n);
+        let id = Id::Preset(n);
+        let (hot, down) = self.feel(&id);
+        let on = self.anim(&id, 2, (look == self.prefs) as u8 as f32, false);
+        let r = r.inset(down * 1.5, down * 1.5);
+        self.g.fill(r, 18.0, t.raised.mix(t.higher, hot).mix(t.held, on));
+        let dark = look.mode == Mode::Dark || look.mode == Mode::System && self.windows_dark;
+        let (hue, strength) = look.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
+        let theirs = Theme::new(dark, hue, strength * look.vivid);
+        // Its own corners, though all corners are as round as the present look says.
+        let round = 11.0 * look.round / self.prefs.round;
+        let face = rect(r.x + 6.0, r.y + 6.0, r.w - 12.0, 40.0);
+        self.g.fill(face, round, theirs.body);
+        if look.material == Material::Glass {
+            self.g.ring(face.inset(1.0, 1.0), round, 1.5, theirs.text.faint(0.35));
+        }
+        self.g.fill(rect(face.x + 9.0, face.y + 10.0, face.w - 18.0, 8.0), 4.0, theirs.higher);
+        self.g.fill(rect(face.x + 9.0, face.y + 23.0, 30.0, 8.0), 4.0, theirs.accent);
+        self.g.fill(rect(face.right() - 17.0, face.y + 23.0, 8.0, 8.0), 4.0, theirs.dim);
+        self.g.text(prefs::PRESETS[n], rect(r.x, r.y + 49.0, r.w, 18.0), 13.0, 600, t.text.mix(t.on_held, on), Centre);
+        self.spot(&id, r);
+    }
+    /// The wallpaper's own colour, and then a line of all of them.
+    fn hue_line(&mut self, x: f32, y: f32, w: f32) {
+        let t = self.theme;
+        let id = Id::Wallpaper;
+        let (hot, down) = self.feel(&id);
+        let from_paper = self.anim(&id, 2, self.prefs.hue.is_none() as u8 as f32, false);
+        let c = (x + 18.0, y + SET / 2.0);
+        let s = 24.0 + hot * 2.0 - down * 2.0;
+        let dot = rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s);
+        match self.papers.iter().find(|q| q.0.eq_ignore_ascii_case(&self.paper)) {
+            Some(b) => self.g.cover(&b.1, dot, s / 2.0),
+            None => self.g.fill(dot, s / 2.0, oklch(0.6, 0.1, self.hue)),
+        }
+        self.g.ring(rect(c.0 - 15.0, c.1 - 15.0, 30.0, 30.0), 15.0, 2.0, t.accent.faint(from_paper));
+        self.spot(&id, rect(x, y, 36.0, SET));
+
+        let line = rect(x + 44.0, c.1 - 10.0, w - 48.0, 20.0);
+        let (a, b) = (line.x + 11.0, line.right() - 11.0);
+        let (light, chroma) = if self.dark { (0.80, 0.115) } else { (0.62, 0.13) };
+        let chroma = chroma * self.prefs.vivid.min(1.2);
+        // Pieces of plain colour side by side; there are enough of them to read as one line.
+        const PIECES: usize = 36;
+        let piece = line.w / PIECES as f32;
+        self.g.clip(line, 10.0);
+        self.g.crisp(true);
+        for k in 0..PIECES {
+            let at = line.x + (k as f32 + 0.5) * piece;
+            let hue = ((at - a) / (b - a)).clamp(0.0, 1.0) * 359.0;
+            self.g.fill(rect(line.x + k as f32 * piece, line.y, piece, line.h), 0.0, oklch(light, chroma, hue));
+        }
+        self.g.crisp(false);
+        self.g.unclip();
+        if let Some(h) = self.prefs.hue {
+            let (hot, down) = self.feel(&Id::Hue);
+            let at = lerp(a, b, f32::from(h) / 359.0);
+            let s = 22.0 + hot * 2.0 + down * 2.0;
+            self.g.fill(rect(at - s / 2.0, c.1 - s / 2.0, s, s), s / 2.0, t.text);
+            self.g.fill(rect(at - s / 2.0 + 3.0, c.1 - s / 2.0 + 3.0, s - 6.0, s - 6.0), s / 2.0, oklch(light, chroma, h.into()));
+        }
+        self.spot(&Id::Hue, line.inset(0.0, -10.0));
+        self.tracks.push((Id::Hue, a, b));
+    }
+
+    fn set_bar(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let q = self.prefs.clone();
+        self.part(p, 1, FROM);
+        y = self.group("In the bar", "", x, y, w);
+        let shown = [
+            (Opt::Mark, "Mark", q.mark),
+            (Opt::Desktops, "Desktops", q.desktops),
+            (Opt::Title, "Window title", q.title),
+            (Opt::Meters, "Processor", q.meters),
+            (Opt::Memory, "Memory", q.memory),
+            (Opt::Network, "Network", q.network),
+            (Opt::Sound, "Sound", q.sound),
+            (Opt::Bell, "Notifications", q.bell),
+            (Opt::Date, "Date", q.date),
+        ]
+        .map(|(o, words, on)| (Id::Set(o, 0), words, on));
+        y = self.chips(&shown, 3, x, y, w);
+        self.part(p, 2, FROM);
+        y = self.group("Time and date", "", x, y, w);
+        y = self.choose(Opt::Clock, "Clock", Clock::WORDS, x, y, w);
+        y = self.switch_line(Opt::Seconds, "Seconds", q.seconds, x, y, w);
+        // Today, written in every way. Choosing one also shows the date again.
+        let today = self.today();
+        let ways: Vec<String> = Dated::ALL.iter().map(|d| d.write(today)).collect();
+        let ways: Vec<(Id, &str, bool)> = ways.iter().enumerate().map(|(n, s)| (Id::Set(Opt::Dated, n), s.as_str(), q.date && q.dated.at() == n)).collect();
+        y = self.chips(&ways, 3, x, y + AIR, w);
+        self.part(p, 3, FROM);
+        y = self.group("Music", "", x, y, w);
+        y = self.choose(Opt::Music, "While it plays", Music::WORDS, x, y, w);
+        self.pull_line(Opt::Lively, "Liveliness", true, x, y, w)
+    }
+    fn set_dock(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let q = self.prefs.clone();
+        self.part(p, 1, FROM);
+        y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);
+        y = self.pull_line(Opt::Icons, "Size", true, x, y, w);
+        self.part(p, 2, FROM);
+        y = self.switch_line(Opt::Magnify, "Grow under the pointer", q.magnify, x, y, w);
+        y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);
+        self.part(p, 3, FROM);
+        y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
+        self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w)
+    }
+    fn set_search(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let q = self.prefs.clone();
+        self.part(p, 1, FROM);
+        y = self.choose(Opt::Columns, "Apps in a row", &["4", "5", "6", "7"], x, y, w);
+        y = self.switch_line(Opt::Files, "Find files", q.files, x, y, w);
+        y = self.switch_line(Opt::Web, "Offer the web", q.web, x, y, w);
+        self.part(p, 2, FROM);
+        y = self.group("Search engine", "", x, y, w);
+        let engines: Vec<(Id, &str, bool)> = Engine::WORDS.iter().enumerate().map(|(n, s)| (Id::Set(Opt::Engine, n), *s, q.engine.at() == n)).collect();
+        let from = y;
+        self.muted(q.web, |s| _ = s.chips(&engines, 3, x, from, w));
+        y += 2.0 * CHIP_PITCH;
+        if q.engine == Engine::Own {
+            self.part(p, 3, FROM);
+            self.address_field(rect(x, y, w, FIELD_H));
+            y += FIELD_H + 4.0;
+            let words = if prefs::own_fits(&q.own) { "%s stands for the words" } else { "An address with https:// and %s for the words; till then, Google" };
+            y = self.said(words, x, y, w);
+        }
+        y
+    }
+    /// Where an address of one's own is written.
+    fn address_field(&mut self, r: Rect) {
+        let t = self.theme;
+        let typing = self.settings.typing;
+        let (hot, _) = self.feel(&Id::Own);
+        self.g.fill(r, r.h / 2.0, t.raised.mix(t.higher, if typing { 0.0 } else { hot }));
+        if typing {
+            self.g.ring(r.inset(1.0, 1.0), r.h / 2.0 - 1.0, 2.0, t.accent);
+        }
+        let text = rect(r.x + 16.0, r.y, r.w - 32.0, r.h);
+        let q = self.settings.address.clone();
+        let caret = self.g.width(q.before(q.caret), 14.0, 500);
+        // What is longer than the field moves along with the caret.
+        let off = if typing { (caret - text.w + 4.0).max(0.0) } else { 0.0 };
+        if q.is_empty() {
+            self.g.text("https://example.org/search?q=%s", text.moved(if typing { 5.0 } else { 0.0 }, 0.0), 14.0, 500, t.dim, Left);
+        } else {
+            self.g.clip(Rect { x: text.x - 2.0, w: text.w + 4.0, ..text }, 0.0);
+            let (a, b) = q.range();
+            if typing && a != b {
+                let (from, to) = (self.g.width(q.before(a), 14.0, 500), self.g.width(q.before(b), 14.0, 500));
+                self.g.fill(rect(text.x + from - off, r.y + 8.0, to - from, 20.0), 5.0, t.held);
+            }
+            // While it is written all of it is laid out; otherwise it ends in dots.
+            let all = if typing { self.g.width(&q.text, 14.0, 500) + 4.0 } else { text.w };
+            self.g.text(&q.text, Rect { x: text.x - off, w: all.max(text.w), ..text }, 14.0, 500, t.text, Left);
+            self.g.unclip();
+        }
+        if typing {
+            self.g.fill(rect(text.x + (caret - off).round(), r.y + 10.0, 2.0, 16.0), 1.0, t.accent);
+        }
+        self.spot(&Id::Own, r);
+    }
+    fn set_notes(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let banners = self.prefs.banners;
+        self.part(p, 1, FROM);
+        y = self.switch_line(Opt::Banners, "Show them as they arrive", banners, x, y, w);
+        let from = y;
+        self.muted(banners, |s| _ = s.choose(Opt::Stays, "Each stays for", &["3 s", "5 s", "10 s", "20 s"], x, from, w));
+        y += SET;
+        self.part(p, 2, FROM);
+        // Two lines of one sentence, closer than two of them would be.
+        self.said("Do not disturb, and which apps may say something,", x, y + 3.0, w);
+        self.said("are chosen in Windows.", x, y + 21.0, w);
+        y += 2.0 * SAID;
+        self.foot(p, 3, "Notification settings of Windows", x, y, w)
+    }
+    fn set_desks(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        self.part(p, 1, FROM);
+        y = self.choose(Opt::Turn, "Changing desktops", &TURNS, x, y, w);
+        let words = match answer(&self.prefs, Opt::Turn) {
+            0 => "The windows glide; the wallpaper and the bar stay",
+            1 => "The other desktop is there at once",
+            _ => "Left to Windows, which moves the whole screen",
+        };
+        y = self.said(words, x, y, w);
+        self.part(p, 2, FROM);
+        y = self.switch_line(Opt::Names, "Names in all desktops", self.prefs.names, x, y, w);
+        self.part(p, 3, FROM);
+        self.action(Id::AllDesks, rect(x, y + 12.0, w, FOOT - 12.0), i::DESKS, "Show all desktops", 0.0);
+        y + FOOT
+    }
+}

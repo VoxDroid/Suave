@@ -1,0 +1,405 @@
+//! What happens when something is chosen in the settings: it counts at once. What there is to choose is in `prefs`, how it looks in
+//! `view/settings`.
+use crate::base::field::{Field, To};
+use crate::os::clip;
+use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music, Prefs, OWN_LONGEST};
+use crate::shell::Shell;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// Something that can be chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Opt {
+    Material,
+    Mode,
+    Vivid,
+    Clear,
+    Round,
+    Shadow,
+    Frame,
+    Pace,
+    Mark,
+    Desktops,
+    Title,
+    Date,
+    Meters,
+    Memory,
+    Network,
+    Sound,
+    Bell,
+    Clock,
+    Seconds,
+    Dated,
+    Music,
+    Lively,
+    Dock,
+    Icons,
+    Magnify,
+    Swell,
+    Labels,
+    Marks,
+    Columns,
+    Files,
+    Web,
+    Engine,
+    Banners,
+    Stays,
+    Turn,
+    Names,
+    Daily,
+}
+
+/// How Suave changes desktops, as it is offered.
+pub const TURNS: [&str; 3] = ["Glide", "At once", "Windows"];
+
+/// The speed in the middle of its slider is the one it was made with; calm on one side, instant on the other.
+pub fn pace_at(v: f32) -> f32 {
+    let ((slow, fast), v) = (prefs::PACE, v.clamp(0.0, 1.0));
+    let p = if v < 0.5 { slow + (1.0 - slow) * v * 2.0 } else { 1.0 + (fast - 1.0) * (v - 0.5) * 2.0 };
+    (p * 100.0).round() / 100.0
+}
+pub fn pace_of(p: f32) -> f32 {
+    let (slow, fast) = prefs::PACE;
+    let p = p.clamp(slow, fast);
+    if p < 1.0 {
+        (p - slow) / (1.0 - slow) / 2.0
+    } else {
+        0.5 + (p - 1.0) / (fast - 1.0) / 2.0
+    }
+}
+pub fn pace_word(p: f32) -> &'static str {
+    match p {
+        p if p < 0.85 => "Calm",
+        p if p < 1.25 => "Quick",
+        p if p < 2.4 => "Brisk",
+        _ => "Instant",
+    }
+}
+
+fn along((low, high): (f32, f32), v: f32) -> f32 {
+    low + (high - low) * v.clamp(0.0, 1.0)
+}
+fn part((low, high): (f32, f32), x: f32) -> f32 {
+    ((x - low) / (high - low)).clamp(0.0, 1.0)
+}
+/// A slider at `v`, from 0 to 1. Steps are whole hundredths, so that what is shown is what counts.
+pub fn slid(p: &mut Prefs, o: Opt, v: f32) {
+    // To hundredths again afterwards, or the top of a range would end a hair above it.
+    let step = |x: f32, s: f32| ((x / s).round() * s * 100.0).round() / 100.0;
+    match o {
+        Opt::Vivid => p.vivid = step(along(prefs::VIVID, v), 0.05),
+        Opt::Clear => p.clear = step(v.clamp(0.0, 1.0), 0.05),
+        Opt::Round => p.round = step(along(prefs::ROUND, v), 0.05),
+        Opt::Shadow => p.shadow = step(along(prefs::SHADOW, v), 0.1),
+        Opt::Frame => p.frame = (v.clamp(0.0, 1.0) * prefs::MOST_FRAME).round(),
+        Opt::Pace => p.pace = pace_at(v),
+        Opt::Lively => p.lively = step(along(prefs::LIVELY, v), 0.1),
+        Opt::Icons => p.icons = step(along(prefs::ICONS, v), 2.0),
+        Opt::Swell => p.swell = step(along(prefs::SWELL, v), 0.02),
+        _ => {}
+    }
+}
+/// Where that slider stands, and what is written beside it.
+pub fn stands(p: &Prefs, o: Opt) -> (f32, String) {
+    let percent = |x: f32| format!("{} %", (x * 100.0).round());
+    match o {
+        Opt::Vivid => (part(prefs::VIVID, p.vivid), percent(p.vivid)),
+        Opt::Clear => (p.clear, percent(p.clear)),
+        Opt::Round => (part(prefs::ROUND, p.round), percent(p.round)),
+        Opt::Shadow => (part(prefs::SHADOW, p.shadow), percent(p.shadow)),
+        Opt::Frame => (p.frame / prefs::MOST_FRAME, format!("{}", p.frame.round())),
+        Opt::Pace => (pace_of(p.pace), pace_word(p.pace).into()),
+        Opt::Lively => (part(prefs::LIVELY, p.lively), percent(p.lively)),
+        Opt::Icons => (part(prefs::ICONS, p.icons), format!("{}", p.icons.round())),
+        // Said as how much larger the icon under the pointer gets.
+        Opt::Swell => (part(prefs::SWELL, p.swell), percent(p.swell)),
+        _ => (0.0, String::new()),
+    }
+}
+/// The `n`th answer to a question, or the other way round for what is on or off.
+pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
+    let flip = |b: &mut bool| *b = !*b;
+    match o {
+        Opt::Material => p.material = Material::nth(n),
+        Opt::Mode => p.mode = Mode::nth(n),
+        Opt::Mark => flip(&mut p.mark),
+        Opt::Desktops => flip(&mut p.desktops),
+        Opt::Title => flip(&mut p.title),
+        Opt::Date => flip(&mut p.date),
+        Opt::Meters => flip(&mut p.meters),
+        Opt::Memory => flip(&mut p.memory),
+        Opt::Network => flip(&mut p.network),
+        Opt::Sound => flip(&mut p.sound),
+        Opt::Bell => flip(&mut p.bell),
+        Opt::Clock => p.clock = Clock::nth(n),
+        Opt::Seconds => flip(&mut p.seconds),
+        Opt::Dated => (p.dated, p.date) = (Dated::nth(n), true),
+        Opt::Music => p.music = Music::nth(n),
+        Opt::Dock => p.dock = Dock::nth(n),
+        Opt::Magnify => flip(&mut p.magnify),
+        Opt::Labels => flip(&mut p.labels),
+        Opt::Marks => p.marks = Marks::nth(n),
+        Opt::Columns => p.columns = (prefs::COLUMNS.0 + n as u8).min(prefs::COLUMNS.1),
+        Opt::Files => flip(&mut p.files),
+        Opt::Web => flip(&mut p.web),
+        Opt::Engine => p.engine = Engine::nth(n),
+        Opt::Banners => flip(&mut p.banners),
+        Opt::Stays => p.stays = prefs::STAYS[n.min(prefs::STAYS.len() - 1)],
+        Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
+        Opt::Names => flip(&mut p.names),
+        Opt::Daily => flip(&mut p.update_daily),
+        _ => {}
+    }
+}
+/// Which answer counts.
+pub fn answer(p: &Prefs, o: Opt) -> usize {
+    match o {
+        Opt::Material => p.material.at(),
+        Opt::Mode => p.mode.at(),
+        Opt::Clock => p.clock.at(),
+        Opt::Dated => p.dated.at(),
+        Opt::Music => p.music.at(),
+        Opt::Dock => p.dock.at(),
+        Opt::Marks => p.marks.at(),
+        Opt::Columns => (p.columns - prefs::COLUMNS.0) as usize,
+        Opt::Engine => p.engine.at(),
+        Opt::Stays => (0..prefs::STAYS.len()).min_by(|a, b| (prefs::STAYS[*a] - p.stays).abs().total_cmp(&(prefs::STAYS[*b] - p.stays).abs())).unwrap_or(1),
+        Opt::Turn if !p.glide => 2,
+        Opt::Turn => p.at_once as usize,
+        _ => 0,
+    }
+}
+
+/// What the settings keep while they are open.
+#[derive(Default)]
+pub struct Settings {
+    /// The address of one's own, as it is being written.
+    pub address: Field,
+    pub typing: bool,
+    /// A saved look is there to be loaded.
+    pub saved: bool,
+    /// What saving or loading came to.
+    pub said: Option<&'static str>,
+}
+
+impl Shell {
+    /// Dark or light: as chosen, or as Windows is.
+    pub fn wanted_dark(&self) -> bool {
+        match self.prefs.mode {
+            Mode::System => self.windows_dark,
+            Mode::Dark => true,
+            Mode::Light => false,
+        }
+    }
+    /// The colour of everything and how strong it is.
+    pub fn colouring(&self) -> (f32, f32) {
+        let (h, s) = self.prefs.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
+        (h, s * self.prefs.vivid)
+    }
+    /// The settings have changed from `was`: see to whatever that touches, and write them down a moment later.
+    pub fn apply(&mut self, was: &Prefs) {
+        self.prefs.kept();
+        let p = self.prefs.clone();
+        if p.mode != was.mode {
+            self.dark = self.wanted_dark();
+        }
+        if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) {
+            self.recolour();
+        }
+        if p.material != was.material {
+            self.choose_glass();
+        }
+        if (p.meters, p.memory) != (was.meters, was.memory) {
+            self.sys.measure(p.meters || p.memory);
+        }
+        if p.glide != was.glide {
+            // The keys for it are ours or not.
+            self.begin_whole();
+        }
+        if p.update_daily != was.update_daily {
+            self.newer_daily();
+        }
+        if p.own != was.own && self.settings.address.text.trim() != p.own {
+            self.settings.address = Field::new(&p.own);
+            self.settings.typing = false;
+        }
+        self.kept_chosen();
+    }
+    /// One of the answers was clicked.
+    pub fn set(&mut self, o: Opt, n: usize) {
+        let was = self.prefs.clone();
+        chosen(&mut self.prefs, o, n);
+        self.settings.typing = false;
+        self.apply(&was);
+    }
+    /// A slider is at `v`.
+    pub fn slide_to(&mut self, o: Opt, v: f32) {
+        let was = self.prefs.clone();
+        slid(&mut self.prefs, o, v);
+        if self.prefs != was {
+            self.apply(&was);
+        }
+    }
+    /// The line of colours is at `v`: from then on the colour is one's own.
+    pub fn hue_to(&mut self, v: f32) {
+        let was = self.prefs.clone();
+        self.prefs.hue = Some((v.clamp(0.0, 1.0) * 359.0).round() as u16);
+        if self.prefs != was {
+            self.apply(&was);
+        }
+    }
+    pub fn wallpaper_hue(&mut self) {
+        let was = self.prefs.clone();
+        self.prefs.hue = None;
+        self.apply(&was);
+    }
+    pub fn preset(&mut self, n: usize) {
+        let was = self.prefs.clone();
+        self.prefs = self.prefs.preset(n);
+        self.apply(&was);
+    }
+    pub fn save_look(&mut self) {
+        // A tour only writes where it was told to.
+        let may = !self.discreet || std::env::var_os("SUAVE_HOME").is_some();
+        self.settings.said = Some(if may && self.prefs.save_look() { "Saved as look.toml, beside your settings" } else { "The file could not be written" });
+        self.settings.saved |= Prefs::look_file().is_file();
+    }
+    pub fn load_look(&mut self) {
+        let Ok(text) = std::fs::read_to_string(Prefs::look_file()) else {
+            self.settings.said = Some("The saved look could not be read");
+            return;
+        };
+        let was = self.prefs.clone();
+        self.prefs = self.prefs.with_look(&text);
+        self.settings.said = Some("Your saved look is back");
+        self.apply(&was);
+    }
+    /// Everything as it was made. The saved look stays where it is.
+    pub fn reset(&mut self) {
+        let was = std::mem::take(&mut self.prefs);
+        self.settings.typing = false;
+        self.apply(&was);
+    }
+    /// The page about the look or about the search is turned to.
+    pub fn settings_open(&mut self) {
+        self.settings.typing = false;
+        self.settings.said = None;
+        self.settings.address = Field::new(&self.prefs.own);
+        self.settings.saved = Prefs::look_file().is_file();
+    }
+
+    // ---------------------------------------------------------------- the address of one's own
+
+    fn address_changed(&mut self) {
+        let new: String = self.settings.address.text.trim().chars().take(OWN_LONGEST).collect();
+        if new != self.prefs.own {
+            self.prefs.own = new;
+            self.kept_chosen();
+        }
+        self.touch();
+    }
+    pub fn address_type(&mut self, c: char) {
+        if !c.is_control() && self.settings.address.text.len() < OWN_LONGEST {
+            self.settings.address.insert(&c.to_string());
+            self.address_changed();
+        }
+    }
+    pub fn address_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
+        let q = &mut self.settings.address;
+        match k {
+            VK_RETURN => self.settings.typing = false,
+            VK_LEFT => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
+            VK_RIGHT => q.go(if ctrl { To::WordRight } else { To::Right }, shift),
+            VK_HOME => q.go(To::Start, shift),
+            VK_END => q.go(To::End, shift),
+            VK_BACK | VK_DELETE => q.delete(match (k, ctrl) {
+                (VK_BACK, false) => To::Left,
+                (VK_BACK, true) => To::WordLeft,
+                (_, false) => To::Right,
+                (_, true) => To::WordRight,
+            }),
+            VK_A if ctrl => q.all(),
+            VK_V if ctrl => {
+                if let Some(t) = clip::read() {
+                    q.insert(t.trim());
+                }
+            }
+            VK_C if ctrl && !q.selected().is_empty() => {
+                clip::write(q.selected());
+            }
+            _ => {}
+        }
+        self.address_changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SLIDERS: [Opt; 9] = [Opt::Vivid, Opt::Clear, Opt::Round, Opt::Shadow, Opt::Frame, Opt::Pace, Opt::Lively, Opt::Icons, Opt::Swell];
+    #[test]
+    fn every_slider_reaches_both_ends_and_stays_where_it_is_put() {
+        for o in SLIDERS {
+            let at = |v| {
+                let mut p = Prefs::default();
+                slid(&mut p, o, v);
+                let mut kept = p.clone();
+                kept.kept();
+                assert_eq!(p, kept, "{o:?} at {v} is out of bounds");
+                p
+            };
+            assert_ne!(at(0.0), at(1.0), "{o:?}");
+            assert_eq!(at(-3.0), at(0.0));
+            assert_eq!(at(7.0), at(1.0));
+            for v in [0.0, 0.2, 0.5, 0.8, 1.0] {
+                let p = at(v);
+                let mut again = p.clone();
+                slid(&mut again, o, stands(&p, o).0);
+                assert_eq!(p, again, "{o:?} at {v} moves when it is only touched");
+            }
+            // As it was made, a slider shows that.
+            let mut p = Prefs::default();
+            slid(&mut p, o, stands(&Prefs::default(), o).0);
+            assert_eq!(p, Prefs::default(), "{o:?}");
+        }
+        assert_eq!((pace_at(0.0), pace_at(0.5), pace_at(1.0)), (prefs::PACE.0, 1.0, prefs::PACE.1));
+        assert_eq!([0.55, 1.0, 1.6, 3.0].map(pace_word), ["Calm", "Quick", "Brisk", "Instant"]);
+    }
+    #[test]
+    fn what_is_chosen_is_what_is_shown() {
+        for (o, answers) in [
+            (Opt::Material, 2),
+            (Opt::Mode, 3),
+            (Opt::Clock, 3),
+            (Opt::Dated, 6),
+            (Opt::Music, 3),
+            (Opt::Dock, 3),
+            (Opt::Marks, 2),
+            (Opt::Columns, 4),
+            (Opt::Engine, 5),
+            (Opt::Stays, 4),
+            (Opt::Turn, 3),
+        ] {
+            for n in 0..answers {
+                let mut p = Prefs::default();
+                chosen(&mut p, o, n);
+                assert_eq!(answer(&p, o), n, "{o:?}");
+            }
+        }
+        for o in [Opt::Mark, Opt::Desktops, Opt::Title, Opt::Date, Opt::Meters, Opt::Memory, Opt::Network, Opt::Sound, Opt::Bell, Opt::Seconds] {
+            let mut p = Prefs::default();
+            chosen(&mut p, o, 0);
+            assert_ne!(p, Prefs::default(), "{o:?}");
+            chosen(&mut p, o, 0);
+            assert_eq!(p, Prefs::default(), "{o:?}");
+        }
+        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
+            let mut p = Prefs::default();
+            chosen(&mut p, o, 0);
+            assert_ne!(p, Prefs::default(), "{o:?}");
+        }
+        // Choosing how the date is written shows it again.
+        let mut p = Prefs { date: false, ..Default::default() };
+        chosen(&mut p, Opt::Dated, 2);
+        assert!(p.date);
+    }
+}

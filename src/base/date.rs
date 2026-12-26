@@ -7,6 +7,10 @@ pub struct Date {
     /// 1 to 31.
     pub d: u8,
 }
+/// From Monday.
+pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const DAYS_LONG: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// Days from 1970 to the first and the last day there is here.
 const FIRST: i64 = days(1, 1, 1);
 const LAST: i64 = days(9999, 12, 31);
@@ -65,6 +69,13 @@ pub fn clock(secs: i64, h24: bool) -> String {
     } else {
         format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
     }
+}
+
+/// The clock in the parts that are drawn apart while the seconds run: hours and minutes, the seconds, and what follows them.
+pub fn clock_parts(secs: i64, h24: bool) -> (String, String, String) {
+    let all = clock(secs, h24);
+    let (main, after) = all.split_at(all.find(' ').unwrap_or(all.len()));
+    (main.into(), format!(":{:02}", secs.rem_euclid(60)), after.into())
 }
 
 #[cfg(test)]
@@ -169,5 +180,13 @@ mod tests {
         assert_eq!(clock(-60, true), "23:59");
         assert_eq!(clock(365 * 86_400 + t(9, 7), true), "09:07");
         let _ = (clock(i64::MIN, true), clock(i64::MAX, false));
+    }
+    #[test]
+    fn the_clock_with_its_seconds() {
+        let at = |h: i64, m: i64, s: i64| h * 3600 + m * 60 + s;
+        let joined = |p: (String, String, String)| p.0 + &p.1 + &p.2;
+        assert_eq!(joined(clock_parts(at(14, 5, 9), true)), "14:05:09");
+        assert_eq!(joined(clock_parts(at(14, 5, 32), false)), "2:05:32 PM");
+        assert_eq!(joined(clock_parts(at(0, 0, 0), false)), "12:00:00 AM");
     }
 }

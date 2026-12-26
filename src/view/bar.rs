@@ -1,6 +1,6 @@
 //! The bar: the mark, the desktops, the pill with the time and the music around it, and what is on at the right.
 use super::*;
-use crate::base::date::clock;
+use crate::base::date::{clock, clock_parts};
 use std::f32::consts::TAU;
 
 /// Room for one picture at the right end.
@@ -22,22 +22,53 @@ impl Shell {
         }
         self.g.alpha = seen;
         self.g.shifted((0.0, 0.0), 1.0, (0.0, up));
-        let t = self.theme;
         let c = self.g.w / 2.0;
 
-        // The mark opens the search.
+        // What stands at the left, and where it ends.
+        let mut end = 1.0;
+        if self.prefs.mark {
+            self.logo();
+            end = 45.0;
+        }
+        if self.prefs.desktops {
+            end = self.dots(if self.prefs.mark { 55.0 } else { 11.0 });
+        }
+
+        // The window in front. It keeps clear of the music.
+        let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
+        self.plate = rect(end + 16.0, 0.0, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), BAR);
+        self.headline();
+
+        if let Some(r) = self.island() {
+            self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
+        }
+        let status = self.status();
+        self.sea = (end + if self.prefs.title { 76.0 } else { 16.0 }, status - 6.0);
+        if self.beams() {
+            self.sway(up);
+        } else {
+            self.music(self.sea);
+        }
+        self.whole();
+    }
+
+    /// The mark opens the search.
+    fn logo(&mut self) {
+        let t = self.theme;
         let r = rect(11.0, 5.0, 34.0, 34.0);
         let (hot, down) = self.feel(&Id::Logo);
         let on = self.start_in.x;
         self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(17.0, 11.0, on), t.raised.faint(hot).mix(t.accent, on));
         self.g.mark(r.inset(8.5 + down, 8.5 + down), t.accent.mix(t.on_accent, on));
         self.spot(&Id::Logo, rect(0.0, 0.0, 49.0, BAR));
-
-        // Desktops, and one more that does not exist yet. The pill grows for a new one.
+    }
+    /// Desktops, and one more that does not exist yet. The pill grows for a new one. Says where it ends.
+    fn dots(&mut self, x: f32) -> f32 {
+        let t = self.theme;
         const STEP: f32 = 28.0;
         let n = self.desks.0;
         let many = self.anim(&Id::NewDesk, 2, n as f32, false);
-        let pill = rect(55.0, 8.0, (many + 1.0) * STEP + 4.0, 28.0);
+        let pill = rect(x, 8.0, (many + 1.0) * STEP + 4.0, 28.0);
         self.g.fill(pill, 14.0, t.raised);
         let at = |i: f32| pill.x + 2.0 + i * STEP + STEP / 2.0;
         let (a, b) = (self.lead.x.min(self.trail.x), self.lead.x.max(self.trail.x));
@@ -53,21 +84,7 @@ impl Shell {
         let (hot, _) = self.feel(&Id::NewDesk);
         self.g.icon(i::PLUS, (at(many), 22.0), 10.0 + hot * 2.0, t.dim.mix(t.text, hot));
         self.spot(&Id::NewDesk, rect(at(many) - STEP / 2.0, 0.0, STEP, BAR));
-
-        // The window in front. It keeps clear of the music.
-        let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
-        self.plate = rect(pill.right() + 16.0, 0.0, (c - self.island_w / 2.0 - pill.right() - waves).clamp(60.0, 420.0), BAR);
-        self.headline();
-
-        self.island();
-        let end = self.status();
-        self.sea = (pill.right() + 76.0, end - 6.0);
-        if self.beams() {
-            self.sway(up);
-        } else {
-            self.music(self.sea);
-        }
-        self.whole();
+        pill.right()
     }
 
     /// Does Windows show the bars? For pictures of the shell they have to be painted.
@@ -108,7 +125,7 @@ impl Shell {
     /// How high one bar of the music is, and how visible.
     fn beam(&self, k: usize, shown: f32) -> (f32, f32) {
         let far = k as f32 / self.levels.len() as f32;
-        (3.0 + self.levels[k].x * 25.0, smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
+        (3.0 + (self.levels[k].x * self.prefs.lively).min(1.0) * 25.0, smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
     }
     /// Its two places at full height, left and right of the pill; none where something else has the room.
     fn stands(&self, k: usize, room: (f32, f32)) -> [Option<Rect>; 2] {
@@ -146,14 +163,19 @@ impl Shell {
         }
     }
 
-    fn island(&mut self) {
+    /// The pill with the time. Says where it is, while it can be pointed at.
+    pub(super) fn island(&mut self) -> Option<Rect> {
         const SIZES: (f32, f32) = (16.0, 13.5);
         let t = self.theme;
         let c = self.g.w / 2.0;
         let today = self.today();
-        let now = clock(self.now, self.clock24);
-        let date = if self.prefs.date { format!("{} {} {}", DAYS[today.weekday()], today.d, &MONTHS[today.m as usize - 1][..3]) } else { String::new() };
-        let a = self.g.width(&now, SIZES.0, 700);
+        // With seconds, they and what follows them are written apart: a second that goes by is not worth a movement.
+        let (now, secs, noon) = if self.prefs.seconds { clock_parts(self.now, self.clock24) } else { (clock(self.now, self.clock24), String::new(), String::new()) };
+        let date = if self.prefs.date { self.prefs.dated.write(today) } else { String::new() };
+        let main = self.g.width(&now, SIZES.0, 700);
+        let ticks = if secs.is_empty() { 0.0 } else { self.g.width(&secs, SIZES.0, 700) };
+        let after = if noon.is_empty() { 0.0 } else { self.g.width(&noon, SIZES.0, 700) };
+        let a = main + ticks + after;
         let b = if date.is_empty() { 0.0 } else { self.g.width(&date, SIZES.1, 500) + 9.0 };
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         // Everything keeps its place in the middle while the picture of the song comes and goes.
@@ -180,13 +202,16 @@ impl Shell {
             self.g.alpha = shown;
         }
         let x = x + art * 32.0;
-        self.rolling("clock", &now, rect(x, 0.0, a + 2.0, BAR), SIZES.0, 700, t.text);
+        self.rolling("clock", &now, rect(x, 0.0, main + 2.0, BAR), SIZES.0, 700, t.text);
+        self.g.text(&secs, rect(x + main, 0.0, ticks + 2.0, BAR), SIZES.0, 700, t.text, Left);
+        self.g.text(&noon, rect(x + main + ticks, 0.0, after + 2.0, BAR), SIZES.0, 700, t.text, Left);
         if !date.is_empty() {
             // On the same line as the clock, not in the same middle: they are read as one.
             self.turning("date", &date, true, rect(x + a + 9.0, (SIZES.0 - SIZES.1) * 0.35, b + 2.0, BAR), SIZES.1, 500, t.dim, Left);
         }
         self.g.alpha = was;
-        self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
+        self.clock_box = r;
+        Some(r)
     }
 
     pub(super) fn headline(&mut self) {
@@ -205,14 +230,20 @@ impl Shell {
         } else {
             i::CABLE
         };
-        let mut seats = vec![(Page::Net, net)];
-        if n.bluetooth == Some(true) {
-            seats.push((Page::Blue, i::BLUETOOTH));
+        let mut seats = vec![];
+        if self.prefs.network {
+            seats.push((Page::Net, net));
+            if n.bluetooth == Some(true) {
+                seats.push((Page::Blue, i::BLUETOOTH));
+            }
         }
-        seats.push((Page::Sound, self.speaker()));
-        if self.whole.on || !self.whole.news.is_empty() {
+        if self.prefs.sound {
+            seats.push((Page::Sound, self.speaker()));
+        }
+        if self.prefs.bell && (self.whole.on || !self.whole.news.is_empty()) {
             seats.push((Page::News, i::BELL));
         }
+        // This one stays whatever is chosen: it is the way back to the settings.
         seats.push((Page::Main, i::SLIDERS));
         let left = self.g.w - 9.0 - seats.len() as f32 * SEAT;
         let seat = |k: usize| rect(left + k as f32 * SEAT, 5.0, SEAT, SEAT);
@@ -245,12 +276,13 @@ impl Shell {
             self.spot(&Id::Status(page), Rect { y: 0.0, h: BAR, w: SEAT + end, ..seat(k) });
         }
         let mut left = left;
-        if self.prefs.meters {
-            let x = left - 8.0 - 2.0 * 32.0;
+        let rings = self.rings_shown();
+        if rings > 0 {
+            let x = left - 8.0 - rings as f32 * 32.0;
             left = x;
             self.rings = x;
             self.meters(x);
-            self.spot(&Id::Load, rect(x, 0.0, 64.0, BAR));
+            self.spot(&Id::Load, rect(x, 0.0, self.rings_wide(), BAR));
         }
         // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
         let free = left - 6.0 - (self.g.w + self.island_w.max(200.0)) / 2.0 - 12.0;
@@ -261,10 +293,18 @@ impl Shell {
         }
         self.draw_tray(left - 6.0)
     }
+    /// How many rings were chosen, and how wide they are together.
+    fn rings_shown(&self) -> usize {
+        self.prefs.meters as usize + self.prefs.memory as usize
+    }
+    pub(super) fn rings_wide(&self) -> f32 {
+        self.rings_shown() as f32 * 30.0 + 4.0
+    }
     pub(super) fn meters(&mut self, x: f32) {
         let (hot, _) = self.feel(&Id::Load);
-        self.g.fill(rect(x, 5.0, 64.0, 34.0), 17.0, self.theme.raised.faint(hot));
-        for (k, (v, glyph)) in [(self.cpu.x, i::CHIP), (self.memory.x, i::MEMORY)].into_iter().enumerate() {
+        self.g.fill(rect(x, 5.0, self.rings_wide(), 34.0), 17.0, self.theme.raised.faint(hot));
+        let both = [(self.prefs.meters, self.cpu.x, i::CHIP), (self.prefs.memory, self.memory.x, i::MEMORY)];
+        for (k, (_, v, glyph)) in both.into_iter().filter(|b| b.0).enumerate() {
             self.gauge((x + 17.0 + k as f32 * 30.0, 22.0), v, glyph);
         }
     }

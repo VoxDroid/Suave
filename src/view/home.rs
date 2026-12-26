@@ -59,7 +59,7 @@ impl Shell {
         let n = self.levels.len();
         let step = (r.w / n as f32).ceil();
         for k in 0..n {
-            let h = 4.0 + self.levels[k].x * (r.h - 4.0);
+            let h = 4.0 + (self.levels[k].x * self.prefs.lively).min(1.0) * (r.h - 4.0);
             let c = self.theme.higher.mix(self.theme.accent, (self.music_in.x * 1.4 - k as f32 / n as f32 * 0.4).clamp(0.0, 1.0));
             self.g.fill(rect(r.x + k as f32 * step, r.bottom() - h, 4.0, h), 2.0, c);
         }
