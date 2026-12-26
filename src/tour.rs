@@ -869,7 +869,13 @@ impl Tour {
             Check("and seconds", |s| set(s, Opt::Seconds, 0) && s.prefs.seconds),
             Wait(900),
             Shot("79-bar-seconds"),
-            Now(|s| s.show(None)),
+            Now(|s| {
+                s.show(None);
+                // The rings would move by themselves and be counted with the clock.
+                s.sys.measure(false);
+                s.near = false;
+                s.settle();
+            }),
             Wait(1500),
             // Only the clock is painted while the seconds run.
             Part("seconds"),

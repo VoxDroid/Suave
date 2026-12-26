@@ -2272,8 +2272,11 @@ impl Shell {
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
             Msg::Load(cpu, memory) => {
-                for (ring, v) in [(&mut self.cpu, cpu), (&mut self.memory, memory)] {
-                    if (ring.goal - v).abs() > 0.25 {
+                for (ring, v, shown) in [(&mut self.cpu, cpu, self.prefs.meters), (&mut self.memory, memory, self.prefs.memory)] {
+                    // Both are asked for at once; the one that is not in the bar costs no picture.
+                    if !shown {
+                        ring.set(v);
+                    } else if (ring.goal - v).abs() > 0.25 {
                         ring.go(v);
                     } else if ring.goal != v {
                         // So small a step is not seen as a movement, and one picture is cheaper than forty.

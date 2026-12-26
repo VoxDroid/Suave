@@ -252,7 +252,11 @@ impl Prefs {
         let Ok(all) = s.parse::<toml::Table>() else { return p };
         // Both rings were one choice once.
         let both_off = all.get("meters").and_then(|v| v.as_bool()) == Some(false) && !all.contains_key("memory");
-        for (k, v) in all {
+        // A file with nothing wrong in it, as nearly all are, is read in one go: line by line would cost the start some time.
+        let at_once = only.is_none().then(|| toml::from_str::<Prefs>(s).ok()).flatten();
+        let lines = if at_once.is_some() { toml::Table::new() } else { all };
+        p = at_once.unwrap_or(p);
+        for (k, v) in lines {
             if only.is_some_and(|keys| !keys.contains(&k.as_str())) {
                 continue;
             }

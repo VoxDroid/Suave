@@ -82,7 +82,7 @@ impl Shell {
             // The list of the settings does not scroll with them.
             _ => self.leaf_settings(page, p, x, top, up) - up,
         };
-        debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5 || page.setting().is_some(), "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
+        debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5, "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
         self.leaf_end = (page, end - y + TOP + END);
     }
 

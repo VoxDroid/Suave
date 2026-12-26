@@ -43,11 +43,11 @@ pub const SUAVE: &[Group] = &[
     within(
         "In all desktops",
         &[
-            ("Arrows | Wheel", "Choose a desktop"),
+            ("Arrows", "Choose a desktop"),
+            ("Wheel", "Choose a desktop too"),
             ("Tab | Shift Tab", "Choose a window on it"),
             ("Enter | Click", "Go there"),
             ("Del | MiddleClick", "Close that window"),
-            ("Click", "Cross or plus: desktops"),
             ("A-Z", "Search"),
             ("Esc | RightClick", "Go back"),
         ],
