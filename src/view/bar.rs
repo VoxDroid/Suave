@@ -149,7 +149,8 @@ impl Shell {
             for (side, r) in at.into_iter().enumerate() {
                 let i = n * 2 + side;
                 let r = r.map(|r| rect(((r.x) * k).round(), ((r.y + up) * k).round(), (r.w * k).round(), (r.h * k).round()));
-                let place = r.unwrap_or(rect(-99.0, -99.0, 3.0, 28.0));
+                // As large as the others where it is not seen: its cut is that of the bar across.
+                let place = r.unwrap_or(rect(-99.0, -99.0, (3.0 * k).round(), (28.0 * k).round()));
                 let _ = bars.set(i, place, h * k, if r.is_some() { seen * veil } else { 0.0 });
                 if self.swayed.1.len() <= i {
                     self.swayed.1.push(Rect::default());
@@ -160,6 +161,7 @@ impl Shell {
                 }
             }
         }
+        let _ = bars.send();
     }
 
     /// The pill with the time, and the timer in it while one runs.

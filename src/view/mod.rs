@@ -165,6 +165,15 @@ impl Shell {
             self.headline();
             self.g.done();
         }
+        if self.song_alone() {
+            let r = self.song_strip();
+            let (spots, tracks) = (self.spots.len(), self.tracks.len());
+            self.g.only(r, body, &pane, glass);
+            self.draw_song_strip();
+            self.g.done();
+            self.spots.truncate(spots);
+            self.tracks.truncate(tracks);
+        }
         // The clock, or a timer, which has a place of its own in the pill.
         let timed = self.planner.ticking > 0 && self.planner.drawn.0.is_some();
         let clock = self.ticking > 0;

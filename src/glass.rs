@@ -14,17 +14,18 @@ use windows::System::Power::{EnergySaverStatus, PowerManager};
 use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG, E_NOTIMPL, HWND};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Texture2D};
+use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
-use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
-use windows_numerics::{Matrix3x2, Vector2, Vector3};
+use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
@@ -196,62 +197,120 @@ impl IGraphicsEffectD2D1Interop_Impl for Node_Impl {
 
 /// The bars of the music as things of their own above the picture. Windows moves them: we only say how high they are, and the graphics
 /// card is not asked for a new picture as long as nothing else changes.
+///
+/// They are a tree of DirectComposition above that of the picture, not part of it: a change that is sent this way costs about half.
+/// Left and right of the pill the music is the same, so the two bars of a band share their cut and its height is said once.
 pub struct Bars {
-    all: ContainerVisual,
-    ink: CompositionColorBrush,
-    each: Vec<Bar>,
-}
-struct Bar {
-    body: SpriteVisual,
-    cut: RectangleClip,
-    /// Told last: from the top, down to, and how visible.
-    told: Cell<(f32, f32, f32)>,
+    device: IDCompositionDesktopDevice,
+    _target: IDCompositionTarget,
+    all: IDCompositionVisual2,
+    /// A very small picture of nothing but the colour, of which every bar shows as much as it needs.
+    ink: IDXGISwapChain1,
+    paint: (ID3D11DeviceContext, ID3D11RenderTargetView),
+    /// One for every two bars, with what it was told last: from the top and down to.
+    cuts: Vec<(IDCompositionRectangleClip, Cell<(f32, f32)>)>,
+    /// The bars, with how visible they were told to be last.
+    each: Vec<(IDCompositionVisual3, Cell<f32>)>,
+    /// Something has been said and not yet sent.
+    unsent: Cell<bool>,
 }
 impl Bars {
-    fn new(c: &Compositor) -> Result<Bars> {
-        let all = c.CreateContainerVisual()?;
-        all.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-        Ok(Bars { all, ink: c.CreateColorBrush()?, each: vec![] })
+    /// `like`: the swap chain of the picture, for its card. `scale`: pixels to a unit.
+    fn new(window: HWND, like: &IDXGISwapChain1, scale: f32) -> Result<Bars> {
+        unsafe {
+            let card: ID3D11Device = like.GetDevice()?;
+            let maker: IDXGIFactory2 = like.GetParent()?;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                // More than a bar of the music ever is.
+                Width: (4.0 * scale).ceil() as u32,
+                Height: (32.0 * scale).ceil() as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                ..Default::default()
+            };
+            let ink = maker.CreateSwapChainForComposition(&card, &desc, None)?;
+            let mut view = None;
+            card.CreateRenderTargetView(&ink.GetBuffer::<ID3D11Texture2D>(0)?, None, Some(&mut view))?;
+            let paint = (card.GetImmediateContext()?, view.ok_or_else(Error::empty)?);
+            let device: IDCompositionDesktopDevice = DCompositionCreateDevice3(None::<&IUnknown>)?;
+            let target = device.CreateTargetForHwnd(window, true)?;
+            let all = device.CreateVisual()?;
+            // Or the round ends would be cut in steps.
+            all.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
+            target.SetRoot(&all)?;
+            Ok(Bars { device, _target: target, all, ink, paint, cuts: vec![], each: vec![], unsent: Cell::new(false) })
+        }
     }
     pub fn colour(&self, c: Colour) -> Result<()> {
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.ink.SetColor(Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) })
+        unsafe {
+            self.paint.0.ClearRenderTargetView(&self.paint.1, &[c.r * c.a, c.g * c.a, c.b * c.a, c.a]);
+            self.ink.Present(0, DXGI_PRESENT(0)).ok()
+        }
     }
-    /// One of them: its box at full height in pixels, how much of that height it has now, and how visible it is.
+    /// One of them, the two of a band one after the other: its box at full height in pixels, how much of that height it has now, and
+    /// how visible it is.
     pub fn set(&mut self, k: usize, at: Rect, high: f32, seen: f32) -> Result<()> {
-        while self.each.len() <= k {
-            let c = self.all.Compositor()?;
-            let (body, cut) = (c.CreateSpriteVisual()?, c.CreateRectangleClip()?);
-            body.SetBrush(&self.ink)?;
-            body.SetClip(&cut)?;
-            self.all.Children()?.InsertAtTop(&body)?;
-            self.each.push(Bar { body, cut, told: Cell::new((-1.0, -1.0, -1.0)) });
-        }
-        let b = &self.each[k];
-        // In whole pixels: at this pace nobody sees less than that.
-        let half = high.min(at.h).round() / 2.0;
-        let new = (at.h / 2.0 - half, at.h / 2.0 + half, (seen * 100.0).round() / 100.0);
-        let old = b.told.replace(new);
-        if (old.0, old.1) != (new.0, new.1) {
-            b.cut.SetTop(new.0)?;
-            b.cut.SetBottom(new.1)?;
-        }
-        if old.2 != new.2 {
-            b.body.SetOpacity(new.2)?;
+        unsafe {
+            while self.each.len() <= k {
+                if self.cuts.len() <= self.each.len() / 2 {
+                    self.cuts.push((self.device.CreateRectangleClip()?, Cell::new((-1.0, -1.0))));
+                }
+                let body: IDCompositionVisual3 = self.device.CreateVisual()?.cast()?;
+                body.SetContent(&self.ink)?;
+                body.SetClip(&self.cuts[self.each.len() / 2].0)?;
+                self.all.AddVisual(&body, true, None)?;
+                self.each.push((body, Cell::new(-1.0)));
+            }
+            // In whole pixels: at this pace nobody sees less than that.
+            let half = high.min(at.h).round() / 2.0;
+            let new = (at.h / 2.0 - half, at.h / 2.0 + half);
+            let (cut, told) = &self.cuts[k / 2];
+            if told.replace(new) != new {
+                cut.SetTop2(new.0)?;
+                cut.SetBottom2(new.1)?;
+                self.unsent.set(true);
+            }
+            let (body, told) = &self.each[k];
+            let seen = (seen * 100.0).round() / 100.0;
+            if told.replace(seen) != seen {
+                body.SetOpacity2(seen)?;
+                self.unsent.set(true);
+            }
         }
         Ok(())
     }
     /// Where they stand. Only when that has changed.
     pub fn stand(&self, k: usize, at: Rect) -> Result<()> {
-        let Some(b) = self.each.get(k) else { return Ok(()) };
-        b.body.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
-        b.body.SetSize(Vector2 { X: at.w, Y: at.h })?;
-        b.cut.SetRight(at.w)?;
-        let round = Vector2 { X: at.w / 2.0, Y: at.w / 2.0 };
-        b.cut.SetTopLeftRadius(round)?;
-        b.cut.SetTopRightRadius(round)?;
-        b.cut.SetBottomLeftRadius(round)?;
-        b.cut.SetBottomRightRadius(round)
+        let (Some((body, _)), Some((cut, _))) = (self.each.get(k), self.cuts.get(k / 2)) else { return Ok(()) };
+        unsafe {
+            body.SetOffsetX2(at.x)?;
+            body.SetOffsetY2(at.y)?;
+            cut.SetLeft2(0.0)?;
+            cut.SetRight2(at.w)?;
+            let round = at.w / 2.0;
+            cut.SetTopLeftRadiusX2(round)?;
+            cut.SetTopLeftRadiusY2(round)?;
+            cut.SetTopRightRadiusX2(round)?;
+            cut.SetTopRightRadiusY2(round)?;
+            cut.SetBottomLeftRadiusX2(round)?;
+            cut.SetBottomLeftRadiusY2(round)?;
+            cut.SetBottomRightRadiusX2(round)?;
+            cut.SetBottomRightRadiusY2(round)?;
+        }
+        self.unsent.set(true);
+        Ok(())
+    }
+    /// All that was said arrives in one piece. Nothing is sent, and nothing woken, when nothing was.
+    pub fn send(&self) -> Result<()> {
+        if self.unsent.replace(false) {
+            unsafe { self.device.Commit()? };
+        }
+        Ok(())
     }
 }
 
@@ -269,13 +328,14 @@ pub struct Backing {
 
 impl Backing {
     /// Show the swap chain in the window. The thread has to pump messages, because that is when changes are sent.
-    pub fn new(window: HWND, swap: &IDXGISwapChain1) -> Result<Backing> {
+    pub fn new(window: HWND, swap: &IDXGISwapChain1, scale: f32) -> Result<Backing> {
         queue()?;
         unsafe {
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             let compositor = Compositor::new()?;
-            let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, true)?;
+            // Below the other tree a window can have, which is left for the bars.
+            let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
             let surface = compositor.cast::<ICompositorInterop>()?.CreateCompositionSurfaceForSwapChain(swap)?;
             let picture = compositor.CreateSurfaceBrushWithSurface(&surface)?;
             // One pixel of the picture is one pixel of the screen.
@@ -289,7 +349,7 @@ impl Backing {
             let root = compositor.CreateContainerVisual()?;
             root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&sprite)?;
-            let bars = Bars::new(&compositor).and_then(|b| root.Children()?.InsertAtTop(&b.all).map(|_| b)).ok();
+            let bars = Bars::new(window, swap, scale).ok();
             target.SetRoot(&root)?;
             let glass = make(&compositor, &picture).ok();
             Ok(Backing { bars, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })

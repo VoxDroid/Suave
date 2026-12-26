@@ -39,6 +39,13 @@ a panel share one speed. The contents are laid out once and scaled with the pane
 A window can let every click through or none. So there are two of the same size: the face that shows and never feels, and the skin that feels
 and never shows. The skin is cut to where something is drawn; everywhere else clicks reach the program below.
 
+## Music
+
+The bars in the bar are not painted: they are visuals of DirectComposition, in a tree of their own above the picture, and only their
+height and how visible they are is said again. That costs about half of what the same costs the compositor of the picture, and no work of
+the graphics card here. The ear is their clock, sixty times a second, so that a beat waits for no second one, and nothing is sent for what
+has not changed. The spectrum and the line of the song in the open panel are painted, but alone.
+
 ## Text
 
 Letters are placed by the middle of their capitals and not by the line box, which is why a word and an icon side by side look level. Digits all

@@ -1,4 +1,4 @@
-//! Ears for the bars at the top: what is being played, as the height of `BANDS` bars, about a hundred times a second.
+//! Ears for the bars at the top: what is being played, as the height of `BANDS` bars, sixty times a second.
 //!
 //! `Stream` asks Windows for the sound, `Meter` turns it into heights and knows nothing about Windows.
 //! Only the heights leave this module; the sound itself is overwritten a moment later.
@@ -15,6 +15,9 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::System::Threading::*;
 
 pub const BANDS: usize = 28;
+/// How often there is a new picture of the bars while anything plays: as often as the eye can use. The ear is their clock, so that a
+/// beat does not wait for a second one.
+pub const PICTURE: Duration = Duration::from_micros(16_667);
 
 /// A handle to wait on, closed with its owner.
 struct Handle(HANDLE);
@@ -122,12 +125,14 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
         // A program may hold a stream open and play nothing through it. Waking for every packet of that
         // is waste; a few can be looked at together.
         let doze = !meter.lit && meter.still == LONG && now - heard < GAP;
-        // Otherwise the timer only matters while bars are up: they have to fall even when Windows goes quiet.
-        if doze || meter.lit {
-            wake_in(&timer, if doze { DOZE } else { Duration::from_millis(10) });
+        // While there is something to show, a timer asks: Windows delivers far more often than the bars are shown, and they have to
+        // fall even when it goes quiet. In silence it is Windows that says when there is something again.
+        let timed = doze || meter.lit || meter.still < LONG && now - heard < GAP;
+        if timed {
+            wake_in(&timer, if doze { DOZE } else { PICTURE });
         }
-        let handles = [stop.0, timer.0, ready.0];
-        let woke = unsafe { WaitForMultipleObjects(&handles[..if doze { 2 } else { 3 }], false, LOOK.as_millis() as u32) };
+        let handles = [stop.0, if timed { timer.0 } else { ready.0 }];
+        let woke = unsafe { WaitForMultipleObjects(&handles, false, LOOK.as_millis() as u32) };
         if woke == WAIT_OBJECT_0 || woke == WAIT_FAILED {
             return Ok(());
         }
@@ -828,6 +833,36 @@ mod tests {
                 half = half.or((v > 0.5).then_some(ms));
             }
             println!("{hz:>5} Hz (bar {band:>2}): shows after {first:?} ms of sound, half height after {half:?} ms");
+        }
+    }
+
+    /// What the thread costs with its sleeps, which the next one does not count: asked as often as before, and as now.
+    #[test]
+    #[ignore]
+    fn what_a_second_of_listening_costs() {
+        let timer = Handle::timer().unwrap();
+        let mut s = music();
+        let sound: Vec<f32> = (0..48_000 * 4).map(|i| s(i as f32 / 48_000.0)).collect();
+        let cycles = || {
+            let mut c = 0;
+            unsafe { windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(GetCurrentThread(), &mut c).unwrap() };
+            c
+        };
+        for pace in [Duration::from_millis(10), PICTURE] {
+            let mut m = Meter::new(48_000);
+            let (mut fed, mut pictures) = (0, 0);
+            let (start, from) = (Instant::now(), cycles());
+            while start.elapsed() < Duration::from_secs(3) {
+                wake_in(&timer, pace);
+                unsafe { WaitForSingleObject(timer.0, 100) };
+                let now = ((start.elapsed().as_secs_f64() * 48_000.0) as usize).min(sound.len());
+                sound[fed..now].iter().for_each(|s| m.push(*s));
+                fed = now;
+                if m.due() {
+                    pictures += m.frame().is_some() as u32;
+                }
+            }
+            println!("every {pace:?}: {:.2} M cycles a second, {} pictures a second", (cycles() - from) as f64 / 3e6, pictures / 3);
         }
     }
 

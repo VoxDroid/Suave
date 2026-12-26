@@ -12,6 +12,9 @@ impl Tour {
     pub fn patience(&self) -> u32 {
         match *self {}
     }
+    pub fn nap(&self, _: Duration) -> Duration {
+        match *self {}
+    }
     pub fn step(&mut self, _: &mut Shell) {
         match *self {}
     }

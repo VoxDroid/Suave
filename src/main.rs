@@ -60,6 +60,10 @@ const TOUR: &str = "
 const FIRST: f32 = 1.0 / 240.0;
 /// Longer than this and a movement would seem to jump; better a moment late.
 const LONGEST: f32 = 0.034;
+/// The longest wait for news of the music: the bars still have to fall when the ear has nothing more to say.
+const UNHEARD: Duration = Duration::from_millis(25);
+/// The shortest time between two pictures of which only the music is new.
+const SOONEST: Duration = Duration::from_millis(12);
 /// How often to look for another copy that is there but cannot be asked.
 const PATIENCE: u32 = 60;
 /// Still for so long, it is worth tidying up.
@@ -190,19 +194,24 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         if s.open.is_some() || s.near || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d].iter().any(|d| d.moving()) {
             tidy = Some(woke + LULL);
         }
+        // While the ear is the clock, whatever else wakes us, as a pointer that moves over the bar does, is no reason to be quicker.
+        if let Some(early) = last.filter(|_| s.listening() && !s.busy()).and_then(|l| SOONEST.checked_sub(l.elapsed())) {
+            win::nap(early);
+            continue;
+        }
         if swaying && !s.due() {
-            // The compositor's clock is the only one needed here.
-            beat(s.beats);
+            // The ear is the only clock needed here: it speaks as often as there is something new to show.
             let now = Instant::now();
             s.hum(last.map_or(FIRST, |l| (now - l).as_secs_f32().min(LONGEST)));
             if let Some(t) = &mut tour {
                 t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, now.elapsed().as_secs_f32() * 1000.0, 0.0, 0.0]);
             }
             last = Some(now);
+            win::nap(tour.as_ref().map_or(UNHEARD, |t| t.nap(UNHEARD)));
             continue;
         }
-        if s.beats > 1 && last.is_some() && !s.busy() {
-            // Bars and rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
+        if s.beats > 1 && last.is_some() && !s.busy() && !s.listening() {
+            // Rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
             // wait below is over at once then: the screen has long taken the picture before.
             beat(s.beats);
         }
@@ -222,6 +231,10 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
                 last = Some(now);
                 if !std::mem::replace(&mut begun, true) {
                     os::trace("first picture");
+                }
+                // While only the music goes on, the next picture can wait for what the ear says next.
+                if s.listening() && !s.busy() {
+                    win::nap(tour.as_ref().map_or(UNHEARD, |t| t.nap(UNHEARD)));
                 }
             }
             Err(e) => {

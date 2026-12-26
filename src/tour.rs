@@ -2292,6 +2292,11 @@ impl Tour {
     pub fn patience(&self) -> u32 {
         self.until.saturating_duration_since(Instant::now()).as_millis() as u32 + 1
     }
+    /// The made-up music has no ear to be its clock, so the wait for news ends when its next picture would be.
+    pub fn nap(&self, most: Duration) -> Duration {
+        let beat = crate::ear::PICTURE.as_nanos();
+        self.music.map_or(most, |t| Duration::from_nanos((beat - t.elapsed().as_nanos() % beat) as u64))
+    }
     pub fn step(&mut self, s: &mut Shell) {
         if let Some(t) = self.music {
             let at = t.elapsed().as_secs_f32();

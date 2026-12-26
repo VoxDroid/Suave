@@ -739,7 +739,7 @@ impl Shell {
             return false;
         }
         self.tick();
-        self.next_due = now + Duration::from_millis(self.patience().min(50) as u64);
+        self.next_due = now + Duration::from_millis(self.patience().min(100) as u64);
         self.busy()
     }
     fn tick(&mut self) {
@@ -852,6 +852,10 @@ impl Shell {
         self.swell();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
+    /// Is the ear there, and with it news of the music as often as it can be shown?
+    pub fn listening(&self) -> bool {
+        self.listening
+    }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
         self.unpainted || self.ticking > 1 || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving()) || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
@@ -919,13 +923,18 @@ impl Shell {
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
-    /// Can the picture stay as it is but for the bars of the music and the two rings?
+    /// Is the panel of the song open and still? Nothing comes to lie on it, so its spectrum and its line can be painted by themselves.
+    pub(crate) fn song_alone(&self) -> bool {
+        self.home_in.x == 1.0 && self.open == Some(Panel::Home)
+    }
+    /// Can the picture stay as it is but for the music and the two rings?
     fn is_quiet(&self) -> bool {
-        // As a liquid the music moves the edge of everything, and in the panel it is seen a second time.
-        let small = self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
+        let panel = self.song_alone();
+        // As a liquid the music moves the edge of everything, but not while the panel is out.
+        let small = panel || self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
         // The song and the switcher come down over what stands in the bar: painted by itself, it would lie on top of them.
         let over = self.song_in.x > 0.0 || self.switch_in.x > 0.0;
-        !self.busy() && !over && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
+        !self.busy() && !over && (panel || !self.waving()) && (small || !self.levels.iter().any(|s| s.moving()))
     }
     /// Let `dt` seconds pass for the bars of the music alone.
     pub fn hum(&mut self, dt: f32) {
