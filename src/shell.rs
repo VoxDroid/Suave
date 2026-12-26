@@ -18,7 +18,7 @@ use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
 use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
-use crate::row::{row, App};
+use crate::row::{row, steady, App};
 use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::whole::{Whole, NEWS, SWITCH_H};
@@ -339,6 +339,8 @@ pub struct Shell {
     pub wander: f32,
     /// The window whose title is in the bar.
     pub titled: isize,
+    /// Where the title of the window in front stands.
+    pub plate: Rect,
     /// How visible the page is that is being drawn, and how far to the side it still is.
     pub veil: (f32, f32),
     /// The point a panel grows from, and how much of its size it has.
@@ -353,6 +355,10 @@ pub struct Shell {
     pub rings: f32,
     /// For so many more pictures the rings are new.
     pub ringing: u32,
+    /// The same for the title of the window in front.
+    pub titling: u32,
+    /// Something small has changed since the last picture.
+    unpainted: bool,
     /// What Windows was told about the bars last: their colour and their places.
     pub swayed: (Colour, Vec<Rect>),
     /// For the tour: show the bars as they are shown in earnest.
@@ -522,6 +528,7 @@ impl Shell {
             wave: 0.0,
             wander: 0.0,
             titled: 0,
+            plate: Rect::default(),
             veil: (1.0, 0.0),
             fit: ((0.0, 0.0), 1.0),
             leaf_end: (Page::Main, 0.0),
@@ -534,6 +541,8 @@ impl Shell {
             sea: (0.0, 0.0),
             rings: 0.0,
             ringing: 0,
+            titling: 0,
+            unpainted: false,
             swayed: Default::default(),
             humming_only: false,
             next_due: Instant::now(),
@@ -657,7 +666,7 @@ impl Shell {
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {
-        self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+        self.unpainted || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
     }
     /// Is there anything else to draw than that?
     pub fn busy(&self) -> bool {
@@ -706,7 +715,7 @@ impl Shell {
     }
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
-        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0;
+        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0;
         let loud = self.levels.iter().any(|l| l.moving());
         still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
@@ -728,6 +737,8 @@ impl Shell {
         let dt = if self.still { 2.0 } else { dt };
         self.quiet = self.is_quiet();
         self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
+        self.titling = self.titling.saturating_sub(1);
+        self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
@@ -968,6 +979,14 @@ impl Shell {
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay.
         self.side.go(if self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
+        // What is shut and stays shut has no width that anybody could see, so it need not glide there. The pill also holds the music
+        // apart.
+        let quiet = self.prefs.music != Music::Bars || self.music_in.x == 0.0;
+        for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, false), (&mut self.pill_w, &self.pill_d, !quiet)] {
+            if d.x == 0.0 && d.goal == 0.0 && !seen {
+                w.set(w.goal);
+            }
+        }
         // A page that got shorter has less to scroll.
         let most = (self.page_h(self.page) - self.quick_h()).max(0.0);
         if self.page_up.goal > most {
@@ -1186,8 +1205,9 @@ impl Shell {
             self.before = window::lead(self.front);
         }
         // Most of what Windows reports changes nothing that is shown.
-        self.dirty |= wins != self.wins || before != self.before;
+        let title = self.title();
         self.wins = wins;
+        self.dirty |= before != self.before || title != self.title() || self.whole.switch.is_some();
         self.whole.compare(&self.wins);
         let open: Vec<(String, isize)> = self.wins.iter().map(|w| (self.apps.owner(&w.app, &w.exe), w.id)).collect();
         let tasks = row(&self.apps.pins, &open, &self.tasks);
@@ -1329,7 +1349,7 @@ impl Shell {
         if self.discreet {
             return String::new();
         }
-        self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| w.title.clone()).unwrap_or_default()
+        self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| steady(&w.title).to_string()).unwrap_or_default()
     }
     pub fn launch(&mut self, id: &str) {
         self.starting = Some((id.into(), Instant::now() + Duration::from_secs(6)));
@@ -1980,6 +2000,17 @@ impl Shell {
 
     pub fn message(&mut self, m: Msg) {
         match m {
+            Msg::Windows(Change::Title) => {
+                let (now, was) = (window::caption(self.before), self.title());
+                if let Some(w) = self.wins.iter_mut().find(|w| w.id == self.before) {
+                    w.title = now;
+                }
+                if was != self.title() {
+                    // One more than there are pictures: the next one counts it down before it is painted.
+                    (self.unpainted, self.titling) = (true, crate::gfx::TURNS + 1);
+                }
+                return;
+            }
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
                 // second one is for the registry and Explorer, which follow later still.
@@ -2055,8 +2086,15 @@ impl Shell {
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
             Msg::Load(cpu, memory) => {
-                self.cpu.go(cpu);
-                self.memory.go(memory);
+                for (ring, v) in [(&mut self.cpu, cpu), (&mut self.memory, memory)] {
+                    if (ring.goal - v).abs() > 0.25 {
+                        ring.go(v);
+                    } else if ring.goal != v {
+                        // So small a step is not seen as a movement, and one picture is cheaper than forty.
+                        ring.set(v);
+                        (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
+                    }
+                }
                 return;
             }
             Msg::Track(t) => {

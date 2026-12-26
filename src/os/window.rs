@@ -288,6 +288,7 @@ pub enum Change {
     /// Windows came, went, were minimised, cloaked or shown.
     List,
     Moved,
+    /// Of the window in front.
     Title,
 }
 /// What the thread that watches knows. Its callbacks may come while another one is at work, so nothing here is ever borrowed.
@@ -418,7 +419,8 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     }
     if m == *SHELL.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) }) {
         watching(|w| match wp.0 {
-            RETITLED => w.tell(Change::Title),
+            // Some programs write their progress into their title many times a second. Only the one in front is seen.
+            RETITLED if lp.0 == front() || lp.0 == lead(front()) => w.tell(Change::Title),
             n if REPLACED.contains(&n) => w.tell(Change::List),
             _ => {}
         });
@@ -458,6 +460,10 @@ pub fn watch(post: Post<Change>) {
     });
 }
 
+/// What stands in the title of a window right now.
+pub fn caption(id: isize) -> String {
+    title(hwnd(id))
+}
 /// The one with the keyboard, or 0.
 pub fn front() -> isize {
     let h = unsafe { GetForegroundWindow() };

@@ -326,6 +326,12 @@ impl Tour {
             Part("hum"),
             Wait(9000),
             Shot("26-hum"),
+            // Nothing at all for a while: how much does that cost?
+            Round("idle"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Wait(9000),
+            Part("idle"),
+            Wait(10000),
             Round("show"),
             Now(|s| {
                 s.staged = true;
@@ -421,7 +427,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!["show", "hum"].contains(&round), |o| o == round)
+                only.map_or(!["show", "hum", "idle"].contains(&round), |o| o == round)
             })
             .collect();
         steps.push(Now(|s| s.quit = true));

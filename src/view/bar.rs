@@ -51,9 +51,8 @@ impl Shell {
 
         // The window in front. It keeps clear of the music.
         let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
-        let title = self.title();
-        let new = std::mem::replace(&mut self.titled, self.before) != self.before;
-        self.turning("title", &title, new, rect(pill.right() + 16.0, 0.0, (c - self.island_w / 2.0 - pill.right() - waves).clamp(60.0, 420.0), BAR), 13.0, 500, t.dim, Left);
+        self.plate = rect(pill.right() + 16.0, 0.0, (c - self.island_w / 2.0 - pill.right() - waves).clamp(60.0, 420.0), BAR);
+        self.headline();
 
         self.island();
         let end = self.status();
@@ -182,6 +181,11 @@ impl Shell {
         self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
     }
 
+    pub(super) fn headline(&mut self) {
+        let title = self.title();
+        let new = std::mem::replace(&mut self.titled, self.before) != self.before;
+        self.turning("title", &title, new, self.plate, 13.0, 500, self.theme.dim, Left);
+    }
     /// Says where it begins.
     fn status(&mut self) -> f32 {
         let t = self.theme;

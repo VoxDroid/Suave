@@ -120,6 +120,12 @@ impl Shell {
             self.music(self.sea);
             self.g.done();
         }
+        if self.titling > 0 {
+            let r = self.plate;
+            self.g.only(rect(r.x - 4.0, 8.0, r.w + 8.0, 28.0), body, &pane, glass);
+            self.headline();
+            self.g.done();
+        }
         // Every picture that takes a turn has to get the rings as they are now.
         if self.prefs.meters && self.ringing > 0 {
             self.g.only(rect(self.rings, 7.0, 64.0, 30.0), body, &pane, glass);
