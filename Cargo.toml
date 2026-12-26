@@ -14,8 +14,6 @@ publish = false
 tour = []
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde"] }
 windows-core = "=0.62.2"
 windows-numerics = "0.3"
 windows-collections = "0.3"
@@ -43,6 +41,10 @@ features = [
   "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
   "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
 ]
+
+[dev-dependencies]
+# Only to check that the settings are read as they were when this read them.
+toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde"] }
 
 [build-dependencies]
 winresource = "0.1"

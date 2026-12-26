@@ -5,6 +5,7 @@ pub mod damage;
 pub mod date;
 pub mod field;
 pub mod find;
+pub mod flat;
 pub mod pins;
 pub mod rect;
 pub mod release;

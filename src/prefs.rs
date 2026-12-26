@@ -1,16 +1,98 @@
 //! What can be chosen, kept in one small file. Whatever is missing or wrong in it is as it was made.
 use crate::base::date::{Date, DAYS, DAYS_LONG, MONTHS};
 use crate::base::find::encode;
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::base::flat::{self, Value};
 use std::path::PathBuf;
+
+/// What a setting can be: read from the file, and written into it.
+trait Kind: Sized + Clone {
+    fn of(v: &Value) -> Option<Self>;
+    /// None: nothing is written.
+    fn in_file(&self) -> Option<String>;
+}
+impl Kind for bool {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Yes(b) => Some(*b),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        Some(if *self { "true" } else { "false" }.into())
+    }
+}
+impl Kind for f32 {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Broken(v) => Some(*v as f32),
+            Value::Whole(v) => Some(*v as f32),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        Some(format!("{self:?}"))
+    }
+}
+impl Kind for u8 {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Whole(v) => u8::try_from(*v).ok(),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        Some(self.to_string())
+    }
+}
+impl Kind for Option<u16> {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Whole(v) => u16::try_from(*v).ok().map(Some),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        self.map(|v| v.to_string())
+    }
+}
+impl Kind for String {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Words(w) => Some(w.clone()),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        Some(flat::words(self))
+    }
+}
+/// The name of an answer as it stands in the file: `DayMonth` is `day-month`.
+fn filed(answer: &str) -> String {
+    let mut s = String::new();
+    for c in answer.chars() {
+        if c.is_ascii_uppercase() && !s.is_empty() {
+            s.push('-');
+        }
+        s.push(c.to_ascii_lowercase());
+    }
+    s
+}
 
 /// A question with a few answers. The first word after the name is the answer nobody had to give.
 macro_rules! choice {
     ($(#[$about:meta])* $question:ident, $usual:ident { $($answer:ident = $word:literal),+ }) => {
         $(#[$about])*
-        #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
-        #[serde(rename_all = "kebab-case")]
+        #[derive(PartialEq, Eq, Clone, Copy, Debug)]
         pub enum $question { $($answer),+ }
+        impl Kind for $question {
+            fn of(v: &Value) -> Option<Self> {
+                let Value::Words(w) = v else { return None };
+                [$((stringify!($answer), Self::$answer)),+].into_iter().find(|a| filed(a.0) == *w).map(|a| a.1)
+            }
+            fn in_file(&self) -> Option<String> {
+                Some(flat::words(&filed([$(stringify!($answer)),+][self.at()])))
+            }
+        }
         impl $question {
             /// As they stand in the settings.
             #[allow(dead_code)]
@@ -88,8 +170,7 @@ pub fn own_fits(s: &str) -> bool {
 }
 pub const OWN_LONGEST: usize = 300;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     // How it looks.
     pub material: Material,
@@ -106,7 +187,6 @@ pub struct Prefs {
     /// How wide the frame is beside and below the windows.
     pub frame: f32,
     /// How fast things move, 1 as it was made.
-    #[serde(deserialize_with = "pace")]
     pub pace: f32,
     // The bar.
     pub mark: bool,
@@ -127,7 +207,6 @@ pub struct Prefs {
     // The dock.
     pub dock: Dock,
     /// The size of its icons.
-    #[serde(deserialize_with = "icons")]
     pub icons: f32,
     pub magnify: bool,
     pub swell: f32,
@@ -153,6 +232,43 @@ pub struct Prefs {
     /// Ask GitHub once a day for a newer version. Only for those who choose it: by itself Suave sends nothing.
     pub update_daily: bool,
 }
+
+/// Every setting by the name it has in the file, so that none is read or written by hand.
+macro_rules! settings {
+    ($($name:ident $key:literal),+) => {
+        impl Prefs {
+            /// Take `v` for the setting of this name, if it fits.
+            fn set(&mut self, key: &str, v: &Value) {
+                match key {
+                    $($key => {
+                        if let Some(v) = Kind::of(v) {
+                            self.$name = v;
+                        }
+                    })+
+                    _ => {}
+                }
+            }
+            /// The setting of this name, as it is in `from`.
+            fn copy(&mut self, key: &str, from: &Prefs) {
+                match key {
+                    $($key => self.$name = from.$name.clone(),)+
+                    _ => {}
+                }
+            }
+            /// Name and value of every setting there is something to say about.
+            fn lines(&self) -> Vec<(&'static str, String)> {
+                [$(($key, Kind::in_file(&self.$name))),+].into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
+            }
+        }
+    };
+}
+settings!(
+    material "material", mode "mode", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
+    desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
+    network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
+    labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily"
+);
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -220,25 +336,14 @@ pub const LOOK: [&str; 27] = [
 /// Looks that are one click away. They leave the bar and the dock as they are arranged.
 pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
 
-/// Speeds were words once.
-fn pace<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
-    named(d, &[("calm", 0.68), ("quick", 1.0), ("instant", 3.0)])
-}
-/// So were the sizes of the dock.
-fn icons<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
-    named(d, &[("small", 36.0), ("medium", 44.0), ("large", 54.0)])
-}
-fn named<'de, D: Deserializer<'de>>(d: D, names: &[(&str, f32)]) -> Result<f32, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Value {
-        Number(f64),
-        Word(String),
-    }
-    match Value::deserialize(d)? {
-        Value::Number(v) => Ok(v as f32),
-        Value::Word(w) => names.iter().find(|n| n.0 == w).map(|n| n.1).ok_or_else(|| serde::de::Error::custom("no such word")),
-    }
+/// Speeds were words once, and so were the sizes of the dock.
+fn once(key: &str, word: &str) -> Option<f32> {
+    let names: &[(&str, f32)] = match key {
+        "pace" => &[("calm", 0.68), ("quick", 1.0), ("instant", 3.0)],
+        "icons" => &[("small", 36.0), ("medium", 44.0), ("large", 54.0)],
+        _ => &[],
+    };
+    names.iter().find(|n| n.0 == word).map(|n| n.1)
 }
 
 impl Prefs {
@@ -249,22 +354,17 @@ impl Prefs {
     /// What `s` says, laid onto these. `only`: nothing but these keys.
     fn onto(&self, s: &str, only: Option<&[&str]>) -> Self {
         let mut p = self.clone();
-        let Ok(all) = s.parse::<toml::Table>() else { return p };
+        let Some(all) = flat::read(s) else { return p };
+        let said = |key: &str| all.iter().find(|a| a.0 == key).map(|a| &a.1);
         // Both rings were one choice once.
-        let both_off = all.get("meters").and_then(|v| v.as_bool()) == Some(false) && !all.contains_key("memory");
-        // A file with nothing wrong in it, as nearly all are, is read in one go: line by line would cost the start some time.
-        let at_once = only.is_none().then(|| toml::from_str::<Prefs>(s).ok()).flatten();
-        let lines = if at_once.is_some() { toml::Table::new() } else { all };
-        p = at_once.unwrap_or(p);
-        for (k, v) in lines {
+        let both_off = said("meters") == Some(&Value::Yes(false)) && said("memory").is_none();
+        for (k, v) in &all {
             if only.is_some_and(|keys| !keys.contains(&k.as_str())) {
                 continue;
             }
-            let one = toml::Table::from_iter([(k, v)]);
-            let mut whole = toml::Table::try_from(&p).unwrap_or_default();
-            whole.extend(one);
-            if let Ok(q) = whole.try_into() {
-                p = q;
+            match v {
+                Value::Words(w) if once(k, w).is_some() => p.set(k, &Value::Broken(once(k, w).unwrap_or(1.0) as f64)),
+                _ => p.set(k, v),
             }
         }
         p.memory &= !both_off;
@@ -318,26 +418,24 @@ impl Prefs {
             _ => plain,
         }
     }
+    /// The file as it is written.
+    fn text(&self) -> String {
+        self.lines().into_iter().map(|(k, v)| format!("{k} = {v}\n")).collect()
+    }
     /// A file with only the look in it.
     pub fn look_text(&self) -> String {
-        let all = toml::Table::try_from(self).unwrap_or_default();
-        toml::to_string(&toml::Table::from_iter(all.into_iter().filter(|(k, _)| LOOK.contains(&k.as_str())))).unwrap_or_default()
+        let mut all = self.lines();
+        all.sort_by_key(|a| a.0);
+        all.into_iter().filter(|(k, _)| LOOK.contains(k)).map(|(k, v)| format!("{k} = {v}\n")).collect()
     }
     /// These with the look from such a file; None if there is none in it. What it does not say is as it was made, not as it is now.
     pub fn with_look(&self, s: &str) -> Option<Prefs> {
-        if !s.parse::<toml::Table>().is_ok_and(|t| t.keys().any(|k| LOOK.contains(&k.as_str()))) {
+        if !flat::read(s).is_some_and(|all| all.iter().any(|a| LOOK.contains(&a.0.as_str()))) {
             return None;
         }
-        let usual = toml::Table::try_from(Prefs::default()).unwrap_or_default();
-        let mut base = toml::Table::try_from(self).unwrap_or_default();
-        for k in LOOK {
-            match usual.get(k) {
-                Some(v) => base.insert(k.into(), v.clone()),
-                // The hue: from the wallpaper is said by saying nothing.
-                None => base.remove(k),
-            };
-        }
-        let base: Prefs = base.try_into().unwrap_or_default();
+        let usual = Prefs::default();
+        let mut base = self.clone();
+        LOOK.iter().for_each(|k| base.copy(k, &usual));
         Some(base.onto(s, Some(&LOOK)))
     }
     fn file() -> PathBuf {
@@ -351,9 +449,7 @@ impl Prefs {
     }
     /// The old file stays until the new one is complete.
     pub fn save(&self) {
-        if let Ok(s) = toml::to_string(self) {
-            write(Self::file(), &s);
-        }
+        write(Self::file(), &self.text());
     }
     pub fn save_look(&self) -> bool {
         write(Self::look_file(), &self.look_text())
@@ -390,7 +486,7 @@ mod tests {
     #[test]
     fn comes_back_as_it_was_written() {
         let p = odd();
-        assert_eq!(Prefs::read(&toml::to_string(&p).unwrap()), p);
+        assert_eq!(Prefs::read(&p.text()), p);
         assert_eq!(Prefs::read(""), Prefs::default());
         assert_eq!(Prefs::read("this is = = not toml"), Prefs::default());
     }
