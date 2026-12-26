@@ -63,6 +63,7 @@ fn main() {
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let said = |a: &str| args.iter().any(|b| b == a);
+    os::trace("main");
     if args.first().is_some_and(|a| a == taskbar::GUARD) {
         return taskbar::guard(&args[1..]);
     }
@@ -131,16 +132,23 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     let ears = win::begin()?;
     let (link, post) = sys::Link::new(ears);
     let whole = whole && tour.is_none();
-    if whole {
-        // Before anything is taken: whatever goes wrong from here on is a fall that somebody sees, who picks us up, or gives the
-        // taskbar back.
-        taskbar::watch_over();
-    }
+    // Before anything is taken there has to be somebody who sees it if we fall, and who gives it back. But starting a program can take
+    // seconds, when it is looked at for viruses first, and the bar need not wait for that.
+    let guard = whole.then(|| {
+        std::thread::spawn(|| {
+            taskbar::watch_over();
+            os::trace("guard");
+            taskbar::hide();
+            os::trace("taskbar told to go");
+        })
+    });
     let mut s = Shell::new(link, whole, !over && tour.is_none(), tour.is_some())?;
     if tour.is_none() {
         win::hotkey(ears);
     }
+    os::trace("shell");
     let mut last: Option<Instant> = None;
+    let mut begun = false;
     // The first time when the icons have come.
     let mut tidy = Some(Instant::now() + 2 * LULL);
     loop {
@@ -205,6 +213,9 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
                     t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, painted.as_secs_f32() * 1000.0, sent[0], sent[1]]);
                 }
                 last = Some(now);
+                if !std::mem::replace(&mut begun, true) {
+                    os::trace("first picture");
+                }
             }
             Err(e) => {
                 last = None;
@@ -222,6 +233,10 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     }
     if let Some(t) = tour {
         t.report();
+    }
+    if let Some(g) = guard {
+        // Or it would take away what is just being given back.
+        let _ = g.join();
     }
     s.close();
     taskbar::goodbye();

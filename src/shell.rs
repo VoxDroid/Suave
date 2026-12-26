@@ -415,14 +415,13 @@ fn aside(stage: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
 impl Shell {
     /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
     pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
-        if whole {
-            // It takes Explorer a while to give the room back, and there is no need to stand and wait for that: it is ours anyway.
-            taskbar::hide();
-        }
         let monitor = os::screens().into_iter().next().ok_or_else(windows::core::Error::empty)?;
+        // As the shell all of it is ours, also while Explorer still has to give back the room of its taskbar.
         let stage = if whole { (monitor.x, monitor.y, monitor.w, monitor.h) } else { stage_of(&monitor) };
         let (show, input) = win::pair(aside(stage))?;
+        os::trace("windows");
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
+        os::trace("graphics");
         let dark = os::wishes().dark;
         let prefs = Prefs::load();
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 });
