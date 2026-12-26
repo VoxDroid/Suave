@@ -18,6 +18,7 @@ use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, media, net, session, sound, taskbar, ways, Screen};
 use crate::prefs::{self, Clock, Dock, Material, Music, Pace, Prefs, Size};
 use crate::row::{row, App};
+use crate::sheet::Sheet;
 use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::whole::{Whole, NEWS, SWITCH_H};
@@ -77,6 +78,8 @@ pub enum Panel {
     Home,
     Quick,
     Start,
+    /// All shortcuts, under the bar.
+    Sheet,
 }
 /// What quick settings show: everything at a glance, or one thing in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,6 +150,9 @@ pub enum Id {
     Off,
     Field,
     Hit(usize),
+    /// The button in quick settings, and the two halves of the sheet it opens.
+    Sheet,
+    Half(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +263,7 @@ pub struct Shell {
     pub start_in: Spring,
     pub switch_in: Spring,
     pub news_in: Spring,
+    pub sheet: Sheet,
     pub whole: Whole,
     /// What was shown last, for the way out.
     pub last_news: Option<Toast>,
@@ -435,6 +442,7 @@ impl Shell {
             start_in: part(0.0),
             switch_in: part(0.0),
             news_in: part(0.0),
+            sheet: Sheet::default(),
             whole: Whole { on: whole, ..Default::default() },
             last_news: None,
             last_switch: None,
@@ -647,6 +655,9 @@ impl Shell {
             &self.shown_volume,
             &self.shown_light,
             &self.scroll,
+            &self.sheet.coming,
+            &self.sheet.turn,
+            &self.sheet.scroll,
         ];
         !self.hidden
             && !self.unseen()
@@ -713,6 +724,9 @@ impl Shell {
             &mut self.shown_volume,
             &mut self.shown_light,
             &mut self.scroll,
+            &mut self.sheet.coming,
+            &mut self.sheet.turn,
+            &mut self.sheet.scroll,
         ];
         for s in springs
             .into_iter()
@@ -796,7 +810,7 @@ impl Shell {
         let mut waves = [0.0; WAVES];
         if self.prefs.music == Music::Liquid {
             // They sink as the pill grows.
-            let calm = (1.0 - self.home_in.x * 2.5).max(0.0);
+            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x) * 2.5).max(0.0);
             for (i, w) in waves.iter_mut().enumerate() {
                 let far = i as f32 / WAVES as f32;
                 let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
@@ -810,7 +824,7 @@ impl Shell {
             h: self.g.h,
             bar: BAR * flow,
             side: self.side.x * flow,
-            pill: (self.pill_w.x, self.pill_d.x),
+            pill: (self.pill_wide(), self.pill_d.x),
             quick: (self.quick_w.x, self.quick_d.x),
             dock: (w, sd.max(dd)),
             level: (self.level_d.x, LEVEL.1),
@@ -869,6 +883,8 @@ impl Shell {
         self.news_in.go(news as u8 as f32);
         let song = self.song.is_some() && self.open.is_none() && !choosing;
         self.home_in.go(home);
+        let sheet = is(Panel::Sheet);
+        self.sheet.coming.go(sheet);
         self.quick_in.go(quick);
         self.start_in.go(start);
         self.song_in.go(song as u8 as f32);
@@ -877,6 +893,8 @@ impl Shell {
             (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H - BAR)
         } else if home > 0.0 {
             (HOME_W, HOME_H)
+        } else if sheet > 0.0 {
+            (self.sheet_w(), self.sheet_h())
         } else if song {
             SONG
         } else {
@@ -905,7 +923,9 @@ impl Shell {
             Dock::Free => !self.covered(),
             Dock::Touch => false,
         };
-        let dock = start == 0.0 && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
+        // A sheet that reaches down to the dock sends it away.
+        let low = sheet > 0.0 && BAR + self.sheet_h() > self.g.h - self.prefs.frame - self.dock_h() - 8.0;
+        let dock = start == 0.0 && !low && !self.tasks.is_empty() && (self.near || wanted) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay.
         self.side.go(if self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
@@ -926,6 +946,7 @@ impl Shell {
         match self.open {
             Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
             Some(Panel::Start) => mid(START_W, h - side - self.start_h(), h),
+            Some(Panel::Sheet) => mid(self.sheet_w(), 0.0, BAR + self.sheet_h()),
             _ => {}
         }
         if self.song.is_some() {
@@ -1017,6 +1038,7 @@ impl Shell {
                 }
             }
             Some(Panel::Home) => self.month = 0,
+            Some(Panel::Sheet) => self.sheet_open(),
             None => {}
         }
         if p.is_some() && !self.discreet {
@@ -1461,6 +1483,7 @@ impl Shell {
                         let (n, now) = self.desks;
                         self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
                     }
+                    _ if self.open == Some(Panel::Sheet) => self.sheet_scroll(-part * 90.0),
                     _ if self.open == Some(Panel::Start) && self.grid => {
                         self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
                         self.sel = None;
@@ -1475,6 +1498,7 @@ impl Shell {
             }
             Ev::Key(k) => self.key(VIRTUAL_KEY(k)),
             Ev::Char(c) => {
+                self.sheet_type(c);
                 if self.open == Some(Panel::Start) && !c.is_control() {
                     self.query.insert(&c.to_string());
                     self.find();
@@ -1529,6 +1553,7 @@ impl Shell {
             Some(Panel::Home) => (x - w / 2.0).abs() < HOME_W / 2.0 && y < BAR + HOME_H,
             Some(Panel::Quick) => x > w - self.prefs.frame - QUICK_W && y > BAR && y < BAR + self.quick_h(),
             Some(Panel::Start) => (x - w / 2.0).abs() < START_W / 2.0 && y > h - self.prefs.frame - self.start_h(),
+            Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
             None => false,
         }
     }
@@ -1651,6 +1676,9 @@ impl Shell {
         if k == VK_ESCAPE {
             return self.show(None);
         }
+        if self.open == Some(Panel::Sheet) {
+            return self.sheet_key(k, ctrl, shift);
+        }
         if self.open != Some(Panel::Start) {
             return;
         }
@@ -1748,6 +1776,8 @@ impl Shell {
                 self.on_key(Key::Choose);
             }
             Id::Back => self.quick(Page::Main),
+            Id::Sheet => self.show(Some(Panel::Sheet)),
+            Id::Half(n) => self.sheet_half(n),
             Id::Desk(i) => {
                 self.go_to_desk(i);
             }

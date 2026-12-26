@@ -241,11 +241,12 @@ impl Shell {
         y += 68.0;
 
         self.part(p, 1, FROM);
-        let c = rect(x, y, w, 52.0).split(4, 8.0);
+        let c = rect(x, y, w, 52.0).split(5, 8.0);
         self.small_tile(Id::Dark, c[0], self.dark, i::MOON);
         self.small_tile(Id::Glass, c[1], self.prefs.material == Material::Glass, i::GLASS);
         self.small_tile(Id::Awake, c[2], self.awake, i::AWAKE);
-        self.small_tile(Id::Go(Page::Look), c[3], false, i::GEAR);
+        self.small_tile(Id::Sheet, c[3], false, i::KEYBOARD);
+        self.small_tile(Id::Go(Page::Look), c[4], false, i::GEAR);
         y += 64.0;
 
         self.part(p, 2, FROM);

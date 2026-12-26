@@ -64,7 +64,7 @@ impl Shell {
     /// The music, from the pill outwards: the bass next to it, the treble at the ends.
     /// `room`: from the desktops to the first icon.
     fn music(&mut self, room: (f32, f32)) {
-        let shown = self.music_in.x * (1.0 - self.home_in.x.max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0);
+        let shown = self.music_in.x * (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0);
         if self.prefs.music != crate::prefs::Music::Bars || shown < 0.01 {
             return;
         }

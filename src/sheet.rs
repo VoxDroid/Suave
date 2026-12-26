@@ -1,0 +1,160 @@
+//! The sheet of shortcuts: how large it is, which half is up, what was typed and how far it is scrolled. What is on it is in
+//! `base/shortcuts`, how it looks in `view/sheet`.
+use crate::base::field::{Field, To};
+use crate::base::shortcuts::{columns, found, words, Found};
+use crate::motion::Spring;
+use crate::os::clip;
+use crate::shell::{Panel, Shell, BAR};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// As wide as this where there is room for it, and never more than three columns.
+const WIDE: f32 = 1280.0;
+const NARROW: f32 = 340.0;
+/// A longer half is scrolled. The lists are never less deep than it takes to say that nothing was found.
+const TALLEST: f32 = 780.0;
+const LEAST: f32 = 160.0;
+/// Air at the sides, and between the columns.
+pub const SIDE: f32 = 32.0;
+pub const BETWEEN: f32 = 36.0;
+/// From the top: air, the line with the two names and the field, and at the end air again.
+pub const TOP: f32 = 8.0;
+pub const HEAD: f32 = 58.0;
+pub const END: f32 = 20.0;
+/// What is said when Suave only runs beside the taskbar.
+pub const NOTE: f32 = 30.0;
+/// The name of a group, one line of it, and what follows before the next.
+pub const NAME: f32 = 30.0;
+pub const LINE: f32 = 28.0;
+pub const AFTER: f32 = 16.0;
+
+pub struct Sheet {
+    pub query: Field,
+    /// Which half, and which it was.
+    pub part: usize,
+    pub was: usize,
+    /// How far the sheet has come in, for what is on it.
+    pub coming: Spring,
+    pub turn: Spring,
+    pub scroll: Spring,
+    /// The keys are Windows' own just now.
+    pub beside: bool,
+}
+impl Default for Sheet {
+    fn default() -> Self {
+        // It keeps step with the shape, as what is in the other panels does.
+        Self { query: Field::default(), part: 0, was: 0, coming: Spring::unit(0.0, 23.0), turn: Spring::unit(1.0, 20.0), scroll: Spring::px(0.0, 24.0), beside: false }
+    }
+}
+
+impl Shell {
+    pub fn sheet_w(&self) -> f32 {
+        (self.g.w - 2.0 * self.prefs.frame - 80.0).clamp(NARROW, WIDE)
+    }
+    pub fn sheet_columns(&self) -> usize {
+        (((self.sheet_w() - 2.0 * SIDE + BETWEEN) / (NARROW + BETWEEN)) as usize).clamp(1, 3)
+    }
+    /// What is shown, each group with its column, and how tall the whole of it is.
+    pub fn sheet_lists(&self, words: &[String], part: usize) -> (Vec<(Found, usize)>, f32) {
+        let found = found(words, part);
+        let tall: Vec<f32> = found.iter().map(|f| NAME + LINE * f.lines.len() as f32).collect();
+        let (at, deep) = columns(&tall, self.sheet_columns(), AFTER);
+        (found.into_iter().zip(at).collect(), deep)
+    }
+    /// Above the lists.
+    fn sheet_above(&self) -> f32 {
+        TOP + HEAD + if self.sheet.beside { NOTE } else { 0.0 }
+    }
+    /// As deep as what is shown needs, or as there is room for. Like the search, it follows what is typed.
+    pub fn sheet_h(&self) -> f32 {
+        let tall = self.sheet_lists(&words(&self.sheet.query.text), self.sheet.part).1;
+        (self.sheet_above() + tall.max(LEAST) + END).min(TALLEST).min(self.g.h - BAR - self.prefs.frame - 30.0)
+    }
+    /// How far what is shown can be scrolled.
+    pub fn sheet_most(&self) -> f32 {
+        let tall = self.sheet_lists(&words(&self.sheet.query.text), self.sheet.part).1;
+        (tall - (self.sheet_h() - self.sheet_above() - END)).max(0.0)
+    }
+    /// The panel makes way for the one at the right: how wide the middle one is right now.
+    pub fn pill_wide(&self) -> f32 {
+        let pill = self.pill_w.x;
+        if self.sheet.coming.x <= 0.0 {
+            return pill;
+        }
+        // On a small screen the sheet and the panel at the right would run into each other while one gives way to the other.
+        let room = self.g.w - 2.0 * (self.side.x + self.quick_w.x + 70.0);
+        pill - (pill - room).max(0.0) * (self.quick_d.x / 40.0).min(1.0)
+    }
+    pub fn sheet_scroll(&mut self, by: f32) {
+        let to = (self.sheet.scroll.goal + by).clamp(0.0, self.sheet_most());
+        self.sheet.scroll.go(to);
+        self.touch();
+    }
+    /// It opens at the start of the half that was looked at last.
+    pub fn sheet_open(&mut self) {
+        self.sheet.query = Field::default();
+        self.sheet.scroll.set(0.0);
+        self.sheet.turn.set(1.0);
+        self.sheet.beside = !self.whole.on && !self.discreet;
+    }
+    /// One of the two names was chosen: that half, all of it.
+    pub fn sheet_half(&mut self, part: usize) {
+        self.sheet.query = Field::default();
+        self.sheet.scroll.set(0.0);
+        if part != self.sheet.part {
+            (self.sheet.was, self.sheet.part) = (self.sheet.part, part);
+            self.sheet.turn.set(0.0);
+            self.sheet.turn.go(1.0);
+        }
+        self.touch();
+        self.settle();
+    }
+    fn sheet_typed(&mut self) {
+        self.sheet.scroll.set(0.0);
+        self.sheet.turn.set(1.0);
+        self.touch();
+        self.settle();
+    }
+    pub fn sheet_type(&mut self, c: char) {
+        if self.open == Some(Panel::Sheet) && !c.is_control() {
+            self.sheet.query.insert(&c.to_string());
+            self.sheet_typed();
+        }
+    }
+    /// Escape is seen to before. Enter does nothing: there is nothing to start here.
+    pub fn sheet_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
+        let page = self.sheet_h() - self.sheet_above() - END - LINE;
+        let q = &mut self.sheet.query;
+        match k {
+            VK_TAB => return self.sheet_half(1 - self.sheet.part),
+            VK_UP => return self.sheet_scroll(-LINE * 3.0),
+            VK_DOWN => return self.sheet_scroll(LINE * 3.0),
+            VK_PRIOR => return self.sheet_scroll(-page),
+            VK_NEXT => return self.sheet_scroll(page),
+            VK_LEFT => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
+            VK_RIGHT => q.go(if ctrl { To::WordRight } else { To::Right }, shift),
+            VK_HOME => q.go(To::Start, shift),
+            VK_END => q.go(To::End, shift),
+            VK_BACK | VK_DELETE => {
+                q.delete(match (k, ctrl) {
+                    (VK_BACK, false) => To::Left,
+                    (VK_BACK, true) => To::WordLeft,
+                    (_, false) => To::Right,
+                    (_, true) => To::WordRight,
+                });
+                return self.sheet_typed();
+            }
+            VK_A if ctrl => q.all(),
+            VK_V if ctrl => {
+                if let Some(t) = clip::read() {
+                    q.insert(&t);
+                    return self.sheet_typed();
+                }
+            }
+            VK_C if ctrl && !q.selected().is_empty() => {
+                clip::write(q.selected());
+            }
+            _ => {}
+        }
+        self.touch();
+    }
+}

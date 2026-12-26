@@ -2,6 +2,7 @@
 mod bar;
 mod home;
 mod quick;
+mod sheet;
 mod start;
 mod whole;
 
@@ -69,6 +70,11 @@ mod i {
         LEFT 0xE76B
         DOWN 0xE70D
         RIGHT 0xE76C
+        KEYBOARD 0xE765
+        ARROW_LEFT 0xE72B
+        ARROW_RIGHT 0xE72A
+        ARROW_UP 0xE74A
+        ARROW_DOWN 0xE74B
     }
 }
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -92,6 +98,7 @@ impl Shell {
         self.veil = (1.0, 0.0);
         self.draw_dock();
         self.draw_home();
+        self.draw_sheet();
         self.draw_song();
         self.draw_switch();
         self.draw_news();

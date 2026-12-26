@@ -11,6 +11,7 @@ mod os;
 mod prefs;
 mod row;
 mod setup;
+mod sheet;
 mod shell;
 mod sys;
 mod theme;
