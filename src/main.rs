@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use tour::Tour;
 use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::E_ACCESSDENIED;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
@@ -156,6 +157,11 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         // The meters in the bar move now and then, and a dock that just stands there is no reason either.
         if s.open.is_some() || s.near || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d].iter().any(|d| d.moving()) {
             tidy = Some(woke + LULL);
+        }
+        if s.beats > 1 && last.is_some() && !s.busy() {
+            // Bars and rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
+            // wait below is over at once then: the screen has long taken the picture before.
+            (0..s.beats).for_each(|_| drop(unsafe { DwmFlush() }));
         }
         // One wait for every picture and no more: the screen hands out one permission at a time.
         s.g.wait();

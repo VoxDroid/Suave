@@ -314,6 +314,14 @@ impl Tour {
             Check("it is back after the screen changed", |s| s.takes(s.g.w / 2.0, 20.0) && s.poke(&Id::Logo) && s.open == Some(Panel::Start)),
             Now(|s| s.show(None)),
             Wait(500),
+            // Music for a while and nothing else: how much does that cost?
+            Round("hum"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Music(true),
+            Wait(5000),
+            Part("hum"),
+            Wait(9000),
+            Shot("26-hum"),
             Round("show"),
             Now(|s| {
                 s.staged = true;
@@ -409,7 +417,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(round != "show", |o| o == round)
+                only.map_or(!["show", "hum"].contains(&round), |o| o == round)
             })
             .collect();
         steps.push(Now(|s| s.quit = true));
@@ -437,7 +445,6 @@ impl Tour {
                 let beat = (1.0 - (at * 2.0).fract()).powi(3) * (-k / 6.0).exp();
                 l.go((0.28 + 0.24 * (k * 0.7 + at * 5.0).sin() + 0.16 * (k * 1.9 - at * 8.0).sin() + 0.6 * beat).clamp(0.0, 1.0));
             }
-            s.touch();
         }
         while Instant::now() >= self.until {
             if let Some((f, end)) = self.due {

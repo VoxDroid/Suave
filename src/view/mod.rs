@@ -76,9 +76,13 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 
 impl Shell {
     pub fn draw(&mut self) -> windows::core::Result<()> {
+        if self.quiet && self.g.settled() {
+            self.draw_parts();
+            return Ok(());
+        }
         self.spots.clear();
         self.tracks.clear();
-        self.g.begin();
+        self.g.begin(self.quiet);
         self.veil = (1.0, 0.0);
         self.fit = ((0.0, 0.0), 1.0);
         let shape = self.shape();
@@ -102,6 +106,23 @@ impl Shell {
         self.g.straight();
         self.g.alpha = 1.0;
         Ok(())
+    }
+
+    /// While music plays this is all that happens, for hours. The rest of the picture is right already.
+    fn draw_parts(&mut self) {
+        self.g.begin_parts();
+        let (body, pane, glass) = (self.theme.body, self.pane(), self.glass.x);
+        for r in self.music_strips() {
+            self.g.only(r, body, &pane, glass);
+            self.music(self.sea);
+            self.g.done();
+        }
+        // Every picture that takes a turn has to get the rings as they are now.
+        if self.prefs.meters && self.ringing > 0 {
+            self.g.only(rect(self.rings, 7.0, 64.0, 30.0), body, &pane, glass);
+            self.meters(self.rings);
+            self.g.done();
+        }
     }
 
     fn spot(&mut self, id: &Id, r: Rect) {

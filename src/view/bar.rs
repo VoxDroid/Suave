@@ -57,13 +57,24 @@ impl Shell {
 
         self.island();
         let end = self.status();
-        self.music((pill.right() + 76.0, end - 6.0));
+        self.sea = (pill.right() + 76.0, end - 6.0);
+        self.music(self.sea);
         self.whole();
     }
 
+    /// The boxes in which its bars move, if they are there at all. They touch neither the edge of the bar nor anything else in it.
+    pub(super) fn music_strips(&self) -> Vec<Rect> {
+        if self.prefs.music != crate::prefs::Music::Bars || self.music_in.x < 0.01 {
+            return vec![];
+        }
+        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
+        let (c, wide) = (self.g.w / 2.0, self.levels.len() as f32 * BEAT);
+        let cut = |l: f32, r: f32| rect(l.max(self.sea.0 - 2.0), 7.0, r.min(self.sea.1 + 2.0) - l.max(self.sea.0 - 2.0), 30.0);
+        [cut(c - from - wide, c - from), cut(c + from, c + from + wide)].into_iter().filter(|r| r.w > 0.0).collect()
+    }
     /// The music, from the pill outwards: the bass next to it, the treble at the ends.
     /// `room`: from the desktops to the first icon.
-    fn music(&mut self, room: (f32, f32)) {
+    pub(super) fn music(&mut self, room: (f32, f32)) {
         let shown = self.music_in.x * (1.0 - self.home_in.x.max(self.song_in.x).max(self.switch_in.x) * 2.0).max(0.0);
         if self.prefs.music != crate::prefs::Music::Bars || shown < 0.01 {
             return;
@@ -183,12 +194,8 @@ impl Shell {
         if self.prefs.meters {
             let x = left - 8.0 - 2.0 * 32.0;
             left = x;
-            let (hot, _) = self.feel(&Id::Load);
-            self.g.fill(rect(x, 5.0, 64.0, 34.0), 17.0, t.raised.faint(hot));
-            for (k, (v, glyph)) in [(self.cpu.x, i::CHIP), (self.memory.x, i::MEMORY)].into_iter().enumerate() {
-                let c = (x + 17.0 + k as f32 * 30.0, 22.0);
-                self.gauge(c, v, glyph);
-            }
+            self.rings = x;
+            self.meters(x);
             self.spot(&Id::Load, rect(x, 0.0, 64.0, BAR));
         }
         // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
@@ -199,6 +206,13 @@ impl Shell {
             self.settle();
         }
         self.draw_tray(left - 6.0)
+    }
+    pub(super) fn meters(&mut self, x: f32) {
+        let (hot, _) = self.feel(&Id::Load);
+        self.g.fill(rect(x, 5.0, 64.0, 34.0), 17.0, self.theme.raised.faint(hot));
+        for (k, (v, glyph)) in [(self.cpu.x, i::CHIP), (self.memory.x, i::MEMORY)].into_iter().enumerate() {
+            self.gauge((x + 17.0 + k as f32 * 30.0, 22.0), v, glyph);
+        }
     }
     /// A ring that fills up, around a small picture of what it is about.
     fn gauge(&mut self, c: (f32, f32), v: f32, glyph: char) {

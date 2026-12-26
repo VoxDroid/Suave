@@ -71,7 +71,14 @@ pub struct Gfx {
     pub alpha: f32,
     local: Matrix3x2,
     frame: Frame,
+    /// How many whole pictures in a row were the same but for the parts that `only` paints. The screen takes turns with a few of
+    /// them, and a part can only be painted into one that is right everywhere else.
+    alike: u32,
+    /// The parts painted into this picture, in pixels. None: all of it.
+    parts: Vec<RECT>,
 }
+/// Pictures that take turns.
+pub const TURNS: u32 = 3;
 
 const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
 const SAME: Matrix3x2 = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
@@ -115,7 +122,7 @@ impl Gfx {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 3,
+                BufferCount: TURNS,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
@@ -199,6 +206,8 @@ impl Gfx {
                 alpha: 1.0,
                 local: SAME,
                 frame,
+                alike: 0,
+                parts: vec![],
             })
         }
     }
@@ -213,16 +222,45 @@ impl Gfx {
             WaitForSingleObject(self.ready, 100);
         }
     }
-    pub fn begin(&mut self) {
+    /// `alike`: nothing differs from the one before but what could also be painted with `only`.
+    pub fn begin(&mut self, alike: bool) {
         if self.texts.len() > 700 {
             self.texts.clear();
         }
+        self.alike = if alike { self.alike + 1 } else { 1 };
         self.alpha = 1.0;
+        self.parts.clear();
         unsafe {
             self.dc.BeginDraw();
             self.dc.Clear(None);
         }
         self.place(SAME);
+    }
+    /// Is every picture that takes a turn the same by now?
+    pub fn settled(&self) -> bool {
+        self.alike >= TURNS
+    }
+    /// Begin a picture that stays as it is but for some parts.
+    pub fn begin_parts(&mut self) {
+        self.alpha = 1.0;
+        self.parts.clear();
+        unsafe { self.dc.BeginDraw() };
+        self.place(SAME);
+    }
+    /// Until `done`, paint nowhere but in this box, which lies inside the body and touches no edge of it.
+    pub fn only(&mut self, r: Rect, body: Colour, pane: &Pane, glass: f32) {
+        let k = self.scale;
+        let px = RECT { left: (r.x * k).floor() as i32, top: (r.y * k).floor() as i32, right: (r.right() * k).ceil() as i32, bottom: (r.bottom() * k).ceil() as i32 };
+        // Whole pixels, or the edge would be painted half over what is there.
+        let at = D2D_RECT_F { left: px.left as f32 / k, top: px.top as f32 / k, right: px.right as f32 / k, bottom: px.bottom as f32 / k };
+        unsafe {
+            self.dc.PushAxisAlignedClip(&at, D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.frame.inside(&self.dc, r, body, pane, glass);
+        self.parts.push(px);
+    }
+    pub fn done(&self) {
+        unsafe { self.dc.PopAxisAlignedClip() };
     }
     /// Hand the picture over. Says how long the drawing took to be sent, and the handing over itself.
     pub fn end(&self) -> Result<[f32; 2]> {
@@ -230,7 +268,13 @@ impl Gfx {
         unsafe {
             self.dc.EndDraw(None, None)?;
             let sent = t.elapsed();
-            self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            if self.parts.is_empty() {
+                self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
+            } else {
+                // Windows has less to do as well when it knows where something has changed.
+                let what = DXGI_PRESENT_PARAMETERS { DirtyRectsCount: self.parts.len() as u32, pDirtyRects: self.parts.as_ptr() as *mut _, ..Default::default() };
+                self.swap.Present1(1, DXGI_PRESENT(0), &what).ok()?;
+            }
             Ok([sent.as_secs_f32() * 1000.0, (t.elapsed() - sent).as_secs_f32() * 1000.0])
         }
     }

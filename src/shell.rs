@@ -345,6 +345,15 @@ pub struct Shell {
     /// The page drawn last and how deep it was, to be held against `page_h`.
     pub leaf_end: (Page, f32),
     dirty: bool,
+    /// Nothing in this picture is new but the music and the meters.
+    pub quiet: bool,
+    /// Where those were painted last: the room for the music, and the left end of the rings.
+    pub sea: (f32, f32),
+    pub rings: f32,
+    /// For so many more pictures the rings are new.
+    pub ringing: u32,
+    /// Every how many beats of the screen the music is painted: 60 to 90 times a second is enough for it.
+    pub beats: u32,
     still: bool,
     asleep: bool,
     locked: bool,
@@ -361,6 +370,9 @@ fn stage_of(m: &Screen) -> (i32, i32, i32, i32) {
     os::room(m.id).unwrap_or((m.x, m.y, m.w, m.h))
 }
 
+fn beats(screen: isize) -> u32 {
+    (os::rate(screen) / 80).max(1)
+}
 /// Where the windows go. A tour that is only there for its pictures (SUAVE_UNSEEN) stays out of the way of whoever sits at the computer.
 fn aside(stage: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     let far = if std::env::var_os("SUAVE_UNSEEN").is_some() { -30_000 } else { 0 };
@@ -512,11 +524,17 @@ impl Shell {
             renew: None,
             lost: false,
             hand_back: None,
+            quiet: false,
+            sea: (0.0, 0.0),
+            rings: 0.0,
+            ringing: 0,
+            beats: 1,
             asleep: false,
             locked: false,
             wheel: 0,
             prefs,
         };
+        s.beats = beats(s.monitor.id);
         s.read_clock();
         s.sys.measure(s.prefs.meters);
         s.bar_in.go(1.0);
@@ -615,6 +633,14 @@ impl Shell {
             at += s.there.goal * (icon + GAP);
             s.size.go(self.mouse.filter(|_| near && s.there.goal > 0.0).map_or(1.0, |m| 1.0 + 0.42 * (-((m.0 - c) / (icon * 2.0)).powi(2)).exp()));
         }
+        !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
+    }
+    /// Only what goes on by itself for as long as it is there: the music and the meters.
+    fn humming(&self) -> bool {
+        self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+    }
+    /// Is there anything else to draw than that?
+    pub fn busy(&self) -> bool {
         let own = [
             &self.tint,
             &self.night,
@@ -633,8 +659,6 @@ impl Shell {
             &self.tab,
             &self.cover_in,
             &self.month_in,
-            &self.cpu,
-            &self.memory,
             &self.side,
             &self.home_in,
             &self.song_in,
@@ -648,27 +672,31 @@ impl Shell {
             &self.shown_light,
             &self.scroll,
         ];
-        !self.hidden
-            && !self.unseen()
-            && !self.lost
-            && (self.dirty
-                || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
-                || !self.still && (self.waving() || self.starting.is_some())
-                || own
-                    .into_iter()
-                    .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size]))
-                    .chain(self.swaps.values().map(|s| &s.t))
-                    .chain(&self.levels)
-                    .chain([&self.music_in])
-                    .chain(self.mark.iter().flatten())
-                    .chain(self.anims.values())
-                    .any(|s| s.moving()))
+        self.dirty
+            || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
+            || !self.still && self.starting.is_some()
+            || own
+                .into_iter()
+                .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size]))
+                .chain(self.swaps.values().map(|s| &s.t))
+                .chain([&self.music_in])
+                .chain(self.mark.iter().flatten())
+                .chain(self.anims.values())
+                .any(|s| s.moving())
+    }
+    /// Can the picture stay as it is but for the bars of the music and the two rings?
+    fn is_quiet(&self) -> bool {
+        // As a liquid the music moves the edge of everything, and in the panel it is seen a second time.
+        let small = self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
+        !self.busy() && !self.waving() && (small || !self.levels.iter().any(|s| s.moving()))
     }
     /// Let `dt` seconds pass.
     pub fn advance(&mut self, dt: f32) {
         // Told to show no animations: everything is there at once, and what would go on for ever stands still.
         let clock = if self.still { 0.0 } else { dt };
         let dt = if self.still { 2.0 } else { dt };
+        self.quiet = self.is_quiet();
+        self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
@@ -2120,6 +2148,7 @@ impl Shell {
         self.choose_glass();
         win::destroy(old.0);
         win::destroy(old.1);
+        self.beats = beats(m.id);
         self.monitor = m;
         self.stage = stage;
         self.region.clear();

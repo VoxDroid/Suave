@@ -128,6 +128,22 @@ pub fn screens() -> Vec<Screen> {
     all.sort_by_key(|s| !s.main);
     all
 }
+/// How many pictures a second a screen shows.
+pub fn rate(screen: isize) -> u32 {
+    let mut i = MONITORINFOEXW::default();
+    i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    unsafe {
+        let known = GetMonitorInfoW(HMONITOR(screen as *mut _), &mut i.monitorInfo).as_bool();
+        let told = known && EnumDisplaySettingsW(PCWSTR(i.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut m).as_bool();
+        // 0 and 1 mean that Windows does not know either.
+        if told && m.dmDisplayFrequency > 1 {
+            m.dmDisplayFrequency
+        } else {
+            60
+        }
+    }
+}
 /// The part of a screen that windows may fill: left, top, width, height.
 pub fn room(screen: isize) -> Option<(i32, i32, i32, i32)> {
     let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };

@@ -2,6 +2,7 @@
 //! what is behind the window, blurred by Windows and toned here so that text stays readable on it. The glass
 //! takes its shape from the picture itself, so it can never lag behind.
 use crate::base::colour::Colour;
+use crate::base::rect::Rect;
 use crate::liquid::Bend;
 use std::cell::{Cell, OnceCell};
 use std::f32::consts::TAU;
@@ -373,10 +374,14 @@ impl Frame {
             let dc1: ID2D1DeviceContext1 = dc.cast()?;
             if self.body.is_none() || self.last != opening {
                 self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, &opening)?, 0.1 / self.scale)?);
+                self.edge.trace(dc, &opening, 1.0 / self.scale)?;
                 self.last = opening;
                 self.lit = false;
                 self.soften(&dc1)?;
             }
+        }
+        unsafe {
+            let dc1: ID2D1DeviceContext1 = dc.cast()?;
             let (Some(shape), lit) = (&self.body, glass > 0.0) else { return Ok(()) };
             if lit && !self.lit {
                 paint(dc, &self.light, 1.0, || {
@@ -396,10 +401,22 @@ impl Frame {
                 dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
                 self.glow.SetOpacity(pane.glow * 2.0 * glass);
                 dc1.DrawGeometryRealization(shape, &self.glow);
-                self.edge.draw(dc, &self.last, pane.rim * glass, 1.0 / self.scale)?;
+                self.edge.draw(dc, pane.rim * glass, 1.0 / self.scale)?;
             }
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
             Ok(())
+        }
+    }
+    /// The inside of the body, for a box that touches no edge of it: one colour, and the light that comes in from the edge.
+    pub fn inside(&self, dc: &ID2D1DeviceContext, at: Rect, body: Colour, pane: &Pane, glass: f32) {
+        unsafe {
+            dc.Clear(Some(&D2D1_COLOR_F { r: body.r, g: body.g, b: body.b, a: 1.0 + (pane.body - 1.0) * glass }));
+            if glass > 0.0 {
+                dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+                self.glow.SetOpacity(pane.glow * 2.0 * glass);
+                dc.FillRectangle(&D2D_RECT_F { left: at.x - 1.0, top: at.y - 1.0, right: at.right() + 1.0, bottom: at.bottom() + 1.0 }, &self.glow);
+                dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+            }
         }
     }
     unsafe fn soften(&self, dc: &ID2D1DeviceContext1) -> Result<()> {
@@ -460,7 +477,14 @@ struct Edge {
     /// The light for every direction once around. One brush serves every piece, laid anew for each: the directions never
     /// stop changing while the edge moves, so brushes kept for them would pile up on the graphics card.
     around: ID2D1LinearGradientBrush,
+    /// The pieces of the shape there is now, each with where its light begins and ends.
+    pieces: Vec<Piece>,
 }
+enum Piece {
+    Straight((f32, f32), (f32, f32), Lay),
+    Round(ID2D1PathGeometry, Lay),
+}
+type Lay = ((f32, f32), (f32, f32));
 const SUN: (f32, f32) = (-0.55, -0.835);
 
 fn shine(n: (f32, f32)) -> f32 {
@@ -478,28 +502,26 @@ impl Edge {
         });
         unsafe {
             let stops = dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_WRAP)?;
-            Ok(Edge { around: dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)? })
+            Ok(Edge { around: dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)?, pieces: vec![] })
         }
     }
-    /// The brush with the light of direction `n` at `from` and that of `m` at `to`.
-    fn lit(&self, from: (f32, f32), to: (f32, f32), n: (f32, f32), m: (f32, f32)) -> &ID2D1LinearGradientBrush {
-        let (start, end) = lay(from, to, n, m);
+    /// The light laid as `lay` says.
+    fn lit(&self, l: &Lay) -> &ID2D1LinearGradientBrush {
         unsafe {
-            self.around.SetStartPoint(pt(start));
-            self.around.SetEndPoint(pt(end));
+            self.around.SetStartPoint(pt(l.0));
+            self.around.SetEndPoint(pt(l.1));
         }
         &self.around
     }
-    /// Draw it `width` wide, inside the glass and right at its edge. Meant to be added to what is there: that way the
-    /// pieces meet without a gap.
-    fn draw(&self, dc: &ID2D1DeviceContext, opening: &[Bend], strength: f32, width: f32) -> Result<()> {
+    /// Make the pieces for an edge `width` wide, inside the glass and right at its edge.
+    fn trace(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], width: f32) -> Result<()> {
         let opening = &inset(opening, width / 2.0)[..];
         let factory: ID2D1Factory = unsafe { dc.GetFactory()? };
-        unsafe { self.around.SetOpacity(strength) };
+        self.pieces.clear();
         for (i, b) in opening.iter().enumerate() {
             let before = opening[(i + opening.len() - 1) % opening.len()].to;
             if let Some(n) = way(before, b.from) {
-                unsafe { dc.DrawLine(pt(before), pt(b.from), self.lit(before, b.from, n, n), width, None) };
+                self.pieces.push(Piece::Straight(before, b.from, lay(before, b.from, n, n)));
             }
             if let (Some(n), Some(m)) = (way(b.from, b.c1), way(b.c2, b.to)) {
                 unsafe {
@@ -509,7 +531,20 @@ impl Edge {
                     s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
                     s.EndFigure(D2D1_FIGURE_END_OPEN);
                     s.Close()?;
-                    dc.DrawGeometry(&g, self.lit(b.from, b.to, n, m), width, None);
+                    self.pieces.push(Piece::Round(g, lay(b.from, b.to, n, m)));
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Meant to be added to what is there: that way the pieces meet without a gap.
+    fn draw(&self, dc: &ID2D1DeviceContext, strength: f32, width: f32) -> Result<()> {
+        unsafe {
+            self.around.SetOpacity(strength);
+            for p in &self.pieces {
+                match p {
+                    Piece::Straight(a, b, l) => dc.DrawLine(pt(*a), pt(*b), self.lit(l), width, None),
+                    Piece::Round(g, l) => dc.DrawGeometry(g, self.lit(l), width, None),
                 }
             }
         }
