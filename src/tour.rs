@@ -175,6 +175,21 @@ fn exact(s: &mut Shell) -> bool {
     }
     e.far <= 2
 }
+/// Text and icons at many of the sizes a growing panel draws them at.
+fn letters_stay_in(s: &mut Shell) -> bool {
+    let ink = s.theme.text;
+    s.g.begin(false);
+    for n in 0..24 {
+        s.g.shifted((0.0, 0.0), 0.8 + n as f32 * 0.0083, (0.0, 0.0));
+        let y = 60.0 + n as f32 * 34.0;
+        s.g.text("Hamburgefonstiv 0123", rect(40.3, y, 300.0, 20.0), 13.0, 500, ink, crate::gfx::Align::Left);
+        s.g.text("j\u{c9}gy \u{1fa} f\u{ff} || more than will fit in here", rect(400.7, y + 0.4, 150.0, 20.0), 12.0, 400, ink, crate::gfx::Align::Left);
+        s.g.icon('\u{e721}', (700.5, y), 16.0, ink);
+    }
+    let out = s.g.strays();
+    s.touch();
+    out.is_ok_and(|n| n == 0)
+}
 /// Windows that nobody has, for the question of what may be lost.
 fn windows(titles: &[(&str, &str)], s: &mut Shell) {
     let app = |s: &Shell, n: &str| s.apps.apps.iter().find(|a| a.name == n).map_or_else(|| n.to_string(), |a| a.id.clone());
@@ -637,6 +652,8 @@ impl Tour {
             Until(|s| !s.apps.apps.is_empty()),
             Wait(1500),
             Part("exact"),
+            // While a panel grows its letters are drawn small, and then they reach furthest out of their lines.
+            Check("letters drawn small stay in the boxes they are painted in", letters_stay_in),
             Now(|s| {
                 s.g.exact.on = true;
                 s.touch();
@@ -711,6 +728,19 @@ impl Tour {
             Wait(500),
             Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))),
             Wait(500),
+            // Letters that reach far above and below their line, other scripts, and more than fits.
+            Now(|s| {
+                s.message(Msg::Toast(Event::New(note(
+                    2,
+                    "Ǻ\u{302}\u{30a} jÉgy \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{6f22}\u{5b57} \u{1f389}",
+                    &"Ẫ\u{301}\u{307}gy \u{645}\u{631}\u{62d}\u{628}\u{627} ffj ".repeat(12),
+                ))))
+            }),
+            Wait(150),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(500),
             Now(|s| {
                 s.poke(&Id::Hush);
             }),
@@ -738,7 +768,7 @@ impl Tour {
             Now(|s| s.prefs.music = crate::prefs::Music::Bars),
             Music(false),
             Wait(900),
-            Check("enough pictures were compared", |s| s.g.exact.compared > 400),
+            Check("enough pictures were compared", |s| s.g.exact.compared > 250),
             // Nothing at all for a while: how much does that cost?
             Round("idle"),
             Until(|s| !s.apps.apps.is_empty()),

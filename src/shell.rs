@@ -1290,6 +1290,8 @@ impl Shell {
     pub fn unhide(&mut self) {
         if self.hidden {
             self.hidden = false;
+            // Or a picture that is the same as the last would not be handed over to a window that was away.
+            self.g.spoilt();
             win::show(self.show, true);
             win::show(self.input, true);
             self.hear();
@@ -1471,6 +1473,7 @@ impl Shell {
         if full != self.hidden {
             self.hidden = full;
             self.dirty = true;
+            self.g.spoilt();
             if full {
                 self.open = None;
                 self.bud_drop();
@@ -1950,6 +1953,8 @@ impl Shell {
                 self.bud_drop();
                 self.asleep = on;
                 self.dirty = true;
+                // Over a long pause nothing is taken for granted: the next pictures are painted whole.
+                self.g.spoilt();
                 self.hear();
             }
             Ev::Locked(on) => {
@@ -1957,6 +1962,7 @@ impl Shell {
                 self.bud_drop();
                 self.locked = on;
                 self.dirty = true;
+                self.g.spoilt();
                 self.hear();
             }
             Ev::Quit => self.leave(),
@@ -2808,7 +2814,7 @@ impl Shell {
     }
     #[cfg(feature = "tour")]
     pub fn copy(&self) -> Result<crate::os::picture::Picture> {
-        self.g.copy()
+        self.g.shown()
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)

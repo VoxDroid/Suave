@@ -503,6 +503,8 @@ impl Gfx {
         let t = std::time::Instant::now();
         let changed = self.changes();
         if changed.is_empty() {
+            // Nothing is handed over, so nothing else would tell that the graphics card has gone.
+            unsafe { self.d3d.GetDeviceRemovedReason()? };
             // Nothing to see, so nothing to paint. The beat of the screen is waited for in place of the handing over; a moment before
             // one that takes next to no time, but without a compositor it takes none at all.
             if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() || t.elapsed().as_micros() < 30 {
@@ -594,12 +596,8 @@ impl Gfx {
             return Ok(());
         }
         let painted = self.copy()?;
+        let whole = self.spare()?;
         unsafe {
-            if self.exact.whole.is_none() {
-                let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
-                self.exact.whole = Some(self.dc.CreateBitmap(self.target.GetPixelSize(), None, 0, &props)?);
-            }
-            let whole = self.exact.whole.clone().ok_or_else(Error::empty)?;
             self.dc.SetTarget(&whole);
             self.dc.BeginDraw();
             let done = self.paint_in(ground, self.screen_area());
@@ -621,6 +619,77 @@ impl Gfx {
         }
         Ok(())
     }
+    /// A second picture of the screen, to paint into for the checks.
+    #[cfg(feature = "tour")]
+    fn spare(&mut self) -> Result<ID2D1Bitmap1> {
+        if self.exact.whole.is_none() {
+            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: FORMAT, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
+            self.exact.whole = Some(unsafe { self.dc.CreateBitmap(self.target.GetPixelSize(), None, 0, &props)? });
+        }
+        self.exact.whole.clone().ok_or_else(Error::empty)
+    }
+    /// Draws every thing of the picture being written down, or else of the last one, by itself and within its clips, and counts
+    /// what comes out beside the box that is kept for it: that would be left behind when the thing moves on.
+    #[cfg(feature = "tour")]
+    pub fn strays(&mut self) -> Result<u32> {
+        let whole = self.spare()?;
+        let (list, screen) = (std::mem::take(if self.writing { &mut self.list } else { &mut self.was }), self.screen_area());
+        let (mut open, mut strays): (Vec<&Item>, u32) = (vec![], 0);
+        for i in &list {
+            match i.op {
+                Op::Clip { .. } => open.push(i),
+                Op::Unclip { .. } => {
+                    open.pop();
+                }
+                _ if !i.at.empty() => unsafe {
+                    self.dc.SetTarget(&whole);
+                    self.dc.BeginDraw();
+                    self.dc.Clear(None);
+                    for c in open.iter().copied().chain([i]) {
+                        self.transform(c.m);
+                        self.edges(c.crisp);
+                        self.paint(&c.op, c.m.0);
+                    }
+                    for c in open.iter().rev() {
+                        match c.op {
+                            Op::Clip { how: CUT, .. } => self.dc.PopAxisAlignedClip(),
+                            Op::Clip { how: LAYER, .. } => self.dc.PopLayer(),
+                            _ => {}
+                        }
+                    }
+                    self.edges(false);
+                    self.dc.SetTransform(&SAME);
+                    let ended = self.dc.EndDraw(None, None);
+                    self.dc.SetTarget(&self.target);
+                    ended?;
+                    // Only the surroundings are fetched back: the whole screen for every thing would take for ever.
+                    let near = Area { l: i.at.l - 40, t: i.at.t - 40, r: i.at.r + 40, b: i.at.b + 40 }.both(&screen);
+                    let size = D2D_SIZE_U { width: (near.r - near.l) as u32, height: (near.b - near.t) as u32 };
+                    let props = D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: FORMAT,
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                        bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                        ..Default::default()
+                    };
+                    let part = self.dc.CreateBitmap(size, None, 0, &props)?;
+                    part.CopyFromBitmap(None, &whole, Some(&D2D_RECT_U { left: near.l as u32, top: near.t as u32, right: near.r as u32, bottom: near.b as u32 }))?;
+                    let m = part.Map(D2D1_MAP_OPTIONS_READ)?;
+                    for y in 0..size.height as i32 {
+                        let row = std::slice::from_raw_parts(m.bits.add(y as usize * m.pitch as usize), size.width as usize * 4);
+                        for (x, p) in row.chunks_exact(4).enumerate() {
+                            let (x, y) = (near.l + x as i32, near.t + y);
+                            strays += (p[3] > 3 && !(x >= i.at.l && x < i.at.r && y >= i.at.t && y < i.at.b)) as u32;
+                        }
+                    }
+                    part.Unmap()?;
+                },
+                _ => {}
+            }
+        }
+        *(if self.writing { &mut self.list } else { &mut self.was }) = list;
+        Ok(strays)
+    }
     /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
     /// afterwards takes no longer than others.
     pub fn rest(&self) {
@@ -640,6 +709,26 @@ impl Gfx {
     #[cfg(feature = "tour")]
     pub fn copy(&self) -> Result<Picture> {
         self.read(&self.target)
+    }
+    /// What is on the screen. The buffer drawn into is an older one by now, and the older the more pictures were not handed over.
+    #[cfg(feature = "tour")]
+    pub fn shown(&self) -> Result<Picture> {
+        unsafe {
+            let front: ID3D11Texture2D = self.swap.GetBuffer(TURNS - 1)?;
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            front.GetDesc(&mut d);
+            (d.Usage, d.BindFlags, d.MiscFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+            let mut copy = None;
+            self.d3d.CreateTexture2D(&d, None, Some(&mut copy))?;
+            let (copy, dc) = (copy.ok_or_else(Error::empty)?, self.d3d.GetImmediateContext()?);
+            dc.CopyResource(&copy, &front);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            dc.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            let bgra =
+                (0..d.Height as usize).flat_map(|y| std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), d.Width as usize * 4)).copied().collect();
+            dc.Unmap(&copy, 0);
+            Ok(Picture { w: d.Width, h: d.Height, bgra })
+        }
     }
     #[cfg(feature = "tour")]
     fn read(&self, from: &ID2D1Bitmap1) -> Result<Picture> {
@@ -1011,7 +1100,9 @@ impl Gfx {
         // On whole pixels while nothing is scaled, so that small text is crisp.
         let s = self.scale;
         let (x, y) = if self.local.M11 == 1.0 { ((x * s).round() / s, (y * s).round() / s) } else { (x, y) };
-        let within = Rect { x: x + ink[0], y: y + ink[1], w: ink[2] - ink[0], h: ink[3] - ink[1] };
+        // A pixel of air around the ink: while it is drawn smaller, letters are snapped to pixels and reach that much further.
+        let air = -1.0 / (s * self.local.M11.max(0.1));
+        let within = Rect { x: x + ink[0], y: y + ink[1], w: ink[2] - ink[0], h: ink[3] - ink[1] }.inset(air, air);
         self.emit(Op::Text { layout, x, y, c: self.faded(c) }, within);
     }
 }
