@@ -10,6 +10,7 @@ pub mod load;
 pub mod media;
 pub mod net;
 pub mod paper;
+pub mod pick;
 pub mod picture;
 pub mod reg;
 pub mod session;

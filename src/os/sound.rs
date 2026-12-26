@@ -5,13 +5,25 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use windows::core::{implement, interface, IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{implement, interface, w, IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToUInt32;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Threading::*;
+
+/// The sound Windows has for a reminder, on a thread that ends with it. Silent where there is none.
+pub fn ding() {
+    super::spawn("ding", || {
+        let asked = SND_ALIAS | SND_NODEFAULT;
+        unsafe {
+            if !PlaySoundW(w!("Notification.Reminder"), None, asked).as_bool() {
+                let _ = PlaySoundW(w!("SystemNotification"), None, asked);
+            }
+        }
+    });
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device {
