@@ -278,6 +278,10 @@ impl Shell {
     /// The recent files go, and the pictures of their kinds with them.
     fn forget_jumps(&mut self) {
         for j in self.dock.jumps.take().into_iter().flat_map(|j| j.1) {
+            // Not the picture of an app that stands in the dock.
+            if self.tasks.iter().any(|t| t.id == j.target) {
+                continue;
+            }
             self.icons.remove(&j.target);
             self.asked.remove(&j.target);
         }
@@ -416,6 +420,10 @@ impl Shell {
             }
             d.on = true;
             self.dock.hover = Hover::Shut(d.app.clone());
+            // The keyboard goes back a moment later: given away at once it could take the pointer with it, in the middle of the pull.
+            if self.open == Some(Panel::Menu) {
+                self.turn(None, false);
+            }
             self.bud_close();
             self.swell();
         }

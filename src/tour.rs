@@ -161,8 +161,9 @@ fn rest_on(s: &mut Shell, name: &str) {
     s.over_hand(Ev::Move, at);
 }
 fn click_at(s: &mut Shell, at: (f32, f32), b: Button) {
+    type Make = fn(i32, i32) -> Ev;
     s.over_hand(Ev::Move, at);
-    let (down, up): (fn(i32, i32) -> Ev, fn(i32, i32) -> Ev) = match b {
+    let (down, up): (Make, Make) = match b {
         Button::Left => (|x, y| Ev::Press(Button::Left, x, y), |x, y| Ev::Release(Button::Left, x, y)),
         Button::Middle => (|x, y| Ev::Press(Button::Middle, x, y), |x, y| Ev::Release(Button::Middle, x, y)),
         Button::Right => (|x, y| Ev::Press(Button::Right, x, y), |x, y| Ev::Release(Button::Right, x, y)),
