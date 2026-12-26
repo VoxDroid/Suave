@@ -195,7 +195,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
             tidy = Some(woke + LULL);
         }
         // While the ear is the clock, whatever else wakes us, as a pointer that moves over the bar does, is no reason to be quicker.
-        if let Some(early) = last.filter(|_| s.listening() && !s.busy()).and_then(|l| SOONEST.checked_sub(l.elapsed())) {
+        if let Some(early) = last.filter(|_| s.paced() && !s.busy()).and_then(|l| SOONEST.checked_sub(l.elapsed())) {
             win::nap(early);
             continue;
         }
@@ -210,7 +210,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
             win::nap(tour.as_ref().map_or(UNHEARD, |t| t.nap(UNHEARD)));
             continue;
         }
-        if s.beats > 1 && last.is_some() && !s.busy() && !s.listening() {
+        if s.beats > 1 && last.is_some() && !s.busy() && !s.paced() {
             // Rings that go on for hours look the same at half the rate of a fast screen, for half the work. The
             // wait below is over at once then: the screen has long taken the picture before.
             beat(s.beats);
@@ -233,7 +233,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
                     os::trace("first picture");
                 }
                 // While only the music goes on, the next picture can wait for what the ear says next.
-                if s.listening() && !s.busy() {
+                if s.paced() && !s.busy() {
                     win::nap(tour.as_ref().map_or(UNHEARD, |t| t.nap(UNHEARD)));
                 }
             }

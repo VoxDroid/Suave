@@ -739,7 +739,7 @@ impl Shell {
             return false;
         }
         self.tick();
-        self.next_due = now + Duration::from_millis(self.patience().min(100) as u64);
+        self.next_due = now + Duration::from_millis(self.patience().min(50) as u64);
         self.busy()
     }
     fn tick(&mut self) {
@@ -852,9 +852,10 @@ impl Shell {
         self.swell();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
-    /// Is the ear there, and with it news of the music as often as it can be shown?
-    pub fn listening(&self) -> bool {
-        self.listening
+    /// Is the music moving the bars? Then there is news of it as often as it can be shown, and the ear is the clock. In a silent
+    /// stretch of a song it is not, and whatever else moves goes at its own pace.
+    pub fn paced(&self) -> bool {
+        self.listening && self.levels.iter().any(|l| l.moving())
     }
     /// Only what goes on by itself for as long as it is there: the music and the meters.
     fn humming(&self) -> bool {

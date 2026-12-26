@@ -64,6 +64,41 @@ pub struct Tour {
     frames: Vec<(&'static str, Option<Duration>, [f32; 4])>,
 }
 
+/// With the song open only its spectrum and line are painted anew. Each picture that takes a turn still has to be what a whole one
+/// would be, with the bars of the spectrum where they are now.
+fn parts_are_whole(s: &mut Shell) -> bool {
+    fn next(s: &mut Shell) {
+        s.advance(0.0);
+        let _ = s.draw();
+        let _ = s.g.end();
+    }
+    // The line stays where it is.
+    if let Some(t) = &mut s.track {
+        t.position = t.length;
+    }
+    s.rest();
+    s.levels.iter_mut().for_each(|l| l.set(0.2));
+    s.touch();
+    (0..6).for_each(|_| next(s));
+    s.levels.iter_mut().enumerate().for_each(|(k, l)| l.set(0.3 + 0.02 * k as f32));
+    let in_parts = s.quiet && s.g.settled();
+    (0..3).for_each(|_| next(s));
+    // One of each of those that take turns.
+    let parts: Vec<_> = (0..crate::gfx::TURNS)
+        .filter_map(|_| {
+            next(s);
+            s.copy().ok()
+        })
+        .collect();
+    (0..6).for_each(|_| {
+        s.touch();
+        next(s);
+    });
+    let Ok(whole) = s.copy() else { return false };
+    let same = |p: &Picture| p.bgra.iter().zip(&whole.bgra).all(|(a, b)| a.abs_diff(*b) <= 1);
+    in_parts && parts.len() == crate::gfx::TURNS as usize && parts.iter().all(same)
+}
+
 fn ask(s: &mut Shell, q: &str) {
     s.query = Field::new(q);
     s.find();
@@ -382,6 +417,7 @@ impl Tour {
             Now(|s| s.show(Some(Panel::Home))),
             Wait(900),
             Shot("13-music-home"),
+            Check("the open song panel painted in parts is the same as painted whole", parts_are_whole),
             Check("the next month can be reached", |s| s.poke(&Id::MonthOn)),
             Wait(70),
             Shot("14-month-mid"),
