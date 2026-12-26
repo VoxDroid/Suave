@@ -518,7 +518,7 @@ impl Shell {
             switch_in: part(0.0),
             news_in: part(0.0),
             sheet: Sheet::default(),
-            planner: Planner::default(),
+            planner: Planner::new(!discreet),
             ending: Ending::default(),
             picking: false,
             whole: Whole { on: whole, ..Default::default() },
@@ -1814,6 +1814,14 @@ impl Shell {
             None => false,
         }
     }
+    /// Something has moved under the pointer: see what is there now.
+    pub(crate) fn point_again(&mut self) {
+        let hot = self.under();
+        if self.down.is_none() && hot != self.hot {
+            self.hot = hot;
+            self.dirty = true;
+        }
+    }
     fn under(&self) -> Option<Id> {
         let (x, y) = self.mouse?;
         self.spots.iter().rev().find(|s| s.1.has(x, y)).map(|s| s.0.clone())
@@ -1856,8 +1864,7 @@ impl Shell {
     /// The button is held on something that can be pulled.
     fn drag(&mut self) {
         if let (Some(Id::Task(_)), Some((_, y))) = (&self.down, self.mouse) {
-            let top = self.planner.top;
-            return self.planner_drag(y, top);
+            return self.planner_drag(y);
         }
         let (Some(id), Some((x, _))) = (self.down.clone(), self.mouse) else { return };
         let Some((_, a, b)) = self.tracks.iter().find(|t| t.0 == id).cloned() else { return };

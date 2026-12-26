@@ -126,6 +126,16 @@ fn write(s: &mut Shell, words: &str) {
 fn listed(s: &Shell) -> Vec<String> {
     s.planner.list.tasks.iter().map(|t| format!("{}{}", if t.done { "x " } else { "" }, t.text)).collect()
 }
+fn on_disk() -> String {
+    std::fs::read_to_string(crate::os::home().join("todo.txt")).unwrap_or_default()
+}
+/// As somebody would write it with an editor. Only where the tour has a home of its own.
+fn file(s: &Shell, text: &str) {
+    if s.planner.kept {
+        let _ = std::fs::create_dir_all(crate::os::home());
+        let _ = std::fs::write(crate::os::home().join("todo.txt"), text);
+    }
+}
 fn line(s: &Shell, n: usize) -> Id {
     Id::Task(s.planner.list.tasks[n].key)
 }
@@ -840,13 +850,44 @@ impl Tour {
                 s.cpu.set(0.24);
                 s.memory.set(0.42);
                 s.ending.hibernate = Some(true);
-                s.planner.loaded = true;
                 s.wear(true);
             }),
             Dress("dusk"),
             Music(true),
             Wait(1500),
             Part("home pages"),
+            // The list in its file, in a home of its own: the list of whoever sits here is not touched.
+            Now(|s| {
+                s.planner.kept = std::env::var_os("SUAVE_HOME").is_some();
+                s.planner.loaded = !s.planner.kept;
+                file(s, "- [ ] by hand\n- [x] done\n");
+                s.add_task("early");
+            }),
+            Wait(300),
+            Check("what was added before the file was read goes after what is in it", |s| !s.planner.kept || listed(s) == ["by hand", "early", "x done"]),
+            Wait(900),
+            Check("and is written down", |s| !s.planner.kept || on_disk() == "- [ ] by hand\n- [ ] early\n- [x] done\n"),
+            Now(|s| {
+                file(s, "- [ ] by hand, later\n");
+                s.show(Some(Panel::Home));
+            }),
+            Wait(800),
+            Check("what was changed in the file since then is seen", |s| !s.planner.kept || listed(s) == ["by hand, later"]),
+            Now(|s| {
+                s.show(None);
+                file(s, "- [ ] by hand again\n");
+                s.add_task("from the search");
+            }),
+            Wait(1200),
+            Check("and stays when something is added", |s| !s.planner.kept || on_disk() == "- [ ] by hand again\n- [ ] from the search\n"),
+            Now(|s| {
+                s.planner.kept = false;
+                s.planner.list = List::default();
+                s.planner.reflow();
+                s.whole.now = None;
+                s.settle();
+            }),
+            Wait(600),
             Now(|s| s.show(Some(Panel::Home))),
             Wait(800),
             Shot("60-month"),
@@ -885,6 +926,7 @@ impl Tour {
             Wait(700),
             Shot("66-ticked"),
             Check("the ticked one went to the end", |s| listed(s).last().is_some_and(|l| l == "x Buy milk")),
+            Check("and the light stayed with the pointer", |s| s.hot == Some(line(s, 0))),
             Now(|s| {
                 let from = middle(s, &line(s, 0));
                 hand(s, |x, y| Ev::Press(Button::Left, x, y), from);
@@ -928,12 +970,49 @@ impl Tour {
             Wait(600),
             Check("the wheel turns it back", |s| s.planner.scroll.x == 0.0),
             Now(|s| {
+                let from = middle(s, &line(s, 0));
+                hand(s, |x, y| Ev::Press(Button::Left, x, y), from);
+                hand(s, Ev::Move, (from.0, from.1 + 30.0));
+                hand(s, Ev::Move, (from.0, s.planner.top + crate::planner::VIEW + 12.0));
+            }),
+            Wait(500),
+            Shot("98-pulled-past"),
+            Check("a hand past the edge takes the list along, line by line", |s| s.planner.scroll.x > 60.0 && s.planner.scroll.x < s.planner.most_scroll()),
+            Wait(1200),
+            Check("up to its end", |s| s.planner.scroll.x == s.planner.most_scroll() && listed(s)[15] == "Water the plants"),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                hand(s, |x, y| Ev::Release(Button::Left, x, y), at);
+                s.planner.scroll.go(0.0);
+            }),
+            Wait(600),
+            Now(|s| {
                 let at = middle(s, &line(s, 2));
                 s.event(Ev::Wheel(-240, (at.0 * s.monitor.scale) as i32, (at.1 * s.monitor.scale) as i32));
             }),
             Wait(600),
             Shot("71-list-scrolled"),
             Check("the ticked ones can be cleared", |s| s.poke(&Id::ClearDone) && !s.planner.list.tasks.iter().any(|t| t.done)),
+            Now(|s| {
+                while s.add_task("One more") {}
+                write(s, "One too many");
+                key(s, ENTER);
+            }),
+            Wait(700),
+            Shot("98-list-full"),
+            Check("what finds no room stays in the field", |s| s.planner.field.text == "One too many" && s.planner.list.full()),
+            Now(|s| {
+                key(s, ESCAPE);
+                s.planner.unread = true;
+            }),
+            Wait(100),
+            Shot("98-list-unread"),
+            Now(|s| {
+                s.planner.unread = false;
+                s.planner.list.tasks.truncate(16);
+                s.planner.reflow();
+                s.planner.scroll.go(0.0);
+            }),
             Check("Tab goes on to the timer", |s| {
                 key(s, TAB);
                 s.planner.page == 2
@@ -1012,8 +1091,12 @@ impl Tour {
             }),
             // Or the panel would never have moved, and the picture could be an old one.
             Wait(600),
+            Now(|s| s.planner.timer = None),
+            Wait(50),
+            Shot("98-pill-leaving"),
+            Wait(600),
+            Check("the pill has closed behind the timer", |s| s.planner.faded.is_none() && !s.busy()),
             Now(|s| {
-                s.planner.timer = None;
                 s.show(Some(Panel::Start));
                 ask(s, "todo buy bread");
             }),

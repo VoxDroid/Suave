@@ -161,6 +161,9 @@ impl Shell {
         let art = self.anim(&Id::Play, 7, playing as u8 as f32, false) * (1.0 - self.home_in.x);
         let tick = self.planner.drawn.0.clone();
         let c_tick = tick.as_ref().map_or(0.0, |k| self.tick_width(k));
+        if tick.is_some() {
+            self.planner.faded = tick.clone();
+        }
         let goal = (playing as u8 as f32 * 32.0 + a + b + c_tick + 32.0).round();
         if (goal - self.island_w).abs() > 0.5 {
             self.island_w = goal;
@@ -169,7 +172,11 @@ impl Shell {
         let was = self.g.alpha;
         self.g.alpha = was * (1.0 - self.song_in.x.max(self.switch_in.x) * 2.2).max(0.0);
         let shown = self.g.alpha;
-        let room = self.anim(&Id::Tick, 2, tick.is_some() as u8 as f32, false) * c_tick;
+        // It makes room and gives it back in one glide, also when it needs a digit less.
+        let room = self.anim(&Id::Tick, 2, c_tick / 100.0, false) * 100.0;
+        if room == 0.0 {
+            self.planner.faded = None;
+        }
         let wide = art * 32.0 + a + b + room + 32.0;
         let r = rect(c - wide / 2.0, 5.0, wide, 34.0);
         let (hot, down) = self.feel(&Id::Island);
@@ -190,13 +197,15 @@ impl Shell {
             self.turning("date", &date, true, rect(x + a + 9.0, (SIZES.0 - SIZES.1) * 0.35, b + 2.0, BAR), SIZES.1, 500, t.dim, Left);
         }
         self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
-        if let Some(k) = tick {
+        if let Some(k) = self.planner.faded.clone() {
             let from = x + a + b;
-            self.g.alpha = shown * smooth(room / c_tick.max(1.0) * 2.0 - 1.0);
+            let wide = self.tick_width(&k);
+            self.g.alpha = shown * smooth(room / wide * 2.0 - 1.0);
             self.draw_tick(&k, from);
-            let seat = rect(from + 8.0, 0.0, c_tick - 2.0, BAR);
-            self.planner.seat = rect(from + 8.0, 7.0, c_tick - 6.0, 30.0);
-            self.spot(&Id::Tick, seat);
+            if tick.is_some() {
+                self.planner.seat = rect(from + 8.0, 7.0, wide - 6.0, 30.0);
+                self.spot(&Id::Tick, rect(from + 8.0, 0.0, wide - 2.0, BAR));
+            }
         }
         self.g.alpha = was;
     }

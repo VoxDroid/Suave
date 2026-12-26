@@ -523,7 +523,9 @@ impl Gfx {
             let mut m = DWRITE_TEXT_METRICS::default();
             let mut line = [DWRITE_LINE_METRICS::default()];
             unsafe {
-                if let (Some(t), false) = (&self.even, icon || s.contains(char::is_alphabetic)) {
+                // "11:10 PM" is a number too, or the clock would be wider while it turns than when it stands.
+                let time = s.len() <= 8 && s.contains(':') && s.starts_with(|c: char| c.is_ascii_digit());
+                if let (Some(t), false) = (&self.even, icon || s.contains(char::is_alphabetic) && !time) {
                     let _ = layout.SetTypography(t, DWRITE_TEXT_RANGE { startPosition: 0, length: s.len() as u32 });
                 }
                 layout.GetMetrics(&mut m).ok()?;

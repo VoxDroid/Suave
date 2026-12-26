@@ -27,6 +27,9 @@ fn tidy(text: &str, most: usize) -> Option<String> {
 }
 
 impl List {
+    pub fn full(&self) -> bool {
+        self.tasks.len() >= MOST
+    }
     pub fn open(&self) -> usize {
         self.tasks.iter().filter(|t| !t.done).count()
     }
@@ -39,7 +42,7 @@ impl List {
     }
     /// Put it after the other open ones. Says which it is, or nothing if there is nothing to put there or no room.
     pub fn add(&mut self, text: &str) -> Option<u32> {
-        if self.tasks.len() >= MOST {
+        if self.full() {
             return None;
         }
         let t = self.make(tidy(text, LONGEST)?, false);
@@ -78,7 +81,11 @@ impl List {
     /// "- [ ] buy milk", one to a line. A line without a box is an open one; only empty lines are left out, so that nothing that
     /// was written there is lost when the list is written again.
     pub fn read(text: &str) -> List {
-        let mut all = List::default();
+        List::read_after(text, 0)
+    }
+    /// The same, with keys that come after this one.
+    fn read_after(text: &str, next: u32) -> List {
+        let mut all = List { tasks: vec![], next };
         let mut done = vec![];
         for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
@@ -103,14 +110,24 @@ impl List {
     pub fn written(&self) -> String {
         self.tasks.iter().map(|t| format!("- [{}] {}\n", if t.done { 'x' } else { ' ' }, t.text)).collect()
     }
-    /// What was added before the file had been read goes after what stands in it.
-    pub fn take_over(&mut self, mut read: List) {
+    /// The file says `text` now; `known` is what it said when it was read or written last. What stands in it counts, and what was
+    /// added here in the meantime goes after that. Says whether there was any of that, so that it has to be written.
+    pub fn take_over(&mut self, known: &str, text: &str) -> bool {
+        let mut read = List::read_after(text, self.next);
+        let mut old = List::read(known).tasks;
+        let mut more = false;
         for t in std::mem::take(&mut self.tasks) {
+            if let Some(i) = old.iter().position(|o| o.done == t.done && o.text == t.text) {
+                old.remove(i);
+                continue;
+            }
             let new = read.make(t.text, t.done);
             let to = if new.done { read.tasks.len() } else { read.open() };
             read.tasks.insert(to, new);
+            more = true;
         }
         *self = read;
+        more
     }
 }
 
@@ -195,8 +212,23 @@ mod tests {
         let k = l.add("early").unwrap();
         l.toggle(k);
         l.add("early open");
-        l.take_over(List::read("- [ ] old\n- [x] older\n"));
+        assert!(l.take_over("", "- [ ] old\n- [x] older\n"));
         assert_eq!(texts(&l), [("old", false), ("early open", false), ("older", true), ("early", true)]);
+    }
+    #[test]
+    fn what_was_changed_in_the_file_by_hand_counts() {
+        let known = "- [ ] a\n- [ ] a\n- [x] b\n";
+        let mut l = List::read(known);
+        let keys: Vec<u32> = l.tasks.iter().map(|t| t.key).collect();
+        // Taken away, ticked and added in an editor, while one was added here.
+        l.add("here");
+        assert!(l.take_over(known, "- [x] a\n- [ ] by hand\n"));
+        assert_eq!(texts(&l), [("by hand", false), ("here", false), ("a", true)]);
+        assert!(l.tasks.iter().all(|t| !keys.contains(&t.key)), "a key is never given twice");
+        // Nothing of ours: the file as it is, and nothing to write.
+        let known = l.written();
+        assert!(!l.take_over(&known, "- [ ] only this\n"));
+        assert_eq!(texts(&l), [("only this", false)]);
     }
     #[test]
     fn what_asks_for_the_list() {

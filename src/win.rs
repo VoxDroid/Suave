@@ -121,8 +121,9 @@ impl Desk {
             WM_RBUTTONUP => Ev::Release(Button::Right, x, y),
             WM_MBUTTONUP => Ev::Release(Button::Middle, x, y),
             WM_CAPTURECHANGED => Ev::Lost,
-            // A held Enter is one press: it must never count as the second one that a question waits for.
-            WM_KEYDOWN if w as u16 == VK_RETURN.0 && l & (1 << 30) != 0 => return Some(0),
+            // A held Enter is one press: it must never count as the second one that a question waits for. Nor does a held space
+            // start and stop a timer all the while; the letter it makes comes with WM_CHAR.
+            WM_KEYDOWN if [VK_RETURN.0, VK_SPACE.0].contains(&(w as u16)) && l & (1 << 30) != 0 => return Some(0),
             WM_KEYDOWN => Ev::Key(w as u16),
             WM_CHAR => {
                 self.letter(w as u16);
@@ -404,7 +405,10 @@ mod tests {
         d.hear(1, WM_KEYDOWN, enter, 1);
         d.hear(1, WM_KEYDOWN, enter, 1 | 1 << 30);
         d.hear(1, WM_KEYDOWN, usize::from(VK_LEFT.0), 1 | 1 << 30);
-        assert_eq!(d.line, [Ev::Key(VK_RETURN.0), Ev::Key(VK_LEFT.0)]);
+        d.hear(1, WM_KEYDOWN, usize::from(VK_SPACE.0), 1 | 1 << 30);
+        // The letter is another matter: in a text a held space makes many.
+        d.hear(1, WM_CHAR, 32, 1 | 1 << 30);
+        assert_eq!(d.line, [Ev::Key(VK_RETURN.0), Ev::Key(VK_LEFT.0), Ev::Char(' ')]);
     }
     #[test]
     fn places_left_of_the_main_screen_are_negative() {

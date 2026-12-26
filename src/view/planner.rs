@@ -75,7 +75,15 @@ impl Shell {
         let head = rect(r.x, r.y, r.w, 28.0);
         self.g.text("To do", head.moved(8.0, 0.0), 16.0, 700, t.text, Left);
         let (open, all) = (self.planner.list.open(), self.planner.list.tasks.len());
-        if open < all {
+        let say = if self.planner.unread {
+            // Nothing is written over it, so nothing that is added now would last.
+            "todo.txt cannot be read".to_string()
+        } else if self.planner.list.full() {
+            "The list is full".to_string()
+        } else {
+            format!("{open} left")
+        };
+        if open < all && !self.planner.unread {
             let id = Id::ClearDone;
             let (hot, down) = self.feel(&id);
             let wide = self.g.width("Clear done", 12.5, 600).ceil() + 22.0;
@@ -83,8 +91,8 @@ impl Shell {
             self.g.fill(b.inset(down, down), 14.0, t.raised.mix(t.higher, hot));
             self.g.text("Clear done", b, 12.5, 600, t.text, Centre);
             self.spot(&id, b);
-        } else if open > 0 {
-            self.g.text(&format!("{open} left"), rect(r.right() - 100.0, r.y, 92.0, 28.0), 12.5, 500, t.dim, Right);
+        } else if open > 0 || self.planner.unread {
+            self.g.text(&say, rect(r.x + 60.0, r.y, r.w - 68.0, 28.0), 12.5, 500, t.dim, Right);
         }
         self.part(p, 3, (0.0, -6.0));
         let top = r.y + 36.0;
@@ -246,8 +254,15 @@ impl Shell {
                 self.g.text(&format!("Lap {n}   {}", tenths(took)), chips, 13.0, 600, t.dim, Centre);
             }
         } else if timer.is_none() {
-            for (b, m) in chips.split(4, 8.0).into_iter().zip(PRESETS) {
-                self.chip(Id::Preset(m * 60), b, &format!("{m} min"), self.planner.set == m * 60);
+            // The same air around each of them, and so not the same width.
+            const APART: f32 = 6.0;
+            let words = PRESETS.map(|m| format!("{m} min"));
+            let wide = words.each_ref().map(|w| self.g.width(w, 12.5, 600).ceil());
+            let air = (chips.w - 3.0 * APART - wide.iter().sum::<f32>()) / 4.0;
+            let mut x = chips.x;
+            for ((m, word), w) in PRESETS.into_iter().zip(&words).zip(wide) {
+                self.chip(Id::Preset(m * 60), rect(x, chips.y, w + air, chips.h), word, self.planner.set == m * 60);
+                x += w + air + APART;
             }
         } else {
             for (b, m) in rect(chips.cx() - 68.0, chips.y, 136.0, chips.h).split(2, 8.0).into_iter().zip([1u32, 5]) {

@@ -32,6 +32,8 @@ const RINGS: u8 = 3;
 const AGAIN: Duration = Duration::from_secs(8);
 /// Further than this, a press on a line of the list pulls it.
 const PULL: f32 = 6.0;
+/// Past the edge of the list, a line passes by this often.
+const PASSING: Duration = Duration::from_millis(90);
 const WRITE_AFTER: Duration = Duration::from_millis(600);
 
 /// A line of the list in the hand.
@@ -41,6 +43,8 @@ pub struct Grab {
     from: f32,
     hold: f32,
     pub pulled: bool,
+    /// When the list may go on by another line, while the hand is past its edge.
+    next: Instant,
 }
 
 /// What the pill says about a timer or the stopwatch.
@@ -78,17 +82,22 @@ pub struct Planner {
     ring_at: Option<Instant>,
     /// What the pill and the third page showed last, to know when they have to be drawn again.
     pub drawn: (Option<Tick>, String),
+    /// The last thing the pill said about it, for the way out.
+    pub faded: Option<Tick>,
     /// For so many more pictures the pill's time is new.
     pub ticking: u32,
     /// Where the pill shows it, and where the list begins on the screen.
     pub seat: Rect,
     pub top: f32,
     save_at: Option<Instant>,
-    /// Something in it was changed since the start.
-    changed: bool,
-    /// The file has been asked for, and it has come: only then is it written. A tour has none.
-    wanted: bool,
+    /// The list is kept in its file. Not on a tour, which brings its own.
+    pub kept: bool,
+    /// The file is being read; it has been read, and only then is it written; it could not be read.
+    asking: bool,
     pub loaded: bool,
+    pub unread: bool,
+    /// What the file said when it was read or written last. If it says something else, somebody has edited it.
+    known: String,
 }
 impl Default for Planner {
     fn default() -> Self {
@@ -110,17 +119,23 @@ impl Default for Planner {
             rung: 0,
             ring_at: None,
             drawn: (None, String::new()),
+            faded: None,
             ticking: 0,
             seat: Rect::default(),
             top: 0.0,
             save_at: None,
-            changed: false,
-            wanted: false,
+            kept: false,
+            asking: false,
             loaded: false,
+            unread: false,
+            known: String::new(),
         }
     }
 }
 impl Planner {
+    pub fn new(kept: bool) -> Planner {
+        Planner { kept, ..Default::default() }
+    }
     pub fn most_scroll(&self) -> f32 {
         (self.list.tasks.len() as f32 * ROW - VIEW).max(0.0)
     }
@@ -136,6 +151,16 @@ impl Planner {
         }
         let list = &self.list;
         self.rows.retain(|k, _| list.at(*k).is_some());
+    }
+    /// With the hand at `y`: is it past the edge of the list, on a side where there is more?
+    fn past(&self, y: f32) -> f32 {
+        if y < self.top && self.scroll.goal > 0.0 {
+            -1.0
+        } else if y > self.top + VIEW && self.scroll.goal < self.most_scroll() {
+            1.0
+        } else {
+            0.0
+        }
     }
 }
 
@@ -179,8 +204,11 @@ impl Shell {
             self.ring(now);
         }
         if self.planner.save_at.is_some_and(|t| t <= now) {
-            self.planner.save_at = None;
-            self.write_list();
+            // Not between a question and its answer, or what somebody wrote into the file would be lost.
+            self.planner.save_at = self.planner.asking.then(|| now + WRITE_AFTER);
+            if !self.planner.asking {
+                self.write_list();
+            }
         }
         if self.hidden_or_unseen() {
             return;
@@ -194,9 +222,34 @@ impl Shell {
                 self.planner.ticking = crate::gfx::TURNS + 1;
                 self.unpaint();
             }
+            // Only here and not while it is drawn: a second that began in between would be taken for shown.
+            self.planner.drawn.0 = tick;
         }
-        if self.home_seen() && self.planner.page == TIMER && self.face_now(now) != self.planner.drawn.1 {
-            self.touch();
+        if !self.home_seen() {
+            return;
+        }
+        if self.planner.page == TIMER {
+            let face = self.face_now(now);
+            if face != self.planner.drawn.1 {
+                self.planner.drawn.1 = face;
+                self.touch();
+            }
+        } else if self.planner.page == TODO {
+            self.list_tick(now);
+        }
+    }
+    /// While the lines move under a pointer that stands.
+    fn list_tick(&mut self, now: Instant) {
+        let p = &self.planner;
+        let (Some((_, y)), true) = (self.mouse, p.scroll.moving() || p.grab.is_some() || p.rows.values().any(|s| s.moving())) else { return };
+        match &p.grab {
+            Some(g) if g.pulled => {
+                if p.scroll.moving() || g.next <= now && p.past(y) != 0.0 {
+                    self.planner_drag(y);
+                }
+            }
+            Some(_) => {}
+            None => self.point_again(),
         }
     }
     /// The moments at which something here is due.
@@ -205,8 +258,11 @@ impl Shell {
         let seen = !self.hidden_or_unseen();
         let timer = p.timer.filter(|t| t.running());
         let page = self.home_seen() && p.page == TIMER;
+        let pull = p.grab.as_ref().filter(|g| self.home_seen() && p.page == TODO && g.pulled && self.mouse.is_some_and(|m| p.past(m.1) != 0.0)).map(|g| g.next);
         let stopwatch = p.watch.next(now, if page && p.stop { 100 } else { 1000 }).filter(|_| seen && (p.timer.is_none() || page && p.stop));
-        [timer.and_then(|t| t.end()), timer.and_then(|t| t.next(now)).filter(|_| seen).map(|d| now + d), stopwatch.map(|d| now + d), p.ring_at, p.save_at].into_iter().flatten()
+        [timer.and_then(|t| t.end()), timer.and_then(|t| t.next(now)).filter(|_| seen).map(|d| now + d), stopwatch.map(|d| now + d), p.ring_at, p.save_at, pull]
+            .into_iter()
+            .flatten()
     }
     /// The end of a timer: a sound of Windows, and a notification of our own.
     fn ring(&mut self, now: Instant) {
@@ -298,11 +354,19 @@ impl Shell {
         }
     }
 
-    /// The list is read when it is first looked at or added to, and not before.
+    /// The list is read when it is looked at or added to, and not before. Each time, because it can be edited by hand as well.
     pub fn want_list(&mut self) {
-        if !std::mem::replace(&mut self.planner.wanted, true) {
-            self.sys.read_list();
+        let p = &mut self.planner;
+        // What waits to be written is newer than the file.
+        if !p.kept || p.asking || p.loaded && p.save_at.is_some() {
+            return;
         }
+        if p.loaded && !crate::sys::list_settled() {
+            // The last writing did not work, or is just under way.
+            return self.save_list_soon();
+        }
+        p.asking = true;
+        self.sys.read_list();
     }
     pub fn add_task(&mut self, text: &str) -> bool {
         self.want_list();
@@ -326,33 +390,49 @@ impl Shell {
         self.touch();
     }
     fn save_list_soon(&mut self) {
-        (self.planner.changed, self.planner.save_at) = (true, Some(Instant::now() + WRITE_AFTER));
+        self.planner.save_at = Some(Instant::now() + WRITE_AFTER);
     }
-    /// Written by a thread; never on a tour.
-    pub fn write_list(&mut self) {
-        if !self.discreet && self.planner.loaded {
-            self.sys.write_list(self.planner.list.written());
+    /// Written by a thread.
+    fn write_list(&mut self) {
+        if self.planner.kept && self.planner.loaded {
+            self.planner.known = self.planner.list.written();
+            self.sys.write_list(self.planner.known.clone());
         }
     }
-    /// Before the end, once more and at once: a thread that is still writing would be ended half way.
+    /// Before the end, at once, if something waits to be written: a thread that is still writing would be ended half way.
     pub fn planner_close(&mut self) {
-        if self.planner.changed && !self.discreet && self.planner.loaded {
+        if self.planner.kept && self.planner.loaded && (self.planner.save_at.is_some() || !crate::sys::list_settled()) {
             crate::sys::write_list_now(&self.planner.list.written());
         }
     }
     pub fn list_read(&mut self, text: Option<String>) {
+        self.planner.asking = false;
         let Some(text) = text else {
-            // Asked again the next time somebody looks.
-            self.planner.wanted = false;
+            // Asked again the next time somebody looks. Until it has been read, nothing is written over it.
+            if !self.planner.loaded {
+                self.planner.unread = true;
+                if !self.planner.list.tasks.is_empty() && self.open.is_none() {
+                    self.say("To do", LISTED, "Not written down", "The file todo.txt cannot be read", 6);
+                }
+            }
             return;
         };
-        let early = !self.planner.list.tasks.is_empty();
-        self.planner.list.take_over(List::read(&text));
-        self.planner.loaded = true;
-        if early {
-            self.list_changed();
+        self.planner.unread = false;
+        if std::mem::replace(&mut self.planner.loaded, true) && text == self.planner.known {
+            return;
         }
+        let more = self.planner.list.take_over(&self.planner.known, &text);
+        self.planner.known = text;
+        // The lines are other ones now, also the one in the hand.
+        (self.planner.grab, self.planner.ticked) = (None, None);
         self.planner.reflow();
+        let most = self.planner.most_scroll();
+        if self.planner.scroll.goal > most {
+            self.planner.scroll.go(most);
+        }
+        if more {
+            self.save_list_soon();
+        }
     }
 
     pub fn planner_act(&mut self, id: &Id) {
@@ -385,10 +465,10 @@ impl Shell {
                 self.list_changed();
             }
             Id::NewTask => {
-                let text = std::mem::take(&mut self.planner.field.text);
-                self.planner.field = Field::default();
-                if !text.trim().is_empty() {
-                    self.add_task(&text);
+                let text = self.planner.field.text.clone();
+                // What finds no room stays where it was typed.
+                if text.trim().is_empty() || self.add_task(&text) {
+                    self.planner.field = Field::default();
                 }
             }
             Id::Counting(stop) => {
@@ -471,19 +551,15 @@ impl Shell {
         if self.planner.page == TODO {
             self.planner.field.insert(&c.to_string());
             self.touch();
-        } else if self.planner.page == TIMER {
-            if c == ' ' {
-                self.primary();
-            } else if c.is_ascii_digit() && !self.planner.stop && self.planner.timer.is_none() && self.planner.typed.len() < 3 {
-                self.planner.typed.push(c);
-                let m: u32 = self.planner.typed.parse().unwrap_or(0);
-                if m == 0 {
-                    self.planner.typed.clear();
-                } else {
-                    self.planner.set = m * 60;
-                }
-                self.touch();
+        } else if self.planner.page == TIMER && c.is_ascii_digit() && !self.planner.stop && self.planner.timer.is_none() && self.planner.typed.len() < 3 {
+            self.planner.typed.push(c);
+            let m: u32 = self.planner.typed.parse().unwrap_or(0);
+            if m == 0 {
+                self.planner.typed.clear();
+            } else {
+                self.planner.set = m * 60;
             }
+            self.touch();
         }
     }
     pub fn planner_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
@@ -527,7 +603,7 @@ impl Shell {
                 self.touch();
             }
             _ => match k {
-                VK_RETURN => self.primary(),
+                VK_RETURN | VK_SPACE => self.primary(),
                 VK_UP => self.nudge(1),
                 VK_DOWN => self.nudge(-1),
                 VK_LEFT => self.planner_act(&Id::Counting(false)),
@@ -545,25 +621,26 @@ impl Shell {
 
     /// The button went down on a line of the list.
     pub fn planner_press(&mut self, key: u32, y: f32, row: Rect) {
-        self.planner.grab = Some(Grab { key, from: y, hold: y - row.y, pulled: false });
+        self.planner.grab = Some(Grab { key, from: y, hold: y - row.y, pulled: false, next: Instant::now() });
     }
     /// The button is held on a line: once it has gone far enough it comes along, and the others make room.
-    pub fn planner_drag(&mut self, y: f32, top: f32) {
+    pub fn planner_drag(&mut self, y: f32) {
+        let (now, top, past) = (Instant::now(), self.planner.top, self.planner.past(y));
         let Some(g) = &mut self.planner.grab else { return };
         g.pulled |= (y - g.from).abs() > PULL;
         if !g.pulled {
             return;
         }
         let (key, hold) = (g.key, g.hold);
-        // Past the edge of the list it goes on.
-        let most = self.planner.most_scroll();
-        let s = &mut self.planner.scroll;
-        if y < top && s.goal > 0.0 {
-            s.go((s.goal - ROW).max(0.0));
-        } else if y > top + VIEW && s.goal < most {
-            s.go((s.goal + ROW).min(most));
+        // Past the edge of the list it goes on, as fast for a hand that stands as for one that moves.
+        if past != 0.0 && g.next <= now {
+            g.next = now + PASSING;
+            let to = (self.planner.scroll.goal + past * ROW).clamp(0.0, self.planner.most_scroll());
+            self.planner.scroll.go(to);
         }
-        let at = (y - hold - top + self.planner.scroll.x).min((self.planner.list.tasks.len() as f32 - 1.0) * ROW).max(0.0);
+        // It stays in sight, however far the hand goes.
+        let at = (y - hold - top).clamp(0.0, VIEW - ROW) + self.planner.scroll.x;
+        let at = at.min((self.planner.list.tasks.len() as f32 - 1.0) * ROW).max(0.0);
         if self.planner.list.move_to(key, (at / ROW).round() as usize) {
             self.save_list_soon();
         }

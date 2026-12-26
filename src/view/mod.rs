@@ -98,8 +98,6 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 
 impl Shell {
     pub fn draw(&mut self) -> windows::core::Result<()> {
-        let now = std::time::Instant::now();
-        self.planner.drawn = (self.tick_now(now), self.face_now(now));
         if self.quiet && self.g.settled() {
             self.draw_parts();
             return Ok(());
