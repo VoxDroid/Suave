@@ -4,6 +4,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.2.0
 
+- **Make it yours**: many more settings, on pages of their own, and looks that are one click away
 - Update from the About page or `suave --update`
 - The install line now says what is new
 - It can look for a new version once a day

@@ -20,6 +20,7 @@ base/     boxes, colours, dates, search, sums, a text field: no Windows in it, a
 os/       one file for each thing asked of Windows: windows, apps, sound, network, tray, notifications, keys, taskbar, ...
 gfx       the graphics card, text, and the picture that is shown          glass   what is behind a pane of glass
 liquid    the one shape: where the edge runs, and how round it is         motion  springs
+prefs     what can be chosen, and the file it is kept in                 settings what a choice does
 view/     what the bar and each panel look like                           shell   what there is, and what a click does
 whole     what is only needed when there is no other shell                desk    the desktops of Windows, and the two stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
@@ -66,6 +67,13 @@ what is under the pointer, is worked out in `shell/overview/layout.rs`, which as
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
+
+## Settings
+
+`suave.toml` holds them, every line on its own, so that a wrong or unknown one costs nothing else; words that meant a speed or a size
+before still mean it. A choice counts at once and is written down a moment later, and only what it touches is made anew. A saved look is
+`look.toml` beside it: only what is seen comes out of that file, never where the web is searched or what is asked of GitHub. An address of
+one's own is only opened when it is http or https with `%s` for the words.
 
 ## Newer versions
 
