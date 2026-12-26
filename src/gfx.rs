@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize, WaitForSingleObject};
 use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,20 +93,12 @@ fn pt(p: (f32, f32)) -> Vector2 {
 impl Gfx {
     pub fn new(window: HWND, w: i32, h: i32, scale: f32) -> Result<Gfx> {
         unsafe {
+            // Without threads of its own the driver needs less of everything, and we have little to draw.
+            let lean = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
             let mut d3d = None;
             let mut last = Error::empty();
             for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                match D3D11CreateDevice(
-                    None,
-                    kind,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut d3d),
-                    None,
-                    None,
-                ) {
+                match D3D11CreateDevice(None, kind, HMODULE::default(), lean, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None) {
                     Ok(()) => break,
                     Err(e) => last = e,
                 }
@@ -288,6 +280,9 @@ impl Gfx {
             if let Ok(d) = self.d3d.cast::<IDXGIDevice3>() {
                 d.Trim();
             }
+            // Most of what is in memory was only needed to start, or by a panel. Others can have the room; what is needed again comes
+            // back by itself, and quickly.
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
         }
     }
     /// What was drawn last, for looking at it.
