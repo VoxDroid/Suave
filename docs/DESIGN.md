@@ -42,9 +42,10 @@ and never shows. The skin is cut to where something is drawn; everywhere else cl
 ## Music
 
 The bars in the bar are not painted: they are visuals of DirectComposition, in a tree of their own above the picture, and only their
-height and how visible they are is said again. That costs about half of what the same costs the compositor of the picture, and no work of
-the graphics card here. The ear is their clock, sixty times a second, so that a beat waits for no second one, and nothing is sent for what
-has not changed. The spectrum and the line of the song in the open panel are painted, but alone.
+height and how visible they are is said again. Said this way it costs about half of what it costs to say it to the compositor that shows
+the picture, and no work of the graphics card here. The ear is their clock, sixty times a second, so that a beat waits for no second one,
+and nothing is sent for what has not changed. A bar falls by the time that has passed and not by the sound that has come in, or it would
+fall in uneven steps. The spectrum and the line of the song in the open panel are painted, but alone.
 
 ## Text
 

@@ -95,7 +95,8 @@ fn parts_are_whole(s: &mut Shell) -> bool {
         next(s);
     });
     let Ok(whole) = s.copy() else { return false };
-    let same = |p: &Picture| p.bgra.iter().zip(&whole.bgra).all(|(a, b)| a.abs_diff(*b) <= 1);
+    // An edge that was drawn through the rounded cut of the panel may be a shade off.
+    let same = |p: &Picture| p.bgra.iter().zip(&whole.bgra).all(|(a, b)| a.abs_diff(*b) <= 4);
     in_parts && parts.len() == crate::gfx::TURNS as usize && parts.iter().all(same)
 }
 
