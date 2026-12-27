@@ -287,7 +287,8 @@ mod tests {
         let events = heard();
         let Some(Ev::Carried(things)) = events.first() else { panic!("{events:?}") };
         let got: Vec<(String, Kind)> = things.iter().map(|t| (t.id.to_lowercase(), t.kind)).collect();
-        let want = |p: &Path, k| (p.to_string_lossy().to_lowercase(), k);
+        // The shell says the long names, also where the folder for passing things is known by a short one.
+        let want = |p: &Path, k| (p.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_lowercase(), k);
         assert_eq!(got, [want(&note, Kind::File), want(&program, Kind::Program), want(&short, Kind::Shortcut), want(&folder, Kind::Folder), want(&zip, Kind::File)]);
         assert!(things.iter().all(|t| !t.name.is_empty()));
         // What the shell says decides, and never a move.
