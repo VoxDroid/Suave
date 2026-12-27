@@ -9,7 +9,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - Calendars of others, read only: an .ics file, or an address from Google, Outlook or iCloud
 - **What a taskbar has**: the battery, the keyboard layout, a dot while something listens or looks, and do not disturb
 - **A menu of the bar**: Win + X or a right click on the mark for Task Manager, Settings, Terminal, Run and more
-- **New looks for the music**: silk, aurora, beads and tide take the place of the six from 0.3.0
+- **New looks for the music**: silk, aurora, beads and tide, beside the bars, the liquid, the dots and the blocks
 - Months and years at a click, days counted by pulling across them, week numbers, a large size, a second time zone
 - Shift + click in the dock gives one more window, with Ctrl as administrator
 - Windows keep as much air below islands and a floating bar as there is above

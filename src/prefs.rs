@@ -85,8 +85,7 @@ fn filed(answer: &str) -> String {
 fn renamed(old: &str) -> &str {
     match old {
         "wave" | "ribbon" => "silk",
-        "dots" => "beads",
-        "blocks" | "roots" => "tide",
+        "roots" => "tide",
         "glow" => "aurora",
         _ => old,
     }
@@ -181,7 +180,7 @@ choice!(
 );
 choice!(
     /// What the bar does while music plays.
-    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid", Silk = "Silk", Aurora = "Aurora", Beads = "Beads", Tide = "Tide" }
+    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid", Silk = "Silk", Aurora = "Aurora", Beads = "Beads", Tide = "Tide", Dots = "Dots", Blocks = "Blocks" }
 );
 impl Music {
     /// The picture that stands beside the pill. None where there is nothing to draw: the liquid is the outline itself.
@@ -193,6 +192,8 @@ impl Music {
             Music::Aurora => Some(Form::Aurora),
             Music::Beads => Some(Form::Beads),
             Music::Tide => Some(Form::Tide),
+            Music::Dots => Some(Form::Dots),
+            Music::Blocks => Some(Form::Blocks),
         }
     }
 }
@@ -918,8 +919,8 @@ mod tests {
         for (old, new) in [
             ("wave", Music::Silk),
             ("ribbon", Music::Silk),
-            ("dots", Music::Beads),
-            ("blocks", Music::Tide),
+            ("dots", Music::Dots),
+            ("blocks", Music::Blocks),
             ("roots", Music::Tide),
             ("glow", Music::Aurora),
             ("tide", Music::Tide),

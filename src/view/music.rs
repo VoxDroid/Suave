@@ -3,7 +3,7 @@
 //! or for pictures of the shell, they are painted like everything else.
 use super::*;
 use crate::base::colour::dominant;
-use crate::base::music::{compose, count, length, turned, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
+use crate::base::music::{compose, count, length, sinking, turned, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
 use crate::ear::BANDS;
 use crate::prefs::{Music, MusicColour};
 use crate::settings::Opt;
@@ -69,6 +69,13 @@ impl Tune {
         self.laid = HashMap::new();
         self.sheets = HashMap::new();
     }
+}
+
+/// Where the peaks stand in the little pictures: just above what is heard.
+fn form_peaks(form: Form, levels: &[f32], long: f32, k: f32) -> Vec<f32> {
+    let more = if form == Form::Blocks { 0.25 } else { 0.0 };
+    let n = sinking(form, long, 1, k).map_or(0, |s| s.0);
+    (0..n).map(|i| (crate::base::music::level(levels, i, n) + more).min(1.0)).collect()
 }
 
 /// The sheet for this, painted anew only when it is another one.
@@ -150,7 +157,7 @@ impl Shell {
         let shows = free.map(|f| fit(if one { least } else { f.1 }));
         let long = match form {
             // The far end fades by the room there is beside the clock, filled or not.
-            Form::Bars | Form::Beads => (BESIDE * k).round() as usize,
+            Form::Bars | Form::Beads | Form::Dots | Form::Blocks => (BESIDE * k).round() as usize,
             _ => shows[0].max(shows[1]),
         };
         let sides = [0, 1].map(|i| {
@@ -234,8 +241,8 @@ impl Shell {
     fn cut_pieces(&mut self, made: &Made, shown: f32) {
         let dt = self.moved_on();
         let levels = self.loudness();
-        let n = crate::base::music::beads(made.long as f32, made.size, made.scale).0;
-        self.tune.falling = made.form == Form::Beads && self.tune.peaks.step(&levels, n, dt);
+        let sinks = sinking(made.form, made.long as f32, made.size, made.scale);
+        self.tune.falling = sinks.is_some_and(|(n, how)| self.tune.peaks.step(&levels, n, dt, how));
         let heard = Heard { levels: &levels, peaks: &self.tune.peaks.high, phase: self.tune.phase, drift: self.tune.drift, shown };
         made.pieces(&heard, &mut self.tune.pieces);
     }
@@ -316,8 +323,8 @@ impl Shell {
         // Quiet in colour until it plays.
         let tones = (self.theme.higher.mix(tones.0, self.music_in.x), self.theme.higher.mix(tones.1, self.music_in.x));
         let (long, deep) = ((r.w * k).round() as usize, (r.h * k).round() as usize);
-        if form == Form::Beads {
-            self.tune.home.step(&levels, crate::base::music::beads(long as f32, size, k).0, dt);
+        if let Some((n, how)) = sinking(form, long as f32, size, k) {
+            self.tune.home.step(&levels, n, dt, how);
         }
         let made = Made { form, size, scale: k, long, deep, tones, down: true, even: true, pill: (0.0, 0.0) };
         let mut pieces = vec![];
@@ -387,7 +394,8 @@ impl Shell {
         } else {
             (std::array::from_fn(|i| (0.52 + 0.3 * (i as f32 * 0.55).sin() + 0.16 * (i as f32 * 1.7).sin()) * (1.0 - i as f32 / 60.0)), 0.0)
         };
-        let peaks: Vec<f32> = (0..64).map(|i| crate::base::music::level(&levels, i, crate::base::music::beads((r.w / 2.0 - pill.0 - 5.0) * k, 1, k).0.max(1))).collect();
+        let room = (r.w / 2.0 - pill.0 - 5.0) * k;
+        let peaks: Vec<f32> = form_peaks(form, &levels, room, k);
         // The colour chosen for the music, except on the card that is on, which has its own.
         let tones = self.tones_of(form);
         let tones = if !matches!(form, Form::Silk | Form::Aurora) && self.prefs.music.at() == n && self.prefs.music_colour == MusicColour::Accent { (ink, ink) } else { tones };

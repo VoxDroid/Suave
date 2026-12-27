@@ -1392,18 +1392,28 @@ fn looks() -> Vec<Do> {
         Wait(1500),
         Part("looks"),
     ];
-    let top: [[Do; 3]; 7] = [
+    let top: [[Do; 3]; 9] = [
         look!(1, "k-top-bars"),
         look!(3, "k-top-silk"),
         look!(4, "k-top-aurora"),
         look!(5, "k-top-beads"),
         look!(6, "k-top-tide"),
+        look!(7, "k-top-dots"),
+        look!(8, "k-top-blocks"),
         look!(2, "k-top-liquid"),
         look!(0, "k-top-off"),
     ];
     all.extend(top.into_iter().flatten());
     all.extend([Now(|s| s.set(Opt::Side, 2)), Until(|s| arrived(s, Side::Left)), Wait(600)]);
-    let left: [[Do; 3]; 5] = [look!(1, "k-left-bars"), look!(3, "k-left-silk"), look!(4, "k-left-aurora"), look!(5, "k-left-beads"), look!(6, "k-left-tide")];
+    let left: [[Do; 3]; 7] = [
+        look!(1, "k-left-bars"),
+        look!(3, "k-left-silk"),
+        look!(4, "k-left-aurora"),
+        look!(5, "k-left-beads"),
+        look!(6, "k-left-tide"),
+        look!(7, "k-left-dots"),
+        look!(8, "k-left-blocks"),
+    ];
     all.extend(left.into_iter().flatten());
     all.extend([
         Now(|s| s.set(Opt::Side, 1)),
@@ -1415,7 +1425,15 @@ fn looks() -> Vec<Do> {
         }),
         Wait(700),
     ]);
-    let light: [[Do; 3]; 5] = [look!(1, "k-light-bars"), look!(3, "k-light-silk"), look!(4, "k-light-aurora"), look!(5, "k-light-beads"), look!(6, "k-light-tide")];
+    let light: [[Do; 3]; 7] = [
+        look!(1, "k-light-bars"),
+        look!(3, "k-light-silk"),
+        look!(4, "k-light-aurora"),
+        look!(5, "k-light-beads"),
+        look!(6, "k-light-tide"),
+        look!(7, "k-light-dots"),
+        look!(8, "k-light-blocks"),
+    ];
     all.extend(light.into_iter().flatten());
     all.extend([
         Now(|s| {
@@ -1426,7 +1444,7 @@ fn looks() -> Vec<Do> {
         Wait(600),
         Part("looks in the panel"),
     ]);
-    let home: [[Do; 7]; 3] = [sung!(3, "k-home-silk"), sung!(5, "k-home-beads"), sung!(6, "k-home-tide")];
+    let home: [[Do; 7]; 5] = [sung!(7, "k-home-dots"), sung!(8, "k-home-blocks"), sung!(3, "k-home-silk"), sung!(5, "k-home-beads"), sung!(6, "k-home-tide")];
     all.extend(home.into_iter().flatten());
     all.extend([
         // Every size, both colours of its own, and all of the free bar.
@@ -1489,12 +1507,14 @@ fn looks() -> Vec<Do> {
         Music(true),
         Wait(1200),
     ]);
-    let each: [[Do; 3]; 8] = [
+    let each: [[Do; 3]; 10] = [
         shown!(1, "Windows shows the bars"),
         shown!(3, "then the silk and nothing of the bars"),
         shown!(4, "then the light"),
         shown!(5, "then the beads"),
         shown!(6, "then the tide"),
+        shown!(7, "then the dots"),
+        shown!(8, "then the blocks"),
         shown!(2, "nothing of it stays beside the liquid"),
         shown!(0, "nor when it is off"),
         shown!(6, "and it comes back"),

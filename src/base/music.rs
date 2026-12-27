@@ -19,6 +19,10 @@ pub enum Form {
     Beads,
     /// The music as something liquid that stands in the bar.
     Tide,
+    /// Rows of small dots that light up from the middle.
+    Dots,
+    /// Small blocks on top of each other, and the highest of them falls after the music.
+    Blocks,
     Edge,
 }
 
@@ -79,6 +83,9 @@ impl Strip {
 /// plain moves and stretches; a trapezoid needs the division.
 pub type Map = [[f32; 3]; 3];
 pub const STILL: Map = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+fn moved(x: f32, y: f32) -> Map {
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]]
+}
 
 /// One piece of the sheet as it is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,7 +122,7 @@ pub struct Made {
 pub struct Heard<'a> {
     /// How loud each band is, 0 to 1, the bass first.
     pub levels: &'a [f32],
-    /// Beads: how large the halo of each still is.
+    /// Beads and blocks: how large the halo of each still is, or how high its peak.
     pub peaks: &'a [f32],
     /// Silk and tide: how far they have run. And the light, which only drifts.
     pub phase: f32,
@@ -263,7 +270,7 @@ impl Made {
 
     /// The still picture the pieces are cut from.
     pub fn sheet(&self) -> Strip {
-        let Sizes { k, deep, .. } = self.sizes();
+        let Sizes { p, n, k, deep, .. } = self.sizes();
         let mut s = Strip::default();
         let wide = self.long;
         match self.form {
@@ -272,6 +279,47 @@ impl Made {
                 s.sized(wide, self.deep);
                 for u in 0..s.long {
                     (0..s.deep).for_each(|v| s.put(u, v, self.column(u), 1.0));
+                }
+            }
+            Form::Dots => {
+                s.sized(wide, self.deep);
+                let (d, down, rows) = self.dot();
+                let rows = rows as isize;
+                for i in 0..n {
+                    let mid = (i as f32 * p).round() + d / 2.0;
+                    for row in -rows..=rows {
+                        // The outer ones are a little smaller.
+                        let r = d / 2.0 * (1.0 - 0.08 * row.unsigned_abs() as f32);
+                        let at = (deep / 2.0).floor() + 0.5 + row as f32 * down;
+                        for v in (at - r - 1.0).max(0.0) as usize..(at + r + 1.0) as usize {
+                            for u in (mid - r - 1.0).max(0.0) as usize..(mid + r + 1.0) as usize {
+                                s.put(u, v, self.column(u), inside((u as f32 + 0.5, v as f32 + 0.5), (mid, at), (r, r), r));
+                            }
+                        }
+                    }
+                }
+            }
+            Form::Blocks => {
+                let (tall, step, peak) = self.block();
+                let w = self.block_wide();
+                s.sized(wide, self.deep + peak as usize);
+                for i in 0..n {
+                    let mid = (i as f32 * p).round() + w / 2.0;
+                    let one = |s: &mut Strip, top: f32, high: f32| {
+                        for v in top.max(0.0) as usize..(top + high).ceil() as usize {
+                            for u in (mid - w / 2.0) as usize..(mid + w / 2.0).ceil() as usize {
+                                let a = inside((u as f32 + 0.5, v as f32 + 0.5), (mid, top + high / 2.0), (w / 2.0, high / 2.0), k);
+                                s.put(u, v, self.column(u), a);
+                            }
+                        }
+                    };
+                    let mut top = deep - tall;
+                    while top >= 0.0 {
+                        one(&mut s, top, tall);
+                        top -= step;
+                    }
+                    // Below them, the small one of the peak.
+                    one(&mut s, deep, peak);
                 }
             }
             Form::Silk => {
@@ -361,6 +409,23 @@ impl Made {
         }
         s
     }
+    /// How large a dot is, from one row to the next, and how many rows there are above the middle one.
+    fn dot(&self) -> (f32, f32, f32) {
+        let k = self.scale;
+        let size = self.size.min(2);
+        let (d, down) = (WIDE[size] * k + 0.3 * k, ([4.0, 4.0, 6.0][size] * k).round().max(2.0));
+        (d, down, ((self.deep as f32 - d) / 2.0 / down).floor().max(0.0))
+    }
+    /// How wide a block is: wider than a bar, so that they are seen as blocks and not as dots.
+    fn block_wide(&self) -> f32 {
+        ((PITCH[self.size.min(2)] - 2.0) * self.scale).round().max(1.0)
+    }
+    /// How high a block is, from one to the next, and how high the mark of the peak is.
+    fn block(&self) -> (f32, f32, f32) {
+        let k = self.scale;
+        ((3.0 * k).round().max(2.0), (4.0 * k).round().max(3.0), (1.5 * k).round().max(1.0))
+    }
+
     /// The pieces as what is heard wants them. Their number depends on nothing but what the sheet is made for.
     pub fn pieces(&self, heard: &Heard, out: &mut Vec<Sprite>) {
         out.clear();
@@ -379,6 +444,44 @@ impl Made {
                 let h = (3.0 * k + level(heard.levels, i, n) * (deep - 3.0 * k)).round();
                 piece([l, (deep - h) / 2.0, r, (deep + h) / 2.0], w / 2.0, STILL, self.fade(shown, far))
             })),
+            Form::Dots => {
+                let (d, down, rows) = self.dot();
+                out.extend((0..n).map(|i| {
+                    let far = i as f32 / n as f32;
+                    let (l, _) = columns(i);
+                    // The middle dot is always there; the others light up above and below it, one pair after the other.
+                    let lit = (level(heard.levels, i, n) * (rows + 0.6)).floor().min(rows);
+                    let reach = lit * down + d / 2.0;
+                    let mid = (deep / 2.0).floor() + 0.5;
+                    piece([l, (mid - reach).floor(), l + d.ceil(), (mid + reach).ceil()], 0.0, STILL, self.fade(shown, far))
+                }))
+            }
+            Form::Blocks => {
+                let (tall, step, peak) = self.block();
+                let many = ((deep - tall) / step).floor() + 1.0;
+                let columns = |i: usize| {
+                    let x = (i as f32 * p).round();
+                    (x, x + self.block_wide())
+                };
+                // The sheet stands on its lower side; turned over where they stand on the upper one.
+                let turn = |up: f32| if self.down { moved(0.0, -up) } else { [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, deep + up, 1.0]] };
+                for i in 0..n {
+                    let far = i as f32 / n as f32;
+                    let (l, r) = columns(i);
+                    let high = (level(heard.levels, i, n) * many * step - (step - tall)).max(tall).round();
+                    out.push(piece([l, deep - high, r, deep], k, turn(0.0), self.fade(shown, far)));
+                }
+                for i in 0..n {
+                    let far = i as f32 / n as f32;
+                    let (l, r) = columns(i);
+                    // The peak stays a moment where the loudest was, and comes down on its own.
+                    let top = heard.peaks.get(i).copied().unwrap_or(0.0);
+                    let at = (top * many * step).round().max(tall);
+                    let above = top > level(heard.levels, i, n) + 0.04;
+                    let seen = if above { 0.9 * self.fade(shown, far) } else { 0.0 };
+                    out.push(piece([l, deep, r, deep + peak], k, turn(at), seen));
+                }
+            }
             Form::Silk => {
                 let step = self.stretch();
                 let many = (long / step).ceil() as usize;
@@ -554,8 +657,19 @@ const LIGHT: usize = 64;
 /// How long the halo of a bead is held, and how fast it comes down then, in heights a second.
 const HELD: f32 = 0.08;
 const FALL: f32 = 1.5;
+/// The peak of a block stays longer and comes down slower.
+pub const BLOCK: (f32, f32) = (0.35, 0.9);
+pub const HALO: (f32, f32) = (HELD, FALL);
 
-/// The halos of the beads, which go on sinking after the sound has stopped.
+/// How many there are of them for a look, if it has any, and how they sink.
+pub fn sinking(form: Form, long: f32, size: usize, scale: f32) -> Option<(usize, (f32, f32))> {
+    match form {
+        Form::Beads => Some((beads(long, size, scale).0, HALO)),
+        Form::Blocks => Some((count(long, size, scale), BLOCK)),
+        _ => None,
+    }
+}
+/// The halos of the beads and the peaks of the blocks, which go on sinking after the sound has stopped.
 #[derive(Clone, Debug, Default)]
 pub struct Peaks {
     pub high: Vec<f32>,
@@ -564,18 +678,18 @@ pub struct Peaks {
 }
 impl Peaks {
     /// `dt` seconds on. Says whether any of them is still above what is heard.
-    pub fn step(&mut self, levels: &[f32], n: usize, dt: f32) -> bool {
+    pub fn step(&mut self, levels: &[f32], n: usize, dt: f32, (held, fall): (f32, f32)) -> bool {
         self.high.resize(n, 0.0);
         self.held.resize(n, 0.0);
         let mut up = false;
         for i in 0..n {
             let now = level(levels, i, n);
             if now >= self.high[i] {
-                (self.high[i], self.held[i]) = (now, HELD);
+                (self.high[i], self.held[i]) = (now, held);
             } else if self.held[i] > 0.0 {
                 self.held[i] -= dt;
             } else {
-                self.high[i] = (self.high[i] - FALL * dt).max(now);
+                self.high[i] = (self.high[i] - fall * dt).max(now);
             }
             up |= self.high[i] > now + 0.001;
         }
@@ -618,7 +732,7 @@ pub fn turned(s: &Strip, lie: &Lie) -> ((f32, f32), usize, usize, Vec<u32>) {
 mod tests {
     use super::*;
     const RED: Colour = Colour { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
-    const ALL: [Form; 6] = [Form::Bars, Form::Silk, Form::Aurora, Form::Beads, Form::Tide, Form::Edge];
+    const ALL: [Form; 8] = [Form::Bars, Form::Silk, Form::Aurora, Form::Beads, Form::Tide, Form::Dots, Form::Blocks, Form::Edge];
 
     fn made(form: Form, size: usize) -> Made {
         let deep = if matches!(form, Form::Aurora | Form::Tide) { 44 } else { 28 };
@@ -771,12 +885,12 @@ mod tests {
     #[test]
     fn peaks_stay_a_moment_and_come_down() {
         let mut p = Peaks::default();
-        assert!(!p.step(&[1.0; 28], 28, 0.016));
-        let mut up = p.step(&[0.0; 28], 28, 0.2);
+        assert!(!p.step(&[1.0; 28], 28, 0.016, HALO));
+        let mut up = p.step(&[0.0; 28], 28, 0.05, HALO);
         assert!(up && p.high[0] == 1.0, "held");
         let mut after = 0.0;
         while up {
-            up = p.step(&[0.0; 28], 28, 0.016);
+            up = p.step(&[0.0; 28], 28, 0.016, HALO);
             after += 0.016;
             assert!(after < 3.0);
         }

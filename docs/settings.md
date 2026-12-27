@@ -63,7 +63,7 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 | Clock | `clock` | | Windows, 12 h, 24 h | Windows |
 | Seconds | `seconds` | Seconds in the clock | on, off | off |
 | How the date is written | `dated` | Today, written six ways. Choosing one also shows the date | `Sat 26 Dec`, `26 Dec`, `Saturday 26`, `26/12`, `12/26`, `2026-12-26` | `Sat 26 Dec` |
-| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid, Silk, Aurora, Beads, Tide | Bars |
+| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid, Silk, Aurora, Beads, Tide, Dots, Blocks | Bars |
 | Colour | `music-colour` | The accent, fading into another colour, or the colour of the song's picture | Accent, Fading, Song | Accent |
 | Reach | `music-reach` | Beside the clock or along the whole bar; for the silk, the aurora and the tide | By the clock, Whole bar | By the clock |
 | Size | `music-size` | How thick its pieces are | Thin, Normal, Wide | Normal |
@@ -217,7 +217,7 @@ without your comments. To end the installed one, and to start it again:
 | `network` | true or false | | true |
 | `sound` | true or false | | true |
 | `bell` | true or false | | true |
-| `music` | word | `"off"`, `"bars"`, `"liquid"`, `"silk"`, `"aurora"`, `"beads"`, `"tide"` | `"bars"` |
+| `music` | word | `"off"`, `"bars"`, `"liquid"`, `"silk"`, `"aurora"`, `"beads"`, `"tide"`, `"dots"`, `"blocks"` | `"bars"` |
 | `lively` | number | 0.4 to 1.8 | 1.0 |
 | `dock` | word | `"touch"`, `"free"`, `"always"` | `"free"` |
 | `icons` | number | 32 to 64 | 44.0 |

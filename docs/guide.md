@@ -283,7 +283,7 @@ Click the dropper in quick settings. A loupe follows the pointer on every screen
 ## Music in the bar
 
 While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as silk that flows
-out from the clock, an aurora, beads, a tide that stands in the bar, or a liquid along the edge of the frame instead, or not at all, and choose its colour,
+out from the clock, an aurora, beads, a tide that stands in the bar, dots, blocks, or a liquid along the edge of the frame instead, or not at all, and choose its colour,
 size and liveliness: [settings, *Bar*](settings.md#bar). A new song says its name
 in the pill for a moment.
 
