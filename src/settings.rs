@@ -2,7 +2,9 @@
 //! `view/settings`.
 use crate::base::field::{Field, To};
 use crate::os::clip;
-use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Prefs, OWN_LONGEST};
+use crate::prefs::{
+    self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Prefs, OWN_LONGEST,
+};
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 

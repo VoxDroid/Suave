@@ -3,8 +3,8 @@
 //! above the other. Where it is three pieces, the start, the pill and the far end each come and go by themselves.
 use super::*;
 use crate::base::date::{clock, clock_parts, DAYS, MONTHS};
-use crate::prefs::BarShape;
 use crate::base::music::{Form, BESIDE};
+use crate::prefs::BarShape;
 use std::f32::consts::TAU;
 
 /// Room for one picture at the far end.
