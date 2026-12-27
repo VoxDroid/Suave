@@ -103,8 +103,9 @@ own; a program takes what is handed to it, as when it is dropped on its file. No
 command prompts, interpreters and script hosts, and the entries of the Start menu that give a program words of their own, such as
 IDLE, are handed nothing.
 
-While one of our own icons is in the hand, Escape and the other button put it back, and so does anything that comes up and would take
-the dock from under it: nothing is unpinned by a key.
+While one of our own icons is in the hand the other button puts it back, and so does anything that comes up and would take the dock
+from under it, so that no key unpins anything. So does Escape where the keyboard is ours, as in a pull out of the search; a pull in the
+dock leaves the keyboard where it was.
 
 `Pin to Suave's dock` in Explorer's menu is a verb of the old kind under the user's own classes (`os/verbs.rs`), written by
 `--install`, checked when the installed copy starts, and taken away by `--uninstall` or its setting. It starts
