@@ -2507,7 +2507,7 @@ impl Shell {
             Id::Load => {
                 window::allow();
                 os::spawn("open", || {
-                    os::open("taskmgr.exe");
+                    os::open(&os::tool("taskmgr.exe"));
                 });
             }
             Id::Island => self.show(Some(Panel::Home)),
