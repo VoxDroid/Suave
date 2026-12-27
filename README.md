@@ -1,7 +1,8 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
-<p align="center"><b>Your whole Windows 11 desktop, in one fluid shape.</b></p>
-<p align="center">Suave replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab.<br>Everything flows out of the edge of your screen and takes its colour from your wallpaper.<br>One file of 2.4 MB. Free and open source.</p>
+<p align="center"><b>A fast, lightweight desktop shell for Windows 11, written in Rust.</b></p>
+<p align="center">The look and feel of a riced Linux desktop, without leaving Windows.<br>Bar, dock, launcher, notifications, calendar and music visualizer in <b>one 2.4 MB file</b>.</p>
+<p align="center"><b>4 MB</b> of memory in use at rest · <b>0.1 %</b> of one CPU core at rest · <b>180 fps</b> on a 180 Hz screen<br>No Electron. No web view. No account. No telemetry.</p>
 
 <p align="center">
 <a href="https://github.com/VoxDroid/Suave/releases/latest"><img src="https://img.shields.io/github/v/release/VoxDroid/Suave" alt="Newest release"></a>
@@ -19,13 +20,14 @@
 
 ## Why Suave
 
-- **It moves like one thing.** A panel is not a window that pops up. The edge of your screen swells until there is room for it, and flows
-  back when you are done. Nothing bounces.
-- **It replaces five things with one.** Bar, dock, search, quick settings, calendar, to-do list, timer, notifications, desktops and the
-  window switcher share one look and one set of keys.
-- **It stays out of the way.** At rest it uses about 0.1 % of one processor core and 4 MB of memory. No browser engine, no service, no
-  account, and nothing about you is sent anywhere.
-- **It gives everything back.** One line installs it, one line removes it, and if it ever fails, your taskbar returns by itself.
+- **Lightweight.** Native Rust, drawn on your graphics card with Direct2D. Nothing runs while nothing happens, and only what changed is
+  painted again.
+- **Fluid.** The bar, the dock and every panel are one shape. A panel does not pop up: the edge of your screen swells until there is room
+  for it, and flows back when you are done.
+- **Yours.** Colours from your wallpaper, glass or solid, four shapes on any side of the screen, eight music visualizers.
+- **Complete.** It replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab, with one look and one set of keys.
+- **Safe to try.** One line installs it, one line removes it. No administrator rights, no system files changed, and if it ever fails, your
+  taskbar comes back by itself.
 
 ## Install
 
@@ -116,6 +118,7 @@ taskbar, that is its only key, and the others do what they always did. All of th
 | While nothing happens | about 0.1 % of one processor core, and 4 MB of memory in use |
 | While music plays in the bar | 1 to 3 % of one core with seven of the eight looks. The liquid takes more, about 13 % |
 | With everything open | up to 100 MB of memory in use |
+| Memory reserved | about 60 to 80 MB, most of it by the graphics driver |
 | Movement | 180 pictures a second on a screen of 180 Hz; the work for one takes 1 to 3 of the 5.6 ms there are |
 
 Measured on one computer: a Ryzen 5 5600G with a GeForce RTX 5060 Ti and one screen of 1920 × 1080. Yours will differ.
