@@ -2,24 +2,21 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
-## 0.3.2
+## 0.3.3
 
-- **What a taskbar has**: the battery, the keyboard layout, a dot while something listens or looks, and do not disturb
-- **A menu of the bar**: Win + X or a right click on the mark for Task Manager, Settings, Terminal, Run and more; a right click on an empty place for the bar itself
-- Shift + click in the dock gives one more window, with Ctrl as administrator
-- **New looks for the music**: silk, aurora, beads and tide take the place of the six from 0.3.0
-- Windows keep as much air below islands and a floating bar as there is above
-- The bar of snap layouts of Windows no longer peeks out from under the bar; it can be had back on the Desktops page
-- The button of an open panel stays inside its island
-- When an update cannot be installed, the About page says why
-
-## 0.3.1
-
-- **A calendar one can work with**: days light up and can be chosen; a chosen day shows its events and tasks where the song was
-- Type events in plain words, "dentist 15:00" or "standup 9:30 every weekday"; change, pull and take them back
+- **A calendar one can work with**: choose a day, type "dentist 15:00" or "standup 9:30 every weekday"; change, pull and take back
 - Reminders with "Later", what was missed told together, and the next event beside the date if wished
 - Calendars of others, read only: an .ics file, or an address from Google, Outlook or iCloud
-- Months and years at a click, a span by pulling across days, week numbers, a large size, a second time zone
+- **What a taskbar has**: the battery, the keyboard layout, a dot while something listens or looks, and do not disturb
+- **A menu of the bar**: Win + X or a right click on the mark for Task Manager, Settings, Terminal, Run and more
+- **New looks for the music**: silk, aurora, beads and tide take the place of the six from 0.3.0
+- Months and years at a click, days counted by pulling across them, week numbers, a large size, a second time zone
+- Shift + click in the dock gives one more window, with Ctrl as administrator
+- Windows keep as much air below islands and a floating bar as there is above
+- The bar of snap layouts of Windows no longer peeks out from under the bar; the Desktops page can bring it back
+- The button of an open panel stays inside its island
+- Tools of Windows are started by their whole path, so that nothing else can take their name
+- When an update cannot be installed, the About page says why
 
 ## 0.3.0
 
