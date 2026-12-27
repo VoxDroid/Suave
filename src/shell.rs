@@ -2777,6 +2777,10 @@ impl Shell {
     pub(crate) fn hidden_or_unseen(&self) -> bool {
         self.hidden || self.unseen() || self.leaving.is_some()
     }
+    /// Only the pill has something new.
+    pub(crate) fn repaint_pill(&mut self) {
+        (self.unpainted, self.ticking) = (true, crate::gfx::TURNS + 1);
+    }
     /// Something small has changed, and the next picture paints only that.
     pub(crate) fn unpaint(&mut self) {
         self.unpainted = true;

@@ -126,6 +126,8 @@ pub struct Found {
     /// The text of agenda.txt; nothing if it cannot be read.
     book: Option<String>,
     feeds: Option<String>,
+    /// `sys::calendars_stamp` when the list was read.
+    stamp: Option<u32>,
     /// For each calendar of the list, in its order: what it says, when it was fetched, and what was wrong.
     copies: Vec<(Source, Option<Arc<Calendar>>, i64, Option<&'static str>)>,
     told: Option<i64>,
@@ -136,6 +138,7 @@ pub struct Found {
 }
 /// On a thread of its own. `ask`: whether Windows wants quiet, too.
 fn gather(due: bool, ask: bool) -> Found {
+    let stamp = sys::calendars_stamp();
     let book = sys::read_text(&agenda_file(), sys::AGENDA_MOST);
     let feeds = sys::read_text(&list_file(), sys::AGENDA_MOST);
     let copies: Vec<_> = read_feeds(feeds.as_deref().unwrap_or_default())
@@ -155,7 +158,7 @@ fn gather(due: bool, ask: bool) -> Found {
     let told = std::fs::read_to_string(marker_file()).ok().and_then(|t| t.trim().parse().ok());
     // Asking Windows takes a while and loads some of it: not where nothing could be due.
     let some = book.as_ref().is_none_or(|t| !t.is_empty()) || !copies.is_empty();
-    Found { book, feeds, copies, told, quiet: ask && some && toast::quiet(), due }
+    Found { book, feeds, stamp, copies, told, quiet: ask && some && toast::quiet(), due }
 }
 /// The calendar in a file, and when the file was written.
 fn read_copy(file: &std::path::Path) -> (Option<Arc<Calendar>>, i64, Option<&'static str>) {
@@ -220,6 +223,8 @@ pub struct Diary {
     /// agenda.txt, or the list of calendars, could not be read just now: then it is not written over.
     pub unread: bool,
     list_unread: bool,
+    /// It has been read, and only then is it written.
+    list_loaded: bool,
     asking: bool,
     save_at: Option<Instant>,
     pub feeds: Vec<Feed>,
@@ -289,6 +294,7 @@ impl Diary {
             loaded: false,
             unread: false,
             list_unread: false,
+            list_loaded: false,
             asking: false,
             save_at: None,
             feeds: vec![],
@@ -476,7 +482,10 @@ impl Shell {
         }
         let d = &mut self.diary;
         d.list_unread = found.feeds.is_none();
-        if let Some(text) = &found.feeds {
+        // One that was read before the last change was written would undo it.
+        let current = found.stamp.is_some() && found.stamp == sys::calendars_stamp();
+        if let Some(text) = found.feeds.as_ref().filter(|_| current) {
+            d.list_loaded = true;
             let (mut feeds, others) = read_feeds(text);
             d.others_listed = others;
             for f in &mut feeds {
@@ -545,7 +554,7 @@ impl Shell {
         }
     }
     fn write_feeds(&mut self) {
-        if self.diary.kept && !self.diary.list_unread {
+        if self.diary.kept && self.diary.list_loaded && !self.diary.list_unread {
             let text = written_feeds(&self.diary.feeds, &self.diary.others_listed);
             self.sys.write_calendars(text);
         }
@@ -632,8 +641,16 @@ impl Shell {
         if self.diary.feeds.iter().any(|f| f.source == source) {
             return self.diary.said = Some("That calendar is there already");
         }
-        if self.diary.feeds.len() >= MOST_FEEDS || self.diary.list_unread {
-            return self.diary.said = Some(if self.diary.list_unread { "calendars.txt cannot be read" } else { "No room for more calendars" });
+        if self.diary.list_unread {
+            return self.diary.said = Some("calendars.txt cannot be read");
+        }
+        // Added before the list was read, it would be written down alone.
+        if self.diary.kept && !self.diary.list_loaded {
+            self.diary_look(false);
+            return self.diary.said = Some("Still reading the list: once more, please");
+        }
+        if self.diary.feeds.len() >= MOST_FEEDS {
+            return self.diary.said = Some("No room for more calendars");
         }
         let colour = (1..=COLOURS).find(|c| !self.diary.feeds.iter().any(|f| f.colour == *c)).unwrap_or(1);
         let file = matches!(source, Source::File(_));
@@ -726,6 +743,9 @@ impl Shell {
         }
         let all = self.diary.reminding(today);
         let mut due: Vec<(i64, Happening)> = agenda::due(&all, usual, self.diary.told.max(now - MISSED), now).into_iter().map(|(at, h)| (at, h.clone())).collect();
+        // Put off and then taken away is not said again.
+        let book = &self.diary.book;
+        self.diary.later.retain(|l| l.1.calendar != 0 || book.entries().any(|e| e.title == l.1.title));
         due.extend(self.diary.later.iter().filter(|l| l.0 <= now).cloned());
         self.diary.later.retain(|l| l.0 > now);
         // Everything up to now has been seen to; that is written down when something was said.
@@ -856,8 +876,14 @@ impl Shell {
             None
         };
         if near != self.diary.near {
+            // Only the pill, while it keeps its width; if it does not, it says so itself when it is drawn.
+            let same = near.is_some() && self.diary.near.is_some();
             self.diary.near = near;
-            self.touch();
+            if same {
+                self.repaint_pill();
+            } else {
+                self.touch();
+            }
         }
     }
     /// Things have come to rest: what was read from calendars of others goes, and the zones.

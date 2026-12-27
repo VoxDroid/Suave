@@ -131,6 +131,11 @@ pub fn write_agenda_now(text: &str) {
 pub fn agenda_settled() -> bool {
     AGENDA.settled()
 }
+/// How often the list of calendars has been written, if the last writing has arrived. A reading that began at another count
+/// is older than what is in memory.
+pub fn calendars_stamp() -> Option<u32> {
+    CALENDARS.settled().then(|| CALENDARS.asked.load(SeqCst))
+}
 impl Writings {
     fn next(&self) -> u32 {
         self.asked.fetch_add(1, SeqCst) + 1
