@@ -111,7 +111,19 @@ to add an app:
 - right click an open app in the dock and choose *Pin to dock*;
 - pull an open app in the dock in among the pinned ones.
 
-Pull any icon sideways to move it. Files and shortcuts cannot be dragged into the dock from outside.
+Pull any icon sideways to move it, or well away from the dock to unpin it: it says *Unpin* before you let go.
+
+You can also **drag things into the dock** from the desktop, Explorer or a browser: programs, shortcuts, folders, files and links. The
+icons make room where it will land. Dropped on the middle of an icon that says *Open with*, a file opens with that app. An app can be
+pulled out of the search into the dock. Nothing you drop is moved or deleted.
+
+An installed Suave adds **Pin to Suave's dock** to the right click menu of Explorer and the desktop (in Windows 11 behind *Show more
+options*). What you pin to the taskbar of Windows joins the dock too.
+
+### Its side and its shape
+
+The dock stands across from the bar, or at a side of its own. It is shaped like the bar, or grows out of the edge, lies along it as a
+strip, or floats, and then its roundness, air, length and background are yours to choose: [settings, *Dock*](settings.md#dock).
 
 ## The home panel
 
@@ -251,8 +263,9 @@ Click the dropper in quick settings. A loupe follows the pointer on every screen
 
 ## Music in the bar
 
-While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as a liquid along the
-edge of the frame instead, or not at all, and set how lively it is: [settings, *Bar*](settings.md#bar). A new song says its name
+While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as a wave, a ribbon,
+dots, blocks, roots, a glow around the pill or a liquid along the edge of the frame instead, or not at all, and choose its colour,
+size and liveliness: [settings, *Bar*](settings.md#bar). A new song says its name
 in the pill for a moment.
 
 Suave listens to what the computer plays only while a song plays and something of it can be seen. What comes out of the listening

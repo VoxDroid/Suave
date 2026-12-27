@@ -5,7 +5,7 @@ use super::*;
 use crate::base::colour::dominant;
 use crate::base::music::{compose, count, length, turned, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
 use crate::ear::BANDS;
-use crate::prefs::{Music, MusicColour, MusicReach};
+use crate::prefs::{Music, MusicColour};
 use crate::settings::Opt;
 use crate::theme::{hue, Theme};
 use std::collections::HashMap;
@@ -116,7 +116,7 @@ impl Shell {
     fn places(&mut self, form: Form, st: &Stage, up: f32) -> (Made, [(Lie, usize, usize); 2]) {
         let k = self.g.scale;
         let size = self.prefs.music_size.at();
-        let whole = self.prefs.music_reach == MusicReach::Whole;
+        let whole = self.prefs.reaches();
         let (out, deep) = match form {
             Form::Glow => st.bar,
             // They stand on the edge of the screen.
@@ -140,16 +140,12 @@ impl Shell {
             Form::Glow => ((st.pill.0 + GLOW[whole as usize]) * k).min(free.max(st.pill.0 * k)).floor(),
             Form::Wave | Form::Ribbon | Form::Edge => if whole { free } else { free.min(BESIDE * k) }.floor(),
             // Whole pieces only, and as many as there is room for.
-            _ => {
-                let n = count(free, size, k);
-                let n = if whole { n } else { n.min(count(BESIDE * k, size, k)) };
-                length(n, size, k).floor()
-            }
+            _ => length(count(free, size, k).min(count(BESIDE * k, size, k)), size, k).floor(),
         } as usize;
         let shows = free.map(|f| fit(if one { least } else { f.1 }));
         let long = match form {
             // The far end fades by the room there is beside the clock, filled or not.
-            Form::Bars | Form::Dots | Form::Blocks | Form::Roots if !whole => (BESIDE * k).round() as usize,
+            Form::Bars | Form::Dots | Form::Blocks | Form::Roots => (BESIDE * k).round() as usize,
             _ => shows[0].max(shows[1]),
         };
         let sides = [0, 1].map(|i| {

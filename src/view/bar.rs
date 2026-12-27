@@ -161,7 +161,7 @@ impl Shell {
             (false, false) => 16.0,
         };
         // All along the bar it begins where the words of the title end, the old ones too while they turn over.
-        let titled = !upright && self.prefs.title && self.prefs.music_reach == crate::prefs::MusicReach::Whole;
+        let titled = !upright && self.prefs.title && self.prefs.reaches();
         let words = titled.then(|| {
             let now = self.title();
             let was = self.swaps.get("title").filter(|s| s.t.moving()).map(|s| s.was.clone()).unwrap_or_default();

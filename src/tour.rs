@@ -967,24 +967,32 @@ fn looks() -> Vec<Do> {
         // Every size, both colours of its own, and all of the free bar.
         Now(|s| {
             s.set(Opt::Music, 1);
-            s.set(Opt::MusicReach, 1);
+            s.set(Opt::MusicSize, 0);
             s.set(Opt::MusicColour, 1);
         }),
         Wait(900),
-        Shot("k-whole-fading-bars"),
-        Now(|s| {
-            s.set(Opt::Music, 3);
-            s.set(Opt::MusicSize, 0);
-        }),
-        Wait(700),
-        Shot("k-whole-thin-wave"),
+        Shot("k-thin-fading-bars"),
         Now(|s| {
             s.set(Opt::Music, 7);
             s.set(Opt::MusicSize, 2);
             s.set(Opt::MusicColour, 2);
         }),
         Wait(700),
-        Shot("k-whole-wide-roots-song"),
+        Shot("k-wide-song-roots"),
+        Now(|s| {
+            s.set(Opt::Music, 3);
+            s.set(Opt::MusicSize, 1);
+            s.set(Opt::MusicColour, 1);
+            s.set(Opt::MusicReach, 1);
+        }),
+        Wait(900),
+        Shot("k-whole-wave"),
+        Now(|s| {
+            s.set(Opt::Music, 4);
+            s.set(Opt::MusicColour, 0);
+        }),
+        Wait(700),
+        Shot("k-whole-ribbon"),
         Now(|s| s.set(Opt::Music, 8)),
         Wait(700),
         Shot("k-whole-glow"),

@@ -212,9 +212,10 @@ impl Made {
         self.tone((u as f32 + 0.5) / (self.long as f32).max(1.0))
     }
 
-    /// Wave: from one stretch of the line to the next, and the thicknesses there are, thick to thin.
+    /// Wave: from one stretch of the line to the next. A longer line has longer ones and not more of them, and its waves are as
+    /// much longer. And the thicknesses there are, thick to thin.
     fn stretch(&self) -> f32 {
-        (4.0 * self.scale).round().max(2.0)
+        (4.0 * self.scale).round().max((self.long as f32 / 42.0).ceil()).max(2.0)
     }
     const THICKS: usize = 6;
     fn thick(&self, j: usize) -> f32 {
@@ -453,7 +454,7 @@ impl Made {
             }
             Form::Wave => {
                 let (step, row) = (self.stretch(), self.row());
-                let turn = std::f32::consts::TAU / (52.0 * k * [0.75, 1.0, 1.4][self.size.min(2)]);
+                let turn = std::f32::consts::TAU / (13.0 * step * [0.75, 1.0, 1.4][self.size.min(2)]);
                 let mid = deep / 2.0;
                 let y = |u: f32| {
                     // It leaves the pill flat.
@@ -476,7 +477,8 @@ impl Made {
                 }))
             }
             Form::Ribbon => {
-                let step = (6.0 * k).round().max(2.0);
+                // As many however long it is.
+                let step = (6.0 * k).round().max((long / 28.0).ceil()).max(2.0);
                 let (mid, full) = (deep / 2.0, deep / 2.0 - 1.5);
                 let many = (long / step).ceil() as usize;
                 let half = |u: f32| {
@@ -692,6 +694,19 @@ mod tests {
                 // Too small to hold anything is no reason to fail.
                 drawn(&Made { long: 3, deep: 1, ..m }, 1.0, 1.0);
                 drawn(&Made { long: 0, deep: 0, ..m }, 1.0, 1.0);
+            }
+        }
+    }
+    #[test]
+    fn a_line_across_the_whole_bar_takes_no_more_pieces() {
+        for form in [Form::Wave, Form::Ribbon, Form::Glow] {
+            let n = |long: usize| {
+                let mut out = vec![];
+                Made { long, ..made(form, 1) }.pieces(&Heard { levels: &[1.0; 28], peaks: &[], phase: 1.0, shown: 1.0 }, &mut out);
+                out.len()
+            };
+            for long in [200, 700, 1500, 2500] {
+                assert!(n(long) <= n(168), "{form:?} {long}");
             }
         }
     }

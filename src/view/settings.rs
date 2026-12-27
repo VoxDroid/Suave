@@ -360,14 +360,13 @@ impl Shell {
         self.part(p, 3, FROM);
         y = self.group("Music", "", x, y, w);
         y = self.music_looks(x, y, w);
-        // The liquid is the outline itself, and off is off: these say nothing there.
+        // The liquid is the outline itself, and off is off: these say nothing there. Nor does the reach where every piece stands for
+        // itself.
         let drawn = q.music.form().is_some();
         let from = y;
-        self.muted(drawn, |s| {
-            let y = s.choose(Opt::MusicColour, "Colour", MusicColour::WORDS, x, from, w);
-            let y = s.choose(Opt::MusicReach, "Reach", MusicReach::WORDS, x, y, w);
-            s.choose(Opt::MusicSize, "Size", MusicSize::WORDS, x, y, w);
-        });
+        self.muted(drawn, |s| _ = s.choose(Opt::MusicColour, "Colour", MusicColour::WORDS, x, from, w));
+        self.muted(q.music.can_reach(), |s| _ = s.choose(Opt::MusicReach, "Reach", MusicReach::WORDS, x, from + SET, w));
+        self.muted(drawn, |s| _ = s.choose(Opt::MusicSize, "Size", MusicSize::WORDS, x, from + 2.0 * SET, w));
         self.pull_line(Opt::Lively, "Liveliness", q.music != Music::Off, x, from + 3.0 * SET, w)
     }
     /// How high the picture of the dock is: an upright side needs more.

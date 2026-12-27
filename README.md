@@ -62,7 +62,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
 | **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
-| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Four looks are one click away, and yours can be saved. |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Six looks are one click away, and yours can be saved. |
 | ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
 | **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or close; pull icons to another place. | **To do, timer and stopwatch** beside the calendar. A running timer counts in the bar. The search knows them too: `timer 10`, `todo buy milk`. |
 | ![All desktops side by side](docs/images/desktops.webp) | ![The session screen with a warning about unsaved work](docs/images/session.webp) |
@@ -70,10 +70,14 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 
 ![The bar: the desktops, the time with a running timer, the rings for processor and memory, and music beside the clock](docs/images/bar.webp)
 
-- **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
+- **Any side, any shape**: the bar and the dock stand at the top, bottom, left or right. The bar is part of the frame, a straight strip, a
+  floating piece or three islands; the dock has a shape of its own, down to a bare row of icons.
+- **Music in the bar**: what your computer plays moves in it, as bars, a wave, a ribbon, dots, blocks, roots, a glow, or a liquid along
+  the edge.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Colour picker** in quick settings: a loupe follows the pointer on every screen, a click copies the pixel as `#RRGGBB`.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
+- **Drag into the dock**: programs, folders, files and links, and drop a file on an app to open it. Explorer's menu can pin as well.
 - **The dock keeps its own pins**, and an app that flashes for attention is marked on its icon.
 
 The [guide](docs/guide.md) goes through all of it.
@@ -160,7 +164,7 @@ Not there yet:
 - the tasks that programs put into their taskbar list;
 - names for screen readers.
 
-Coming next: the bar on other sides of the screen, more shapes and widgets, a calendar to work with and dragging into the dock.
+Coming next: more things for the bar, a calendar to work with, other languages, and windows that look like Suave.
 
 ## Support
 

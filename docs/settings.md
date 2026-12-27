@@ -32,9 +32,10 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 Glass needs the transparency effects of Windows. It is solid while those are off, while energy saver is on and in a remote
 session.
 
-**The four looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
+**The six looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
 arranged them. *Suave* is
-as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round.
+as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round. *Line* and
+*Isles* show the straight bar and the three islands.
 
 ## Bar
 
@@ -42,6 +43,9 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
+| Its shape | `bar-shape` | On the *Look* page. The bar as part of the frame, a strip, a piece that floats, or three of them | Frame, Straight, Floating, Islands | Frame |
+| Side | `bar-side` | Where the bar stands | Top, Bottom, Left, Right | Top |
+| Height | `bar-height` | How high the bar is, or how wide at a side | 36 to 56 | 44 |
 | Mark | `mark` | The mark at the left, which opens the search | on, off | on |
 | Desktops | `desktops` | The dots | on, off | on |
 | Window title | `title` | The title of the window in front | on, off | on |
@@ -54,7 +58,10 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 | Clock | `clock` | | Windows, 12 h, 24 h | Windows |
 | Seconds | `seconds` | Seconds in the clock | on, off | off |
 | How the date is written | `dated` | Today, written six ways. Choosing one also shows the date | `Sat 26 Dec`, `26 Dec`, `Saturday 26`, `26/12`, `12/26`, `2026-12-26` | `Sat 26 Dec` |
-| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid | Bars |
+| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid, Wave, Ribbon, Dots, Blocks, Roots, Glow | Bars |
+| Colour | `music-colour` | The accent, fading into another colour, or the colour of the song's picture | Accent, Fading, Song | Accent |
+| Reach | `music-reach` | Beside the clock or along the whole bar; for the wave, the ribbon and the glow | By the clock, Whole bar | By the clock |
+| Size | `music-size` | How thick its pieces are | Thin, Normal, Wide | Normal |
 | Liveliness | `lively` | How high the music moves | 40 to 180 % | 100 % |
 
 Names of days and months are in English.
@@ -65,6 +72,11 @@ Names of days and months are in English.
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
+| Its shape | `dock-shape` | As the bar, out of the edge, along it, or floating | As the bar, Attached, Straight, Floating | As the bar |
+| Round, Air, Space | `dock-round`, `dock-air`, `dock-space` | How round it is, and the room around and between the icons | 0 to 1; 6 to 20; 2 to 22 | 0.6; 11; 10 |
+| Stands at the | `dock-place` | Where along its side a floating dock stands | Start, Middle, End | Middle |
+| Length, Gap, Background, Line | `dock-long`, `dock-gap`, `dock-body`, `dock-line` | More about a floating dock: as long as its side, how far from the edge, how much of a body, a thin line | on, off; 0 to 24; 0 to 1; on, off | off; 10; 1; off |
+| Side | `dock-side` | Across from the bar, or a side of its own | Across, Bottom, Left, Right, Top | Across |
 | Shown | `dock` | *On touch*: when the pointer asks. *When free*: also while no window covers its place. *Always*: all the time | On touch, When free, Always | When free |
 | Size | `icons` | The size of the icons; they shrink when there is no room for all | 32 to 64 | 44 |
 | Grow under the pointer | `magnify` | | on, off | on |
@@ -184,7 +196,7 @@ without your comments. To end the installed one, and to start it again:
 | `network` | true or false | | true |
 | `sound` | true or false | | true |
 | `bell` | true or false | | true |
-| `music` | word | `"off"`, `"bars"`, `"liquid"` | `"bars"` |
+| `music` | word | `"off"`, `"bars"`, `"liquid"`, `"wave"`, `"ribbon"`, `"dots"`, `"blocks"`, `"roots"`, `"glow"` | `"bars"` |
 | `lively` | number | 0.4 to 1.8 | 1.0 |
 | `dock` | word | `"touch"`, `"free"`, `"always"` | `"free"` |
 | `icons` | number | 32 to 64 | 44.0 |

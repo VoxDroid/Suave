@@ -187,6 +187,18 @@ impl Music {
         }
     }
 }
+impl Prefs {
+    /// Does the music reach along the whole bar? Only what is one line or one light can: it is made of as many pieces however long
+    /// it is. Where every piece stands for itself, a long bar would take several times as many, and as many times the work.
+    pub fn reaches(&self) -> bool {
+        self.music_reach == MusicReach::Whole && self.music.can_reach()
+    }
+}
+impl Music {
+    pub fn can_reach(self) -> bool {
+        matches!(self, Music::Wave | Music::Ribbon | Music::Glow)
+    }
+}
 choice!(
     /// The colour of the music: the accent, the accent that turns into a second colour further out, or that of the song's picture.
     MusicColour, Accent { Accent = "Accent", Fading = "Fading", Song = "Song" }

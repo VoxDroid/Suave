@@ -1,6 +1,6 @@
 # Suave documentation
 
-Pages about Suave 0.2.0. New here: start with [install](install.md), then the [guide](guide.md).
+Pages about Suave 0.3.0. New here: start with [install](install.md), then the [guide](guide.md).
 
 ## Using it
 
