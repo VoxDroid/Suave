@@ -2944,6 +2944,7 @@ impl Shell {
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
             Msg::Notes(text) => self.list_read(text),
             Msg::Diary(found) => self.diary_read(*found),
+            Msg::Unwritten => self.diary_unwritten(),
             Msg::Fetched(got) => self.diary_fetched(*got),
             Msg::Zones(all) => {
                 self.diary.choices = all;

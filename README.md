@@ -64,7 +64,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
 | **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Six looks are one click away, and yours can be saved. |
 | ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
-| **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or close; pull icons to another place. | **To do, timer and stopwatch** beside the calendar. A running timer counts in the bar. The search knows them too: `timer 10`, `todo buy milk`. |
+| **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or close; pull icons to another place. | **A calendar to work with.** Choose a day, type "dentist 15:00", get reminded; other calendars can be read along. **To do, timer and stopwatch** stand beside it. A running timer counts in the bar. The search knows them too: `timer 10`, `todo buy milk`. |
 | ![All desktops side by side](docs/images/desktops.webp) | ![The session screen with a warning about unsaved work](docs/images/session.webp) |
 | **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop. Changing desktops, the windows glide while the wallpaper and the bar stand still. Both need Windows 11 24H2 or later. | **Session screen** behind the power button: lock, sleep, sign out, hibernate, restart, shut down. It says which programs mark unsaved work in their title or ask Windows to wait. |
 
@@ -164,7 +164,7 @@ Not there yet:
 - the tasks that programs put into their taskbar list;
 - names for screen readers.
 
-Coming next: more things for the bar, a calendar to work with, other languages, and windows that look like Suave.
+Coming next: more things for the bar, other languages, and windows that look like Suave.
 
 ## Support
 

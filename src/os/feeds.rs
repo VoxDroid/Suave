@@ -110,7 +110,10 @@ fn fetch_by(trusted: fn(&str) -> Option<Url>, address: &str) -> Result<Vec<u8>, 
     })?;
     // A page that asks to sign in is not to be kept in the place of the calendar.
     let head = &all[..all.len().min(4096)];
-    head.windows(15).any(|w| w.eq_ignore_ascii_case(b"BEGIN:VCALENDAR")).then_some(all).ok_or(NOT_ONE)
+    // Nor is a part of one, where the line broke on the way.
+    let tail = &all[all.len().saturating_sub(4096)..];
+    let has = |part: &[u8], word: &[u8]| part.windows(word.len()).any(|w| w.eq_ignore_ascii_case(word));
+    (has(head, b"BEGIN:VCALENDAR") && has(tail, b"END:VCALENDAR")).then_some(all).ok_or(NOT_ONE)
 }
 pub fn fetch(address: &str) -> Result<Vec<u8>, &'static str> {
     fetch_by(trusted, address)
@@ -219,6 +222,7 @@ mod tests {
             ("/moved", "302 Found\r\nLocation: BASE/a.ics?key=1".into(), vec![]),
             ("/away", "302 Found\r\nLocation: http://example.invalid/x".into(), vec![]),
             ("/signin", "200 OK".into(), b"<html>Please sign in</html>".to_vec()),
+            ("/cut", "200 OK".into(), calendar[..60].to_vec()),
             ("/round", "302 Found\r\nLocation: BASE/round".into(), vec![]),
             ("/large", "200 OK".into(), vec![b'x'; MOST as usize + 1]),
         ]);
@@ -227,6 +231,7 @@ mod tests {
         assert_eq!(get("/moved"), Ok(calendar));
         assert_eq!(get("/none"), Err(NOT_FOUND));
         assert_eq!(get("/signin"), Err(NOT_ONE));
+        assert_eq!(get("/cut"), Err(NOT_ONE));
         for p in ["/away", "/round", "/large"] {
             assert_eq!(get(p), Err(NOT_REACHED), "{p}");
         }

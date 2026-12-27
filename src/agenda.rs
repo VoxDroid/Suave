@@ -53,9 +53,6 @@ const OWN_IDS: u32 = u32::MAX;
 fn list_file() -> PathBuf {
     os::home().join("calendars.txt")
 }
-fn agenda_file() -> PathBuf {
-    os::home().join("agenda.txt")
-}
 fn marker_file() -> PathBuf {
     os::home().join("reminded")
 }
@@ -125,6 +122,8 @@ fn written_feeds(feeds: &[Feed], others: &[String]) -> String {
 pub struct Found {
     /// The text of agenda.txt; nothing if it cannot be read.
     book: Option<String>,
+    /// And what it said the last time before.
+    base: String,
     feeds: Option<String>,
     /// `sys::calendars_stamp` when the list was read.
     stamp: Option<u32>,
@@ -139,7 +138,7 @@ pub struct Found {
 /// On a thread of its own. `ask`: whether Windows wants quiet, too.
 fn gather(due: bool, ask: bool) -> Found {
     let stamp = sys::calendars_stamp();
-    let book = sys::read_text(&agenda_file(), sys::AGENDA_MOST);
+    let (book, base) = sys::read_agenda();
     let feeds = sys::read_text(&list_file(), sys::AGENDA_MOST);
     let copies: Vec<_> = read_feeds(feeds.as_deref().unwrap_or_default())
         .0
@@ -158,7 +157,7 @@ fn gather(due: bool, ask: bool) -> Found {
     let told = std::fs::read_to_string(marker_file()).ok().and_then(|t| t.trim().parse().ok());
     // Asking Windows takes a while and loads some of it: not where nothing could be due.
     let some = book.as_ref().is_none_or(|t| !t.is_empty()) || !copies.is_empty();
-    Found { book, feeds, stamp, copies, told, quiet: ask && some && toast::quiet(), due }
+    Found { book, base, feeds, stamp, copies, told, quiet: ask && some && toast::quiet(), due }
 }
 /// The calendar in a file, and when the file was written.
 fn read_copy(file: &std::path::Path) -> (Option<Arc<Calendar>>, i64, Option<&'static str>) {
@@ -180,12 +179,19 @@ pub struct Fetched {
     source: Source,
     got: Result<Arc<Calendar>, &'static str>,
 }
+/// On the disk before it takes the place of the copy there was.
+fn write_whole(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(file)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
 fn fetch(source: Source) -> Fetched {
     let got = feeds::fetch(source.kept()).and_then(|bytes| {
         let cal = ical::parse(&bytes).ok_or(feeds::NOT_ONE)?;
         let file = cache_file(&source);
         let new = file.with_extension("new");
-        let _ = std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(&new, &bytes)).and_then(|_| std::fs::rename(&new, &file));
+        let _ = std::fs::create_dir_all(os::home()).and_then(|_| write_whole(&new, &bytes)).and_then(|_| std::fs::rename(&new, &file));
         Ok(Arc::new(cal))
     });
     Fetched { source, got }
@@ -218,7 +224,8 @@ pub struct Diary {
     /// Its files are read and written. Not on a tour, which brings its own.
     pub kept: bool,
     pub book: Book,
-    known: String,
+    /// How often in a row it could not be written.
+    tries: u32,
     pub loaded: bool,
     /// agenda.txt, or the list of calendars, could not be read just now: then it is not written over.
     pub unread: bool,
@@ -290,7 +297,7 @@ impl Diary {
         Diary {
             kept,
             book: Book::default(),
-            known: String::new(),
+            tries: 0,
             loaded: false,
             unread: false,
             list_unread: false,
@@ -441,12 +448,9 @@ impl Shell {
         if self.diary.asking || self.diary.loaded && self.diary.save_at.is_some() && !due {
             return;
         }
-        if self.diary.loaded && !sys::agenda_settled() {
-            // The last writing did not work, or is just under way: what is in memory is the newer.
-            if due {
-                self.remind(false);
-            }
-            return self.diary_save_soon();
+        // A list that could not be written is newer than its file, too.
+        if self.diary.list_loaded && !sys::calendars_settled() {
+            self.write_feeds();
         }
         self.diary.asking = true;
         // A tour rings for nobody, so it does not matter whether it should be quiet.
@@ -454,28 +458,35 @@ impl Shell {
         self.sys.later_message("calendar", move || Msg::Diary(Box::new(gather(due, ask))));
     }
     pub fn diary_read(&mut self, found: Found) {
+        self.diary.asking = false;
+        // Written since it was read: what was read is old.
+        if found.book.is_some() && found.base != sys::agenda_disk() {
+            return self.diary_look(found.due);
+        }
         let d = &mut self.diary;
-        d.asking = false;
         match found.book {
             None => {
                 d.unread = true;
-                if d.book.written() != d.known && self.open.is_none() {
+                if d.book.written() != found.base && self.open.is_none() {
                     self.say("Calendar", ADDED, "Not written down", "The file agenda.txt cannot be read", 6);
                 }
             }
             Some(text) => {
                 d.unread = false;
-                if std::mem::replace(&mut d.loaded, true) && text == d.known {
+                // Each try after one that did not work comes later than the one before.
+                let soon = Instant::now() + WRITE_AFTER * (1 + d.tries * d.tries);
+                if std::mem::replace(&mut d.loaded, true) && text == found.base {
                     if d.book.written() != text {
-                        d.save_at = Some(Instant::now() + WRITE_AFTER);
+                        d.save_at = Some(soon);
                     }
                 } else {
-                    let more = d.book.take_over(&d.known, &text);
-                    d.known = text;
+                    // What is on its way to the file does not know of this yet, so it is written once more in any case.
+                    let more = d.book.take_over(&found.base, &text) || !sys::agenda_settled();
+                    sys::agenda_is(&text);
                     // The keys are other ones now.
                     (d.grab, d.editing, d.asked, d.undo) = (None, None, None, None);
                     if more {
-                        d.save_at = Some(Instant::now() + WRITE_AFTER);
+                        d.save_at = Some(soon);
                     }
                 }
             }
@@ -529,10 +540,16 @@ impl Shell {
     /// What the others hold around today, kept for reminders and the pill also when the rest of them is let go.
     fn gather_coming(&mut self) {
         // Not while some of them have been let go: they would fall out of it.
-        if self.diary.feeds.iter().all(|f| f.hidden || f.cal.is_some() || f.fetched == 0 || f.failed.is_some()) {
-            let today = self.today();
-            self.diary.coming = self.diary.others(today.plus(-7), today.plus(16));
+        let gone = |f: &Feed| !f.hidden && f.cal.is_none() && f.fetched > 0;
+        if self.diary.feeds.iter().any(|f| gone(f) && f.failed.is_none()) {
+            return;
         }
+        let today = self.today();
+        let d = &mut self.diary;
+        // One that could not be fetched just now has not changed: what was known of it stays.
+        let keep: Vec<_> = d.coming.iter().filter(|h| h.calendar.checked_sub(1).and_then(|n| d.feeds.get(n)).is_some_and(gone)).cloned().collect();
+        d.coming = d.others(today.plus(-7), today.plus(16));
+        d.coming.extend(keep);
     }
     fn diary_save_soon(&mut self) {
         self.diary.save_at = Some(Instant::now() + WRITE_AFTER);
@@ -542,15 +559,38 @@ impl Shell {
             return self.diary_look(false);
         }
         if self.diary.kept && self.diary.loaded {
-            self.diary.known = self.diary.book.written();
-            self.sys.write_agenda(self.diary.known.clone());
+            if sys::agenda_settled() {
+                self.diary.tries = 0;
+            }
+            self.sys.write_agenda(self.diary.book.written());
         }
+    }
+    /// The file is held by another program, or says something else than it did. It is read, what is new in it is taken over, and it is
+    /// written again; after a few times that is said, and it waits for the next change or until somebody looks.
+    pub fn diary_unwritten(&mut self) {
+        const TRIES: u32 = 6;
+        self.diary.tries += 1;
+        if self.diary.tries < TRIES {
+            return self.diary_look(false);
+        }
+        self.diary.tries = 0;
+        self.say("Calendar", ADDED, "Not written down", "Another program holds the file agenda.txt", 6);
     }
     /// Before the end, at once, if something waits to be written.
     pub fn diary_close(&mut self) {
-        let d = &self.diary;
+        let d = &mut self.diary;
         if d.kept && d.loaded && !d.unread && (d.save_at.is_some() || !sys::agenda_settled()) {
+            // What somebody else has put into it meanwhile is not lost for that.
+            if let (Some(text), base) = sys::read_agenda() {
+                if text != base {
+                    d.book.take_over(&base, &text);
+                    sys::agenda_is(&text);
+                }
+            }
             sys::write_agenda_now(&d.book.written());
+        }
+        if d.kept && d.list_loaded && !d.list_unread && !sys::calendars_settled() {
+            sys::write_calendars_now(&written_feeds(&d.feeds, &d.others_listed));
         }
     }
     fn write_feeds(&mut self) {
@@ -1208,7 +1248,8 @@ impl Shell {
     pub fn add_event(&mut self, text: &str) -> Option<String> {
         self.diary_look(false);
         let p = phrase::read(text, &self.when());
-        if p.title.is_empty() || self.diary.book.add(p.entry(None)).is_none() {
+        // Into a file that cannot be read nothing can be written: better said now than lost later.
+        if self.diary.unread || p.title.is_empty() || self.diary.book.add(p.entry(None)).is_none() {
             return None;
         }
         let said = format!("{}, {}", p.title, phrase::said(&p, self.today(), self.clock24, self.prefs.reminders.minutes()));
@@ -1223,7 +1264,8 @@ impl Shell {
         }
         self.diary_look(false);
         let p = self.understood();
-        if p.title.is_empty() {
+        // While the file cannot be read, what was typed stays where it is.
+        if self.diary.unread || p.title.is_empty() {
             return;
         }
         let done = match self.diary.editing {

@@ -2,6 +2,14 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.1
+
+- **A calendar one can work with**: days light up and can be chosen; a chosen day shows its events and tasks where the song was
+- Type events in plain words, "dentist 15:00" or "standup 9:30 every weekday"; change, pull and take them back
+- Reminders with "Later", what was missed told together, and the next event beside the date if wished
+- Calendars of others, read only: an .ics file, or an address from Google, Outlook or iCloud
+- Months and years at a click, a span by pulling across days, week numbers, a large size, a second time zone
+
 ## 0.3.0
 
 - **The bar and the dock at any side**: top, bottom, left or right, and the height of the bar can be chosen

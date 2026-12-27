@@ -192,7 +192,7 @@ pointer. What is typed is read by `base/phrase`: only what is surely a day, a ti
 name, and words in quotes are only words. The line under the list says at every letter what was understood.
 
 `agenda.txt` is kept with the same care as `todo.txt`: read when looked at, written by a thread through a new file, never written
-over when it cannot be read. A line that Suave did not change is written back as it was, and so is a line it does not understand.
+over when it cannot be read, nor when somebody else has changed it since: then that is read and taken over first. A line that Suave did not change is written back as it was, and so is a line it does not understand.
 
 Calendars of others are read only. `base/ical` reads them with suspicion: every length and count has an end, and repeated events
 are only counted out for the days that are looked at. Zones are matched to those of Windows by name, and Windows does the

@@ -497,6 +497,8 @@ impl<'a> Local<'a> {
     }
 }
 
+/// Hundreds of daily events with a number of times, all of them years old, stay well below this.
+const MOST_STEPS: i64 = 2_000_000;
 /// Every time something of this calendar takes place with a day from `from` to `to`, in the time of this computer.
 pub fn happenings(cal: &Calendar, number: usize, from: Date, to: Date, clocks: &mut dyn Clocks, out: &mut Vec<Happening>) {
     let mut local = Local { cal, clocks };
@@ -509,8 +511,10 @@ pub fn happenings(cal: &Calendar, number: usize, from: Date, to: Date, clocks: &
             replaced.entry(i.uid.as_str()).or_default().push(r);
         }
     }
+    // A rule with a number of times is walked from its beginning. Of one calendar only so much, for the bar waits for it.
+    let mut steps = MOST_STEPS;
     for i in &cal.items {
-        if out.len() - before >= MOST_OUT {
+        if out.len() - before >= MOST_OUT || steps < 0 {
             break;
         }
         if i.cancelled {
@@ -537,6 +541,17 @@ pub fn happenings(cal: &Calendar, number: usize, from: Date, to: Date, clocks: &
                     rule.until = Some(Date::numbered(wall.div_euclid(DAY)));
                 }
                 let minute = i64::from(i.start.min.unwrap_or(0));
+                let begin = if rule.count.is_some() { i.start.date.number() } else { wide_from.number() };
+                let each = match rule.freq {
+                    recur::Freq::Daily => 1,
+                    recur::Freq::Weekly => 7,
+                    recur::Freq::Monthly => 28,
+                    recur::Freq::Yearly => 365,
+                };
+                steps -= ((wide_to.number() - begin) / each).clamp(1, 40_000);
+                if steps < 0 {
+                    break;
+                }
                 for d in recur::days(&rule, i.start.date, wide_from, wide_to) {
                     let wall = d.number() * DAY + minute;
                     if end.is_none_or(|e| wall <= e) {
@@ -767,5 +782,19 @@ pub mod tests {
                 happenings(&cal, 1, d(2027, 1, 1), d(2027, 2, 11), &mut Fake, &mut out);
             }
         }
+    }
+    #[test]
+    fn a_calendar_made_to_be_slow_does_not_hold_up_the_bar() {
+        let one = "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:00010101\r\nRRULE:FREQ=DAILY;COUNT=999999\r\nSUMMARY:x\r\nEND:VEVENT\r\n";
+        let cal = parse(format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n", one.repeat(5000)).as_bytes()).unwrap();
+        let begun = std::time::Instant::now();
+        happenings(&cal, 1, Date::numbered(20_000), Date::numbered(20_042), &mut Fake, &mut vec![]);
+        assert!(begun.elapsed().as_millis() < 1500, "{:?}", begun.elapsed());
+        // Years of daily events with a number are still there.
+        let one = "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20200101\r\nRRULE:FREQ=DAILY;COUNT=5000\r\nSUMMARY:x\r\nEND:VEVENT\r\n";
+        let cal = parse(format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n", one.repeat(50)).as_bytes()).unwrap();
+        let (from, mut out) = (Date { y: 2026, m: 12, d: 1 }, vec![]);
+        happenings(&cal, 1, from, from.plus(1), &mut Fake, &mut out);
+        assert_eq!(out.len(), 100);
     }
 }

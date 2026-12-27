@@ -103,7 +103,9 @@ impl Entry {
     }
     /// Every time it takes place with a day from `from` to `to`: the first and the last day of it.
     pub fn occurrences(&self, from: Date, to: Date) -> Vec<(Date, Date)> {
-        let long = self.long();
+        // From 23:00 to 1:00 is on two days.
+        let over = self.last == self.date && matches!(self.time, Some((a, Some(b))) if b > 0 && b < a);
+        let long = self.long() + i64::from(over);
         self.starts(from.plus(-long), to).into_iter().map(|d| (d, d.plus(long))).filter(|o| o.1 >= from).collect()
     }
     /// The line that says all of it.
@@ -648,5 +650,13 @@ mod tests {
         }
         assert_eq!(long_day(d(2026, 12, 28), today), "Monday 28 December");
         assert_eq!((short_day(d(2027, 1, 3), today), lead_words(2880), lead_words(90), lead_words(120)), ("3 Jan 2027".into(), "2 days".into(), "90 min".into(), "2 h".into()));
+    }
+    #[test]
+    fn one_over_midnight_is_on_both_days() {
+        let b = Book::read("2027-01-05 23:00-01:00 train\n2027-01-05 21:00-23:00 film\n2027-01-05 22:00-00:00 dance\n");
+        let day = Date { y: 2027, m: 1, d: 6 };
+        let there: Vec<_> = b.entries().filter(|e| !e.occurrences(day, day).is_empty()).map(|e| e.title.as_str()).collect();
+        assert_eq!(there, ["train"]);
+        assert!(b.written().contains("2027-01-05 23:00-01:00 train"));
     }
 }

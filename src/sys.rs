@@ -42,6 +42,8 @@ pub enum Msg {
     Picked(pick::Picked),
     /// The events, the calendars of others and how far reminders have been seen to, as they are on the disk.
     Diary(Box<crate::agenda::Found>),
+    /// agenda.txt could not be written, or somebody else has changed it.
+    Unwritten,
     /// What an address gave for its calendar.
     Fetched(Box<crate::agenda::Fetched>),
     /// The time zones to choose from.
@@ -112,10 +114,12 @@ struct Writings {
     asked: AtomicU32,
     begun: Mutex<u32>,
     done: AtomicU32,
+    /// What the file said when it was read or written last, where that matters.
+    disk: Mutex<String>,
 }
 impl Writings {
     const fn new() -> Writings {
-        Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) }
+        Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0), disk: Mutex::new(String::new()) }
     }
 }
 static WRITING: Writings = Writings::new();
@@ -126,7 +130,26 @@ fn agenda_file() -> std::path::PathBuf {
     crate::os::home().join("agenda.txt")
 }
 pub fn write_agenda_now(text: &str) {
-    AGENDA.put(&agenda_file(), AGENDA.next(), text);
+    AGENDA.put_over(&agenda_file(), AGENDA.next(), text);
+}
+/// What agenda.txt says, nothing if it cannot be read, and what it said the last time it was read or written.
+pub fn read_agenda() -> (Option<String>, String) {
+    AGENDA.look(&agenda_file(), AGENDA_MOST)
+}
+pub fn agenda_disk() -> String {
+    AGENDA.disk.lock().map(|d| d.clone()).unwrap_or_default()
+}
+/// What was read is taken over: from here on the file is known to say this.
+pub fn agenda_is(text: &str) {
+    if let Ok(mut d) = AGENDA.disk.lock() {
+        text.clone_into(&mut d);
+    }
+}
+pub fn write_calendars_now(text: &str) {
+    CALENDARS.put(&crate::os::home().join("calendars.txt"), CALENDARS.next(), text);
+}
+pub fn calendars_settled() -> bool {
+    CALENDARS.settled()
 }
 pub fn agenda_settled() -> bool {
     AGENDA.settled()
@@ -160,6 +183,33 @@ impl Writings {
         if written().is_ok() {
             self.done.store(n, SeqCst);
         }
+    }
+    /// The same, unless somebody else has changed the file since it was read or written here last: then it is left as it is, for it has
+    /// to be read first. Says whether the file says `text` now.
+    fn put_over(&self, file: &std::path::Path, n: u32, text: &str) -> bool {
+        {
+            let Ok(_no_other) = self.begun.lock() else { return false };
+            let ours = match std::fs::read_to_string(file) {
+                Ok(now) => now == text || self.disk.lock().is_ok_and(|d| *d == now),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            };
+            if !ours {
+                return false;
+            }
+        }
+        self.put(file, n, text);
+        let there = self.done.load(SeqCst) >= n;
+        if self.done.load(SeqCst) == n {
+            if let Ok(mut d) = self.disk.lock() {
+                text.clone_into(&mut d);
+            }
+        }
+        there
+    }
+    /// Read it while nothing is being written.
+    fn look(&self, file: &std::path::Path, most: u64) -> (Option<String>, String) {
+        let _no_other = self.begun.lock();
+        (read_text(file, most), self.disk.lock().map(|d| d.clone()).unwrap_or_default())
     }
     fn settled(&self) -> bool {
         self.done.load(SeqCst) == self.asked.load(SeqCst)
@@ -269,7 +319,11 @@ impl Services {
     }
     pub fn write_agenda(&self, text: String) {
         let n = AGENDA.next();
-        self.link.later("calendar", move |_| AGENDA.put(&agenda_file(), n, &text));
+        self.link.later("calendar", move |l| {
+            if !AGENDA.put_over(&agenda_file(), n, &text) {
+                l.tell(Msg::Unwritten);
+            }
+        });
     }
     pub fn write_calendars(&self, text: String) {
         let n = CALENDARS.next();
@@ -363,10 +417,41 @@ impl Services {
 mod tests {
     use super::*;
     #[test]
+    fn a_file_somebody_else_has_changed_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("suave-test-over-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, w) = (dir.join("agenda.txt"), Writings::new());
+        let says = || std::fs::read_to_string(&file).unwrap();
+        // There is none yet, and then one of ours.
+        assert!(w.put_over(&file, w.next(), "one"));
+        assert!(w.put_over(&file, w.next(), "one two"));
+        assert!(w.settled() && says() == "one two");
+        // Changed by hand: it stays, and what was to be written waits.
+        std::fs::write(&file, "one two by hand").unwrap();
+        assert!(!w.put_over(&file, w.next(), "one two three"));
+        assert!(!w.settled() && says() == "one two by hand");
+        // Read, and what it says is known: now it can be.
+        let (text, base) = w.look(&file, 1000);
+        assert_eq!((text.as_deref(), base.as_str()), (Some("one two by hand"), "one two"));
+        *w.disk.lock().unwrap() = text.unwrap();
+        assert!(w.put_over(&file, w.next(), "one two by hand three"));
+        assert!(w.settled() && says() == "one two by hand three");
+        // A slow one that was begun before does no harm any more.
+        assert!(w.put_over(&file, 1, "old") || says() == "one two by hand three");
+        assert_eq!(says(), "one two by hand three");
+        // Held by another program it cannot be replaced, and that is said.
+        #[allow(clippy::suspicious_open_options)]
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 1).open(&file).unwrap();
+        assert!(!w.put_over(&file, w.next(), "not now"));
+        drop(held);
+        assert!(!w.settled() && w.put_over(&file, w.next(), "now") && says() == "now");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn a_late_writing_never_puts_back_what_was_before() {
         let dir = std::env::temp_dir().join(format!("suave-test-list-{}", std::process::id()));
         let file = dir.join("todo.txt");
-        let w = Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) };
+        let w = Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0), disk: Mutex::new(String::new()) };
         let (one, two, three) = (w.next(), w.next(), w.next());
         w.put(&file, one, "first");
         assert!(!w.settled());

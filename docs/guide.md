@@ -140,7 +140,22 @@ Windows.
 
 ![The home panel with the month beside the music](images/month.webp)
 
-Arrows or the wheel turn the months, and a click on the calendar returns to this month. The week begins on Sunday where Windows
+Arrows or the wheel turn the months; the name of the month leads to months and years, and *Today* back.
+
+**Choose a day** and what it holds stands where the song was. Type into the line below and press Enter: `dentist 15:00`, `lunch 12-13 with
+Ana`, `birthday Ana every year`, `holiday until Friday`. The line above it says at every letter what was understood. Click an event to
+change it, pull it to another day, or take it away and bring it back. Pull across days to count them. In the search, begin with `event`
+or `remind me`.
+
+**Reminders** hang from the bar, with *Later*. What was missed while the computer slept is told once, together.
+
+**Calendars of others** are read, never changed: an `.ics` file or an address from Google, Outlook or iCloud, added on the *Calendar* page of
+the settings. An address is asked by https, at most once an hour, and shown to nobody.
+
+Your events are a small file, `agenda.txt`, one readable line each. If you or a program that keeps files the same on two computers change
+it, Suave takes that over.
+
+The week begins on Sunday where Windows
 says so, and on Monday otherwise. It shows dates only: no events and no accounts.
 
 ### To do
