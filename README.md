@@ -77,6 +77,8 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Colour picker** in quick settings: a loupe follows the pointer on every screen, a click copies the pixel as `#RRGGBB`.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
+- **What a taskbar has**: the battery, the keyboard layout, a dot while a program listens or looks, and do not disturb. A right click on the
+  mark, or <kbd>Win</kbd>+<kbd>X</kbd>, opens a menu with Task Manager, Settings, Terminal, Run and the rest.
 - **Drag into the dock**: programs, folders, files and links, and drop a file on an app to open it. Explorer's menu can pin as well.
 - **The dock keeps its own pins**, and an app that flashes for attention is marked on its icon.
 
@@ -88,6 +90,7 @@ The [guide](docs/guide.md) goes through all of it.
 |---|---|
 | <kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Alt</kbd>+<kbd>Space</kbd> | Search |
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd> | Quick settings, notifications |
+| <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on the mark | Task Manager, Settings, Terminal, Run, Power and more |
 | <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
 | <kbd>Win</kbd>+<kbd>/</kbd> | Every shortcut, of Suave and of Windows; type to find one. Also in quick settings |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |

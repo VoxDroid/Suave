@@ -2,6 +2,12 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.2
+
+- **What a taskbar has**: the battery, the keyboard layout, a dot while something listens or looks, and do not disturb
+- **A menu of the bar**: Win + X or a right click on the mark for Task Manager, Settings, Terminal, Run and more; a right click on an empty place for the bar itself
+- Shift + click in the dock gives one more window, with Ctrl as administrator
+
 ## 0.3.1
 
 - **A calendar one can work with**: days light up and can be chosen; a chosen day shows its events and tasks where the song was

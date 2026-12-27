@@ -41,6 +41,10 @@ From left to right:
 
 Most of these can be turned off in [settings, *Bar*](settings.md#bar). The sliders stay, as the way back to the settings.
 
+**Right click the mark**, or press <kbd>Win</kbd>+<kbd>X</kbd>, for Task Manager, Settings, Terminal, File Explorer, Run, Device Manager, Disk
+Management, installed apps and Power. **Right click an empty place** for the settings of the bar, Task Manager, the desktop and *Do not
+disturb*. While that is on, a crossed bell stands in the bar and nothing hangs from it; what comes waits in the list.
+
 While the window in front is maximised, the frame at the sides goes, so that the window has the whole width.
 
 ## Search

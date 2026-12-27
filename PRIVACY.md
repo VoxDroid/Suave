@@ -48,6 +48,9 @@ following is written to a file or sent anywhere, except where it says so.
 - **Notifications.** Only if you allow it in Windows. They are shown and listed.
 - **Files.** The search asks the index Windows keeps anyway. The menu of the
   dock shows the files an app has opened lately, as the taskbar does.
+- **Who uses the microphone or the camera.** Windows keeps that list for its own
+  privacy settings. Suave reads it to show a dot and the name of the program, and
+  never listens or looks itself.
 - **The clipboard.** Read when you paste into a field of Suave, written when you
   copy, choose a result or pick a colour.
 - **The screen.** The colour picker reads the few pixels around the pointer while

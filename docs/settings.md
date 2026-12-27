@@ -54,6 +54,11 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 | Network | `network` | Network and Bluetooth | on, off | on |
 | Sound | `sound` | The speaker | on, off | on |
 | Notifications | `bell` | The bell | on, off | on |
+| Battery | `battery` | The battery, on a computer that has one | on, off | on |
+| Percent | `percent` | Its percent beside it | on, off | off |
+| Keyboard layout | `language` | The layout in use, where there are two or more. Click for the next, right click for the list | on, off | on |
+| Who listens | `mic` | A dot while a program uses the microphone or the camera, and its name when you point at it | on, off | on |
+| Do not disturb | `do-not-disturb` | Nothing hangs from the bar; it all waits in the list. Also in the menu of an empty place on the bar | on, off | off |
 | Date | `date` | The date beside the clock | on, off | on |
 | Clock | `clock` | | Windows, 12 h, 24 h | Windows |
 | Seconds | `seconds` | Seconds in the clock | on, off | off |

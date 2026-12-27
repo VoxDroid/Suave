@@ -20,6 +20,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Search, if <kbd>Alt</kbd>+<kbd>Space</kbd> is taken by another program |
 | <kbd>Win</kbd>+<kbd>A</kbd> | Quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | Notifications |
+| <kbd>Win</kbd>+<kbd>X</kbd> | The menu of the mark: Task Manager, Settings, Terminal, Run, Power and more |
 | <kbd>Win</kbd>+<kbd>/</kbd> | This list |
 | <kbd>Esc</kbd> | Close what is open |
 
