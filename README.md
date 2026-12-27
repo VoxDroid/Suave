@@ -1,9 +1,11 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
-<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 2 MB.</p>
+<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 1.9 MB.</p>
 
 <p align="center">
 <a href="https://github.com/VoxDroid/Suave/releases/latest"><img src="https://img.shields.io/github/v/release/VoxDroid/Suave" alt="Newest release"></a>
+<a href="https://github.com/VoxDroid/Suave/releases"><img src="https://img.shields.io/github/downloads/VoxDroid/Suave/suave.exe?label=downloads" alt="Downloads of suave.exe, all versions"></a>
+<a href="https://github.com/VoxDroid/Suave/releases/latest"><img src="https://img.shields.io/github/downloads/VoxDroid/Suave/latest/suave.exe?label=newest%20version" alt="Downloads of suave.exe, newest version"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/VoxDroid/Suave" alt="Licence: GPL-3.0"></a>
 <a href="https://github.com/VoxDroid/Suave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/VoxDroid/Suave/ci.yml?branch=main&amp;label=CI" alt="State of the checks"></a>
 <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
