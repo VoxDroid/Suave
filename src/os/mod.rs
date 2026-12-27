@@ -39,7 +39,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
-use windows::Win32::System::Console::{FreeConsole, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows::Win32::System::Console::{FreeConsole, GetConsoleMode, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimePreciseAsFileTime};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -62,12 +62,16 @@ pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
 
 /// Belong to no console any more. Windows closes what it had given us to read and write there, but the numbers of it stay with the process:
 /// a program started later would be handed something that is gone, which Windows refuses, and whatever is opened next may get the same
-/// number and be written into. So they are forgotten as well.
+/// number and be written into. So they are forgotten as well. A file that somebody has given us to write into stays.
 pub fn leave_console() {
     unsafe {
+        let all = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| (which, GetStdHandle(which).unwrap_or_default()));
+        let of_console = all.map(|(_, h)| GetConsoleMode(h, &mut Default::default()).is_ok());
         let _ = FreeConsole();
-        for one in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-            let _ = SetStdHandle(one, HANDLE::default());
+        for ((which, h), console) in all.into_iter().zip(of_console) {
+            if console || GetHandleInformation(h, &mut 0).is_err() {
+                let _ = SetStdHandle(which, HANDLE::default());
+            }
         }
     }
 }

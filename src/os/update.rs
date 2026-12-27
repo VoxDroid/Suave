@@ -724,7 +724,6 @@ mod tests {
         let checked = fetch(&src, v("0.2.0"), v("0.1.0"), &mut |_| {}).unwrap();
         assert!(install(checked, true).unwrap().wait().unwrap().success());
     }
-    /// Asks the real GitHub for the newest version, as a click on "Look for a new version" does, from a thread as small as ours.
     #[test]
     fn why_windows_does_not_start_it_is_said() {
         for n in [4551, 4556, 4580, 4581, 4582] {
@@ -772,11 +771,22 @@ mod tests {
     /// this starts itself once more, with a console that is not seen.
     #[test]
     fn it_also_starts_from_a_copy_that_has_let_go_of_its_console() {
-        use windows::Win32::System::Console::{AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS};
+        use windows::Win32::System::Console::{
+            AttachConsole, FreeConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
         const SAY: &str = "SUAVE_TEST_LET_GO";
         let harmless = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\where.exe");
         if let Some(said) = std::env::var_os(SAY).map(PathBuf::from) {
             let trial = |full: bool| {
+                // Into the console of the shell that started us, as Suave does it, with nothing from before.
+                unsafe {
+                    let _ = FreeConsole();
+                    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                        SetStdHandle(which, Default::default()).unwrap();
+                    }
+                    AttachConsole(ATTACH_PARENT_PROCESS).unwrap();
+                    assert!(GetStdHandle(STD_OUTPUT_HANDLE).is_ok_and(|h| !h.is_invalid()));
+                }
                 if full {
                     crate::os::leave_console();
                 } else {
@@ -792,13 +802,15 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&folder);
                 format!("{plain:?} {ours:?}\n")
             };
-            // Into the console of the shell that started us, as Suave does it.
-            let joined = unsafe {
-                let _ = FreeConsole();
-                AttachConsole(ATTACH_PARENT_PROCESS).is_ok()
-            };
-            assert!(joined);
-            let all = trial(false) + &trial(true);
+            // A file to write into is not of the console, and stays.
+            let log = std::fs::File::create(said.with_extension("log")).unwrap();
+            let own = windows::Win32::Foundation::HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&log));
+            let mut all = trial(false) + &trial(true);
+            unsafe { SetStdHandle(STD_ERROR_HANDLE, own) }.unwrap();
+            crate::os::leave_console();
+            all += &format!("{}\n", unsafe { GetStdHandle(STD_ERROR_HANDLE) } == Ok(own));
+            drop(log);
+            let _ = std::fs::remove_file(said.with_extension("log"));
             std::fs::write(&said, all).unwrap();
             return;
         }
@@ -814,8 +826,9 @@ mod tests {
         let _ = std::fs::remove_file(&said);
         // First the trap itself, without which this would prove nothing, and the updater that does not fall into it. Then with nothing
         // left behind, where anything starts.
-        assert_eq!(how, "Err(Some(6)) Ok(true)\nOk(true) Ok(true)\n");
+        assert_eq!(how, "Err(Some(6)) Ok(true)\nOk(true) Ok(true)\ntrue\n");
     }
+    /// Asks the real GitHub for the newest version, as a click on "Look for a new version" does, from a thread as small as ours.
     #[test]
     #[ignore]
     fn github_says_which_version_is_the_newest() {
