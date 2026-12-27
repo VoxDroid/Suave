@@ -11,6 +11,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - Windows keep as much air below islands and a floating bar as there is above
 - The bar of snap layouts of Windows no longer peeks out from under the bar; it can be had back on the Desktops page
 - The button of an open panel stays inside its island
+- When an update cannot be installed, the About page says why
 
 ## 0.3.1
 

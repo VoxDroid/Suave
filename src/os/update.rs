@@ -351,7 +351,9 @@ pub fn install(mut checked: Checked, waits: bool) -> Result<Child, &'static str>
     let child = start(CREATE_NO_WINDOW.0 | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| start(CREATE_NO_WINDOW.0)).map_err(|e| match e.raw_os_error() {
         Some(1260 | 4551 | 4556..=4559) => "Windows or your organisation blocks the new one.",
         Some(225 | 226) => "Your virus scanner blocks the new one.",
-        _ => "Windows did not start the new one.",
+        // With its number, for that is what one can look for.
+        Some(n) => format!("Windows did not start the new one (error {n}).").leak(),
+        None => "Windows did not start the new one.",
     })?;
     checked.started = true;
     Ok(child)

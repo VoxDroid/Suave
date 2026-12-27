@@ -119,10 +119,26 @@ pub fn answer(args: &[String]) -> Option<i32> {
         "--uninstall" => uninstall(args.iter().any(|a| a == "--keep")),
         _ => return None,
     };
-    if let Err(e) = &done {
-        say(&format!("  {e}"));
+    // Started by the updater there is no console, so whoever waits for us reads there why it did not work.
+    let said = said();
+    match &done {
+        Err(e) => {
+            say(&format!("  {e}"));
+            let _ = std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(said, e));
+        }
+        Ok(()) => _ = std::fs::remove_file(said),
     }
     Some(i32::from(done.is_err()))
+}
+/// Why the last installation did not work.
+fn said() -> PathBuf {
+    os::home().join("setup-said")
+}
+/// The first line of it, short enough for the About page.
+pub fn why_not() -> Option<String> {
+    let all = std::fs::read_to_string(said()).ok()?;
+    let first = all.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(first.chars().take(120).collect())
 }
 /// We are not a program for the console and have to ask for the one we were started from.
 pub(crate) fn say(line: &str) {

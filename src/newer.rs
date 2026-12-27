@@ -101,7 +101,8 @@ impl Shell {
             });
             match done {
                 Ok(code) if code.success() => {}
-                Ok(_) => tell(Step::Failed(Some(release.clone()), "It could not be installed. Nothing has changed.")),
+                // Said once for each time somebody tries, so what is kept of it is little.
+                Ok(_) => tell(Step::Failed(Some(release.clone()), setup::why_not().map_or("It could not be installed. Nothing has changed.", |w| w.leak()))),
                 Err(why) => tell(Step::Failed(Some(release.clone()), why)),
             }
         });
