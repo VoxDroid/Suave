@@ -1,5 +1,6 @@
 //! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
 use crate::base::colour::dominant;
+use crate::base::drops::{Allow, Kind, Thing};
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
 use crate::base::release::Version;
@@ -19,7 +20,7 @@ use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
 use crate::shell::dock::layout::{Act, Row};
 use crate::shell::overview::layout::{Win, Zone};
-use crate::shell::{Id, Page, Panel, Shell, What, BAR, SETTINGS_W};
+use crate::shell::{Id, Page, Panel, Shell, What, BAR, EMPTY, GAP, SETTINGS_W};
 use crate::sys::Msg;
 use crate::theme::Theme;
 use crate::win::{Button, Ev};
@@ -385,6 +386,71 @@ fn release(notes: usize) -> Release {
 /// As if it had come from the thread that asks: on a tour nothing is ever asked.
 fn told(s: &mut Shell, step: Step) {
     s.message(Msg::Update(step, false));
+}
+
+// ---- what is carried over the dock
+
+const FOLDER: &str = r"C:\Windows\Web";
+/// As if another program dragged these here.
+fn carried(s: &mut Shell, things: &[(Kind, &str)]) {
+    let things = things.iter().map(|(kind, id)| Thing { kind: *kind, id: if *kind == Kind::App { usual(s, id) } else { id.to_string() }, name: id.to_string() }).collect();
+    s.event(Ev::Carried(things));
+}
+fn over(s: &mut Shell, at: (f32, f32)) {
+    s.over_hand(Ev::Over, at);
+}
+/// Between these two in the dock, at the height of the icons.
+fn between(s: &Shell, a: &str, b: &str) -> (f32, f32) {
+    let (a, b) = (icon_at(s, a), icon_at(s, b));
+    ((a.0 + b.0) / 2.0, a.1)
+}
+fn gap_at(s: &Shell) -> Option<usize> {
+    s.slots.iter().filter(|x| x.there.goal > 0.0).position(|x| x.id == crate::shell::dock::carry::GAP_ID)
+}
+fn onto(s: &Shell, name: &str, can: bool) -> bool {
+    s.dock.carry.as_ref().is_some_and(|c| c.onto == Some((usual(s, name), can)))
+}
+/// Nothing is left of what was carried, and nothing runs.
+fn let_go_of(s: &mut Shell) -> bool {
+    s.dock.carry.is_none() && s.dock.flight.is_none() && s.slots.iter().all(|x| !crate::shell::dock::carry::ghost(&x.id)) && !s.restless()
+}
+/// Press on an icon and pull it to this place.
+fn pull_icon(s: &mut Shell, name: &str, to: (f32, f32)) {
+    let from = icon_at(s, name);
+    s.over_hand(Ev::Move, from);
+    s.over_hand(|x, y| Ev::Press(Button::Left, x, y), from);
+    s.over_hand(Ev::Move, ((from.0 + to.0) / 2.0, from.1 - 14.0));
+    s.over_hand(Ev::Move, to);
+}
+fn release_here(s: &mut Shell) {
+    let at = s.mouse.unwrap_or_default();
+    s.over_hand(|x, y| Ev::Release(Button::Left, x, y), at);
+}
+/// Press on an app in the grid of the search.
+fn press_hit(s: &mut Shell, name: &str) {
+    let app = usual(s, name);
+    let Some(k) = s.hits.iter().position(|h| h.what == What::App(app.clone())) else { return };
+    let at = mid(s, &Id::Hit(k));
+    s.over_hand(Ev::Move, at);
+    s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+}
+/// The search, pulled out of, over this place.
+fn pull_to(s: &mut Shell, at: (f32, f32)) {
+    s.over_hand(Ev::Move, at);
+}
+fn dropped(s: &mut Shell) {
+    let at = s.mouse.unwrap_or_default();
+    s.over_hand(Ev::Dropped, at);
+}
+fn nothing_pinned(s: &mut Shell) {
+    docked(s);
+    s.wins.clear();
+    s.tasks.clear();
+    s.slots.clear();
+    s.dock.pins = Some(vec![]);
+    s.show_pins();
+    s.relay();
+    s.settle();
 }
 
 impl Tour {
@@ -2390,6 +2456,359 @@ impl Tour {
                 s.settle();
             }),
             Wait(1500),
+            Check("and then everything is at rest", |s| !s.restless()),
+            Round("drop"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.apps.apps.retain(|a| USUAL.contains(&a.name.as_str()));
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                s.wear(true);
+                docked(s);
+            }),
+            Dress("dusk"),
+            Wait(1500),
+            Part("drop"),
+            // An app that another program drags here: the icons make way, and it lands where the gap is.
+            Now(|s| {
+                carried(s, &[(Kind::App, "Photos")]);
+                let at = between(s, "File Explorer", "Terminal");
+                over(s, at);
+            }),
+            Wait(60),
+            Shot("200-drop-gap-mid"),
+            Wait(600),
+            Shot("201-drop-gap"),
+            Check("what is dragged here opens a gap between two pins", |s| {
+                let (a, b) = (icon_at(s, "File Explorer"), icon_at(s, "Terminal"));
+                gap_at(s) == Some(1) && b.0 - a.0 > 1.8 * (s.icon() + GAP) && crate::os::drag::said() == Some(Allow::Pin)
+            }),
+            Wait(300),
+            Until(|s| !s.busy()),
+            Check("and there, nothing runs", |s| !s.restless()),
+            Now(dropped),
+            Wait(70),
+            Shot("202-dropped-mid"),
+            Wait(700),
+            Shot("203-dropped"),
+            Wait(300),
+            Check("let go, it is pinned there", |s| pinned_order(s, &["File Explorer", "Photos", "Terminal", "Calculator"])),
+            Until(|s| !s.busy()),
+            Check("and nothing of the drag is left", let_go_of),
+            Now(docked),
+            Wait(600),
+            // A document: onto the middle of an app it is opened with it, between two it is pinned.
+            Now(|s| {
+                carried(s, &[(Kind::File, r"C:\Nobody\Notes for Sunday.txt")]);
+                let at = icon_at(s, "Notepad");
+                over(s, at);
+            }),
+            Wait(500),
+            Shot("204-open-with"),
+            Check("on the middle of an app a document is opened with it", |s| onto(s, "Notepad", true) && gap_at(s).is_none() && crate::os::drag::said() == Some(Allow::Open)),
+            Now(|s| {
+                let at = icon_at(s, "Calculator");
+                over(s, at);
+            }),
+            Wait(400),
+            Shot("205-refused"),
+            Check("one that cannot open it refuses", |s| onto(s, "Calculator", false) && crate::os::drag::said() == Some(Allow::Nothing)),
+            Now(|s| {
+                let at = between(s, "Terminal", "Calculator");
+                over(s, at);
+            }),
+            Wait(400),
+            Check("and between two it would be pinned", |s| gap_at(s) == Some(2) && crate::os::drag::said() == Some(Allow::Pin)),
+            Now(|s| {
+                let at = icon_at(s, "File Explorer");
+                over(s, at);
+            }),
+            Wait(100),
+            Check("File Explorer does not open a document", |s| onto(s, "File Explorer", false)),
+            Check("over the bar nothing is taken", |s| {
+                over(s, (s.g.w / 2.0, 20.0));
+                crate::os::drag::said() == Some(Allow::Nothing) && gap_at(s).is_none()
+            }),
+            Now(|s| s.event(Ev::Out)),
+            Wait(900),
+            Until(|s| !s.busy()),
+            Check("gone again, all is as it was", |s| pinned_order(s, &["File Explorer", "Terminal", "Calculator"]) && let_go_of(s)),
+            // Resting on a running app brings its windows up.
+            Now(|s| {
+                carried(s, &[(Kind::Folder, FOLDER)]);
+                let at = icon_at(s, "File Explorer");
+                over(s, at);
+            }),
+            Wait(300),
+            Check("a folder opens with File Explorer", |s| onto(s, "File Explorer", true)),
+            Check("and passing over brings nothing out", |s| !s.dock.up),
+            Wait(1000),
+            Shot("206-drag-previews"),
+            Check("resting on a running app brings its windows up", |s| out(s, "File Explorer", false) && in_sight(s)),
+            Now(|s| {
+                let at = mid(s, &Id::Card(NOBODY + 2));
+                over(s, at);
+            }),
+            Wait(100),
+            Check("up on a window nothing is taken", |s| s.hot == Some(Id::Card(NOBODY + 2)) && crate::os::drag::said() == Some(Allow::Nothing)),
+            Wait(900),
+            Check("and resting there brings that window up, and the previews go", |s| !s.dock.up),
+            Now(|s| s.event(Ev::Out)),
+            Wait(900),
+            Until(|s| !s.busy()),
+            Check("and then nothing is left of it", |s| let_go_of(s) && s.dock.h.x == 0.0 && s.dock.stage.is_none()),
+            // From a dock that is away.
+            Now(|s| {
+                s.prefs.dock = crate::prefs::Dock::Touch;
+                s.settle();
+            }),
+            Wait(600),
+            Check("a dock that is away", |s| s.dock_d.x == 0.0),
+            Now(|s| {
+                carried(s, &[(Kind::App, "Settings")]);
+                over(s, (s.g.w / 2.0, s.g.h - 2.0));
+            }),
+            Wait(700),
+            Check("comes up for what is dragged along the lower edge", |s| s.dock_d.x == s.dock_h() && gap_at(s).is_some()),
+            Now(|s| s.event(Ev::Out)),
+            Wait(700),
+            Until(|s| !s.busy()),
+            Check("and goes with it", |s| s.dock_d.x == 0.0 && let_go_of(s)),
+            Now(|s| {
+                s.prefs.dock = crate::prefs::Dock::Free;
+                docked(s);
+            }),
+            Wait(900),
+            // A folder of its own in the dock.
+            Now(|s| s.pin_asked(vec![FOLDER.into(), r"C:\Windows\System32\notepad.exe".into()])),
+            Wait(1200),
+            Shot("207-asked"),
+            Check("what `--pin` left is pinned at the end", |s| s.apps.pins.len() == 5 && s.apps.pins[3] == FOLDER && s.name(FOLDER) == "Web"),
+            Check("and asked again it stays where it is", |s| {
+                let was = s.apps.pins.clone();
+                s.pin_asked(vec![FOLDER.into()]);
+                s.apps.pins == was
+            }),
+            Now(|s| {
+                let at = mid(s, &Id::Dock(FOLDER.into()));
+                click_at(s, at, Button::Right);
+            }),
+            Wait(900),
+            Shot("208-folder-menu"),
+            Check("a folder's menu offers what fits it", |s| {
+                let rows = s.bud_rows(FOLDER);
+                [Act::New, Act::Folder, Act::Pin].iter().all(|a| rows.contains(&Row::Act(*a))) && !rows.contains(&Row::Act(Act::Admin))
+            }),
+            Now(|s| key(s, ESCAPE)),
+            Wait(500),
+            Check("a click on it waits for no window", |s| s.poke(&Id::Dock(FOLDER.into())) && s.starting.is_none()),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.near = false;
+                docked(s);
+            }),
+            Wait(900),
+            // Pulled well away, a pin is unpinned.
+            Part("unpin"),
+            Now(|s| {
+                let at = icon_at(s, "Calculator");
+                pull_icon(s, "Calculator", (at.0 + 30.0, at.1 - 130.0));
+            }),
+            Wait(70),
+            Shot("209-unpin-mid"),
+            Wait(600),
+            Shot("210-unpin"),
+            Wait(300),
+            Until(|s| !s.busy()),
+            Check("pulled well away, a pin would be taken out, and its place closes", |s| {
+                s.dock.out == Some(usual(s, "Calculator")) && s.slots.iter().any(|x| x.id == usual(s, "Calculator") && x.there.x == 0.0) && !s.restless()
+            }),
+            Now(release_here),
+            Wait(80),
+            Shot("211-unpinned-mid"),
+            Wait(900),
+            Check("let go there it is unpinned and gone", |s| pinned_order(s, &["File Explorer", "Terminal"]) && !s.tasks.iter().any(|t| t.id == usual(s, "Calculator"))),
+            Until(|s| !s.busy()),
+            Check("and then nothing runs", |s| let_go_of(s) && s.dock.out.is_none()),
+            Now(|s| {
+                let at = icon_at(s, "Notepad");
+                pull_icon(s, "Notepad", (at.0, at.1 - 140.0));
+            }),
+            Wait(500),
+            Shot("212-pull-open"),
+            Check("an app that is only open has no word", |s| s.pulled_away() && s.dock.out.is_none()),
+            Now(release_here),
+            Wait(900),
+            Until(|s| !s.busy()),
+            Check("and goes back where it was", |s| docked_order(s, &["File Explorer", "Terminal", "Notepad", "Paint"]) && let_go_of(s)),
+            Now(|s| {
+                let at = icon_at(s, "File Explorer");
+                pull_icon(s, "File Explorer", (at.0, at.1 - 150.0));
+            }),
+            Wait(300),
+            Now(release_here),
+            Wait(900),
+            Check("an unpinned app with windows stays for them", |s| pinned_order(s, &["Terminal"]) && s.tasks.iter().any(|t| t.id == usual(s, "File Explorer"))),
+            Now(|s| {
+                docked(s);
+                s.near = true;
+                s.settle();
+            }),
+            Wait(600),
+            Now(|s| {
+                let at = icon_at(s, "Calculator");
+                pull_icon(s, "Calculator", (at.0, at.1 - 140.0));
+            }),
+            Wait(300),
+            Now(|s| {
+                crate::win::let_go();
+                s.event(Ev::Lost);
+            }),
+            Wait(600),
+            Check("a pull that is taken away unpins nothing", |s| pinned_order(s, &["File Explorer", "Terminal", "Calculator"]) && s.dock.drag.is_none() && s.dock.out.is_none()),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.near = false;
+                docked(s);
+            }),
+            Wait(900),
+            // Out of the search into the dock.
+            Part("pull"),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(900),
+            Now(|s| press_hit(s, "Settings")),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                pull_to(s, (at.0 + 40.0, at.1 + 40.0));
+            }),
+            Wait(60),
+            Shot("213-pull-search-mid"),
+            Check("an app pulled out of the search has it make way", |s| s.open.is_none() && s.dock.carry.as_ref().is_some_and(|c| c.inside)),
+            Wait(700),
+            Check("and the dock is there for it", |s| s.dock_d.x == s.dock_h()),
+            Now(|s| {
+                let at = between(s, "Terminal", "Calculator");
+                pull_to(s, at);
+            }),
+            Wait(600),
+            Shot("214-pull-search"),
+            Check("over the dock the icons make way", |s| gap_at(s) == Some(2)),
+            Now(release_here),
+            Wait(900),
+            Shot("215-pulled"),
+            Wait(600),
+            Until(|s| !s.busy()),
+            Check("let go it is pinned there, and nothing was started", |s| {
+                pinned_order(s, &["File Explorer", "Terminal", "Settings", "Calculator"]) && s.starting.is_none() && let_go_of(s)
+            }),
+            Now(|s| {
+                docked(s);
+                s.show(Some(Panel::Start));
+            }),
+            Wait(900),
+            Now(|s| press_hit(s, "Photos")),
+            Now(|s| pull_to(s, (s.g.w / 3.0, s.g.h / 3.0))),
+            Wait(400),
+            Now(release_here),
+            Wait(900),
+            Until(|s| !s.busy()),
+            Check("let go elsewhere, nothing is pinned", |s| pinned_order(s, &["File Explorer", "Terminal", "Calculator"]) && s.open.is_none() && let_go_of(s)),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(900),
+            Check("a click in the search is still a click", |s| {
+                press_hit(s, "Paint");
+                release_here(s);
+                s.open.is_none() && s.dock.carry.is_none() && s.dock.press.is_none()
+            }),
+            Wait(900),
+            // The empty dock.
+            Part("empty"),
+            Now(|s| {
+                s.starting = None;
+                nothing_pinned(s);
+            }),
+            Wait(1200),
+            Shot("216-empty"),
+            Wait(300),
+            Until(|s| !s.busy()),
+            Check("an empty dock says what goes there", |s| s.dock_d.x == s.dock_h() && s.slots.is_empty() && s.dock_w == EMPTY && !s.restless()),
+            Now(|s| {
+                carried(s, &[(Kind::App, "Paint")]);
+                over(s, (s.g.w / 2.0, s.g.h - 30.0));
+            }),
+            Wait(70),
+            Shot("217-empty-gap-mid"),
+            Wait(600),
+            Shot("218-empty-gap"),
+            Now(dropped),
+            Wait(900),
+            Until(|s| !s.busy()),
+            Check("and takes what is dragged there", |s| pinned_order(s, &["Paint"]) && let_go_of(s)),
+            Now(|s| {
+                s.wear(false);
+                docked(s);
+            }),
+            Wait(1200),
+            Now(|s| {
+                carried(s, &[(Kind::File, r"C:\Nobody\Notes for Sunday.txt")]);
+                let at = icon_at(s, "Notepad");
+                over(s, at);
+            }),
+            Wait(500),
+            Shot("219-light-open-with"),
+            Now(|s| {
+                let at = between(s, "Terminal", "Calculator");
+                over(s, at);
+            }),
+            Wait(500),
+            Shot("220-light-gap"),
+            Now(|s| {
+                s.event(Ev::Out);
+            }),
+            Wait(700),
+            Now(|s| {
+                let at = icon_at(s, "Calculator");
+                pull_icon(s, "Calculator", (at.0 + 30.0, at.1 - 130.0));
+            }),
+            Wait(600),
+            Shot("221-light-unpin"),
+            Now(release_here),
+            Wait(900),
+            Now(nothing_pinned),
+            Wait(1200),
+            Shot("222-light-empty"),
+            // As on a screen of 1280 by 720. The picture has it in its corner.
+            Now(|s| {
+                s.wear(true);
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                docked(s);
+            }),
+            Wait(1200),
+            Now(|s| {
+                carried(s, &[(Kind::File, r"C:\Nobody\Notes for Sunday.txt")]);
+                let at = icon_at(s, "Notepad");
+                over(s, at);
+            }),
+            Wait(500),
+            Shot("223-small-open-with"),
+            Now(|s| s.event(Ev::Out)),
+            Wait(500),
+            Now(|s| s.quick(Page::Dock)),
+            Wait(1200),
+            Shot("224-settings-dock"),
+            Wait(300),
+            Check("the line for Explorer's menu can be turned off and on", |s| set(s, Opt::Explorer, 0) && !s.prefs.explorer && set(s, Opt::Explorer, 0) && s.prefs.explorer),
+            Now(|s| {
+                s.show(None);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
+                s.event(Ev::Leave);
+                s.near = false;
+                s.settle();
+            }),
+            Wait(1500),
+            Until(|s| !s.busy()),
             Check("and then everything is at rest", |s| !s.restless()),
             Round("show"),
             Now(|s| {

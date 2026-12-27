@@ -3,6 +3,7 @@ pub mod clockwork;
 pub mod colour;
 pub mod damage;
 pub mod date;
+pub mod drops;
 pub mod field;
 pub mod find;
 pub mod flat;

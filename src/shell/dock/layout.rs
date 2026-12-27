@@ -96,6 +96,8 @@ pub struct Offer {
     pub windows: usize,
     /// It is a program in a file: it can be run as an administrator and its folder opened.
     pub file: bool,
+    /// It is a folder, a file or a shortcut: its place can be opened.
+    pub place: bool,
 }
 pub const MENU: f32 = 300.0;
 const MOST_RECENT: usize = 6;
@@ -115,7 +117,10 @@ fn rows(recent: usize, windows: usize, o: &Offer) -> Vec<Row> {
     all.push(Row::Gap);
     all.push(Row::Act(Act::New));
     if o.file {
-        all.extend([Row::Act(Act::Admin), Row::Act(Act::Folder)]);
+        all.push(Row::Act(Act::Admin));
+    }
+    if o.file || o.place {
+        all.push(Row::Act(Act::Folder));
     }
     all.push(Row::Act(Act::Pin));
     if o.windows > 0 {
@@ -254,7 +259,7 @@ mod tests {
     }
     #[test]
     fn a_menu_gives_up_windows_before_files_and_keeps_what_can_be_done() {
-        let o = Offer { recent: 20, windows: 3, file: true };
+        let o = Offer { recent: 20, windows: 3, file: true, place: false };
         let all = menu(&o, 2000.0);
         assert_eq!(all.iter().filter(|r| matches!(r, Row::Recent(_))).count(), 6);
         assert_eq!(all.iter().filter(|r| matches!(r, Row::Window(_))).count(), 3);
@@ -269,6 +274,9 @@ mod tests {
         assert!(tall(&short) <= 420.0 && count(&short).1 == 3 && count(&short).0 < 6, "{:?}", count(&short));
         let none = menu(&o, 100.0);
         assert!(!none.iter().any(|r| matches!(r, Row::Name(_) | Row::Recent(_) | Row::Window(_))) && none.contains(&Row::Act(Act::Close)));
+        // A folder or a document can be opened where it lies, and nothing more.
+        let place = menu(&Offer { place: true, ..Default::default() }, 2000.0);
+        assert_eq!(place, [Row::Head, Row::Gap, Row::Act(Act::New), Row::Act(Act::Folder), Row::Act(Act::Pin)]);
         // An app from the Store that does not run.
         let bare = menu(&Offer::default(), 2000.0);
         assert_eq!(bare, [Row::Head, Row::Gap, Row::Act(Act::New), Row::Act(Act::Pin)]);
@@ -277,12 +285,12 @@ mod tests {
     }
     #[test]
     fn the_arrows_go_round_the_lines_that_can_be_chosen() {
-        let rows = menu(&Offer { recent: 0, windows: 1, file: false }, 900.0);
+        let rows = menu(&Offer { windows: 1, ..Default::default() }, 900.0);
         let (first, last) = (Row::Window(0), Row::Act(Act::Close));
         assert_eq!((step(&rows, None, 1), step(&rows, None, -1)), (Some(first), Some(last)));
         assert_eq!((step(&rows, Some(last), 1), step(&rows, Some(first), -1)), (Some(first), Some(last)));
         // The recent files come a moment after the menu, and what was chosen stays chosen. A line that has gone is begun anew.
-        let more = menu(&Offer { recent: 3, windows: 1, file: false }, 900.0);
+        let more = menu(&Offer { recent: 3, windows: 1, ..Default::default() }, 900.0);
         assert_eq!(step(&more, Some(Row::Act(Act::New)), -1), Some(first));
         assert_eq!(step(&rows, Some(Row::Recent(1)), 1), Some(first));
         assert_eq!(step(&[Row::Head], None, 1), None);

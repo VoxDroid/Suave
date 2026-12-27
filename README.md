@@ -65,6 +65,12 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 - **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop.
 - **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or
   close; pull icons to another place. The pins are Suave's own. An app that flashes for attention is marked on its icon.
+- **Put things in the dock.** Drag a program, a shortcut, a folder, a file or a link there from the desktop, Explorer or your browser,
+  or pull an app out of the search. Drop a file onto the middle of an app to open it with that app; rest on a running one to bring its
+  window up first. Pull an icon well away to unpin it. Nothing you drop is ever moved or deleted.
+- **Pin to Suave's dock** in the menu of Explorer and of the desktop, for programs, shortcuts and folders. On Windows 11 it is under
+  *Show more options* (<kbd>Shift</kbd>+<kbd>F10</kbd>): only a signed package may stand on the first level. What you pin to the taskbar
+  of Windows comes to the dock as well. Both pins and the line in the menu can be undone: the line is a setting on the Dock page.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
 
@@ -121,7 +127,7 @@ cargo test
 target\release\suave.exe
 ```
 
-`target\release\suave.exe --help` lists the rest. How it works, and why, is in [docs/DESIGN.md](docs/DESIGN.md).
+`target\release\suave.exe --help` lists the rest, such as `--pin <path>`, which pins a program, a folder or a file. How it works, and why, is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Not there yet
 

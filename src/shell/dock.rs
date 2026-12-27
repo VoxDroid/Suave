@@ -1,9 +1,11 @@
 //! What the dock does besides starting apps. Resting on one lets live pictures of its windows swell out above it, and a right click
 //! brings a menu there; both are one bulge of the outline, which goes on to the next icon when the pointer does. Icons can be pulled to
 //! another place, the pins are Suave's own, and an app that asks for attention is marked. Where all of it goes is in `layout`.
+pub mod carry;
 pub mod layout;
 
 use super::{Id, Panel, Shell, BAR, GAP};
+use crate::base::drops::{self, Thing};
 use crate::base::pins;
 use crate::base::rect::{rect, Rect};
 use crate::desk::peek::Peek;
@@ -33,10 +35,20 @@ pub struct Shown {
     pub menu: bool,
 }
 
+/// An icon that was let go away from where it stood, on its way back or out.
+pub struct Flight {
+    pub app: String,
+    /// The middle of the icon when it was let go.
+    pub from: (f32, f32),
+    /// It has no place in the dock any more.
+    pub gone: bool,
+}
+
 /// An icon in the hand.
 pub struct Drag {
     pub app: String,
     down: f32,
+    top: f32,
     /// From the middle of the icon to where it was taken.
     pub grab: f32,
     pub on: bool,
@@ -67,6 +79,13 @@ pub struct Docking {
     pub calls: Vec<(isize, String)>,
     pub call_until: Option<Instant>,
     pub drag: Option<Drag>,
+    /// What is carried over the dock, and what was pressed on in the search and may become it.
+    pub carry: Option<carry::Carry>,
+    pub press: Option<(Thing, (f32, f32))>,
+    /// The pin pulled well away, whose place has closed: let go there, it is unpinned.
+    pub out: Option<String>,
+    pub flight: Option<Flight>,
+    pub flown: Spring,
     /// The app whose deeds stand where the search field is, and the one that did last, for the way out.
     pub deeds: Option<String>,
     pub deeds_of: String,
@@ -98,6 +117,11 @@ impl Default for Docking {
             calls: vec![],
             call_until: None,
             drag: None,
+            carry: None,
+            press: None,
+            out: None,
+            flight: None,
+            flown: Spring::unit(1.0, 18.0),
             deeds: None,
             deeds_of: String::new(),
             deeds_in: Spring::unit(0.0, 28.0),
@@ -109,11 +133,11 @@ impl Default for Docking {
     }
 }
 impl Docking {
-    pub fn springs(&self) -> [&Spring; 6] {
-        [&self.turn, &self.come, &self.x, &self.w, &self.h, &self.deeds_in]
+    pub fn springs(&self) -> [&Spring; 7] {
+        [&self.turn, &self.come, &self.x, &self.w, &self.h, &self.deeds_in, &self.flown]
     }
-    pub fn springs_mut(&mut self) -> [&mut Spring; 6] {
-        [&mut self.turn, &mut self.come, &mut self.x, &mut self.w, &mut self.h, &mut self.deeds_in]
+    pub fn springs_mut(&mut self) -> [&mut Spring; 7] {
+        [&mut self.turn, &mut self.come, &mut self.x, &mut self.w, &mut self.h, &mut self.deeds_in, &mut self.flown]
     }
     pub fn calling(&self, app: &str) -> Option<isize> {
         self.calls.iter().find(|c| c.1 == app).map(|c| c.0)
@@ -178,7 +202,7 @@ impl Shell {
     }
     pub fn bud_rows(&self, app: &str) -> Vec<Row> {
         let recent = self.dock.jumps.as_ref().filter(|j| j.0 == app).map_or(0, |j| j.1.len());
-        let offer = Offer { recent, windows: self.bud_windows(app).len(), file: self.apps.exe(app).is_some() };
+        let offer = Offer { recent, windows: self.bud_windows(app).len(), file: self.apps.program(app).is_some(), place: drops::is_path(app) };
         layout::menu(&offer, self.bud_room().1)
     }
     /// How wide and deep the bud is for this.
@@ -276,6 +300,9 @@ impl Shell {
         if d.deeds.is_none() && d.deeds_in.x == 0.0 {
             d.deeds_of.clear();
         }
+        if d.flown.x >= 1.0 {
+            d.flight = None;
+        }
         if !d.up && d.shown.is_some() && d.h.x == 0.0 && d.come.x == 0.0 {
             (d.shown, d.was) = (None, None);
             self.forget_jumps();
@@ -317,11 +344,14 @@ impl Shell {
             Hover::Waiting(_, t) if !self.discreet && !self.dock.tried && self.dock.stage.is_none() => t.checked_sub(layout::AHEAD),
             _ => None,
         };
-        self.dock.hover.due().into_iter().chain(ahead).chain(self.dock.call_until)
+        self.dock.hover.due().into_iter().chain(ahead).chain(self.dock.call_until).chain(self.carry_due())
     }
     /// Everything of the dock that comes out goes back in without a movement.
     pub fn bud_drop(&mut self) {
         self.dock_let_go();
+        self.pull_cancel();
+        self.carry_out();
+        self.dock.flight = None;
         if self.open == Some(Panel::Menu) {
             self.open = None;
         }
@@ -415,23 +445,37 @@ impl Shell {
             self.dock.call_until = None;
             self.settle();
         }
+        self.carry_tick(now);
     }
 
     // ---------------------------------------------------------------- pulling icons about
 
     pub fn dock_press(&mut self, app: &str) {
-        let Some((x, _)) = self.mouse else { return };
+        let Some((x, y)) = self.mouse else { return };
         let Some(i) = self.slots.iter().position(|s| s.id == app) else { return };
         let at = self.dock_places().get(i).map_or(x, |p| p.0);
         let was = (self.own_pins(), self.tasks.clone());
-        self.dock.drag = Some(Drag { app: app.into(), down: x, grab: x - at, on: false, was });
+        self.dock.drag = Some(Drag { app: app.into(), down: x, top: y, grab: x - at, on: false, was });
+    }
+    /// Is the icon in the hand well away from the dock?
+    pub fn pulled_away(&self) -> bool {
+        let (Some(d), Some((x, y))) = (&self.dock.drag, self.mouse) else { return false };
+        d.on && drops::away(x - self.g.w / 2.0, self.dock_top() - y, self.dock_w / 2.0, self.icon())
+    }
+    /// Its place closes while it is pulled away for good, and opens again as it comes back.
+    fn make_way(&mut self, app: &str, out: bool) {
+        self.dock.out = out.then(|| app.to_owned());
+        for s in self.slots.iter_mut().filter(|s| s.id == app) {
+            s.there.go(if out { 0.0 } else { 1.0 });
+        }
     }
     /// The button is still held and the pointer moves.
     pub fn dock_pull(&mut self) {
-        let Some((x, _)) = self.mouse else { return };
+        let Some((x, y)) = self.mouse else { return };
         let Some(d) = &mut self.dock.drag else { return };
         if !d.on {
-            if (x - d.down).abs() <= PULL {
+            // Straight up it takes a little more, so that a hand that slips is still a click.
+            if (x - d.down).abs() <= PULL && (y - d.top).abs() <= 2.0 * PULL {
                 return;
             }
             d.on = true;
@@ -445,6 +489,15 @@ impl Shell {
         }
         let Some(d) = &self.dock.drag else { return };
         let (app, grab, was) = (d.app.clone(), d.grab, d.was.clone());
+        if self.pulled_away() {
+            // The others stand as they did. Only a pin would be taken out, and only a pin gives up its place.
+            let pinned = pins::has(&was.0, &app);
+            self.arrange(was.1, was.0);
+            self.make_way(&app, pinned);
+            self.touch();
+            return self.settle();
+        }
+        self.make_way(&app, false);
         let rests = self.dock_rests();
         let others: Vec<f32> = self.slots.iter().zip(rests).filter(|(s, _)| s.there.goal > 0.0 && s.id != app).map(|(_, c)| c).collect();
         let to = layout::drop_place(&others, x - grab);
@@ -477,9 +530,27 @@ impl Shell {
     }
     /// The button came up. `true`: it was a pull, and no click.
     pub fn dock_drop(&mut self) -> bool {
+        let away = self.pulled_away();
         let Some(d) = self.dock.drag.take() else { return false };
         if !d.on {
             return false;
+        }
+        self.dock.out = None;
+        if let (true, Some((x, y))) = (away, self.mouse) {
+            let unpin = pins::has(&d.was.0, &d.app);
+            if unpin {
+                self.arrange_pins(pins::pinned(&d.was.0, &d.app, false));
+                self.keep_pins();
+            }
+            // Back to its place, or out if it has none.
+            let gone = !self.tasks.iter().any(|t| t.id == d.app);
+            self.dock.flight = Some(Flight { app: d.app, from: (x - d.grab, y), gone });
+            self.dock.flown.set(0.0);
+            self.dock.flown.go(1.0);
+            self.swell();
+            self.touch();
+            self.settle();
+            return true;
         }
         // It glides from the hand into its place.
         if let (Some((x, _)), Some(i)) = (self.mouse, self.slots.iter().position(|s| s.id == d.app)) {
@@ -498,6 +569,7 @@ impl Shell {
         let Some(d) = self.dock.drag.take() else { return };
         if d.on {
             let (pins, tasks) = d.was;
+            self.make_way(&d.app, false);
             self.arrange(tasks, pins);
             // Windows may have come and gone since.
             self.relay();
@@ -519,7 +591,7 @@ impl Shell {
     pub fn pinned(&self, app: &str) -> bool {
         pins::has(&self.apps.pins, app)
     }
-    fn keep_pins(&self) {
+    pub(super) fn keep_pins(&self) {
         // A tour writes nothing down about what is made up.
         // Nor is a list written over that is there and could not be read.
         if let (false, Some(own)) = (self.discreet || self.apps.unread, &self.dock.pins) {
@@ -571,6 +643,8 @@ impl Shell {
     pub fn bud_row(&mut self, row: Row) {
         let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
         let exe = self.apps.exe(&app).map(str::to_owned);
+        // What stands for itself is shown where it lies.
+        let exe = exe.or_else(|| drops::is_path(&app).then(|| app.clone()));
         match row {
             Row::Recent(n) => {
                 let Some(j) = self.dock.jumps.as_ref().and_then(|j| j.1.get(n)).cloned() else { return };

@@ -1,6 +1,7 @@
 //! The programs that are installed, which of them are pinned, and which one a window belongs to.
 use super::picture::{self, Picture};
 use super::{owned, stem, window, Post};
+use crate::base::drops::{self, Kind, Thing};
 use crate::base::pins::{self, same};
 use std::ffi::OsString;
 use std::io::Read;
@@ -14,7 +15,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Environment::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
@@ -47,6 +48,12 @@ pub struct Catalogue {
     pub own: Option<Vec<String>>,
     /// That list is there but cannot be read.
     pub unread: bool,
+    /// How the pins that are no apps are called, where their path does not say it well.
+    titles: Vec<(String, String)>,
+    /// What has been pinned to the taskbar of Windows since it was last looked at, and what is there now, if that is to be written
+    /// down anew.
+    pub fresh: Vec<String>,
+    pub seen: Option<Vec<String>>,
 }
 /// A pin that stands for itself, and how its windows are known.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,7 +155,42 @@ impl Catalogue {
         if unsure { exe } else { &best.id }.to_owned()
     }
     pub fn name(&self, id: &str) -> Option<&str> {
-        self.get(id).map(|a| a.name.as_str())
+        let title = || self.titles.iter().find(|t| same(&t.0, id)).map(|t| t.1.as_str());
+        self.get(id).map(|a| a.name.as_str()).or_else(title)
+    }
+    /// The program in a file behind an app or behind a pin that stands for itself, such as a shortcut to a program.
+    pub fn program<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        self.exe(id).or_else(|| self.loose.iter().find(|l| same(&l.pin, id) && !l.exe.is_empty()).map(|l| l.exe.as_str()))
+    }
+    /// What something that is dropped or asked for is pinned as: the app it is or points to, or else itself. Looks into a
+    /// shortcut, unless it lies on a server.
+    pub fn pin_id(&self, t: &Thing) -> String {
+        let known = |id: &str| self.get(id).map(|a| a.id.clone());
+        match t.kind {
+            Kind::App => known(&t.id),
+            Kind::Program => {
+                let mut all = self.apps.iter().filter(|a| same(&a.exe, &t.id) && !made_up(&a.id));
+                all.next().filter(|_| all.next().is_none()).map(|a| a.id.clone())
+            }
+            Kind::Shortcut if !remote(&t.id) => item(&t.id).and_then(|i| known(&pin(&self.apps, &i).pin)),
+            _ => None,
+        }
+        .unwrap_or_else(|| t.id.clone())
+    }
+    /// Make known a pin that has just been added, so that it has its name and finds its windows before all is read anew.
+    pub fn adopt(&mut self, id: &str) {
+        self.gone.retain(|g| !same(g, id));
+        if self.get(id).is_some() || self.loose.iter().any(|l| same(&l.pin, id)) {
+            return;
+        }
+        // A server that is away is not to keep the thread that draws waiting.
+        if remote(id) {
+            let exe = if is_exe(id) { id.to_owned() } else { String::new() };
+            self.loose.push(Loose { pin: id.to_owned(), app: String::new(), exe });
+        } else if let Some((loose, title)) = describe(&self.apps, id) {
+            self.loose.push(loose);
+            self.titles.extend(title.map(|t| (id.to_owned(), t)));
+        }
     }
     /// The program in a file behind an app, if there is one: it can be run as an administrator, and its folder opened.
     pub fn exe<'a>(&'a self, id: &'a str) -> Option<&'a str> {
@@ -256,8 +298,20 @@ fn favourites(mut b: &[u8]) -> Vec<&[u8]> {
     }
     all
 }
-fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>) {
-    let value = super::reg::bytes(super::reg::Root::User, TASKBAND, "Favorites").unwrap_or_default();
+/// A pin that stands for itself: how its windows are known, and how it is called.
+fn describe(apps: &[App], id: &str) -> Option<(Loose, Option<String>)> {
+    let item = item(id)?;
+    let loose = Loose { pin: id.to_owned(), ..pin(apps, &item) };
+    // A program is called by the name of its file; all else as Explorer calls it.
+    let title = (!is_exe(id)).then(|| label(&item, SIGDN_NORMALDISPLAY)).filter(|t| !t.is_empty());
+    Some((loose, title))
+}
+/// Windows' pins: what they are for us, those that are no apps, and by what name each of them stands there, if its list could be
+/// read.
+fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>, Option<Vec<(String, String)>>) {
+    let kept = super::reg::bytes(super::reg::Root::User, TASKBAND, "Favorites");
+    let mut now = kept.is_some().then(Vec::new);
+    let value = kept.unwrap_or_default();
     let mut items: Vec<IShellItem2> = vec![];
     for list in favourites(&value) {
         // Item ids want to begin at an even address.
@@ -269,11 +323,18 @@ fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>) {
         let mut links: Vec<PathBuf> = pins_folder().and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten().map(|e| e.path()).collect();
         links.retain(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")));
         links.sort();
+        // Names from the folder are not those of the list: they are not to be taken for new pins.
+        if !links.is_empty() {
+            now = None;
+        }
         items.extend(links.iter().filter_map(|p| unsafe { SHCreateItemFromParsingName(&HSTRING::from(p.as_path()), None) }.ok()));
     }
     let (mut pins, mut loose): (Vec<String>, Vec<Loose>) = Default::default();
     for item in &items {
         let l = pin(apps, item);
+        if let (Some(now), false) = (&mut now, l.pin.is_empty()) {
+            now.push((label(item, SIGDN_DESKTOPABSOLUTEPARSING), l.pin.clone()));
+        }
         if !l.pin.is_empty() && !pins.iter().any(|p| same(p, &l.pin)) {
             pins.push(l.pin.clone());
             if !apps.iter().any(|a| a.id == l.pin) {
@@ -281,7 +342,7 @@ fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>) {
             }
         }
     }
-    (pins, loose)
+    (pins, loose, now)
 }
 fn pin(apps: &[App], item: &IShellItem2) -> Loose {
     let known = |id: &str| apps.iter().find(|a| !id.is_empty() && same(&a.id, id));
@@ -306,8 +367,9 @@ fn pin(apps: &[App], item: &IShellItem2) -> Loose {
 /// Everything, from shell:AppsFolder. Takes a while (aim for below 300 ms); COM is initialised by the caller.
 pub fn load() -> Catalogue {
     let mut apps = installed().unwrap_or_default();
-    let (pins, mut loose) = pinned(&apps);
+    let (pins, mut loose, now) = pinned(&apps);
     let mut gone = vec![];
+    let mut titles = vec![];
     // A list that is there but cannot be read now is not to be taken for none, or Windows' pins would be written over it.
     let own = patiently(|| saved_pins(&pins_file()));
     let unread = own.is_err();
@@ -317,10 +379,22 @@ pub fn load() -> Catalogue {
         if apps.iter().any(|a| same(&a.id, &id)) || loose.iter().any(|l| same(&l.pin, &id)) {
             continue;
         }
-        match item(&id) {
-            Some(i) => loose.push(Loose { pin: id, ..pin(&apps, &i) }),
+        match describe(&apps, &id) {
+            Some((l, title)) => {
+                loose.push(l);
+                titles.extend(title.map(|t| (id, t)));
+            }
             None => gone.push(id),
         }
+    }
+    // What Windows has had pinned to it since it was last looked at, if there is a list of our own to add it to.
+    let (mut fresh, mut seen) = (vec![], None);
+    if let (Some(now), Ok(before), false) = (now, patiently(|| saved_pins(&seen_file())), unread) {
+        let names: Vec<String> = now.iter().map(|n| n.0.clone()).collect();
+        if own.is_some() {
+            fresh = pins::newly(before.as_deref(), &names).into_iter().map(|k| now[k].1.clone()).collect();
+        }
+        seen = (before.as_ref() != Some(&names)).then_some(names);
     }
     // Some installers leave two shortcuts to one program under one name. The one that is pinned stays.
     let is_pinned = |a: &App| pins.contains(&a.id) || own.as_ref().is_some_and(|own| pins::has(own, &a.id));
@@ -333,11 +407,16 @@ pub fn load() -> Catalogue {
             _ => k += 1,
         }
     }
-    Catalogue { apps, pins, loose, gone, own, unread }
+    Catalogue { apps, pins, loose, gone, own, unread, titles, fresh, seen }
 }
 
 fn pins_file() -> PathBuf {
     super::home().join("dock.txt")
+}
+/// What Windows had pinned when it was last looked at.
+const SEEN: &str = "taskbar-pins.txt";
+fn seen_file() -> PathBuf {
+    super::home().join(SEEN)
 }
 /// At signing in somebody else may hold a file for a moment.
 fn patiently<T>(f: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
@@ -359,6 +438,27 @@ fn saved_pins(file: &Path) -> std::io::Result<Option<Vec<String>>> {
 }
 /// What is still to be written down.
 static UNSAVED: Mutex<Option<Vec<String>>> = Mutex::new(None);
+/// Add one pin while nothing runs, together with what Windows has pinned in the meantime. `home`: Suave's folder.
+pub(super) fn write_down(found: &Catalogue, id: &str, home: &Path) -> std::io::Result<()> {
+    // The first time, Windows' pins are the beginning of our list.
+    let mut all = found.own.clone().unwrap_or_else(|| found.pins.clone());
+    for new in found.fresh.iter().map(String::as_str).chain([id]) {
+        all = pins::pinned(&all, new, true);
+    }
+    let file = home.join("dock.txt");
+    keep_pins(&file, &all);
+    if let Some(seen) = &found.seen {
+        keep_pins(&home.join(SEEN), seen);
+    }
+    match saved_pins(&file)? {
+        Some(kept) if pins::has(&kept, id) => Ok(()),
+        _ => Err(std::io::ErrorKind::PermissionDenied.into()),
+    }
+}
+pub fn save_seen(all: &[String]) {
+    let all = all.to_vec();
+    super::spawn("pins", move || keep_pins(&seen_file(), &all));
+}
 /// Written by a thread of its own, for a disk may take its time.
 pub fn save_pins(all: &[String]) {
     if let Ok(mut next) = UNSAVED.lock() {
@@ -842,6 +942,57 @@ pub fn refresh_variables() {
         }
     }
 }
+/// Open files and folders with an app, as dropping them onto its icon means: handed to its program, or to an app from the Store in
+/// the way Windows has for it. Not on the thread that draws.
+pub fn open_with(id: &str, program: Option<&str>, files: &[String]) {
+    refresh_variables();
+    window::allow();
+    if let Some(program) = program {
+        // A shortcut hands them on behind what it says itself.
+        let run = if id.rsplit_once('.').is_some_and(|(_, e)| same(e, "lnk")) { id } else { program };
+        let at = HSTRING::from(folder(program));
+        unsafe { ShellExecuteW(None, None, &HSTRING::from(run), &HSTRING::from(drops::arguments(files)), &at, SW_SHOWNORMAL) };
+        return;
+    }
+    let lists: Vec<*const ITEMIDLIST> = files
+        .iter()
+        .filter_map(|f| {
+            let mut list = std::ptr::null_mut();
+            unsafe { SHParseDisplayName(&HSTRING::from(f.as_str()), None, &mut list, 0, None) }.ok().map(|()| list as *const _)
+        })
+        .collect();
+    let handed = || -> Result<u32> {
+        unsafe {
+            let all: IShellItemArray = SHCreateShellItemArrayFromIDLists(&lists)?;
+            let to: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+            to.ActivateForFile(&HSTRING::from(id), &all, windows::core::w!("open"))
+        }
+    };
+    let _ = handed();
+    lists.iter().for_each(|l| unsafe { CoTaskMemFree(Some(*l as _)) });
+}
+/// The apps from the Store that have said they open files of every one of these endings, such as ".txt". Reads much of the
+/// registry: not on the thread that draws.
+pub fn openers(endings: &[String]) -> Vec<String> {
+    let of = |ending: &String| {
+        let mut ids: Vec<String> = vec![];
+        let Ok(all) = (unsafe { SHAssocEnumHandlers(&HSTRING::from(ending.as_str()), ASSOC_FILTER_NONE) }) else { return ids };
+        loop {
+            let mut one = [None];
+            let mut n = 0;
+            let got = unsafe { all.Next(&mut one, Some(&mut n)) };
+            let Some(handler) = got.ok().and(one[0].take()) else { return ids };
+            // Only those of the Store say who they are this way.
+            ids.extend(handler.cast::<IObjectWithAppUserModelID>().and_then(|h| unsafe { h.GetAppID() }).map(owned));
+        }
+    };
+    let mut all = endings.first().map(of).unwrap_or_default();
+    for ending in endings.iter().skip(1) {
+        let also = of(ending);
+        all.retain(|a| pins::has(&also, a));
+    }
+    all
+}
 /// Start an app by its id, or a program by its path. A second one if it runs already.
 /// Windows may take a moment for it, or ask the user something, so better not from the thread that draws.
 pub fn launch(id: &str) -> bool {
@@ -958,6 +1109,23 @@ mod tests {
         // An address that is set aside for examples; nobody has it.
         assert!(leads_to_program(r"\\192.0.2.1\tools\x.bat") && !leads_to_program(r"\\192.0.2.1\tools"));
         assert!(begun.elapsed() < Duration::from_millis(500));
+    }
+    #[test]
+    fn a_pin_written_while_nothing_runs_keeps_all_that_was_there() {
+        let dir = std::env::temp_dir().join(format!("SuaveWrite{}", std::process::id()));
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // There is no list yet: that of Windows is the beginning of it.
+        let found = Catalogue { pins: v(&["w1", "w2"]), seen: Some(v(&["W1.lnk", "W2.lnk"])), ..Default::default() };
+        write_down(&found, r"C:\x", &dir).unwrap();
+        assert_eq!(saved_pins(&dir.join("dock.txt")).unwrap(), Some(v(&["w1", "w2", r"C:\x"])));
+        assert_eq!(saved_pins(&dir.join(SEEN)).unwrap(), Some(v(&["W1.lnk", "W2.lnk"])));
+        // With a list of our own, what Windows has pinned since comes too, and nothing is there twice.
+        let found = Catalogue { own: Some(v(&["a", r"C:\x"])), pins: v(&["w1"]), fresh: v(&["new", "a"]), ..Default::default() };
+        write_down(&found, r"c:\X", &dir).unwrap();
+        assert_eq!(saved_pins(&dir.join("dock.txt")).unwrap(), Some(v(&["a", r"C:\x", "new"])));
+        // Where nothing can be written it says so.
+        assert!(write_down(&found, "b", &dir.join("dock.txt")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn a_list_of_pins_that_cannot_be_read_is_not_taken_for_none() {

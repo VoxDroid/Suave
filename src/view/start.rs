@@ -2,43 +2,67 @@
 use super::*;
 use crate::motion::Spring;
 use crate::prefs::Marks;
+use crate::shell::dock::carry::ghost;
 
 impl Shell {
     pub(super) fn draw_dock(&mut self) {
         let shown = self.dock_d.x / self.dock_h() * (1.0 - self.start_in.x * 2.5).max(0.0);
-        if shown < 0.01 || self.slots.is_empty() {
+        if shown < 0.01 {
             return;
         }
         let t = self.theme;
         let base = self.g.h - self.side.x - 13.0 + (self.dock_h() - self.dock_d.x);
         let clickable = self.dock_d.goal > 0.0 && self.open != Some(Panel::Start);
         let mut label = None;
-        // The one in the hand is drawn last, above the others, where the hand has it.
+        self.empty_dock(base, shown);
+        // The one in the hand is drawn last, above the others, where the hand has it, and so is one on its way back.
         let pulled = self.dock.drag.as_ref().filter(|d| d.on).map(|d| (d.app.clone(), d.grab));
-        let mut order: Vec<(crate::shell::Slot, (f32, f32))> = self.slots.clone().into_iter().zip(self.dock_places()).collect();
-        if let (Some((app, grab)), Some((x, _))) = (&pulled, self.mouse) {
+        let away = self.pulled_away();
+        let mut order: Vec<(crate::shell::Slot, (f32, f32), f32)> = self.slots.clone().into_iter().zip(self.dock_places()).map(|(s, p)| (s, p, base)).collect();
+        if let (Some((app, grab)), Some((x, y))) = (&pulled, self.mouse) {
             if let Some(i) = order.iter().position(|o| o.0.id == *app) {
                 let mut held = order.remove(i);
                 let half = (self.dock_w / 2.0 - 16.0 - held.1 .1 / 2.0).max(0.0);
                 held.1 .0 = (x - grab).clamp(self.g.w / 2.0 - half, self.g.w / 2.0 + half);
-                order.push(held);
+                held.2 = base.min(y + held.1 .1 / 2.0);
+                // Well away, it is drawn over everything.
+                if !away {
+                    order.push(held);
+                }
             }
         }
-        for (slot, (c, size)) in order {
+        if let Some(f) = self.dock.flight.as_ref().filter(|f| !f.gone) {
+            if let Some(i) = order.iter().position(|o| o.0.id == f.app) {
+                let t = smooth(self.dock.flown.x);
+                let mut back = order.remove(i);
+                back.1 .0 = lerp(f.from.0, back.1 .0, t);
+                back.2 = lerp(f.from.1 + back.1 .1 / 2.0, base, t);
+                order.push(back);
+            }
+        }
+        for (slot, (c, size), base) in order {
             let there = slot.there.x;
+            if ghost(&slot.id) {
+                self.g.alpha = smooth(shown) * smooth(there);
+                self.seat(&slot.id, rect(c - size / 2.0, base - size, size, size));
+                continue;
+            }
             let task = self.tasks.iter().find(|t| t.id == slot.id).cloned().unwrap_or_default();
             let id = Id::Dock(slot.id.clone());
             let (hot, down) = self.feel(&id);
             let held = pulled.as_ref().is_some_and(|p| p.0 == slot.id);
             let lift = self.anim(&id, 6, held as u8 as f32, true);
-            let s = size * (1.0 - down * 0.1 + lift * 0.22);
+            // What is dragged here can be opened with this one.
+            let onto = self.dock.carry.as_ref().is_some_and(|c| c.onto.as_ref().is_some_and(|o| o.0 == slot.id && o.1));
+            let lit = self.anim(&id, 8, onto as u8 as f32, true);
+            let s = size * (1.0 - down * 0.1 + lift * 0.22 + lit * 0.12);
             self.g.alpha = smooth(shown) * smooth(there);
             // An app that asks for attention stands on a plate until somebody looks, and so does one whose windows are out.
             let calls = self.dock.calling(&slot.id).is_some();
             let called = self.anim(&id, 5, calls as u8 as f32, false);
             let out = self.anim(&id, 7, (self.dock.up && self.dock.shown.as_ref().is_some_and(|s| s.app == slot.id)) as u8 as f32, false);
             let plate = rect(c - size / 2.0 - 3.0, base - size - 3.0, size + 6.0, size + 6.0);
-            for (seen, colour) in [(out, t.raised), (called, t.held)] {
+            for (seen, colour) in [(out, t.raised), (called, t.held), (lit, t.held)] {
                 if seen > 0.01 {
                     let a = self.g.alpha;
                     self.g.alpha = a * seen;
@@ -69,17 +93,19 @@ impl Shell {
                 let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
                 self.g.fill(rect(c + off - w / 2.0, base + 4.0, w, 4.0 * open), 2.0, ink);
             }
-            if hot > 0.01 && self.prefs.labels {
-                label = Some((self.name(&slot.id), c, base - size, hot));
+            if onto {
+                label = Some((format!("Open with {}", self.name(&slot.id)), c, base - size, lit, true));
+            } else if hot > 0.01 && self.prefs.labels && label.as_ref().is_none_or(|l| !l.4) {
+                label = Some((self.name(&slot.id), c, base - size, hot, false));
             }
             if clickable && slot.there.goal > 0.0 {
                 self.spot(&id, rect(c - size / 2.0 - GAP / 2.0, base - size - 4.0, size + GAP, size + 20.0));
             }
         }
         // Not where something else stands, or an icon is in the hand.
-        if let Some((name, c, top, hot)) = label.filter(|_| !self.dock.up && pulled.is_none() && self.dock.h.x < 8.0) {
+        if let Some((name, c, top, hot, _)) = label.filter(|l| !self.dock.up && self.dock.h.x < 8.0 && (l.4 || pulled.is_none())) {
             let w = self.g.width(&name, 13.0, 600) + 26.0;
-            let r = rect(c - w / 2.0, top - 44.0 + (1.0 - hot) * 5.0, w, 31.0);
+            let r = rect((c - w / 2.0).clamp(8.0, (self.g.w - w - 8.0).max(8.0)), top - 44.0 + (1.0 - hot) * 5.0, w, 31.0);
             self.g.alpha = hot * smooth(shown);
             self.g.fill(r, 13.0, t.lid);
             self.g.text(&name, r, 13.0, 600, t.text, Centre);

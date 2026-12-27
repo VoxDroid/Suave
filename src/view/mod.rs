@@ -1,6 +1,7 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod about;
 mod bar;
+mod carry;
 mod dock;
 mod ending;
 mod home;
@@ -141,6 +142,7 @@ impl Shell {
         self.draw_quick();
         self.draw_start();
         self.draw_level();
+        self.draw_carried();
         self.lend();
         self.say_places();
         self.g.straight();

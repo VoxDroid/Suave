@@ -66,7 +66,7 @@ pub const SUAVE: &[Group] = &[
             ("RightClick", "All desktops, on the dots"),
             ("MiddleClick", "New window, on a dock app"),
             ("Click", "Minimise, on the app in front"),
-            ("Drag", "Move an app in the dock"),
+            ("Drag", "Dock: pin, move, unpin, open"),
             ("RightClick", "Pin, on an app in search"),
         ],
     ),

@@ -86,6 +86,7 @@
             $task = $false
             try { & "$env:SystemRoot\System32\schtasks.exe" /query /tn Suave *> $null; $task = $LASTEXITCODE -eq 0 } catch { }
             $left = (Test-Path (Join-Path $env:LOCALAPPDATA 'Suave\taskbar')) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Suave\banners')) -or
+                (Test-Path 'HKCU:\Software\Classes\Directory\shell\SuavePin') -or
                 (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).Suave -or $task
             if (-not $left) {
                 Say 'Suave is not installed. Nothing was changed.'

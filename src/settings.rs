@@ -37,6 +37,7 @@ pub enum Opt {
     Swell,
     Labels,
     Marks,
+    Explorer,
     Columns,
     Files,
     Web,
@@ -147,6 +148,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Magnify => flip(&mut p.magnify),
         Opt::Labels => flip(&mut p.labels),
         Opt::Marks => p.marks = Marks::nth(n),
+        Opt::Explorer => flip(&mut p.explorer),
         Opt::Columns => p.columns = (prefs::COLUMNS.0 + n as u8).min(prefs::COLUMNS.1),
         Opt::Files => flip(&mut p.files),
         Opt::Web => flip(&mut p.web),
@@ -242,6 +244,10 @@ impl Shell {
         }
         if p.update_daily != was.update_daily {
             self.newer_daily();
+        }
+        // A tour changes no registry.
+        if p.explorer != was.explorer && !self.discreet {
+            crate::os::asked::keep_verbs(p.explorer);
         }
         if p.own != was.own && self.settings.address.text.trim() != p.own {
             self.settings.address = Field::new(&p.own);
@@ -443,7 +449,7 @@ mod tests {
             chosen(&mut p, o, 0);
             assert_eq!(p, Prefs::default(), "{o:?}");
         }
-        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
+        for o in [Opt::Magnify, Opt::Labels, Opt::Explorer, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
             assert_ne!(p, Prefs::default(), "{o:?}");

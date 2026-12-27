@@ -212,6 +212,8 @@ pub struct Prefs {
     pub swell: f32,
     pub labels: bool,
     pub marks: Marks,
+    /// "Pin to Suave's dock" in the menu Explorer has for programs, shortcuts and folders.
+    pub explorer: bool,
     // Search.
     pub columns: u8,
     pub files: bool,
@@ -268,7 +270,7 @@ settings!(
     material "material", mode "mode", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
-    labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
+    labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
     glide "glide", at_once "at-once", names "names", update_daily "update-daily"
 );
 impl Default for Prefs {
@@ -303,6 +305,7 @@ impl Default for Prefs {
             swell: 0.42,
             labels: true,
             marks: Default::default(),
+            explorer: true,
             columns: 5,
             files: true,
             web: true,

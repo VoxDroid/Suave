@@ -7,7 +7,8 @@
 //! itself. A task for the sign-in of this one user is started by Windows about when Explorer is, needs no administrator either, and
 //! changes nothing for other programs, as taking away the delay of that key would. The key is only used where tasks are forbidden.
 //! Windows does neither in safe mode.
-use crate::os::{self, reg, taskbar};
+use crate::os::{self, reg, taskbar, verbs};
+use crate::prefs::Prefs;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,9 @@ struct Places {
     run: String,
     /// The task that does it better.
     task: Option<String>,
+    /// The classes of the user, where the line in Explorer's menu goes, and whether it is wanted.
+    classes: String,
+    menu: bool,
     stop: fn(&Path) -> Result<(), String>,
     start: fn(&Path) -> Result<(), String>,
     /// Gives back everything that Suave took from Windows while it ran.
@@ -64,6 +68,8 @@ impl Places {
             home: std::env::var_os("SUAVE_HOME").is_none().then(os::home),
             run: RUN.into(),
             task: Some(NAME.into()),
+            classes: verbs::CLASSES.into(),
+            menu: Prefs::load().explorer,
             stop,
             start,
             restore: give_back,
@@ -216,6 +222,12 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     if let Err(e) = done {
         return Err(go_back(p, was_there, e));
     }
+    // Suave does without it, so it is no reason to take all of it back.
+    if !p.menu {
+        verbs::remove(&p.classes);
+    } else if let Err(e) = verbs::add(&p.classes, &p.exe) {
+        say(&format!("  \"Pin to Suave's dock\" could not be added to the menu of Explorer: {}", e.message()));
+    }
     // One that still runs from it (`suave --update`, waiting) can be moved but not deleted.
     if std::fs::remove_file(&old).is_err() && old.exists() {
         move_out(&old, [Some(std::env::temp_dir()), p.exe.parent().and_then(Path::parent).map(Path::to_owned)].into_iter().flatten());
@@ -227,6 +239,8 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
 fn go_back(p: &Places, was_there: bool, why: String) -> String {
     let as_before = format!("{why}\n  Everything is as it was before.");
     let _ = (p.stop)(&p.exe);
+    // The one that comes back writes it again if it knows of it.
+    verbs::remove(&p.classes);
     if was_there {
         let old = p.beside("old");
         if old.exists() {
@@ -270,6 +284,7 @@ fn uninstall_from(p: &Places, keep: bool) -> Result<(), String> {
     let back = (p.restore)();
     // Whatever else goes wrong, it does not come again by itself.
     let task = not_at_sign_in(p);
+    verbs::remove(&p.classes);
     // The program and what it has written down are needed to repeat this.
     back?;
     say("  Removing the program ...");
@@ -582,6 +597,8 @@ mod tests {
                 home: Some(folder.join("home")),
                 run: key.clone(),
                 task: None,
+                classes: format!(r"{key}\Classes"),
+                menu: true,
                 stop: |_| {
                     note("stop");
                     Ok(())
@@ -603,6 +620,10 @@ mod tests {
         }
         fn run(&self) -> Option<String> {
             reg::text(reg::Root::User, &self.key, NAME)
+        }
+        /// Is Explorer's line there, for the program in its place?
+        fn menu(&self) -> bool {
+            verbs::there(&self.places.classes, &self.places.exe)
         }
         /// Nothing in between is left behind.
         fn clean(&self) {
@@ -630,6 +651,7 @@ mod tests {
             assert_eq!(done(), ["stop", "start"]);
             assert_eq!(t.there().as_deref(), Some(text));
             assert_eq!(t.run(), Some(format!("\"{}\"", t.places.exe.display())));
+            assert!(t.menu());
             t.clean();
         }
         // From its own place there is nothing to copy.
@@ -638,10 +660,27 @@ mod tests {
         for _ in 0..2 {
             uninstall_from(&t.places, true).unwrap();
             assert_eq!(done(), ["stop", "restore"]);
-            assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none() && t.from("home").exists());
+            assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none() && t.from("home").exists() && !t.menu());
         }
         uninstall_from(&t.places, false).unwrap();
         assert!(!t.from("home").exists());
+    }
+    #[test]
+    fn whoever_turned_the_menu_of_explorer_off_keeps_it_off() {
+        let _one = alone();
+        let mut t = Trial::new("menu");
+        t.places.menu = false;
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        assert!(!t.menu());
+        t.places.menu = true;
+        install_from(&t.from("two.exe"), &t.places).unwrap();
+        assert!(t.menu());
+        // Turned off since, an update takes it away.
+        t.places.menu = false;
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        assert!(!t.menu());
+        uninstall_from(&t.places, false).unwrap();
+        done();
     }
     #[test]
     fn one_that_does_not_start_leaves_everything_as_it_was() {
@@ -649,7 +688,7 @@ mod tests {
         let t = Trial::new("broken");
         assert!(install_from(&t.from("broken.exe"), &t.places).is_err());
         assert_eq!(done(), ["stop", "start", "stop", "restore"]);
-        assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none());
+        assert!(!t.places.exe.parent().unwrap().exists() && t.run().is_none() && !t.menu());
         // Over one that works, that one comes back and runs again.
         install_from(&t.from("one.exe"), &t.places).unwrap();
         done();

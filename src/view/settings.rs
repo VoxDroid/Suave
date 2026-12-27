@@ -37,7 +37,7 @@ impl Shell {
         let body = match page {
             Page::Look => NAME + LOOK_CARD + 10.0 + BUTTON + SAID + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
-            Page::Dock => 6.0 * SET,
+            Page::Dock => 7.0 * SET,
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
@@ -343,7 +343,8 @@ impl Shell {
         y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);
         self.part(p, 3, FROM);
         y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
-        self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w)
+        y = self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w);
+        self.switch_line(Opt::Explorer, "In the menu of Explorer", q.explorer, x, y, w)
     }
     fn set_search(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();
