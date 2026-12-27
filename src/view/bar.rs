@@ -272,7 +272,10 @@ impl Shell {
         if tick.is_some() {
             self.planner.faded = tick.clone();
         }
-        let goal = (playing as u8 as f32 * 32.0 + a + b + c_tick + 32.0).round();
+        // What begins soon stands beside the date.
+        let near = self.diary.near.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+        let soon = if near.is_empty() { 0.0 } else { self.g.width(&near, SIZES.1, 600).ceil() + 14.0 };
+        let goal = (playing as u8 as f32 * 32.0 + a + b + soon + c_tick + 32.0).round();
         if (goal - self.island_w).abs() > 0.5 {
             self.island_w = goal;
             self.settle();
@@ -285,7 +288,7 @@ impl Shell {
         if room == 0.0 {
             self.planner.faded = None;
         }
-        let wide = art * 32.0 + a + b + room + 32.0;
+        let wide = art * 32.0 + a + b + soon + room + 32.0;
         let r = self.seat(c - wide / 2.0, wide, self.lit(34.0));
         let (hot, down) = self.feel(&Id::Island);
         self.g.fill(r.inset(down * 2.0, down * 1.5), 17.0, t.raised.faint(hot * (1.0 - self.home_in.x)));
@@ -311,8 +314,15 @@ impl Shell {
         }
         self.clock_box = r;
         self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song.is_some() { self.lift() + SONG.1 } else { self.bar() }));
+        if !near.is_empty() {
+            let at = words(x + a + b + 14.0, soon - 14.0).moved(0.0, (SIZES.0 - SIZES.1) * 0.35);
+            self.g.fill(rect(at.x - 8.0, cy - 1.5, 3.0, 3.0), 1.5, t.accent);
+            let (hot, _) = self.feel(&Id::NearEvent);
+            self.g.text(&near, Rect { w: at.w + 2.0, ..at }, SIZES.1, 600, t.accent.mix(t.text, hot), Left);
+            self.spot(&Id::NearEvent, self.strip(at.x - 6.0, at.w + 8.0, 0.0, self.bar()));
+        }
         if let Some(k) = self.planner.faded.clone() {
-            let from = x + a + b;
+            let from = x + a + b + soon;
             let wide = self.tick_width(&k);
             self.g.alpha = shown * smooth(room / wide * 2.0 - 1.0);
             self.draw_tick(&k, from, cy);

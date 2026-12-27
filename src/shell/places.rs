@@ -109,7 +109,10 @@ impl Shell {
     /// Where a panel comes to stand.
     pub fn panel_box(&self, p: Panel) -> Option<Rect> {
         Some(match p {
-            Panel::Home => self.pill_box_of(HOME_W, HOME_H),
+            Panel::Home => {
+                let (w, h) = self.home_size();
+                self.pill_box_of(w, h)
+            }
             Panel::Quick => self.end_box(self.page.wide(), self.quick_h()),
             Panel::Start => self.dock_box_of(self.start_wide(), self.start_h()),
             Panel::Sheet => self.pill_box_of(self.sheet_w(), self.sheet_h()),

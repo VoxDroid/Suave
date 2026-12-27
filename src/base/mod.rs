@@ -1,4 +1,5 @@
 //! What can be worked out without asking Windows. All of it is tested.
+pub mod agenda;
 pub mod clockwork;
 pub mod colour;
 pub mod damage;
@@ -7,9 +8,12 @@ pub mod drops;
 pub mod field;
 pub mod find;
 pub mod flat;
+pub mod ical;
 pub mod music;
+pub mod phrase;
 pub mod pins;
 pub mod rect;
+pub mod recur;
 pub mod release;
 pub mod shortcuts;
 pub mod side;

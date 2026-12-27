@@ -1,5 +1,6 @@
 //! Suave: a liquid shell for Windows 11. The bar, the dock and every panel are one shape around the screen.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agenda;
 mod base;
 mod desk;
 mod ear;
@@ -42,7 +43,7 @@ const HELP: &str = "suave [what]
   (nothing)       start; or open the search of the copy that runs already
   --install       take the place of the taskbar and the Start menu of Windows, for good
   --uninstall [--keep]
-                  give them back and remove Suave, its settings and the to-do list; --keep leaves those two
+                  give them back and remove Suave, its settings, the to-do list and the calendar; --keep leaves those
   --update        fetch the newest version from GitHub and put it in the place of the installed one
   --quit          end the copy that runs
   --pin <path>    pin a program, a shortcut, a folder or a file to the dock
@@ -53,11 +54,8 @@ const HELP: &str = "suave [what]
 const TOUR: &str = "
   --tour <folder> [round]
                   show everything, or one round of it (panels, pages, music, whole, motion, film, hands, sheet, overview,
-<<<<<<< HEAD
-                  settings, update, dock, home, place, drop, and when asked for: hum, idle), save pictures, time every frame, and end
-=======
-                  settings, update, dock, home, place, looks, and when asked for: hum, idle), save pictures, time every frame, and end
->>>>>>> l-look
+                  settings, update, dock, home, place, drop, looks, calendar, and when asked for: hum, idle), save pictures, time every
+                  frame, and end
   --tour <folder> show <folder of wallpapers>
                   the pictures for the project page: nothing in them is from this computer";
 

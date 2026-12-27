@@ -1,5 +1,5 @@
 //! Days of the calendar everybody uses, valid for any year from 1 to 9999.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Date {
     pub y: i32,
     /// 1 to 12.
@@ -38,8 +38,17 @@ impl Date {
         let y = era * 400 + year + i64::from(m <= 2);
         Date { y: y as i32, m: m as u8, d: (day - (153 * march + 2) / 5 + 1) as u8 }
     }
-    fn number(self) -> i64 {
+    /// Days since 1970.
+    pub fn number(self) -> i64 {
         days(self.y as i64, self.m.clamp(1, 12) as i64, self.d as i64)
+    }
+    /// The day so many days after 1970.
+    pub fn numbered(n: i64) -> Date {
+        Date::at(n)
+    }
+    /// That day, if there is one.
+    pub fn new(y: i32, m: u8, d: u8) -> Option<Date> {
+        ((1..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= month_length(y, m)).then_some(Date { y, m, d })
     }
     pub fn plus(self, days: i64) -> Date {
         Date::at(self.number().saturating_add(days))
@@ -54,10 +63,22 @@ impl Date {
         // The first day of 1970 was a Thursday.
         (self.number() + 3).rem_euclid(7) as usize
     }
-    /// The day its week begins with, on Monday or else on Sunday.
-    pub fn week_start(self, monday: bool) -> Date {
-        let past = if monday { self.weekday() } else { (self.weekday() + 1) % 7 };
-        self.plus(-(past as i64))
+    /// The day its week begins with, for a week that begins on this day of the week, 0 for Monday.
+    pub fn week_from(self, first: usize) -> Date {
+        self.plus(-(((self.weekday() + 7 - first % 7) % 7) as i64))
+    }
+    /// The number of its week as ISO 8601 counts them: a week belongs to the year its Thursday is in.
+    pub fn week(self) -> u32 {
+        let thursday = self.plus(3 - self.weekday() as i64);
+        ((thursday.number() - Date { y: thursday.y, m: 1, d: 1 }.number()) / 7) as u32 + 1
+    }
+}
+/// How many days a month has; 1 to 12.
+pub fn month_length(y: i32, m: u8) -> u8 {
+    match m {
+        2 => 28 + (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) as u8,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
     }
 }
 /// "14:05" or "2:05 PM", of a moment in seconds since 1970.
@@ -139,10 +160,10 @@ mod tests {
         assert_eq!(date(2000, 1, 1).plus(i64::MIN), date(1, 1, 1));
         assert_eq!(date(2000, 1, 1).first_of(i32::MAX), date(9999, 12, 1));
         assert_eq!(date(2000, 1, 1).first_of(i32::MIN), date(1, 1, 1));
-        assert_eq!(date(1, 1, 1).week_start(false), date(1, 1, 1));
+        assert_eq!(date(1, 1, 1).week_from(6), date(1, 1, 1));
         // Nonsense in the fields gives some day, not a panic.
         for d in [date(i32::MAX, 0, 0), date(i32::MIN, 255, 255), date(0, 13, 99)] {
-            let _ = (d.plus(1), d.first_of(1), d.weekday(), d.week_start(true));
+            let _ = (d.plus(1), d.first_of(1), d.weekday(), d.week_from(0), d.week());
         }
     }
     #[test]
@@ -158,15 +179,18 @@ mod tests {
         }
     }
     #[test]
-    fn a_week_begins_on_its_day() {
-        for n in 0..1000 {
-            let d = date(2025, 1, 1).plus(n);
-            for (monday, first) in [(true, 0), (false, 6)] {
-                let s = d.week_start(monday);
-                assert_eq!(s.weekday(), first);
-                assert!(s <= d && d < s.plus(7));
+    fn weeks_are_numbered_as_iso_has_it() {
+        for (d, n) in [(date(2026, 12, 27), 52), (date(2026, 12, 28), 53), (date(2027, 1, 3), 53), (date(2027, 1, 4), 1), (date(2024, 12, 30), 1), (date(2021, 1, 1), 53)] {
+            assert_eq!(d.week(), n, "{d:?}");
+        }
+        for first in 0..7 {
+            for n in 0..400 {
+                let d = date(2026, 1, 1).plus(n);
+                let s = d.week_from(first);
+                assert!(s.weekday() == first && s <= d && d < s.plus(7));
             }
         }
+        assert_eq!((Date::new(2028, 2, 29), Date::new(2027, 2, 29), Date::new(2027, 13, 1)), (Some(date(2028, 2, 29)), None, None));
     }
     #[test]
     fn the_clock() {

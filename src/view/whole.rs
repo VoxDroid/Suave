@@ -107,6 +107,7 @@ impl Shell {
                 let sign = match n.source.as_str() {
                     crate::planner::RANG => i::TIMER,
                     crate::planner::LISTED => i::LIST,
+                    s if s == crate::agenda::ADDED || s.starts_with(crate::agenda::REMIND) => i::CALENDAR,
                     crate::planner::PICKED => i::PICKER,
                     _ => i::BELL,
                 };
@@ -121,7 +122,17 @@ impl Shell {
         self.g.text(&n.app, rect(x, r.y + 11.0, w - short - 10.0, 16.0), 12.0, 500, t.dim, Left);
         self.g.text(&when, rect(x, r.y + 11.0, w, 16.0), 12.0, 500, t.dim, Right);
         self.g.text(&n.title, rect(x, r.y + 28.0, w, 18.0), 14.0, 600, t.text, Left);
+        // A reminder says when in one line, and has its button beside it.
+        let (w, lines) = if self.can_put_off(n) && lines > 1 { (w - 64.0, 1) } else { (w, lines) };
         self.g.lines(&n.body, rect(x, r.y + 47.0, w, 17.0 * lines as f32 + 2.0), 13.0, 500, t.dim);
+    }
+    /// "Later" on a reminder.
+    fn put_off(&mut self, r: Rect) {
+        let t = self.theme;
+        let (hot, down) = self.feel(&Id::Later);
+        self.g.fill(r.inset(down, down), 13.0, t.raised.mix(t.higher, hot));
+        self.g.text("Later", r, 12.5, 600, t.text, Centre);
+        self.spot(&Id::Later, r);
     }
     /// The one that has just come. It hangs where the panel with all of them will be.
     pub(super) fn draw_news(&mut self) {
@@ -140,6 +151,9 @@ impl Shell {
         let (hot, _) = self.feel(&Id::News);
         if live {
             self.cross(Id::Hush, (r.right() - 14.0, r.y + 19.0), hot);
+            if self.can_put_off(&n) {
+                self.put_off(rect(r.right() - 68.0, r.bottom() - 30.0, 60.0, 26.0));
+            }
         }
         self.whole();
         self.g.unclip();

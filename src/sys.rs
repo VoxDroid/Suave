@@ -40,6 +40,14 @@ pub enum Msg {
     Notes(Option<String>),
     /// What the loupe found.
     Picked(pick::Picked),
+    /// The events, the calendars of others and how far reminders have been seen to, as they are on the disk.
+    Diary(Box<crate::agenda::Found>),
+    /// What an address gave for its calendar.
+    Fetched(Box<crate::agenda::Fetched>),
+    /// The time zones to choose from.
+    Zones(Vec<crate::os::zones::Choice>),
+    /// The file that was chosen for a calendar, or none.
+    Chosen(Option<String>),
     /// Whether this computer can hibernate.
     Hibernate(bool),
     /// What `suave --pin` has left to be pinned.
@@ -82,15 +90,21 @@ fn list_file() -> std::path::PathBuf {
 }
 /// Far more than the list is meant to hold; a file that is larger is left alone.
 const LIST_MOST: u64 = 64 << 10;
-/// The list in a file: empty where there is none yet, and nothing if it cannot be read whole.
+/// The list in a file.
 fn read_list_from(file: &std::path::Path) -> Option<String> {
+    read_text(file, LIST_MOST)
+}
+/// Far more than the events one has of one's own; a file that is larger is left alone.
+pub const AGENDA_MOST: u64 = 256 << 10;
+/// Such a file: empty where there is none yet, and nothing if it cannot be read whole.
+pub fn read_text(file: &std::path::Path, most: u64) -> Option<String> {
     let f = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then(String::new),
     };
     let mut text = String::new();
-    f.take(LIST_MOST + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= LIST_MOST).then_some(text)
+    f.take(most + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= most).then_some(text)
 }
 /// The writings of the list. Which one was begun last, so that a slow one never puts back what was before, and which one has
 /// arrived.
@@ -99,7 +113,24 @@ struct Writings {
     begun: Mutex<u32>,
     done: AtomicU32,
 }
-static WRITING: Writings = Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) };
+impl Writings {
+    const fn new() -> Writings {
+        Writings { asked: AtomicU32::new(0), begun: Mutex::new(0), done: AtomicU32::new(0) }
+    }
+}
+static WRITING: Writings = Writings::new();
+/// The events and the list of calendars are written the same way.
+static AGENDA: Writings = Writings::new();
+static CALENDARS: Writings = Writings::new();
+fn agenda_file() -> std::path::PathBuf {
+    crate::os::home().join("agenda.txt")
+}
+pub fn write_agenda_now(text: &str) {
+    AGENDA.put(&agenda_file(), AGENDA.next(), text);
+}
+pub fn agenda_settled() -> bool {
+    AGENDA.settled()
+}
 impl Writings {
     fn next(&self) -> u32 {
         self.asked.fetch_add(1, SeqCst) + 1
@@ -230,6 +261,23 @@ impl Services {
             let found = apps::openers(&endings);
             l.tell(Msg::Openers(endings, found));
         });
+    }
+    pub fn write_agenda(&self, text: String) {
+        let n = AGENDA.next();
+        self.link.later("calendar", move |_| AGENDA.put(&agenda_file(), n, &text));
+    }
+    pub fn write_calendars(&self, text: String) {
+        let n = CALENDARS.next();
+        self.link.later("calendar", move |_| CALENDARS.put(&crate::os::home().join("calendars.txt"), n, &text));
+    }
+    /// Something slow of the calendar's, that answers with a message.
+    pub fn later_message(&self, name: &str, work: impl FnOnce() -> Msg + Send + 'static) {
+        self.link.later(name, move |l| l.tell(work()));
+    }
+    /// The window of Windows to choose a calendar file with.
+    pub fn choose_calendar(&self) {
+        let link = self.link.clone();
+        crate::os::feeds::choose(move |found| link.tell(Msg::Chosen(found)));
     }
     pub fn ask_hibernate(&self) {
         self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));

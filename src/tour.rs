@@ -1,5 +1,7 @@
 //! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
+use crate::agenda::Line;
 use crate::base::colour::dominant;
+use crate::base::date::Date;
 use crate::base::drops::{Allow, Kind, Thing};
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
@@ -21,7 +23,7 @@ use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
 use crate::shell::dock::layout::{Act, Row};
 use crate::shell::overview::layout::{Win, Zone};
-use crate::shell::{Id, Page, Panel, Shell, What, EMPTY, SETTINGS_W};
+use crate::shell::{Id, Page, Panel, Shell, What, EMPTY, HOME_W, SETTINGS_W};
 use crate::sys::Msg;
 use crate::theme::Theme;
 use crate::win::{Button, Ev};
@@ -247,6 +249,10 @@ const ESCAPE: u16 = 0x1B;
 const TAB: u16 = 0x09;
 const LEFT: u16 = 0x25;
 const RIGHT: u16 = 0x27;
+const UP: u16 = 0x26;
+const DOWN: u16 = 0x28;
+const HOME_KEY: u16 = 0x24;
+const NEXT_PAGE: u16 = 0x22;
 
 /// The settings as they are made, whatever an earlier run has left.
 fn as_made(s: &mut Shell) {
@@ -371,6 +377,72 @@ fn docked_order(s: &Shell, names: &[&str]) -> bool {
 }
 fn offers(s: &Shell, name: &str, row: Row) -> bool {
     s.bud_rows(&usual(s, name)).contains(&row)
+}
+
+/// Today and so many days on.
+fn day(s: &Shell, n: i64) -> Date {
+    s.today().plus(n)
+}
+/// Events and calendars that nobody has, in files of the tour's own home.
+fn diary(s: &mut Shell) {
+    s.diary.kept = std::env::var_os("SUAVE_HOME").is_some();
+    s.planner.kept = s.diary.kept;
+    if !s.diary.kept {
+        return;
+    }
+    let home = crate::os::home();
+    let _ = std::fs::create_dir_all(&home);
+    for f in ["agenda.txt", "calendars.txt", "todo.txt", "reminded", "holidays.ics"] {
+        let _ = std::fs::remove_file(home.join(f));
+    }
+    let (a, b, c) = (iso(day(s, 0)), iso(day(s, 1)), iso(day(s, 3)));
+    let agenda = format!(
+        "# the tour's own\n{a} 09:30 standup [every weekday]\n{a} 12:00-13:00 lunch with Ana\n{a} 15:00 dentist [remind 30 min]\n{b} 18:30 film at the old cinema\n{c}..{} holiday\n{b} birthday Ana [every year]\n",
+        iso(day(s, 5))
+    );
+    let _ = std::fs::write(home.join("agenda.txt"), agenda);
+    let _ = std::fs::write(home.join("todo.txt"), format!("- [ ] pay rent {a}\n- [ ] Buy milk\n"));
+    let stamp = |d: Date| format!("{:04}{:02}{:02}", d.y, d.m, d.d);
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Team\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Design review\r\nDTSTART:{}T160000\r\nDTEND:{}T170000\r\nLOCATION:Room 4\r\nURL:https://example.org/meet\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:2\r\nSUMMARY:Founders day\r\nDTSTART;VALUE=DATE:{}\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:3\r\nSUMMARY:Planning\r\nDTSTART;TZID=Asia/Tokyo:{}T100000\r\nRRULE:FREQ=WEEKLY;COUNT=8\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        stamp(day(s, 0)),
+        stamp(day(s, 0)),
+        stamp(day(s, 8)),
+        stamp(day(s, 2))
+    );
+    let file = home.join("holidays.ics");
+    let _ = std::fs::write(&file, ics);
+    let _ = std::fs::write(home.join("calendars.txt"), format!("2\tshown\t\t{}\n", file.display()));
+    let _ = std::fs::write(home.join("reminded"), format!("{}", s.now));
+}
+fn iso(d: Date) -> String {
+    crate::base::agenda::iso(d)
+}
+fn agenda_on_disk() -> String {
+    std::fs::read_to_string(crate::os::home().join("agenda.txt")).unwrap_or_default()
+}
+fn titles(s: &Shell) -> Vec<String> {
+    s.diary.book.entries().map(|e| e.title.clone()).collect()
+}
+fn own(s: &Shell, title: &str) -> u32 {
+    s.diary.book.entries().find(|e| e.title == title).map_or(0, |e| e.key)
+}
+fn pointed_at(s: &mut Shell, id: Id) -> bool {
+    let at = mid(s, &id);
+    s.over_hand(Ev::Move, at);
+    at.0 >= 0.0
+}
+fn press_at(s: &mut Shell, at: (f32, f32)) {
+    s.over_hand(Ev::Move, at);
+    s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+}
+fn release_at(s: &mut Shell, at: (f32, f32)) {
+    s.over_hand(Ev::Move, at);
+    s.over_hand(|x, y| Ev::Release(Button::Left, x, y), at);
+}
+/// The time of day now, in minutes.
+fn minute(s: &Shell) -> u16 {
+    (s.now.rem_euclid(86_400) / 60) as u16
 }
 
 fn fits(s: &mut Shell) -> bool {
@@ -3059,6 +3131,596 @@ impl Tour {
                 (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
                 s.planner.timer = None;
                 s.wear(true);
+                s.settle();
+            }),
+            Wait(1500),
+            Check("and then everything is at rest", |s| !s.restless()),
+            Round("calendar"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                as_made(s);
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                s.cpu.set(0.24);
+                s.memory.set(0.42);
+                s.wear(true);
+                diary(s);
+                s.diary_look(true);
+            }),
+            Dress("dusk"),
+            Wait(1200),
+            Part("calendar"),
+            Check("the file and the calendar beside it were read", |s| {
+                !s.diary.kept || s.diary.book.len() == 6 && s.diary.feeds.len() == 1 && s.diary.feeds[0].name == "Team" && s.diary.feeds[0].failed.is_none()
+            }),
+            Check("and the next thing to be woken for is one time", |s| !s.diary.kept || s.diary.next_due.is_some_and(|d| d > s.now)),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot("cal-01-resting"),
+            Check("with no day chosen nothing has taken the song's place", |s| s.diary.chosen.is_none() && s.diary.side.x == 0.0 && !s.spots.iter().any(|p| p.0 == Id::EventField)),
+            Check("there are dots under today", |s| {
+                let today = s.today();
+                let first = today.first_of(0).week_from(s.first_day());
+                let dots = s.day_dots(first);
+                !s.diary.kept || dots[(today.number() - first.number()) as usize][0] > 0
+            }),
+            Check("a day lights up under the pointer", |s| {
+                let id = Id::Day(day(s, 2).number());
+                pointed_at(s, id.clone()) && s.hot == Some(id)
+            }),
+            Wait(300),
+            Shot("cal-02-pointed"),
+            Check("a click chooses it", |s| {
+                let today = s.today();
+                s.poke(&Id::Day(today.number())) && s.diary.chosen == Some(today)
+            }),
+            Wait(90),
+            Shot("cal-03-choosing-mid"),
+            Wait(700),
+            Shot("cal-04-chosen"),
+            Check("and the day says what it holds", |s| {
+                let today = s.today();
+                let lines = s.lines(today);
+                !s.diary.kept || lines.len() >= 4 && lines.iter().any(|l| matches!(l, Line::Task { text, .. } if text.starts_with("pay rent")))
+            }),
+            Check("arrows go from day to day and week to week", |s| {
+                key(s, RIGHT);
+                let one = s.diary.chosen == Some(day(s, 1));
+                key(s, DOWN);
+                let two = s.diary.chosen == Some(day(s, 8));
+                key(s, UP);
+                key(s, LEFT);
+                one && two && s.diary.chosen == Some(s.today())
+            }),
+            Check("Page Down goes a month on, Home back to today", |s| {
+                key(s, NEXT_PAGE);
+                let on = s.month == 1 && s.diary.chosen.is_some_and(|d| d.m != s.today().m);
+                key(s, HOME_KEY);
+                on && s.month == 0 && s.diary.chosen == Some(s.today())
+            }),
+            Check("a day without anything", |s| {
+                let d = day(s, 20);
+                s.choose_day(d);
+                true
+            }),
+            Wait(800),
+            Shot("cal-05-empty"),
+            Now(|s| write(s, "dentist 15:00 with Dr. Lee")),
+            Wait(400),
+            Shot("cal-06-typing"),
+            Check("what was understood is said as it is typed", |s| {
+                let words = s.understood_words();
+                let at = crate::base::date::clock(15 * 3600, s.clock24);
+                words.contains(&at) && s.understood().title == "dentist with Dr. Lee" && s.understood().time == Some((900, None))
+            }),
+            Check("Enter adds it", |s| {
+                key(s, ENTER);
+                s.diary.field.is_empty() && titles(s).contains(&"dentist with Dr. Lee".to_string())
+            }),
+            Wait(900),
+            Shot("cal-07-added"),
+            Check("and it is written down, with the rest as it was", |s| {
+                let line = format!("{} 15:00 dentist with Dr. Lee\n", iso(day(s, 20)));
+                !s.diary.kept || agenda_on_disk().contains(&line) && agenda_on_disk().starts_with("# the tour's own\n")
+            }),
+            Check("a click on it puts it back into the field", |s| {
+                let id = Id::Entry(own(s, "dentist with Dr. Lee"));
+                s.poke(&id) && s.diary.editing.is_some() && s.diary.field.text == "dentist with Dr. Lee 15:00"
+            }),
+            Now(|s| write(s, " remind 30m")),
+            Wait(400),
+            Shot("cal-08-editing"),
+            Check("and Enter changes it", |s| {
+                key(s, ENTER);
+                s.diary.book.entries().any(|e| e.title == "dentist with Dr. Lee" && e.remind == crate::base::agenda::Remind::Before(30))
+                    && s.diary.book.len() == if s.diary.kept { 7 } else { 1 }
+            }),
+            Wait(400),
+            Check("its cross shows under the pointer", |s| {
+                let id = Id::Entry(own(s, "dentist with Dr. Lee"));
+                pointed_at(s, id)
+            }),
+            Wait(400),
+            Shot("cal-09-cross"),
+            Check("and takes it away", |s| {
+                let id = Id::EntryOff(own(s, "dentist with Dr. Lee"));
+                s.poke(&id) && !titles(s).contains(&"dentist with Dr. Lee".to_string())
+            }),
+            Wait(500),
+            Shot("cal-10-bring-back"),
+            Check("Bring back brings it back", |s| s.poke(&Id::BringBack) && titles(s).contains(&"dentist with Dr. Lee".to_string())),
+            Wait(300),
+            Now(|s| {
+                let d = day(s, 1);
+                s.choose_day(d);
+            }),
+            Wait(700),
+            Check("one that comes again is under the pointer", |s| {
+                let row = Id::Entry(own(s, "birthday Ana"));
+                pointed_at(s, row)
+            }),
+            Wait(400),
+            Check("and asks how much of it is to go", |s| {
+                let key = own(s, "birthday Ana");
+                s.poke(&Id::EntryOff(key)) && s.diary.asked == Some(key)
+            }),
+            Wait(400),
+            Shot("cal-11-asked"),
+            Check("this day only", |s| {
+                let key = own(s, "birthday Ana");
+                let tomorrow = day(s, 1);
+                s.poke(&Id::ThisDay(key)) && s.diary.book.get(key).is_some_and(|e| e.not == [tomorrow])
+            }),
+            Wait(400),
+            Check("and back", |s| s.poke(&Id::BringBack) && s.diary.book.entries().any(|e| e.title == "birthday Ana" && e.not.is_empty())),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(500),
+            Now(|s| {
+                s.event(Ev::Leave);
+                let from = mid(s, &Id::Entry(own(s, "lunch with Ana")));
+                press_at(s, from);
+                s.over_hand(Ev::Move, (from.0 + 30.0, from.1 + 4.0));
+                let to = mid(s, &Id::Day(day(s, 2).number()));
+                s.over_hand(Ev::Move, to);
+            }),
+            Wait(300),
+            Shot("cal-12-dragging"),
+            Check("an event pulled to another day goes there", |s| {
+                let to = mid(s, &Id::Day(day(s, 2).number()));
+                release_at(s, to);
+                let moved = s.diary.book.entries().any(|e| e.title == "lunch with Ana" && e.date == day(s, 2));
+                !s.diary.kept || moved && s.diary.chosen == Some(day(s, 2)) && s.diary.undo.as_ref().is_some_and(|u| u.1 == "Undo")
+            }),
+            Wait(600),
+            Check("and Undo takes it back", |s| !s.diary.kept || s.poke(&Id::BringBack) && s.diary.book.entries().any(|e| e.title == "lunch with Ana" && e.date == s.today())),
+            Now(|s| {
+                key(s, ESCAPE);
+                s.event(Ev::Leave);
+            }),
+            Wait(500),
+            Check("Escape lets the day go", |s| s.diary.chosen.is_none() && s.open == Some(Panel::Home)),
+            Now(|s| {
+                let (a, b) = (mid(s, &Id::Day(day(s, 1).number())), mid(s, &Id::Day(day(s, 12).number())));
+                press_at(s, a);
+                s.over_hand(Ev::Move, (a.0 + 20.0, a.1));
+                s.over_hand(Ev::Move, b);
+                release_at(s, b);
+            }),
+            Wait(800),
+            Shot("cal-13-span"),
+            Check("a pull across days marks them and counts them", |s| s.diary.span() == Some((day(s, 1), day(s, 12)))),
+            Check("and an event can be made for them", |s| {
+                let done = s.poke(&Id::SpanAdd);
+                write(s, "trip");
+                key(s, ENTER);
+                done && s.diary.book.entries().any(|e| e.title == "trip" && e.date == day(s, 1) && e.last == day(s, 12))
+            }),
+            Wait(600),
+            Shot("cal-13b-span-added"),
+            Check("Shift marks from the chosen day with the arrows too", |s| {
+                s.unchoose();
+                let today = s.today();
+                s.choose_day(today);
+                s.diary.other = Some(day(s, 3));
+                s.diary.span() == Some((today, day(s, 3)))
+            }),
+            Now(|s| {
+                s.unchoose();
+                s.poke(&Id::MonthName);
+            }),
+            Wait(90),
+            Shot("cal-14-zoom-mid"),
+            Wait(700),
+            Shot("cal-15-months"),
+            Check("the name of the month leads out to the months", |s| {
+                s.diary.level == 1 && s.spots.iter().any(|p| p.0 == Id::Cell(11)) && !s.spots.iter().any(|p| matches!(p.0, Id::Day(_)))
+            }),
+            Check("arrows move among them", |s| {
+                let was = s.month;
+                key(s, RIGHT);
+                let one = s.month == was + 1;
+                key(s, LEFT);
+                one && s.month == was
+            }),
+            Check("and once more to the years", |s| s.poke(&Id::MonthName) && s.diary.level == 2),
+            Wait(700),
+            Shot("cal-16-years"),
+            Check("a year leads back to its months", |s| {
+                let year = s.today().y;
+                let k = (year + 1).rem_euclid(12) as usize;
+                s.poke(&Id::Cell(k)) && s.diary.level == 1 && s.shown_month().y == year - year.rem_euclid(12) + k as i32
+            }),
+            Wait(600),
+            Check("and a month to its days", |s| s.poke(&Id::Cell(2)) && s.diary.level == 0 && s.shown_month().m == 3),
+            Wait(700),
+            Shot("cal-17-other-month"),
+            Check("Today shows only then, and leads back", |s| s.poke(&Id::ToToday) && s.month == 0),
+            Wait(700),
+            Check("and is gone", |s| !s.spots.iter().any(|p| p.0 == Id::ToToday)),
+            Check("the wheel turns the months", |s| {
+                let at = mid(s, &Id::Day(s.today().number()));
+                let k = s.monitor.scale;
+                s.event(Ev::Wheel(-120, (at.0 * k) as i32, (at.1 * k) as i32));
+                s.month == 1
+            }),
+            Wait(700),
+            Check("and Today leads back again", |s| s.poke(&Id::ToToday) && s.month == 0),
+            Now(|s| {
+                let was = s.prefs.clone();
+                (s.prefs.first_day, s.prefs.week_numbers, s.prefs.weekend) = (crate::prefs::FirstDay::Saturday, true, true);
+                s.apply(&was);
+            }),
+            Wait(900),
+            Shot("cal-18-weeks-saturday"),
+            Check("a week that begins on Saturday", |s| {
+                let today = s.today();
+                let first = today.first_of(0).week_from(s.first_day());
+                s.first_day() == 5 && first.weekday() == 5 && s.spots.iter().any(|p| p.0 == Id::Day(first.number()))
+            }),
+            Now(|s| {
+                let was = s.prefs.clone();
+                (s.prefs.first_day, s.prefs.weekend, s.prefs.month_size) = (crate::prefs::FirstDay::Monday, false, crate::prefs::MonthSize::Large);
+                s.apply(&was);
+            }),
+            Wait(900),
+            Shot("cal-19-large"),
+            Check("large is larger, and fits", |s| s.home_size().0 > HOME_W && s.home_size().0 < s.g.w - 40.0 && s.takes(s.g.w / 2.0, s.bar() + s.home_size().1 - 6.0)),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(800),
+            Shot("cal-20-large-chosen"),
+            Now(|s| {
+                key(s, TAB);
+            }),
+            Wait(600),
+            Shot("cal-21-large-list"),
+            Check("beside the list the song has its place again", |s| s.planner.page == 1 && s.diary.side.x == 0.0 && !s.spots.iter().any(|p| p.0 == Id::EventField)),
+            Now(|s| key(s, TAB)),
+            Wait(600),
+            Shot("cal-22-large-timer"),
+            Now(|s| {
+                key(s, TAB);
+                let was = s.prefs.clone();
+                s.prefs.month_size = crate::prefs::MonthSize::Compact;
+                (s.prefs.week_numbers, s.prefs.zone, s.prefs.zone_name) = (false, "Tokyo Standard Time".into(), "Tokyo".into());
+                s.apply(&was);
+                s.unchoose();
+            }),
+            Wait(900),
+            Shot("cal-23-zone"),
+            Check("the clock of another zone stands under ours", |s| s.there().is_some_and(|t| t.0 == "Tokyo") && s.zone_room() > 0.0),
+            Music(true),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(900),
+            Shot("cal-24-music-chosen"),
+            Check("with music the song is made small, and nothing moves unseen", |s| {
+                !s.waving() && !s.song_alone() && [Id::Previous, Id::Play, Id::Next].iter().all(|id| s.spots.iter().any(|p| p.0 == *id)) && !s.spots.iter().any(|p| p.0 == Id::Seek)
+            }),
+            Check("Escape gives the song its place back", |s| {
+                key(s, ESCAPE);
+                s.diary.chosen.is_none()
+            }),
+            Wait(900),
+            Shot("cal-25-music-again"),
+            Check("and it waves again", |s| s.waving() && s.spots.iter().any(|p| p.0 == Id::Seek)),
+            Music(false),
+            Now(|s| {
+                let was = s.prefs.clone();
+                s.prefs.zone.clear();
+                s.apply(&was);
+                s.show(None);
+            }),
+            Wait(600),
+            Part("search"),
+            Now(|s| {
+                s.show(Some(Panel::Start));
+                ask(s, "dentist tomorrow 15:00");
+            }),
+            Wait(500),
+            Check("without a first word nothing is guessed", |s| !s.hits.iter().any(|h| matches!(h.what, What::Event(_)))),
+            Now(|s| ask(s, "event dentist tomorrow 15:00")),
+            Wait(600),
+            Shot("cal-26-search"),
+            Check("with one it is offered first", |s| s.hits.first().is_some_and(|h| matches!(h.what, What::Event(_)))),
+            Check("and added", |s| {
+                key(s, ENTER);
+                s.open.is_none() && s.diary.book.entries().any(|e| e.title == "dentist" && e.date == day(s, 1) && e.time == Some((900, None)))
+            }),
+            Wait(900),
+            Shot("cal-27-added-from-search"),
+            Wait(4000),
+            Part("reminder"),
+            Now(|s| {
+                let mut e = crate::base::agenda::Entry::new("stretch your legs", s.today());
+                e.time = Some((minute(s), None));
+                e.remind = crate::base::agenda::Remind::Before(0);
+                s.diary.book.add(e);
+                s.diary.told = s.now - 120;
+                s.diary.next_due = Some(s.now);
+            }),
+            Wait(1500),
+            Shot("cal-28-reminder"),
+            Check("a reminder hangs from the bar", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title == "stretch your legs" && n.0.source.starts_with(crate::agenda::REMIND))),
+            Check("Later puts it off ten minutes", |s| s.poke(&Id::Later) && s.whole.now.is_none() && s.diary.later.len() == 1 && s.diary.later[0].0 == s.now + 600),
+            Wait(400),
+            Now(|s| {
+                s.diary.later.clear();
+                let y = s.today().plus(-1);
+                for (title, at) in [("water the plants", 600), ("call Ana", 660)] {
+                    let mut e = crate::base::agenda::Entry::new(title, y);
+                    e.time = Some((at, None));
+                    s.diary.book.add(e);
+                }
+                s.diary.told = s.now - 2 * 86_400;
+                s.diary.next_due = Some(s.now);
+            }),
+            Wait(1500),
+            Shot("cal-29-missed"),
+            Check("what was missed is told once, together", |s| {
+                s.whole.now.as_ref().is_some_and(|n| n.0.title.ends_with("reminders while you were away") && n.0.body.contains("water the plants")) && s.now - s.diary.told < 4
+            }),
+            Check("a click on it opens the calendar", |s| s.poke(&Id::News) && s.open == Some(Panel::Home) && s.diary.chosen == Some(s.today().plus(-1))),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(600),
+            Check("under do not disturb it only waits in the list", |s| {
+                let mut e = crate::base::agenda::Entry::new("quiet one", s.today());
+                (e.time, e.remind) = (Some((minute(s), None)), crate::base::agenda::Remind::Before(0));
+                s.diary.book.add(e);
+                s.diary.told = s.now - 120;
+                s.remind_now(true);
+                s.whole.now.is_none() && s.whole.news.first().is_some_and(|n| n.title == "quiet one")
+            }),
+            Now(|s| {
+                s.clear_news();
+                // Or what has just begun would be said before what is coming.
+                for gone in ["stretch your legs", "quiet one"] {
+                    let key = own(s, gone);
+                    s.diary.book.remove(key);
+                }
+                let was = s.prefs.clone();
+                s.prefs.next_event = true;
+                let mut e = crate::base::agenda::Entry::new("Dentist", crate::base::date::Date::of(s.now + 1200));
+                e.time = Some((((s.now + 1200).rem_euclid(86_400) / 60) as u16, None));
+                s.diary.book.add(e);
+                s.apply(&was);
+            }),
+            Wait(1200),
+            Shot("cal-30-next-in-bar"),
+            Check("the pill says what begins soon", |s| s.diary.near.as_ref().is_some_and(|n| n.0.starts_with("Dentist in ")) && s.spots.iter().any(|p| p.0 == Id::NearEvent)),
+            Check("a click there opens its day", |s| s.poke(&Id::NearEvent) && s.open == Some(Panel::Home) && s.diary.chosen.is_some()),
+            Wait(600),
+            Now(|s| {
+                s.show(None);
+                let was = s.prefs.clone();
+                s.prefs.next_event = false;
+                s.apply(&was);
+            }),
+            Wait(600),
+            Check("a right click on the time is for a new event", |s| {
+                let at = mid(s, &Id::Island);
+                click_at(s, (at.0 - 30.0, at.1), Button::Right);
+                s.open == Some(Panel::Home) && s.diary.chosen == Some(s.today())
+            }),
+            Wait(600),
+            Now(|s| s.show(None)),
+            Wait(3000),
+            Check("at rest nothing runs, and what others hold is let go", |s| {
+                s.tidy();
+                !s.busy() && !s.restless() && s.diary.feeds.iter().all(|f| f.cal.is_none() || !s.diary.kept)
+            }),
+            Part("unreadable"),
+            Now(|s| {
+                if s.diary.kept {
+                    let _ = std::fs::write(crate::os::home().join("agenda.txt"), "x".repeat(300 << 10));
+                }
+                s.show(Some(Panel::Home));
+            }),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+                write(s, "lost? 17:00");
+                key(s, ENTER);
+            }),
+            Wait(1500),
+            Shot("cal-31-unreadable"),
+            Check("a file that cannot be read is not written over", |s| !s.diary.kept || s.diary.unread && agenda_on_disk().len() == 300 << 10),
+            Now(|s| {
+                if s.diary.kept {
+                    let _ = std::fs::write(crate::os::home().join("agenda.txt"), format!("{} 09:00 put right by hand\n", iso(s.today())));
+                }
+                s.show(None);
+            }),
+            Wait(600),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(1500),
+            Check("and once it can, what was added goes after what is in it", |s| {
+                !s.diary.kept || agenda_on_disk() == format!("{a} 09:00 put right by hand\n{a} 17:00 lost?\n", a = iso(s.today()))
+            }),
+            Part("calendar settings"),
+            Now(|s| {
+                let mut bad = s.diary.feeds.first().cloned();
+                if let Some(f) = &mut bad {
+                    f.source = crate::os::feeds::Source::Web("https://calendar.example.org/private-SECRET/basic.ics".into());
+                    (f.name, f.colour, f.failed, f.cal, f.fetched) = ("Holidays".into(), 3, Some(crate::os::feeds::NOT_REACHED), None, 0);
+                }
+                s.diary.feeds.extend(bad);
+                s.touch();
+            }),
+            Wait(600),
+            Shot("cal-31b-failed-subscription"),
+            Now(|s| {
+                s.show(None);
+                s.diary.kept = false;
+                s.quick(Page::Calendar);
+            }),
+            Wait(900),
+            Shot("cal-32-settings"),
+            Check("the page is as deep as it says", fits),
+            Check("and inside the panel", inside_the_panel),
+            Now(|s| {
+                s.page_up.go(2000.0);
+                s.page_up.set((s.page_h(Page::Calendar) - s.quick_h()).max(0.0));
+                s.touch();
+            }),
+            Wait(600),
+            Shot("cal-33-settings-calendars"),
+            Check("an address is never shown whole", |s| s.diary.feeds.iter().all(|f| !f.source.shown().contains("SECRET") && !f.called().contains("SECRET"))),
+            Check("a calendar can be hidden", |s| {
+                let hidden = |s: &Shell| s.diary.feeds.first().is_some_and(|f| f.hidden);
+                s.poke(&Id::FeedShow(0)) && hidden(s) && s.poke(&Id::FeedShow(0)) && !hidden(s)
+            }),
+            Check("its colour changed", |s| {
+                let was = s.diary.feeds.first().map_or(0, |f| f.colour);
+                s.poke(&Id::FeedColour(0)) && s.diary.feeds.first().is_some_and(|f| f.colour != was)
+            }),
+            Check("and it can be taken away", |s| {
+                let many = s.diary.feeds.len();
+                s.poke(&Id::FeedOff(many - 1)) && s.diary.feeds.len() == many - 1
+            }),
+            Wait(600),
+            Check("a right click on the time offers the settings of the calendar too", |s| {
+                s.show(None);
+                s.clock_deed(3);
+                s.open == Some(Panel::Quick) && s.page == Page::Calendar
+            }),
+            Wait(900),
+            Check("a wrong address is said to be one", |s| {
+                s.poke(&Id::FeedField);
+                write(s, "http://example.org/x.ics");
+                key(s, ENTER);
+                s.diary.said == Some("Only https addresses") && s.diary.feeds.len() == 1
+            }),
+            Now(|s| {
+                key(s, ESCAPE);
+                s.page_up.set(((s.page_h(Page::Calendar) - s.quick_h()).max(0.0) - 120.0).max(0.0));
+                s.touch();
+            }),
+            Wait(400),
+            Check("a city is found by its letters", |s| {
+                s.poke(&Id::ZoneField);
+                write(s, "tok");
+                true
+            }),
+            Wait(700),
+            Shot("cal-34-zone-typed"),
+            Check("Enter takes the first", |s| {
+                key(s, ENTER);
+                s.prefs.zone == "Tokyo Standard Time" && s.prefs.zone_name == "Tokyo"
+            }),
+            Wait(400),
+            Check("and the cross takes it away", |s| s.poke(&Id::ZoneOff) && s.prefs.zone.is_empty()),
+            Now(|s| {
+                s.show(None);
+                s.diary.kept = std::env::var_os("SUAVE_HOME").is_some();
+                s.diary.feeds.clear();
+                diary(s);
+                s.diary.later.clear();
+                s.clear_news();
+                s.diary_look(false);
+                s.wear(false);
+            }),
+            Part("calendar light"),
+            Dress("tide"),
+            Wait(900),
+            Now(|s| {
+                s.show(Some(Panel::Home));
+            }),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(900),
+            Shot("cal-35-light"),
+            Now(|s| {
+                s.unchoose();
+            }),
+            Wait(900),
+            Shot("cal-36-light-month"),
+            Now(|s| {
+                s.poke(&Id::MonthName);
+            }),
+            Wait(700),
+            Shot("cal-37-light-months"),
+            Now(|s| {
+                s.show(None);
+                s.wear(true);
+                let was = s.prefs.clone();
+                s.prefs.material = Material::Glass;
+                s.apply(&was);
+            }),
+            Dress("moss"),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(900),
+            Shot("cal-38-glass"),
+            // As on a screen of 1280 by 720.
+            Now(|s| {
+                s.show(None);
+                as_made(s);
+                (s.g.w, s.g.h) = (1280.0, 720.0);
+                s.settle();
+            }),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+            }),
+            Wait(900),
+            Shot("cal-39-small"),
+            Now(|s| {
+                let was = s.prefs.clone();
+                (s.prefs.month_size, s.prefs.week_numbers) = (crate::prefs::MonthSize::Large, true);
+                s.apply(&was);
+            }),
+            Wait(900),
+            Shot("cal-40-small-large"),
+            Check("both sizes fit a small screen", |s| s.home_size().0 < s.g.w - 40.0 && s.bar() + s.home_size().1 < s.g.h - 80.0),
+            Now(|s| {
+                s.show(None);
+                as_made(s);
+                (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
                 s.settle();
             }),
             Wait(1500),
