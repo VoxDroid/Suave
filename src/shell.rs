@@ -1,10 +1,12 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod dock;
 pub mod overview;
+use crate::agenda::{self, Diary};
 use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
 use crate::base::find::{address, score};
+use crate::base::phrase;
 use crate::base::rect::Rect;
 use crate::base::sum;
 use crate::base::{clockwork, todo};
@@ -117,13 +119,14 @@ pub enum Page {
     // The other pages of the settings.
     Bar,
     Dock,
+    Calendar,
     Search,
     Notes,
     Desks,
 }
 impl Page {
     /// The pages of the settings, in the order they are listed.
-    pub const SETTINGS: [Page; 7] = [Page::Look, Page::Bar, Page::Dock, Page::Search, Page::Notes, Page::Desks, Page::About];
+    pub const SETTINGS: [Page; 8] = [Page::Look, Page::Bar, Page::Dock, Page::Calendar, Page::Search, Page::Notes, Page::Desks, Page::About];
     /// Its place in that list.
     pub fn setting(self) -> Option<usize> {
         Page::SETTINGS.iter().position(|p| *p == self)
@@ -241,6 +244,39 @@ pub enum Id {
     Hibernate,
     /// Pick a colour from the screen.
     Pick,
+    /// A day of the calendar, by how many days it is after 1970; the name of the month, which leads out to the months and
+    /// years; one of those; the way back to today; and the cross that lets the chosen day go.
+    Day(i64),
+    MonthName,
+    Cell(usize),
+    ToToday,
+    DayClose,
+    /// One's own event of the chosen day, its cross, and the answers to how much of a repeated one is to go.
+    Entry(u32),
+    EntryOff(u32),
+    ThisDay(u32),
+    AllDays(u32),
+    KeepIt,
+    /// Another line of that day, by its place; the button with its web address; a task there.
+    Line(usize),
+    Link(usize),
+    DayTask(u32),
+    EventField,
+    BringBack,
+    SpanAdd,
+    /// On a reminder.
+    Later,
+    /// What the pill says of the next event.
+    NearEvent,
+    /// The calendars of others in the settings, and the clock of another zone.
+    FeedShow(usize),
+    FeedColour(usize),
+    FeedOff(usize),
+    FeedField,
+    FeedFile,
+    ZoneField,
+    ZonePick(usize),
+    ZoneOff,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -253,6 +289,8 @@ pub enum What {
     Timer(u32),
     Stopwatch,
     Todo(String),
+    /// The words of an event, as typed.
+    Event(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -361,6 +399,7 @@ pub struct Shell {
     pub news_in: Spring,
     pub sheet: Sheet,
     pub planner: Planner,
+    pub diary: Diary,
     pub ending: Ending,
     /// A tour asked for the loupe; it never takes the screen.
     pub picking: bool,
@@ -595,6 +634,7 @@ impl Shell {
             news_in: part(0.0),
             sheet: Sheet::default(),
             planner: Planner::new(!discreet),
+            diary: Diary::new(!discreet),
             ending: Ending::default(),
             picking: false,
             whole: Whole { on: whole, ..Default::default() },
@@ -709,6 +749,10 @@ impl Shell {
         s.sys.measure(s.prefs.meters || s.prefs.memory);
         s.bar_in.go(1.0);
         s.begin_whole();
+        if s.diary.kept {
+            // Read once, so that the next reminder is known, and what was missed is told.
+            s.diary_look(true);
+        }
         s.choose_glass();
         s.glass.set(s.glass.goal);
         s.look();
@@ -744,7 +788,8 @@ impl Shell {
             .chain(self.hand_back)
             .chain(self.metered().then_some(self.measure_at))
             .chain(self.dock_due())
-            .chain(self.planner_due(now));
+            .chain(self.planner_due(now))
+            .chain(self.diary_due(now));
         for t in times {
             left = left.min(t.saturating_duration_since(now));
         }
@@ -798,6 +843,7 @@ impl Shell {
         self.newer_tick(now);
         self.dock_tick(now);
         self.planner_tick(now);
+        self.diary_tick(now);
         if self.renew.is_some_and(|t| t <= now) {
             self.renew = None;
             self.rebuild();
@@ -890,7 +936,11 @@ impl Shell {
     }
     /// The line of the song waves while it can be seen.
     pub fn waving(&self) -> bool {
-        self.open == Some(Panel::Home) && self.track.as_ref().is_some_and(|t| t.playing)
+        self.open == Some(Panel::Home) && !self.song_covered() && self.track.as_ref().is_some_and(|t| t.playing)
+    }
+    /// Has what the chosen day holds taken the place of the song?
+    fn song_covered(&self) -> bool {
+        self.diary.side.goal > 0.0
     }
     /// The icons of the dock grow towards the pointer.
     pub fn swell(&mut self) {
@@ -984,6 +1034,7 @@ impl Shell {
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
                 .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
                 .chain([&self.music_in])
+                .chain(self.diary.springs())
                 .chain(self.mark.iter().flatten())
                 .chain(self.anims.values())
                 .chain(self.planner.rows.values())
@@ -999,13 +1050,15 @@ impl Shell {
     }
     /// Is the panel of the song open and still? Nothing comes to lie on it, so its spectrum and its line can be painted by themselves.
     pub(crate) fn song_alone(&self) -> bool {
-        self.home_in.x == 1.0 && self.open == Some(Panel::Home)
+        self.home_in.x == 1.0 && self.open == Some(Panel::Home) && self.diary.side.x == 0.0 && !self.song_covered()
     }
     /// Can the picture stay as it is but for the music and the two rings?
     fn is_quiet(&self) -> bool {
         let panel = self.song_alone();
+        // With the song covered nothing in the panel moves with the music either.
+        let covered = self.home_in.x == 1.0 && self.open == Some(Panel::Home) && self.diary.side.x == 1.0 && !self.diary.side.moving();
         // As a liquid the music moves the edge of everything, but not while the panel is out.
-        let small = panel || self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
+        let small = panel || covered || self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
         // The song and the switcher come down over what stands in the bar: painted by itself, it would lie on top of them.
         let over = self.song_in.x > 0.0 || self.switch_in.x > 0.0;
         !self.busy() && !over && (panel || !self.waving()) && (small || !self.levels.iter().any(|s| s.moving()))
@@ -1080,6 +1133,7 @@ impl Shell {
         ];
         for s in springs
             .into_iter()
+            .chain(self.diary.springs_mut())
             .chain(self.dock.springs_mut())
             .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
@@ -1146,6 +1200,7 @@ impl Shell {
     }
     /// Things have come to rest: what only stands by to be quick again goes.
     pub fn tidy(&mut self) {
+        self.diary_rest();
         // Somebody who stops typing for a moment has not left: what an open panel shows stays on the card.
         if self.open.is_none() {
             self.icons.values_mut().flatten().for_each(Kept::let_go);
@@ -1219,7 +1274,7 @@ impl Shell {
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
-                Page::Look | Page::Bar | Page::Dock | Page::Search | Page::Notes | Page::Desks | Page::About => self.settings_h(p),
+                Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::About => self.settings_h(p),
             }
     }
     pub fn quick_h(&self) -> f32 {
@@ -1250,6 +1305,12 @@ impl Shell {
     }
     /// Send every part of the shape where it belongs now.
     pub fn settle(&mut self) {
+        // The chosen day takes the place of the song.
+        let beside = self.on_calendar() && self.diary.chosen.is_some();
+        if beside != self.song_covered() {
+            self.diary.side.go(beside as u8 as f32);
+            self.hear();
+        }
         let is = |p| if self.open == Some(p) { 1.0 } else { 0.0 };
         let (home, quick, start) = (is(Panel::Home), is(Panel::Quick), is(Panel::Start));
         let switch = self.whole.seen().map(|s| (s.all.clone(), s.at));
@@ -1274,7 +1335,7 @@ impl Shell {
         let (w, d) = if choosing {
             (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H - BAR)
         } else if home > 0.0 {
-            (HOME_W, HOME_H)
+            self.home_size()
         } else if sheet > 0.0 {
             (self.sheet_w(), self.sheet_h())
         } else if session > 0.0 {
@@ -1337,10 +1398,11 @@ impl Shell {
         let k = self.monitor.scale;
         let (w, h) = (self.g.w, self.g.h);
         let (side, deep) = (self.prefs.frame, self.dock_h());
+        let home = self.home_size();
         let mut v = vec![(0.0, 0.0, w, BAR)];
         let mut mid = |w_: f32, y0: f32, y1: f32| v.push(((w - w_) / 2.0, y0, (w + w_) / 2.0, y1));
         match self.open {
-            Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
+            Some(Panel::Home) => mid(home.0, 0.0, BAR + home.1),
             Some(Panel::Start) => mid(self.start_wide(), h - side - self.start_h(), h),
             Some(Panel::Sheet) => mid(self.sheet_w(), 0.0, BAR + self.sheet_h()),
             Some(Panel::Session) => mid(self.session_w(), 0.0, BAR + self.session_h()),
@@ -1418,6 +1480,9 @@ impl Shell {
         if was == Some(Panel::Home) && p != was {
             self.planner_turn(false);
         }
+        if was == Some(Panel::Quick) && p != was {
+            self.diary.typing = None;
+        }
         self.open = p;
         self.seek = None;
         self.settings.typing = false;
@@ -1461,6 +1526,7 @@ impl Shell {
                 self.month = 0;
                 self.want_list();
                 self.planner_turn(true);
+                self.diary_turn(true);
             }
             Some(Panel::Sheet) => self.sheet_open(),
             Some(Panel::Session) => self.session_open(),
@@ -1787,6 +1853,10 @@ impl Shell {
     fn rank(&mut self, q: &str) {
         let mut out = vec![];
         // What is asked of Suave itself comes first.
+        if let Some(text) = phrase::asked(q) {
+            let title = self.event_words(text);
+            out.push(Hit { title, note: "Calendar".into(), what: What::Event(text.into()) });
+        }
         if let Some(text) = todo::asked(q) {
             out.push(Hit { title: format!("Add to the list: {text}"), note: "To do".into(), what: What::Todo(text.into()) });
         }
@@ -1819,7 +1889,7 @@ impl Shell {
     fn pick(&mut self, i: usize) {
         let Some(h) = self.hits.get(i).cloned() else { return };
         // Whatever is started may only come to the front while the keyboard is still ours to give.
-        let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_));
+        let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_) | What::Event(_));
         self.turn(None, ours);
         if !ours {
             if self.over.is_some() {
@@ -1841,6 +1911,10 @@ impl Shell {
             }
             What::Timer(secs) => self.start_timer(secs),
             What::Stopwatch => self.start_stopwatch(),
+            What::Event(text) => match self.add_event(&text) {
+                Some(said) => self.say("Calendar", agenda::ADDED, "Added to your calendar", &said, 4),
+                None => self.say("Calendar", agenda::ADDED, "Not added", "Give it a name: event dentist 15:00", 4),
+            },
             What::Todo(text) => {
                 if self.add_task(&text) {
                     self.say("To do", planner::LISTED, "Added to your list", &text, 3);
@@ -1891,6 +1965,7 @@ impl Shell {
                     self.down = None;
                     self.planner.grab = None;
                     self.planner.reflow();
+                    self.diary_let_go();
                     self.dirty = true;
                     self.dock_let_go();
                 }
@@ -1907,6 +1982,8 @@ impl Shell {
                 if b == Button::Left {
                     match self.down.clone() {
                         Some(Id::Dock(app)) => self.dock_press(&app),
+                        Some(Id::Day(_)) => self.day_press(),
+                        Some(Id::Entry(k)) => self.entry_press(k),
                         Some(Id::Task(k)) => {
                             if let Some(r) = self.spots.iter().rev().find(|s| s.0 == Id::Task(k)).map(|s| s.1) {
                                 self.planner_press(k, at(x, y).1, r);
@@ -1936,7 +2013,7 @@ impl Shell {
                     self.turn(None, true);
                 }
                 // The end of a pull is no click.
-                if self.planner_drop() {
+                if self.diary_drop() || self.planner_drop() {
                 } else if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
                     if let Some(t) = &mut self.track {
                         (t.position, t.at) = (v as f64 * t.length, Instant::now());
@@ -1946,6 +2023,8 @@ impl Shell {
                     match (b, id) {
                         (Button::Left, id) if !matches!(id, Id::Tray(_)) => self.act(id),
                         (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
+                        // Here a menu for the bar can take over: see `agenda::CLOCK_DEEDS`. Until then, a new event.
+                        (Button::Right, Id::Island) => self.clock_deed(2),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -1982,10 +2061,9 @@ impl Shell {
                 self.wheel -= clicks * 120;
                 match self.under() {
                     Some(Id::Status(Page::Sound) | Id::Volume | Id::Mute) => self.volume_by(part * 0.04),
-                    Some(Id::Month | Id::MonthOn | Id::MonthBack) => {
-                        if clicks != 0 {
-                            self.turn_month(-clicks);
-                        }
+                    Some(Id::Month | Id::MonthOn | Id::MonthBack | Id::MonthName | Id::ToToday | Id::Day(_) | Id::Cell(_)) => self.diary_wheel(clicks),
+                    Some(Id::Entry(_) | Id::EntryOff(_) | Id::Line(_) | Id::Link(_) | Id::DayTask(_) | Id::ThisDay(_) | Id::AllDays(_) | Id::KeepIt | Id::DayClose) => {
+                        self.lines_wheel(part, self.diary.most)
                     }
                     Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone) => self.planner_wheel(part, clicks),
@@ -2014,6 +2092,9 @@ impl Shell {
                     self.address_type(c);
                 }
                 self.planner_type(c);
+                if self.open == Some(Panel::Quick) && self.page == Page::Calendar {
+                    self.calendar_field(Some(c), None);
+                }
                 if self.open == Some(Panel::Start) && !c.is_control() {
                     self.deeds(None);
                     self.query.insert(&c.to_string());
@@ -2071,7 +2152,7 @@ impl Shell {
         let Some((x, y)) = self.mouse else { return false };
         let (w, h) = (self.g.w, self.g.h);
         match self.open {
-            Some(Panel::Home) => (x - w / 2.0).abs() < HOME_W / 2.0 && y < BAR + HOME_H,
+            Some(Panel::Home) => (x - w / 2.0).abs() < self.home_size().0 / 2.0 && y < BAR + self.home_size().1,
             Some(Panel::Quick) => x > w - self.prefs.frame - self.page.wide() && y > BAR && y < BAR + self.quick_h(),
             Some(Panel::Start) => (x - w / 2.0).abs() < self.start_wide() / 2.0 && y > h - self.prefs.frame - self.start_h(),
             Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
@@ -2139,6 +2220,9 @@ impl Shell {
     fn drag(&mut self) {
         if let (Some(Id::Task(_)), Some((_, y))) = (&self.down, self.mouse) {
             return self.planner_drag(y);
+        }
+        if self.diary_drag() {
+            return;
         }
         let (Some(id), Some((x, _))) = (self.down.clone(), self.mouse) else { return };
         let Some((_, a, b)) = self.tracks.iter().find(|t| t.0 == id).cloned() else { return };
@@ -2230,6 +2314,13 @@ impl Shell {
                 self.planner.field = Field::default();
                 return self.touch();
             }
+            if self.diary_escape() {
+                return;
+            }
+            if self.open == Some(Panel::Quick) && self.diary.typing.is_some() {
+                self.diary.typing = None;
+                return self.touch();
+            }
             return self.show(None);
         }
         if self.open == Some(Panel::Menu) {
@@ -2240,6 +2331,9 @@ impl Shell {
         }
         if self.open == Some(Panel::Quick) && self.settings.typing {
             return self.address_key(k, ctrl, shift);
+        }
+        if self.open == Some(Panel::Quick) && self.page == Page::Calendar {
+            return self.calendar_field(None, Some((k, ctrl, shift)));
         }
         if self.open == Some(Panel::Home) {
             return self.planner_key(k, ctrl, shift);
@@ -2396,9 +2490,35 @@ impl Shell {
                 self.hear();
             }
             Id::Next => media(media::Cmd::Next),
-            Id::MonthBack => self.turn_month(-1),
-            Id::MonthOn => self.turn_month(1),
-            Id::Month => self.turn_month(-self.month),
+            Id::MonthBack => self.diary_wheel(1),
+            Id::MonthOn => self.diary_wheel(-1),
+            Id::Month => {}
+            Id::Day(_)
+            | Id::MonthName
+            | Id::Cell(_)
+            | Id::ToToday
+            | Id::DayClose
+            | Id::Entry(_)
+            | Id::EntryOff(_)
+            | Id::ThisDay(_)
+            | Id::AllDays(_)
+            | Id::KeepIt
+            | Id::Line(_)
+            | Id::Link(_)
+            | Id::DayTask(_)
+            | Id::EventField
+            | Id::BringBack
+            | Id::SpanAdd
+            | Id::Later
+            | Id::NearEvent
+            | Id::FeedShow(_)
+            | Id::FeedColour(_)
+            | Id::FeedOff(_)
+            | Id::FeedField
+            | Id::FeedFile
+            | Id::ZoneField
+            | Id::ZonePick(_)
+            | Id::ZoneOff => self.diary_act(&id),
             Id::Wifi => {
                 if let Some(on) = &mut self.net.wifi {
                     *on = !*on;
@@ -2557,7 +2677,7 @@ impl Shell {
         self.say("Colour picker", planner::PICKED, &title, &format!("red {}, green {}, blue {}", c[0], c[1], c[2]), 4);
     }
 
-    fn settings(&mut self, what: &'static str) {
+    pub(crate) fn settings(&mut self, what: &'static str) {
         self.turn(None, false);
         window::allow();
         os::open(what);
@@ -2606,7 +2726,7 @@ impl Shell {
         self.dirty = true;
     }
     /// Nobody looks: the display is off, or the session is locked.
-    fn unseen(&self) -> bool {
+    pub(crate) fn unseen(&self) -> bool {
         (self.asleep || self.locked) && !self.discreet
     }
     /// Not on the screen at all, so nothing needs to be drawn anew.
@@ -2620,7 +2740,7 @@ impl Shell {
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
-        let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || self.open == Some(Panel::Home));
+        let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || self.open == Some(Panel::Home) && !self.song_covered());
         self.music_in.go(on as u8 as f32);
         if on != self.listening {
             self.listening = on;
@@ -2744,6 +2864,13 @@ impl Shell {
             }
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
             Msg::Notes(text) => self.list_read(text),
+            Msg::Diary(found) => self.diary_read(*found),
+            Msg::Fetched(got) => self.diary_fetched(*got),
+            Msg::Zones(all) => {
+                self.diary.choices = all;
+                self.settle();
+            }
+            Msg::Chosen(path) => self.file_chosen(path),
             Msg::Picked(found) => self.picked(found),
             Msg::Hibernate(can) => {
                 self.ending.hibernate = Some(can);
@@ -2911,6 +3038,7 @@ impl Shell {
         }
         apps::finish_pins();
         self.planner_close();
+        self.diary_close();
         self.sys.listen(false);
         self.end_whole();
         self.edge = None;

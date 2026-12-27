@@ -35,8 +35,8 @@ const FOLDER: &str = "suave-update-";
 const DAY: i64 = 86_400;
 
 const UNREACHED: &str = "GitHub could not be reached.";
-const SLOW: &str = "GitHub took too long to answer.";
-const NONE: &str = "There is no finished release to fetch.";
+pub(crate) const SLOW: &str = "GitHub took too long to answer.";
+pub(crate) const NONE: &str = "There is no finished release to fetch.";
 const ODD: &str = "GitHub gave an answer that was not expected.";
 const CUT: &str = "The download was cut short.";
 const DAMAGED: &str = "The download is damaged and was thrown away.";
@@ -142,17 +142,17 @@ fn sends_on(status: u32) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 /// Fetch an address into `out`, going on only to addresses that are trusted, and no more than `most` bytes within `patience`.
-/// `progress`: how many of 100 have come.
-fn get(src: &Source, address: &str, most: u64, patience: Duration, out: &mut dyn Write, progress: &mut dyn FnMut(u8)) -> Result<(), &'static str> {
+/// `progress`: how many of 100 have come. Also how calendars of others are fetched (feeds.rs).
+pub(crate) fn get(trusted: fn(&str) -> Option<Url>, address: &str, most: u64, patience: Duration, out: &mut dyn Write, progress: &mut dyn FnMut(u8)) -> Result<(), &'static str> {
     let until = Instant::now() + patience;
-    let mut url = (src.trusted)(address).ok_or(ODD)?;
+    let mut url = trusted(address).ok_or(ODD)?;
     for _ in 0..=HOPS {
         let answer = ask(&url, w!("GET"))?;
         match answer.status {
             200 => {}
             404 => return Err(NONE),
             s if sends_on(s) => {
-                url = onward(&answer.request).and_then(|to| (src.trusted)(&to)).ok_or(ODD)?;
+                url = onward(&answer.request).and_then(|to| trusted(&to)).ok_or(ODD)?;
                 continue;
             }
             _ => return Err(ODD),
@@ -186,7 +186,7 @@ fn get(src: &Source, address: &str, most: u64, patience: Duration, out: &mut dyn
 }
 fn text(src: &Source, address: &str) -> Result<String, &'static str> {
     let mut all = vec![];
-    get(src, address, MOST_TEXT, FOR_A_QUESTION, &mut all, &mut |_| {})?;
+    get(src.trusted, address, MOST_TEXT, FOR_A_QUESTION, &mut all, &mut |_| {})?;
     Ok(String::from_utf8_lossy(&all).into_owned())
 }
 /// GitHub sends ".../latest" on to the tag of the newest release. That is all there is to read, and nothing is followed.
@@ -293,7 +293,7 @@ pub fn fetch(src: &Source, version: Version, have: Version, progress: &mut dyn F
     // another put in its place.
     let open = |share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(&checked.exe).map_err(|_| DISK);
     let pinned = open(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)?;
-    get(src, &file(src, version, "suave.exe"), MOST_EXE, FOR_THE_PROGRAM, &mut out, progress)?;
+    get(src.trusted, &file(src, version, "suave.exe"), MOST_EXE, FOR_THE_PROGRAM, &mut out, progress)?;
     out.sync_all().map_err(|_| DISK)?;
     drop(out);
     let held = open(FILE_SHARE_READ.0)?;

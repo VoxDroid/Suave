@@ -118,6 +118,25 @@ The colour picker is a thread of its own for as long as the picking lasts (`os/p
 which only takes the clicks, and a small one beside the pointer that shows the pixels around it. Only those few pixels are copied,
 and nothing is left of it afterwards.
 
+## The calendar
+
+A chosen day takes the place of the song in the home panel, so that the panel keeps its size and the month stays under the
+pointer. What is typed is read by `base/phrase`: only what is surely a day, a time or a repetition is taken, the rest is the
+name, and words in quotes are only words. The line under the list says at every letter what was understood.
+
+`agenda.txt` is kept with the same care as `todo.txt`: read when looked at, written by a thread through a new file, never written
+over when it cannot be read. A line that Suave did not change is written back as it was, and so is a line it does not understand.
+
+Calendars of others are read only. `base/ical` reads them with suspicion: every length and count has an end, and repeated events
+are only counted out for the days that are looked at. Zones are matched to those of Windows by name, and Windows does the
+arithmetic; a time whose zone is unknown is shown as written and said to be so. An address is a secret: it stays in
+`calendars.txt`, is never shown whole, and is fetched as the updater fetches, by https only, at most once an hour, only while
+somebody is there, and only when the calendar is looked at or a reminder or the bar needs it. What was read is let go when
+things come to rest; only the next two weeks are kept for reminders.
+
+Reminders cost one time in the loop: the next moment at which something has to be said, or the turn of the day. `reminded` says
+up to when they have been seen to, so that what was missed while the computer slept or was off is told once, together.
+
 ## Newer versions
 
 Suave sends nothing by itself. Somebody presses *Look for a new version*, or chooses a look once a day, which is off. The newest version is

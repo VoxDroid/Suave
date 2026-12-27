@@ -2,7 +2,7 @@
 //! `view/settings`.
 use crate::base::field::{Field, To};
 use crate::os::clip;
-use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music, Prefs, OWN_LONGEST};
+use crate::prefs::{self, Clock, Dated, Dock, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, Prefs, Reminding, OWN_LONGEST};
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -46,6 +46,14 @@ pub enum Opt {
     Turn,
     Names,
     Daily,
+    FirstDay,
+    MonthSize,
+    WeekNumbers,
+    Weekend,
+    Around,
+    Reminders,
+    Chime,
+    NextEvent,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -156,6 +164,14 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
+        Opt::FirstDay => p.first_day = FirstDay::nth(n),
+        Opt::MonthSize => p.month_size = MonthSize::nth(n),
+        Opt::WeekNumbers => flip(&mut p.week_numbers),
+        Opt::Weekend => flip(&mut p.weekend),
+        Opt::Around => flip(&mut p.around),
+        Opt::Reminders => p.reminders = Reminding::nth(n),
+        Opt::Chime => flip(&mut p.chime),
+        Opt::NextEvent => flip(&mut p.next_event),
         _ => {}
     }
 }
@@ -174,6 +190,9 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Stays => (0..prefs::STAYS.len()).min_by(|a, b| (prefs::STAYS[*a] - p.stays).abs().total_cmp(&(prefs::STAYS[*b] - p.stays).abs())).unwrap_or(1),
         Opt::Turn if !p.glide => 2,
         Opt::Turn => p.at_once as usize,
+        Opt::FirstDay => p.first_day.at(),
+        Opt::MonthSize => p.month_size.at(),
+        Opt::Reminders => p.reminders.at(),
         _ => 0,
     }
 }
@@ -242,6 +261,18 @@ impl Shell {
         }
         if p.update_daily != was.update_daily {
             self.newer_daily();
+        }
+        if p.month_size != was.month_size {
+            self.planner.view = crate::planner::VIEW;
+        }
+        if (p.first_day, p.month_size, p.week_numbers) != (was.first_day, was.month_size, was.week_numbers) {
+            self.diary.marked = false;
+            self.diary.stale();
+        }
+        if (p.reminders, p.next_event) != (was.reminders, was.next_event) {
+            self.diary_fetch();
+            self.plan();
+            self.near_now(true);
         }
         if p.own != was.own && self.settings.address.text.trim() != p.own {
             self.settings.address = Field::new(&p.own);
@@ -312,6 +343,9 @@ impl Shell {
         self.settings.typing = false;
         self.settings.said = None;
         self.settings.address = Field::new(&self.prefs.own);
+        if self.page == Page::Calendar {
+            self.calendar_settings_open();
+        }
         // Only the page that offers to load it has to know.
         if self.page == Page::Look {
             self.settings.saved = Prefs::look_file().is_file();
@@ -429,6 +463,9 @@ mod tests {
             (Opt::Engine, 5),
             (Opt::Stays, 4),
             (Opt::Turn, 3),
+            (Opt::FirstDay, 4),
+            (Opt::MonthSize, 2),
+            (Opt::Reminders, 7),
         ] {
             for n in 0..answers {
                 let mut p = Prefs::default();
@@ -443,7 +480,7 @@ mod tests {
             chosen(&mut p, o, 0);
             assert_eq!(p, Prefs::default(), "{o:?}");
         }
-        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
+        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily, Opt::WeekNumbers, Opt::Weekend, Opt::Around, Opt::Chime, Opt::NextEvent] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
             assert_ne!(p, Prefs::default(), "{o:?}");

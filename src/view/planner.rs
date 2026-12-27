@@ -3,7 +3,7 @@
 use super::*;
 use crate::base::clockwork::{tenths, written};
 use crate::base::date::clock;
-use crate::planner::{Tick, MONTH, PRESETS, ROW, TIMER, TODO, VIEW};
+use crate::planner::{Tick, MONTH, PRESETS, ROW, TIMER, TODO};
 use std::f32::consts::TAU;
 use std::time::Instant;
 
@@ -97,7 +97,10 @@ impl Shell {
         self.part(p, 3, (0.0, -6.0));
         let top = r.y + 36.0;
         self.planner.top = top;
-        let view = rect(r.x, top, r.w, VIEW);
+        // As many whole lines as there is room for above the field.
+        let tall = ((r.h - 36.0 - 40.0) / ROW).floor() * ROW;
+        self.planner.view = tall;
+        let view = rect(r.x, top, r.w, tall);
         if all == 0 {
             self.g.icon(i::LIST, (r.cx(), top + 56.0), 24.0, t.dim);
             self.g.text("Nothing to do", rect(r.x, top + 80.0, r.w, 22.0), 14.0, 500, t.dim, Centre);
@@ -124,9 +127,9 @@ impl Shell {
             self.g.unclip();
             let most = self.planner.most_scroll();
             if most > 0.0 {
-                let whole = most + VIEW;
-                let high = (VIEW * VIEW / whole).max(20.0);
-                let y = top + (up / most).clamp(0.0, 1.0) * (VIEW - high);
+                let whole = most + tall;
+                let high = (tall * tall / whole).max(20.0);
+                let y = top + (up / most).clamp(0.0, 1.0) * (tall - high);
                 self.g.fill(rect(r.right() + 5.0, y, 3.0, high), 1.5, t.higher);
             }
         }
@@ -204,11 +207,13 @@ impl Shell {
     fn timer_page(&mut self, r: Rect, p: f32) {
         let t = self.theme;
         self.two_ways(rect(r.cx() - 104.0, r.y, 208.0, 28.0));
+        // What is between the two rows stays in the middle of a larger box.
+        let lower = ((r.h - 228.0) / 2.0).round();
         let now = Instant::now();
         let stop = self.planner.stop;
         let timer = self.planner.timer;
         let done = timer.is_some_and(|t| t.done(now));
-        let c = (r.cx(), r.y + 34.0 + DIAL);
+        let c = (r.cx(), r.y + 34.0 + lower + DIAL);
         self.part(p, 3, (0.0, -6.0));
         // The ring: what is left of the timer, or the seconds going round.
         let part = match (stop, timer) {
@@ -248,7 +253,7 @@ impl Shell {
         self.spot(&Id::Primary, rect(c.0 - DIAL, c.1 - DIAL, DIAL * 2.0, DIAL * 2.0));
 
         self.part(p, 4, (0.0, -6.0));
-        let chips = rect(r.x, r.y + 162.0, r.w, 24.0);
+        let chips = rect(r.x + (r.w - 224.0) / 2.0, r.y + 162.0 + lower, 224.0, 24.0);
         if stop {
             if let Some((n, took)) = self.planner.watch.last_lap() {
                 self.g.text(&format!("Lap {n}   {}", tenths(took)), chips, 13.0, 600, t.dim, Centre);

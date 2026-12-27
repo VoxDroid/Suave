@@ -1,5 +1,7 @@
 //! What a shell has to do when there is no other: the icons of the notification area, notifications, the switcher behind Alt+Tab, and the
 //! keys that used to belong to Windows.
+use crate::agenda;
+use crate::base::date::Date;
 use crate::gfx::Gfx;
 use crate::os::keys::{self, Key, Take};
 use crate::os::sound;
@@ -114,7 +116,7 @@ impl Shell {
             self.touch();
         }
         if self.whole.now.as_ref().is_some_and(|n| n.1 <= now) {
-            if matches!(self.hot, Some(Id::News | Id::Hush)) {
+            if matches!(self.hot, Some(Id::News | Id::Hush | Id::Later)) {
                 self.whole.now.as_mut().unwrap().1 = now + Duration::from_secs_f32(self.prefs.stays / 3.0);
             } else {
                 self.whole.now = None;
@@ -146,7 +148,8 @@ impl Shell {
         match e {
             toast::Event::All(v) => {
                 v.iter().for_each(|t| self.sender(t));
-                self.whole.news = v;
+                // Those of our own that wait stay at the top.
+                self.whole.news = self.diary.unheard.iter().cloned().chain(v).collect();
                 self.whole.unseen = self.whole.unseen.min(self.whole.news.len());
                 self.settle();
             }
@@ -179,6 +182,11 @@ impl Shell {
         match t.source.as_str() {
             "" => {}
             planner::RANG => self.planner_act(&Id::Tick),
+            s if s.starts_with(agenda::REMIND) => {
+                let day = s[agenda::REMIND.len()..].parse().ok();
+                self.open_calendar(day.map(Date::numbered));
+            }
+            agenda::ADDED => self.open_calendar(None),
             planner::LISTED => {
                 if self.open != Some(Panel::Home) {
                     self.show(Some(Panel::Home));
@@ -190,7 +198,10 @@ impl Shell {
         }
     }
     pub fn put_away(&mut self, t: &Toast) {
-        if t.id != 0 {
+        if t.source.starts_with(agenda::REMIND) {
+            // Our own: Windows has never heard of it.
+            self.diary.unheard.retain(|n| n.id != t.id);
+        } else if t.id != 0 {
             let _ = self.sys.toast.send(toast::Cmd::Dismiss(t.id));
         }
         self.whole.news.retain(|n| n.id != t.id);
@@ -202,6 +213,7 @@ impl Shell {
     pub fn clear_news(&mut self) {
         let _ = self.sys.toast.send(toast::Cmd::Clear);
         self.whole.news.clear();
+        self.diary.unheard.clear();
         self.whole.now = None;
         self.settle();
     }

@@ -1,9 +1,12 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod about;
 mod bar;
+mod calendar;
+mod day;
 mod dock;
 mod ending;
 mod home;
+mod month;
 mod overview;
 mod planner;
 mod quick;

@@ -149,6 +149,23 @@ impl Dated {
     }
 }
 choice!(
+    /// The day a week of the calendar begins with.
+    FirstDay, Windows { Windows = "Windows", Monday = "Mon", Sunday = "Sun", Saturday = "Sat" }
+);
+choice!(
+    /// How large the month is drawn, and the panel with it.
+    MonthSize, Compact { Compact = "Compact", Large = "Large" }
+);
+choice!(
+    /// How long before an event it is reminded of, where its line says nothing else.
+    Reminding, AtTime { Off = "Off", AtTime = "At time", Five = "5 min", Ten = "10 min", Thirty = "30 min", Hour = "1 h", Day = "1 day" }
+);
+impl Reminding {
+    pub fn minutes(self) -> Option<u32> {
+        [None, Some(0), Some(5), Some(10), Some(30), Some(60), Some(1440)][self.at()]
+    }
+}
+choice!(
     /// Who is asked when something is looked for on the web.
     Engine, Google { Google = "Google", DuckDuckGo = "DuckDuckGo", Bing = "Bing", Kagi = "Kagi", Own = "Own address" }
 );
@@ -169,6 +186,7 @@ pub fn own_fits(s: &str) -> bool {
     plain && s.len() <= OWN_LONGEST && rest.is_some_and(|r| !r.starts_with(['/', '?', '#', '%']) && !r.is_empty()) && s.contains("%s")
 }
 pub const OWN_LONGEST: usize = 300;
+const ZONE_LONGEST: usize = 128;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -229,6 +247,22 @@ pub struct Prefs {
     /// There at once instead of gliding.
     pub at_once: bool,
     pub names: bool,
+    // The calendar.
+    pub first_day: FirstDay,
+    pub month_size: MonthSize,
+    pub week_numbers: bool,
+    /// Saturday and Sunday set apart.
+    pub weekend: bool,
+    /// The days of the months before and after are shown.
+    pub around: bool,
+    /// Another time zone under the clock of the home panel, by its name in Windows, and what to call it. Empty: none.
+    pub zone: String,
+    pub zone_name: String,
+    pub reminders: Reminding,
+    /// A sound with a reminder.
+    pub chime: bool,
+    /// What begins within the hour stands beside the date in the bar.
+    pub next_event: bool,
     /// Ask GitHub once a day for a newer version. Only for those who choose it: by itself Suave sends nothing.
     pub update_daily: bool,
 }
@@ -269,7 +303,9 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily"
+    glide "glide", at_once "at-once", names "names", first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart",
+    around "days-around", zone "second-zone", zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
+    update_daily "update-daily"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -313,6 +349,16 @@ impl Default for Prefs {
             glide: true,
             at_once: false,
             names: true,
+            first_day: Default::default(),
+            month_size: Default::default(),
+            week_numbers: false,
+            weekend: false,
+            around: true,
+            zone: String::new(),
+            zone_name: String::new(),
+            reminders: Default::default(),
+            chime: true,
+            next_event: false,
             update_daily: false,
         }
     }
@@ -390,6 +436,10 @@ impl Prefs {
         self.hue = self.hue.map(|h| h % 360);
         if self.own.len() > OWN_LONGEST {
             self.own.clear();
+        }
+        if self.zone.len() > ZONE_LONGEST || self.zone_name.len() > ZONE_LONGEST {
+            self.zone.clear();
+            self.zone_name.clear();
         }
     }
     /// Where the words are looked for, if the web is offered at all.
@@ -556,6 +606,31 @@ mod tests {
         }
         assert_eq!(p.preset(0), Prefs { hue: None, ..p.clone() });
         assert!((1..4).all(|n| p.preset(n) != p.preset(0) && p.preset(n) != p.preset((n % 3) + 1)));
+    }
+    #[test]
+    fn the_calendar_comes_back_and_old_files_have_it_as_it_was() {
+        let p = Prefs {
+            first_day: FirstDay::Saturday,
+            month_size: MonthSize::Large,
+            week_numbers: true,
+            weekend: true,
+            around: false,
+            zone: "Tokyo Standard Time".into(),
+            zone_name: "Tokyo".into(),
+            reminders: Reminding::Ten,
+            chime: false,
+            next_event: true,
+            ..Default::default()
+        };
+        assert_eq!(Prefs::read(&p.text()), p);
+        let old = Prefs::read("material = 'glass'\nnames = false");
+        let usual = Prefs::default();
+        assert_eq!((old.first_day, old.month_size, old.week_numbers, old.weekend, old.around), (FirstDay::Windows, MonthSize::Compact, false, false, true));
+        assert_eq!((old.zone, old.reminders, old.chime, old.next_event), (usual.zone, Reminding::AtTime, true, false));
+        assert_eq!(Reminding::ALL.iter().map(|r| r.minutes()).collect::<Vec<_>>(), [None, Some(0), Some(5), Some(10), Some(30), Some(60), Some(1440)]);
+        assert_eq!(Prefs::read(&format!("second-zone = '{}'", "x".repeat(500))).zone, "");
+        // Where one lives is no part of a look.
+        assert!(!p.look_text().contains("zone"));
     }
     #[test]
     fn dates_are_written() {

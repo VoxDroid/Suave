@@ -819,6 +819,21 @@ impl Gfx {
     pub fn straight(&mut self) {
         self.place(SAME);
     }
+    /// On top of how things are moved now: sized by `k` around `q`. Gives back how it was, for `back_to`.
+    pub fn zoom(&mut self, q: (f32, f32), k: f32) -> Matrix3x2 {
+        let m = self.local;
+        self.place(Matrix3x2 { M11: m.M11 * k, M12: 0.0, M21: 0.0, M22: m.M22 * k, M31: m.M31 + m.M11 * q.0 * (1.0 - k), M32: m.M32 + m.M22 * q.1 * (1.0 - k) });
+        m
+    }
+    /// On top of how things are moved now: this far to the side. Gives back how it was, for `back_to`.
+    pub fn moved(&mut self, x: f32) -> Matrix3x2 {
+        let m = self.local;
+        self.place(Matrix3x2 { M31: m.M31 + x * m.M11, ..m });
+        m
+    }
+    pub fn back_to(&mut self, m: Matrix3x2) {
+        self.place(m);
+    }
     /// Where a box that is drawn now comes to stand.
     pub fn screen(&self, r: Rect) -> Rect {
         let m = &self.local;

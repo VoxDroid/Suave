@@ -56,6 +56,11 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 ![Every shortcut on one sheet](docs/images/keys.webp)
 
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
+- **A calendar to work with.** Choose a day and the panel shows what it holds. Type "dentist 15:00", "lunch 12-13 with Ana",
+  "birthday Ana every year" or "holiday until Friday" and press Enter; click an event to change it, pull it to another day,
+  take it away and bring it back. Pull across days to count them. The name of the month leads to months and years. Reminders hang
+  from the bar, with "Later". Other calendars can be read from an `.ics` file or an address (Google, Outlook, iCloud, holidays);
+  they are only read. In the search, start with `event` or `remind me`.
 - **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
   the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.
 - **Session screen** behind the power button: lock, sleep, sign out, hibernate, restart, shut down, by mouse or arrow keys, with a
@@ -79,6 +84,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
 | <kbd>Win</kbd>+<kbd>Tab</kbd>, or a right click on the desktops | All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
+| In the calendar: arrows, <kbd>PgUp</kbd> <kbd>PgDn</kbd>, <kbd>Home</kbd>, typing | Choose a day or a month, go to today, type an event |
 
 If another program has <kbd>Alt</kbd>+<kbd>Space</kbd>, it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>. While Suave only runs beside the
 taskbar, that is its only key, and the others do what they always did.
@@ -97,8 +103,9 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 | Memory reserved | about 60 to 80 MB, most of it by the graphics driver |
 | The guard | 1 MB |
 
-No browser engine, no service, no account. The to-do list is a small file, `todo.txt`, beside the settings in
-`%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere. It opens your browser when you ask it to
+No browser engine, no service, no account. The to-do list is a small file, `todo.txt`, and your events are another,
+`agenda.txt`, one readable line each, beside the settings in `%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere.
+If you add a calendar by its address, that address is asked for it, by https, at most once an hour. It opens your browser when you ask it to
 search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on
 (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.
 

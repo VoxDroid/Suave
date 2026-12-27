@@ -227,6 +227,7 @@ impl Shell {
                         What::Web(_) => i::GLOBE,
                         What::Timer(_) | What::Stopwatch => i::TIMER,
                         What::Todo(_) => i::LIST,
+                        What::Event(_) => i::CALENDAR,
                         _ if h.note == "Folder" => i::FOLDER,
                         _ => i::FILE,
                     };

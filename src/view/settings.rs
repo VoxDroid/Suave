@@ -28,8 +28,16 @@ const AIR: f32 = 6.0;
 const PULLED: f32 = 170.0;
 
 /// The icon and the name of each page, in the order of `Page::SETTINGS`.
-const PAGES: [(char, &str); 7] =
-    [(i::COLOUR, "Look"), (i::TOP_BAR, "Bar"), (i::DOCK, "Dock"), (i::SEARCH, "Search"), (i::BELL, "Notifications"), (i::DESKS, "Desktops"), (i::ABOUT, "About")];
+const PAGES: [(char, &str); 8] = [
+    (i::COLOUR, "Look"),
+    (i::TOP_BAR, "Bar"),
+    (i::DOCK, "Dock"),
+    (i::CALENDAR, "Calendar"),
+    (i::SEARCH, "Search"),
+    (i::BELL, "Notifications"),
+    (i::DESKS, "Desktops"),
+    (i::ABOUT, "About"),
+];
 
 impl Shell {
     /// How long a page of the settings is, the list beside it counted.
@@ -38,6 +46,7 @@ impl Shell {
             Page::Look => NAME + LOOK_CARD + 10.0 + BUTTON + SAID + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
             Page::Dock => 6.0 * SET,
+            Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
@@ -103,6 +112,7 @@ impl Shell {
         let end = match page {
             Page::Bar => self.set_bar(p, x, top, w),
             Page::Dock => self.set_dock(p, x, top, w),
+            Page::Calendar => self.set_calendar(p, x, top, w),
             Page::Search => self.set_search(p, x, top, w),
             Page::Notes => self.set_notes(p, x, top, w),
             Page::Desks => self.set_desks(p, x, top, w),
@@ -121,11 +131,11 @@ impl Shell {
 
     // ---------------------------------------------------------------- the lines
 
-    fn word(&mut self, words: &str, x: f32, y: f32, w: f32) {
+    pub(super) fn word(&mut self, words: &str, x: f32, y: f32, w: f32) {
         let t = self.theme;
         self.g.text(words, rect(x + 4.0, y, w, SET), 14.0, 500, t.text, Left);
     }
-    fn said(&mut self, words: &str, x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn said(&mut self, words: &str, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         self.g.text(words, rect(x + 4.0, y, w - 8.0, SAID), 12.0, 500, t.dim, Left);
         y + SAID
@@ -143,13 +153,13 @@ impl Shell {
             self.tracks.truncate(tracks);
         }
     }
-    fn choose(&mut self, o: Opt, label: &str, words: &[&str], x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn choose(&mut self, o: Opt, label: &str, words: &[&str], x: f32, y: f32, w: f32) -> f32 {
         self.word(label, x, y, w / 2.0);
         let on = answer(&self.prefs, o);
         self.segment(o, x + w, y, words, on);
         y + SET
     }
-    fn switch_line(&mut self, o: Opt, label: &str, on: bool, x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn switch_line(&mut self, o: Opt, label: &str, on: bool, x: f32, y: f32, w: f32) -> f32 {
         self.word(label, x, y, w - 60.0);
         self.toggle(o, x + w, y, on);
         self.spot(&Id::Set(o, 0), rect(x, y, w, SET));
@@ -167,7 +177,7 @@ impl Shell {
         y + SET
     }
     /// Choices side by side, `n` in a row. What is on is filled and has a mark.
-    fn chips(&mut self, all: &[(Id, &str, bool)], n: usize, x: f32, y: f32, w: f32) -> f32 {
+    pub(super) fn chips(&mut self, all: &[(Id, &str, bool)], n: usize, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         let wide = (w - 6.0 * (n - 1) as f32) / n as f32;
         for (k, (id, words, on)) in all.iter().enumerate() {
@@ -188,7 +198,7 @@ impl Shell {
         }
         y + all.len().div_ceil(n) as f32 * CHIP_PITCH
     }
-    fn action(&mut self, id: Id, r: Rect, glyph: char, words: &str, strong: f32) {
+    pub(super) fn action(&mut self, id: Id, r: Rect, glyph: char, words: &str, strong: f32) {
         let t = self.theme;
         let (hot, down) = self.feel(&id);
         self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(r.h / 2.0, 13.0, down.max(strong)), t.raised.mix(t.higher, hot).mix(t.accent, strong));

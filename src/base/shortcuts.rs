@@ -84,7 +84,7 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl V", "Paste"),
         ],
     ),
-    within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task, in To do")]),
+    within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day or a month")]),
     within("In the session screen", &[("LeftRight", "Choose, then Enter")]),
     within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
 ];

@@ -20,6 +20,7 @@ pub const TIMER: usize = 2;
 /// One line of the list, and how many are seen.
 pub const ROW: f32 = 30.0;
 pub const ROWS: usize = 5;
+/// What the list takes in the box of the usual size; a larger calendar has room for more of it.
 pub const VIEW: f32 = ROW * ROWS as f32;
 /// The minutes to be had with one click.
 pub const PRESETS: [u32; 4] = [1, 5, 10, 25];
@@ -89,6 +90,8 @@ pub struct Planner {
     /// Where the pill shows it, and where the list begins on the screen.
     pub seat: Rect,
     pub top: f32,
+    /// How much of the list is seen.
+    pub view: f32,
     save_at: Option<Instant>,
     /// The list is kept in its file. Not on a tour, which brings its own.
     pub kept: bool,
@@ -123,6 +126,7 @@ impl Default for Planner {
             ticking: 0,
             seat: Rect::default(),
             top: 0.0,
+            view: VIEW,
             save_at: None,
             kept: false,
             asking: false,
@@ -137,7 +141,7 @@ impl Planner {
         Planner { kept, ..Default::default() }
     }
     pub fn most_scroll(&self) -> f32 {
-        (self.list.tasks.len() as f32 * ROW - VIEW).max(0.0)
+        (self.list.tasks.len() as f32 * ROW - self.view).max(0.0)
     }
     /// Send every line to its place; a new one is there at once.
     pub fn reflow(&mut self) {
@@ -156,7 +160,7 @@ impl Planner {
     fn past(&self, y: f32) -> f32 {
         if y < self.top && self.scroll.goal > 0.0 {
             -1.0
-        } else if y > self.top + VIEW && self.scroll.goal < self.most_scroll() {
+        } else if y > self.top + self.view && self.scroll.goal < self.most_scroll() {
             1.0
         } else {
             0.0
@@ -331,6 +335,8 @@ impl Shell {
             self.planner.stop = false;
             self.hush_timer();
         }
+        // The chosen day of the calendar stands beside the month only.
+        self.settle();
         self.touch();
     }
     /// The home panel is opening or closing.
@@ -376,11 +382,12 @@ impl Shell {
         // So that what was just added is seen.
         let s = &mut self.planner.scroll;
         let top = s.goal;
-        s.go(if at < top { at } else { top.max(at + ROW - VIEW) });
+        s.go(if at < top { at } else { top.max(at + ROW - self.planner.view) });
         self.list_changed();
         true
     }
-    fn list_changed(&mut self) {
+    pub(crate) fn list_changed(&mut self) {
+        self.diary.stale();
         self.planner.reflow();
         let most = self.planner.most_scroll();
         if self.planner.scroll.goal > most {
@@ -429,6 +436,7 @@ impl Shell {
             return;
         }
         let more = self.planner.list.take_over(&self.planner.known, &text);
+        self.diary.stale();
         self.planner.known = text;
         // The lines are other ones now, also the one in the hand.
         (self.planner.grab, self.planner.ticked) = (None, None);
@@ -555,7 +563,9 @@ impl Shell {
         if self.open != Some(Panel::Home) || c.is_control() {
             return;
         }
-        if self.planner.page == TODO {
+        if self.planner.page == MONTH {
+            self.diary_type(c);
+        } else if self.planner.page == TODO {
             self.planner.field.insert(&c.to_string());
             self.touch();
         } else if self.planner.page == TIMER && c.is_ascii_digit() && !self.planner.stop && self.planner.timer.is_none() && self.planner.typed.len() < 3 {
@@ -574,12 +584,7 @@ impl Shell {
             return self.turn_page((self.planner.page + if shift { 2 } else { 1 }) % 3);
         }
         match self.planner.page {
-            MONTH => match k {
-                VK_LEFT => self.turn_month(-1),
-                VK_RIGHT => self.turn_month(1),
-                VK_HOME => self.turn_month(-self.month),
-                _ => {}
-            },
+            MONTH => self.diary_key(k, ctrl, shift),
             TODO => {
                 let q = &mut self.planner.field;
                 match k {
@@ -646,7 +651,7 @@ impl Shell {
             self.planner.scroll.go(to);
         }
         // It stays in sight, however far the hand goes.
-        let at = (y - hold - top).clamp(0.0, VIEW - ROW) + self.planner.scroll.x;
+        let at = (y - hold - top).clamp(0.0, self.planner.view - ROW) + self.planner.scroll.x;
         let at = at.min((self.planner.list.tasks.len() as f32 - 1.0) * ROW).max(0.0);
         if self.planner.list.move_to(key, (at / ROW).round() as usize) {
             self.save_list_soon();

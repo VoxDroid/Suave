@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod clip;
 pub mod edge;
+pub mod feeds;
 pub mod files;
 pub mod jump;
 pub mod keys;
@@ -22,6 +23,7 @@ pub mod tray;
 pub mod update;
 pub mod ways;
 pub mod window;
+pub mod zones;
 
 use std::io::Write;
 use std::path::PathBuf;

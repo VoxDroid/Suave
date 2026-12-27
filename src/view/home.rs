@@ -1,12 +1,11 @@
-//! The pill, grown: the song, and beside it the month, the list or the timer. All of one height, on whole pixels.
+//! The pill, grown: the song, and beside it the month, the list or the timer. All of one height, on whole pixels. What the
+//! calendar's chosen day holds takes the place of the song (`day`).
 use super::planner::RAIL;
 use super::*;
 
 const EDGE: f32 = 28.0;
 const TALL: f32 = 228.0;
 const MIDDLE: f32 = 220.0;
-/// A day of the calendar.
-const DAY: (f32, f32) = (32.0, 28.0);
 
 fn time(s: f64) -> String {
     let s = s.max(0.0) as i64;
@@ -20,37 +19,60 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let x0 = (self.g.w / 2.0 - HOME_W / 2.0).round();
-        let y0 = BAR + 8.0;
+        let (wide, _) = self.home_size();
+        let (across, tall) = self.page_box();
+        let x0 = (self.g.w / 2.0 - wide / 2.0).round();
+        let y0 = BAR + 8.0 + self.zone_room();
         let from = (0.0, -6.0);
         let open = self.pill_box();
         self.g.clip(Rect { y: BAR - 10.0, h: open.h - BAR + 10.0, ..open }, 32.0);
-        self.grown((self.g.w / 2.0, BAR), self.pill_w.x, HOME_W, p);
+        self.grown((self.g.w / 2.0, BAR), self.pill_w.x, wide, p);
         let spots = self.spots.len();
 
-        self.part(p, 0, from);
-        let art = rect(x0 + EDGE, y0, TALL, TALL);
-        self.art(art, 36.0, 52.0);
+        // The clock of another zone stands under ours.
+        if let Some((name, time, ahead)) = self.there() {
+            self.part(p, 0, from);
+            let day = match ahead {
+                1.. => " \u{b7} tomorrow",
+                0 => "",
+                _ => " \u{b7} yesterday",
+            };
+            self.g.text(&format!("{name} {time}{day}"), rect(self.g.w / 2.0 - 160.0, BAR + 3.0, 320.0, 18.0), 12.5, 600, t.dim, Centre);
+        }
+        // What the chosen day holds takes the place of the song: one goes as the other comes.
+        let over = self.diary.side.x;
+        let beside = rect(x0 + EDGE, y0, tall + 24.0 + MIDDLE, tall);
+        if over > 0.5 {
+            self.veil = (smooth(over * 2.0 - 1.0), 16.0 * (1.0 - over));
+            self.day_side(beside, p);
+        } else {
+            self.veil = (smooth(1.0 - over * 2.2), -16.0 * over);
+            self.part(p, 0, from);
+            let art = rect(x0 + EDGE, y0, tall, tall);
+            self.art(art, 36.0, 52.0);
 
-        let track = self.track.clone();
-        let (title, artist) = track.as_ref().map_or(("Nothing is playing", "Music shows up here"), |t| (t.title.as_str(), t.artist.as_str()));
-        let r = rect(art.right() + 24.0, y0, MIDDLE, 0.0);
-        self.part(p, 1, from);
-        self.turning("song", title, true, rect(r.x, y0 + 2.0, r.w, 28.0), 20.0, 700, t.text, Left);
-        self.turning("artist", artist, true, rect(r.x, y0 + 32.0, r.w, 22.0), 14.0, 500, t.dim, Left);
-        self.part(p, 2, from);
-        self.draw_song_strip();
-        self.part(p, 3, from);
-        let c = rect(r.x, y0 + TALL - 48.0, r.w, 48.0).split(3, 8.0);
-        let playing = track.as_ref().is_some_and(|t| t.playing);
-        self.round_button(Id::Previous, c[0], i::PREVIOUS, 16.0, false, track.as_ref().is_some_and(|t| t.previous));
-        self.round_button(Id::Play, c[1], if playing { i::PAUSE } else { i::PLAY }, 17.0, true, track.is_some());
-        self.round_button(Id::Next, c[2], i::NEXT, 16.0, false, track.as_ref().is_some_and(|t| t.next));
+            let track = self.track.clone();
+            let (title, artist) = track.as_ref().map_or(("Nothing is playing", "Music shows up here"), |t| (t.title.as_str(), t.artist.as_str()));
+            let r = rect(art.right() + 24.0, y0, MIDDLE, 0.0);
+            self.part(p, 1, from);
+            self.turning("song", title, true, rect(r.x, y0 + 2.0, r.w, 28.0), 20.0, 700, t.text, Left);
+            self.turning("artist", artist, true, rect(r.x, y0 + 32.0, r.w, 22.0), 14.0, 500, t.dim, Left);
+            self.part(p, 2, from);
+            self.draw_song_strip();
+            self.part(p, 3, from);
+            let c = rect(r.x, y0 + tall - 48.0, r.w, 48.0).split(3, 8.0);
+            let playing = track.as_ref().is_some_and(|t| t.playing);
+            self.round_button(Id::Previous, c[0], i::PREVIOUS, 16.0, false, track.as_ref().is_some_and(|t| t.previous));
+            self.round_button(Id::Play, c[1], if playing { i::PAUSE } else { i::PLAY }, 17.0, true, track.is_some());
+            self.round_button(Id::Next, c[2], i::NEXT, 16.0, false, track.as_ref().is_some_and(|t| t.next));
+        }
+        self.veil = (1.0, 0.0);
 
-        let rail = rect(r.x + MIDDLE + 16.0, y0, RAIL, TALL);
+        let rail = rect(x0 + EDGE + tall + 24.0 + MIDDLE + 16.0, y0, RAIL, tall);
         self.rail(rail, p);
-        self.pages(rect(rail.right() + 16.0, y0, DAY.0 * 7.0, TALL), p);
+        self.pages(rect(rail.right() + 16.0, y0, across, tall), p);
         self.whole();
+        self.pulled_event();
         self.g.unclip();
         if self.open != Some(Panel::Home) {
             self.spots.truncate(spots);
@@ -58,8 +80,9 @@ impl Shell {
     }
     /// What of the panel moves as long as the song plays: its spectrum, its line and the times below. Nothing else is in this box.
     pub(super) fn song_strip(&self) -> Rect {
-        let x = (self.g.w / 2.0 - HOME_W / 2.0).round() + EDGE + TALL + 24.0;
-        rect(x - 2.0, BAR + 8.0 + 62.0, MIDDLE + 4.0, 104.0)
+        let ((wide, _), tall) = (self.home_size(), self.page_box().1);
+        let x = (self.g.w / 2.0 - wide / 2.0).round() + EDGE + tall + 24.0;
+        rect(x - 2.0, BAR + 8.0 + self.zone_room() + 62.0 + ((tall - TALL) / 2.0).round(), MIDDLE + 4.0, 104.0)
     }
     pub(super) fn draw_song_strip(&mut self) {
         let r = self.song_strip();
@@ -113,51 +136,6 @@ impl Shell {
                 self.tracks.push((Id::Seek, r.x + 2.0, r.right() - 2.0));
             }
         }
-    }
-    pub(super) fn calendar(&mut self, r: Rect) {
-        let t = self.theme;
-        let today = self.today();
-        let month = |n: i32| today.first_of(n);
-        let head = rect(r.x, r.y, r.w, 28.0);
-        // The first letter stands where the digits below it stand, and the last button ends where the last day ends.
-        self.spot(&Id::Month, rect(r.x, r.y, r.w, r.h));
-        self.round_button(Id::MonthBack, rect(head.right() - 2.0 - 60.0, head.y, 28.0, 28.0), i::LEFT, 10.0, false, true);
-        self.round_button(Id::MonthOn, rect(head.right() - 2.0 - 28.0, head.y, 28.0, 28.0), i::RIGHT, 10.0, false, true);
-        for k in 0..7 {
-            let d = DAYS[(k + if self.monday { 0 } else { 6 }) % 7];
-            self.g.text(&d[..1], rect(r.x + k as f32 * DAY.0, r.y + 36.0, DAY.0, 20.0), 12.0, 600, t.dim, Centre);
-        }
-        let p = self.month_in.x;
-        let way = (self.month - self.month_was).signum() as f32;
-        let (a, m) = (self.g.alpha, self.veil.1);
-        for (n, seen, off) in [(self.month_was, smooth(1.0 - p * 1.8), -26.0 * way * p), (self.month, smooth(p * 1.6 - 0.6), 26.0 * way * (1.0 - p))] {
-            if seen < 0.01 {
-                continue;
-            }
-            self.g.alpha = a * seen;
-            self.place(m + off, 0.0);
-            let first = month(n);
-            let year = if first.y == today.y { String::new() } else { format!(" {}", first.y) };
-            self.g.text(&format!("{}{year}", MONTHS[first.m as usize - 1]), rect(head.x + 8.0, head.y, 150.0, head.h), 16.0, 700, t.text, Left);
-            let start = first.week_start(self.monday);
-            for k in 0..42 {
-                let d = start.plus(k as i64);
-                let c = rect(r.x + (k % 7) as f32 * DAY.0, r.y + 60.0 + (k / 7) as f32 * DAY.1, DAY.0, DAY.1);
-                let now = d == today;
-                if now {
-                    self.g.fill(c.centred(28.0, 26.0), 13.0, t.accent);
-                }
-                let col = if now {
-                    t.on_accent
-                } else if d.m == first.m {
-                    t.text
-                } else {
-                    t.dim.faint(0.45)
-                };
-                self.g.text(&d.d.to_string(), c, 13.0, if now { 700 } else { 500 }, col, Centre);
-            }
-        }
-        self.g.alpha = a;
     }
     /// A new song says its name.
     pub(super) fn draw_song(&mut self) {
