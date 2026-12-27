@@ -340,16 +340,18 @@ impl Made {
                 // The round end with what is beyond it, and beside that, apart from it, the few columns that are stretched along the
                 // straight part.
                 s.sized(columns + 6, self.deep);
-                let soft = ((reach - r).max(r) * 0.55).min(deep);
+                let soft = ((reach - r) * 0.42).max(r * 0.8);
                 for v in 0..s.deep {
                     let across = (v as f32 + 0.5 - deep / 2.0).abs();
                     let dy = (across - self.pill.1 + r).max(0.0);
-                    // Above and below the pill there is little room: the light is gone before the bar ends, or it would end in a line.
-                    let room = smooth((deep / 2.0 - across) / (deep / 2.0 - self.pill.1).max(1.0));
                     for u in (0..columns).chain(columns + 2..s.long) {
                         let x = if u < columns { u as f32 + 0.5 } else { 0.0 };
                         let out = x.hypot(dy) - r;
                         let near = (-(out.max(0.0) / soft).powi(2) * 2.0).exp();
+                        // There is little room above and below: the light is drawn out to a point as it goes, and is gone before
+                        // the bar ends, or it would stand there as a box.
+                        let high = deep / 2.0 * (1.0 - 0.7 * smooth((x - r * 0.5) / (reach - r * 0.5)));
+                        let room = smooth((high - across) / (6.0 * k));
                         // Nothing lies on the pill itself, and nothing ends in a line.
                         let ends = smooth((reach - x) / (reach - r).max(1.0) * 2.0);
                         s.put(u, v, self.tone((x / reach).min(1.0)), near * ends * room * (out + 0.5).clamp(0.0, 1.0));
