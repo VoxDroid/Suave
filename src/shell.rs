@@ -619,7 +619,8 @@ impl Shell {
         let bar_at = prefs.bar_side.side();
         let dock_at = prefs.dock_side.side(bar_at);
         let lift = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
-        let px_bar = ((prefs.bar_height + lift) * monitor.scale) as i32;
+        // With as much air below what floats as above it.
+        let px_bar = ((prefs.bar_height + 2.0 * lift) * monitor.scale) as i32;
         let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
@@ -1033,7 +1034,7 @@ impl Shell {
     }
     /// Is what stands beside the pill on the screen and still moving on its own, though nothing is heard?
     fn settling(&self) -> bool {
-        self.tune.falling && self.music_in.x > 0.0 && self.prefs.music == Music::Blocks
+        self.tune.falling && self.music_in.x > 0.0 && self.prefs.music == Music::Beads
     }
     /// Is the music moving the bars? Then there is news of it as often as it can be shown, and the ear is the clock. In a silent
     /// stretch of a song it is not, and whatever else moves goes at its own pace.

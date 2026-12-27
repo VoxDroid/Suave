@@ -512,23 +512,27 @@ const NOTHING: &str = "none";
 
 /// The setting, and our memory of what it was before us: in a file, and a second time beside the value itself. What is in the registry
 /// reaches the disk together, so after a power cut our 0 is never there without anything to tell that it is ours.
-struct Switch {
+pub(super) struct Switch {
     memory: PathBuf,
     key: String,
     name: &'static str,
 }
 impl Switch {
     fn real() -> Switch {
-        Switch { memory: super::home().join("banners"), key: SETTINGS.to_owned(), name: BANNERS }
+        Switch::of("banners", SETTINGS, BANNERS)
+    }
+    /// `memory`: the file of ours that says what it was.
+    pub(super) fn of(memory: &str, key: &str, name: &'static str) -> Switch {
+        Switch { memory: super::home().join(memory), key: key.to_owned(), name }
     }
     fn mark(&self) -> String {
         format!("{}.Suave", self.name)
     }
-    fn now(&self) -> Option<u32> {
+    pub(super) fn now(&self) -> Option<u32> {
         reg::number(reg::Root::User, &self.key, self.name)
     }
     /// What it was before us, if we have changed it.
-    fn was(&self) -> Option<Option<u32>> {
+    pub(super) fn was(&self) -> Option<Option<u32>> {
         let read = |s: String| if s.trim() == NOTHING { Some(None) } else { s.trim().parse().ok().map(Some) };
         let file = std::fs::read_to_string(&self.memory);
         // A file that cannot be read still says that it was us. Then there was most likely no value, as nearly everywhere.
@@ -536,7 +540,7 @@ impl Switch {
         file.ok().and_then(read).or_else(|| reg::text(reg::Root::User, &self.key, &self.mark()).and_then(read)).or(some)
     }
     /// Returns whether it is us who keep the banners away now. If the user does, it is not.
-    fn put_away(&self) -> bool {
+    pub(super) fn put_away(&self) -> bool {
         let now = self.now();
         if now == Some(0) {
             return self.was().is_some();
@@ -558,7 +562,7 @@ impl Switch {
         }
         done
     }
-    fn bring_back(&self) {
+    pub(super) fn bring_back(&self) {
         let Some(was) = self.was() else { return };
         // Somebody else may have turned them on meanwhile, and then that is what counts.
         if self.now() == Some(0) {

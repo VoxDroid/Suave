@@ -107,7 +107,7 @@ impl Shell {
         // The window in front. It keeps clear of the music. An upright bar has no room for words like that.
         self.plate = Rect::default();
         // What stands beside the pill needs its room; the light only lies behind.
-        let beside = self.prefs.music.form().is_some_and(|f| f != Form::Glow);
+        let beside = self.prefs.music.form().is_some_and(|f| f != Form::Aurora);
         let mut first = end;
         if !upright {
             let from = end + 16.0;
@@ -524,7 +524,9 @@ impl Shell {
             self.g.fill(behind, 17.0, t.raised.faint(hot));
         }
         // Above the shade of the pointer, which mostly rests on what was just clicked.
-        self.g.fill(self.seat(tab - SEAT / 2.0, SEAT, high), lerp(17.0, 11.0, on), t.accent.faint(on));
+        // On a piece that floats it stays a circle: the last one stands in the round corner, and anything square would reach out of it.
+        let square = if self.style.bar.floats() { 17.0 } else { lerp(17.0, 11.0, on) };
+        self.g.fill(self.seat(tab - SEAT / 2.0, SEAT, high), square, t.accent.faint(on));
         for (k, (seat, wide)) in seats.into_iter().enumerate() {
             let (x, y) = self.centre(starts[k] + wide / 2.0);
             let mut end = 0.0;

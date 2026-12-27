@@ -219,6 +219,7 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.ears) == me => {
             // Also with the taskbar in its place: being quiet puts the banners away as well.
             toast::banners(true);
+            crate::os::snap::away(false);
             if taskbar::hidden() {
                 taskbar::restore();
                 taskbar::goodbye();

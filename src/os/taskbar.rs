@@ -554,6 +554,7 @@ pub fn guard(args: &[String]) {
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
             // It did not get to it itself. The note stays: should Explorer write its state once more, we still know the one before.
             super::toast::banners(true);
+            super::snap::away(false);
             if let Some(n) = Note::read() {
                 leave_word(n.state);
             }
@@ -562,6 +563,7 @@ pub fn guard(args: &[String]) {
         ours = if enough(&mut falls, unsafe { GetTickCount64() }) { None } else { start(&exe, &again) };
         if ours.is_none() {
             super::toast::banners(true);
+            super::snap::away(false);
             // An Explorer that is busy for a whole minute has other worries, and so has the person.
             let back = (0..5).any(|_| restore());
             let text = format!(

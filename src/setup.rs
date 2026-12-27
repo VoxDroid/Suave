@@ -82,6 +82,7 @@ impl Places {
 
 fn give_back() -> Result<(), String> {
     os::toast::banners(true);
+    os::snap::away(false);
     if !taskbar::restore() {
         return Err("The taskbar of Windows does not answer. Please sign out and in again, and then repeat this.".into());
     }
@@ -89,6 +90,9 @@ fn give_back() -> Result<(), String> {
     // What toast.rs has written down goes when it has been put back.
     if os::home().join("banners").exists() {
         return Err("Windows does not let its own notifications be turned on again. Please repeat this.".into());
+    }
+    if os::snap::ours() {
+        return Err("Windows does not let its bar of snap layouts be turned on again. Please repeat this.".into());
     }
     Ok(())
 }

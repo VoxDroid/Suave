@@ -81,6 +81,16 @@ fn filed(answer: &str) -> String {
 }
 
 /// A question with a few answers. The first word after the name is the answer nobody had to give.
+/// What the looks of the music in 0.3.0 have become. Only asked where a word means nothing any more.
+fn renamed(old: &str) -> &str {
+    match old {
+        "wave" | "ribbon" => "silk",
+        "dots" => "beads",
+        "blocks" | "roots" => "tide",
+        "glow" => "aurora",
+        _ => old,
+    }
+}
 macro_rules! choice {
     ($(#[$about:meta])* $question:ident, $usual:ident { $($answer:ident = $word:literal),+ }) => {
         $(#[$about])*
@@ -89,7 +99,8 @@ macro_rules! choice {
         impl Kind for $question {
             fn of(v: &Value) -> Option<Self> {
                 let Value::Words(w) = v else { return None };
-                [$((stringify!($answer), Self::$answer)),+].into_iter().find(|a| filed(a.0) == *w).map(|a| a.1)
+                let named = |w: &str| [$((stringify!($answer), Self::$answer)),+].into_iter().find(|a| filed(a.0) == w).map(|a| a.1);
+                named(w).or_else(|| named(renamed(w)))
             }
             fn in_file(&self) -> Option<String> {
                 Some(flat::words(&filed([$(stringify!($answer)),+][self.at()])))
@@ -170,7 +181,7 @@ choice!(
 );
 choice!(
     /// What the bar does while music plays.
-    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid", Wave = "Wave", Ribbon = "Ribbon", Dots = "Dots", Blocks = "Blocks", Roots = "Roots", Glow = "Glow" }
+    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid", Silk = "Silk", Aurora = "Aurora", Beads = "Beads", Tide = "Tide" }
 );
 impl Music {
     /// The picture that stands beside the pill. None where there is nothing to draw: the liquid is the outline itself.
@@ -178,12 +189,10 @@ impl Music {
         match self {
             Music::Off | Music::Liquid => None,
             Music::Bars => Some(Form::Bars),
-            Music::Wave => Some(Form::Wave),
-            Music::Ribbon => Some(Form::Ribbon),
-            Music::Dots => Some(Form::Dots),
-            Music::Blocks => Some(Form::Blocks),
-            Music::Roots => Some(Form::Roots),
-            Music::Glow => Some(Form::Glow),
+            Music::Silk => Some(Form::Silk),
+            Music::Aurora => Some(Form::Aurora),
+            Music::Beads => Some(Form::Beads),
+            Music::Tide => Some(Form::Tide),
         }
     }
 }
@@ -196,7 +205,7 @@ impl Prefs {
 }
 impl Music {
     pub fn can_reach(self) -> bool {
-        matches!(self, Music::Wave | Music::Ribbon | Music::Glow)
+        matches!(self, Music::Silk | Music::Aurora | Music::Tide)
     }
 }
 choice!(
@@ -361,6 +370,8 @@ pub struct Prefs {
     pub banners: bool,
     /// Do not disturb: nothing comes down from the bar, all of it waits in the list.
     pub quiet: bool,
+    /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
+    pub snap_bar: bool,
     /// For how many seconds a banner stays.
     pub stays: f32,
     // Desktops.
@@ -431,7 +442,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -493,6 +504,7 @@ impl Default for Prefs {
             own: String::new(),
             banners: true,
             quiet: false,
+            snap_bar: false,
             stays: 5.2,
             glide: true,
             at_once: false,
@@ -741,7 +753,7 @@ mod tests {
             hue: Some(200),
             vivid: 1.5,
             round: 0.7,
-            music: Music::Glow,
+            music: Music::Aurora,
             music_colour: MusicColour::Song,
             music_reach: MusicReach::Whole,
             music_size: MusicSize::Thin,
@@ -770,6 +782,7 @@ mod tests {
             battery: false,
             percent: true,
             quiet: true,
+            snap_bar: true,
             ..Default::default()
         }
     }
@@ -899,6 +912,22 @@ mod tests {
         assert_eq!(Prefs::read(&format!("second-zone = '{}'", "x".repeat(500))).zone, "");
         // Where one lives is no part of a look.
         assert!(!p.look_text().contains("zone"));
+    }
+    #[test]
+    fn a_look_of_the_music_that_is_gone_is_the_one_that_took_its_place() {
+        for (old, new) in [
+            ("wave", Music::Silk),
+            ("ribbon", Music::Silk),
+            ("dots", Music::Beads),
+            ("blocks", Music::Tide),
+            ("roots", Music::Tide),
+            ("glow", Music::Aurora),
+            ("tide", Music::Tide),
+        ] {
+            assert_eq!(Music::of(&Value::Words(old.into())), Some(new), "{old}");
+        }
+        assert_eq!(Marks::of(&Value::Words("dots".into())), Some(Marks::Dots));
+        assert_eq!(Marks::of(&Value::Words("wave".into())), None);
     }
     #[test]
     fn dates_are_written() {

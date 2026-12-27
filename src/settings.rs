@@ -79,6 +79,7 @@ pub enum Opt {
     Language,
     Listening,
     Quiet,
+    SnapBar,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -210,6 +211,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
+        Opt::SnapBar => flip(&mut p.snap_bar),
         Opt::Side => p.bar_side = Place::nth(n),
         Opt::DockSide => p.dock_side = DockPlace::nth(n),
         Opt::Shape => p.bar_shape = BarShape::nth(n),
@@ -330,6 +332,9 @@ impl Shell {
         if p.glide != was.glide {
             // The keys for it are ours or not.
             self.begin_whole();
+        }
+        if (p.snap_bar, p.bar_side) != (was.snap_bar, was.bar_side) {
+            self.snap_now();
         }
         if p.update_daily != was.update_daily {
             self.newer_daily();
@@ -599,6 +604,7 @@ mod tests {
             Opt::Language,
             Opt::Listening,
             Opt::Quiet,
+            Opt::SnapBar,
         ] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);

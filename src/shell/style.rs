@@ -93,6 +93,10 @@ impl Shell {
         let air = if self.style.bar.floats() { self.prefs.frame } else { 0.0 };
         air + self.prefs.bar_height
     }
+    /// And with the air below it, as much as above, so that a window that fills the screen does not touch what floats.
+    pub fn room_goal(&self) -> f32 {
+        self.bar_goal() + if self.style.bar.floats() { self.prefs.frame } else { 0.0 }
+    }
     /// How thick the frame is at this side of the screen, as far as there is one.
     pub fn edge_of(&self, side: Side) -> f32 {
         if self.style.bar.floats() {
@@ -346,7 +350,7 @@ impl Shell {
         let (bar, screen) = (self.bar_at, self.screen());
         let (len, gap, high) = (bar.length(screen), self.side.x, self.prefs.bar_height);
         let out = gap + self.piece_up(1, flow);
-        let round = |deep: f32| lerp(18.0, 30.0, smooth((deep - high) / 60.0));
+        let round = |deep: f32| lerp(18.0, 24.0, smooth((deep - high) / 60.0));
         a.apart.sea = self.island_w / 2.0 + 6.0;
         a.apart.bar = if self.style.bar == BarShape::Floating {
             Bar::One(Piece { from: gap, to: len - gap, out, deep: high, round: 18.0 })

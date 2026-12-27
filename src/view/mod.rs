@@ -229,8 +229,8 @@ impl Shell {
             let spots = self.spots.len();
             self.g.only(r, body, &pane, glass);
             self.music();
-            // The light lies around the pill, which is painted with it.
-            if self.prefs.music == crate::prefs::Music::Glow {
+            // The light runs on below the words of the pill, which is painted with it.
+            if self.prefs.music == crate::prefs::Music::Aurora {
                 self.island();
             }
             self.g.done();

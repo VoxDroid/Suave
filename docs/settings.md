@@ -63,9 +63,9 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 | Clock | `clock` | | Windows, 12 h, 24 h | Windows |
 | Seconds | `seconds` | Seconds in the clock | on, off | off |
 | How the date is written | `dated` | Today, written six ways. Choosing one also shows the date | `Sat 26 Dec`, `26 Dec`, `Saturday 26`, `26/12`, `12/26`, `2026-12-26` | `Sat 26 Dec` |
-| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid, Wave, Ribbon, Dots, Blocks, Roots, Glow | Bars |
+| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid, Silk, Aurora, Beads, Tide | Bars |
 | Colour | `music-colour` | The accent, fading into another colour, or the colour of the song's picture | Accent, Fading, Song | Accent |
-| Reach | `music-reach` | Beside the clock or along the whole bar; for the wave, the ribbon and the glow | By the clock, Whole bar | By the clock |
+| Reach | `music-reach` | Beside the clock or along the whole bar; for the silk, the aurora and the tide | By the clock, Whole bar | By the clock |
 | Size | `music-size` | How thick its pieces are | Thin, Normal, Wide | Normal |
 | Liveliness | `lively` | How high the music moves | 40 to 180 % | 100 % |
 
@@ -140,6 +140,7 @@ While an own address does not fit, Google is used.
 | Changing desktops | `glide`, `at-once` | *Glide*: the windows glide, the wallpaper and bar stay. *At once*: no movement. *Windows*: left to Windows | Glide, At once, Windows | Glide |
 | Names in all desktops | `names` | The names under the desktops | on, off | on |
 | Show all desktops | | Opens [all desktops](guide.md#all-desktops-at-once) | | |
+| Snap bar of Windows at the top | `snap-bar` | Windows lets a bar of layouts down from the upper edge while you drag a window there. Under a bar at the top only its lip would be seen, so Suave turns it off | on, off | off |
 
 ## About
 
@@ -216,7 +217,7 @@ without your comments. To end the installed one, and to start it again:
 | `network` | true or false | | true |
 | `sound` | true or false | | true |
 | `bell` | true or false | | true |
-| `music` | word | `"off"`, `"bars"`, `"liquid"`, `"wave"`, `"ribbon"`, `"dots"`, `"blocks"`, `"roots"`, `"glow"` | `"bars"` |
+| `music` | word | `"off"`, `"bars"`, `"liquid"`, `"silk"`, `"aurora"`, `"beads"`, `"tide"` | `"bars"` |
 | `lively` | number | 0.4 to 1.8 | 1.0 |
 | `dock` | word | `"touch"`, `"free"`, `"always"` | `"free"` |
 | `icons` | number | 32 to 64 | 44.0 |
@@ -292,6 +293,7 @@ Suave writes these for itself. Leave them alone.
 |---|---|
 | `taskbar` | How the taskbar of Windows was before Suave hid it |
 | `banners` | How the banner setting of Windows was before Suave turned it off |
+| `snapbar` | The same for its bar of snap layouts |
 | `icons` | Notes about the icons of the notification area, for the next start |
 | `looked` | When the daily look last asked, and what it found |
 

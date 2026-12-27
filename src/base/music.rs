@@ -11,12 +11,14 @@ use super::colour::Colour;
 pub enum Form {
     #[default]
     Bars,
-    Wave,
-    Ribbon,
-    Dots,
-    Blocks,
-    Roots,
-    Glow,
+    /// Three veils that flow out from the pill, each moved by its own part of the music.
+    Silk,
+    /// Light that lies along the inner edge of the bar, drifts and swells.
+    Aurora,
+    /// Round beads that swell, each with a halo that sinks back after it.
+    Beads,
+    /// The music as something liquid that stands in the bar.
+    Tide,
     Edge,
 }
 
@@ -77,9 +79,6 @@ impl Strip {
 /// plain moves and stretches; a trapezoid needs the division.
 pub type Map = [[f32; 3]; 3];
 pub const STILL: Map = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-fn moved(x: f32, y: f32) -> Map {
-    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]]
-}
 
 /// One piece of the sheet as it is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,11 +103,11 @@ pub struct Made {
     pub deep: usize,
     /// The colour next to the pill and the one at the far end.
     pub tones: (Colour, Colour),
-    /// Blocks: they stand on the far side of the strip, towards the screen, and fall that way.
+    /// Tide and light: they lie on the far side of the strip, towards the screen, as that is the lower one.
     pub down: bool,
     /// All of it as visible, the far end too: where it does not reach out into a bar.
     pub even: bool,
-    /// Glow: half the length and half the thickness of the pill, whose middle is where the strip begins.
+    /// Aurora: half the length and half the thickness of the pill, whose middle is where the strip begins.
     pub pill: (f32, f32),
 }
 
@@ -116,10 +115,11 @@ pub struct Made {
 pub struct Heard<'a> {
     /// How loud each band is, 0 to 1, the bass first.
     pub levels: &'a [f32],
-    /// Blocks: how high the peak of each piece still is.
+    /// Beads: how large the halo of each still is.
     pub peaks: &'a [f32],
-    /// Wave: how far it has run.
+    /// Silk and tide: how far they have run. And the light, which only drifts.
     pub phase: f32,
+    pub drift: f32,
     /// How much of the music is there: it comes and goes from the pill outwards.
     pub shown: f32,
 }
@@ -177,6 +177,36 @@ pub fn fade(shown: f32, far: f32) -> f32 {
     smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8)
 }
 
+/// From one bead to the next: thin, normal and wide, in units.
+const BEAD: [f32; 3] = [11.0, 14.0, 19.0];
+/// How many beads fit into so many pixels, and how long that is.
+pub fn beads(long: f32, size: usize, scale: f32) -> (usize, f32) {
+    let p = BEAD[size.min(2)] * scale;
+    let n = (long / p + 0.01).floor().max(0.0);
+    (n as usize, n * p)
+}
+/// How loud a part of the bands is together, a little more than their mean: there is always one of them silent.
+fn together(levels: &[f32], from: f32, to: f32) -> f32 {
+    let n = levels.len() as f32;
+    let part = levels.get((from * n) as usize..((to * n) as usize).min(levels.len())).unwrap_or_default();
+    if part.is_empty() {
+        return 0.0;
+    }
+    let most = part.iter().copied().fold(0.0, f32::max);
+    (0.6 * part.iter().sum::<f32>() / part.len() as f32 + 0.5 * most).min(1.0)
+}
+/// A stretch of the sheet from `cut.0` to `cut.1` laid from `to.0` to `to.1` of the strip. The line `rest.0` of the sheet comes to lie
+/// on `rest.1`, and `high` of the sheet is as high as `ends` say at the near and at the far end: a rectangle seen at a slant. So
+/// stretches side by side make one smooth line, however steep it is.
+fn slant(cut: (f32, f32), to: (f32, f32), rest: (f32, f32), high: f32, ends: (f32, f32)) -> Map {
+    let wide = (cut.1 - cut.0).max(1.0);
+    let g = (ends.0 / ends.1 - 1.0) / wide;
+    let m = (to.1 * (1.0 + g * wide) - to.0) / wide;
+    let one = 1.0 - g * cut.0;
+    let up = ends.0 / high;
+    [[m, rest.1 * g, g], [0.0, up, 0.0], [to.0 - cut.0 * m, rest.1 * one - up * rest.0, one]]
+}
+
 /// How much of the pixel around this point lies inside a box with round corners: its middle, half its sides, and its radius.
 fn inside(at: (f32, f32), mid: (f32, f32), half: (f32, f32), r: f32) -> f32 {
     let r = r.min(half.0).min(half.1);
@@ -212,27 +242,26 @@ impl Made {
         self.tone((u as f32 + 0.5) / (self.long as f32).max(1.0))
     }
 
-    /// Wave: from one stretch of the line to the next. A longer line has longer ones and not more of them, and its waves are as
-    /// much longer. And the thicknesses there are, thick to thin.
+    /// From one stretch of a flowing line to the next: as many however long it is.
     fn stretch(&self) -> f32 {
-        (4.0 * self.scale).round().max((self.long as f32 / 42.0).ceil()).max(2.0)
+        (7.0 * self.scale).round().max((self.long as f32 / 24.0).ceil()).max(2.0)
     }
-    const THICKS: usize = 6;
-    fn thick(&self, j: usize) -> f32 {
-        [1.7, 2.5, 3.8][self.size.min(2)] * self.scale * (1.0 - 0.6 * j as f32 / (Self::THICKS - 1) as f32)
+    /// How much of its room a look takes.
+    fn much(&self) -> f32 {
+        [0.68, 0.86, 1.0][self.size.min(2)]
     }
-    fn row(&self) -> f32 {
-        self.thick(0).ceil() + 4.0
+    /// The veils: how long their waves are, for each in whole pixels.
+    fn waves(&self) -> [f32; VEILS] {
+        [0.95, 0.68, 0.52].map(|w| (self.long as f32 * w).round().max(8.0))
     }
-    /// Glow: how round the end of the pill is, and how far the light reaches from the middle of that round.
-    fn cap(&self) -> (f32, f32) {
-        let r = self.pill.1.min(self.pill.0).round();
-        (r, (self.long as f32 - self.pill.0 + r).max(r + 1.0).floor())
+    /// Beads: how large the picture of one is, with its halo.
+    fn bead(&self) -> f32 {
+        (BEAD[self.size.min(2)] * self.scale * 2.0).ceil()
     }
 
     /// The still picture the pieces are cut from.
     pub fn sheet(&self) -> Strip {
-        let Sizes { p, w, n, k, deep, .. } = self.sizes();
+        let Sizes { k, deep, .. } = self.sizes();
         let mut s = Strip::default();
         let wide = self.long;
         match self.form {
@@ -243,142 +272,93 @@ impl Made {
                     (0..s.deep).for_each(|v| s.put(u, v, self.column(u), 1.0));
                 }
             }
-            Form::Dots => {
-                s.sized(wide, self.deep);
-                let (d, down, rows) = self.dot();
-                let rows = rows as isize;
+            Form::Silk => {
+                // One veil under the other, each a little longer than its wave, so that a stretch can begin anywhere in it.
+                let waves = self.waves();
+                let more = self.stretch() + 2.0;
+                // With air between them, or the rim of one would be seen at the edge of another.
+                let row = deep + VEIL_AIR;
+                s.sized((waves[0] + more) as usize, (row * VEILS as f32) as usize);
+                let half = deep / 2.0 - 1.0;
+                for (j, wave) in waves.into_iter().enumerate() {
+                    let ink = self.tone(j as f32 / (VEILS - 1) as f32);
+                    let mid = row * (j as f32 + 0.5);
+                    for u in 0..((wave + more) as usize).min(s.long) {
+                        let x = (u as f32 + 0.5) / wave * std::f32::consts::TAU;
+                        // It hangs between two threads that cross, and so it seems to turn.
+                        let one = (0.80 * x.sin() + 0.20 * (2.0 * x + 0.9).sin()) * half;
+                        let two = (0.52 * (x + 2.2).sin() - 0.16 * (2.0 * x).sin()) * half;
+                        let (top, low) = (one.min(two), one.max(two));
+                        for v in 0..self.deep {
+                            let y = v as f32 + 0.5 - deep / 2.0;
+                            let body = ((y - top + 0.5).clamp(0.0, 1.0) * (low - y + 0.5).clamp(0.0, 1.0)).max(0.0);
+                            // Full at the first thread, and thinner towards the other.
+                            let far = ((y - one).abs() / (two - one).abs().max(1.0)).min(1.0);
+                            let thread = |at: f32, wide: f32| (1.0 - (y - at).abs() / wide).max(0.0);
+                            let a = (body * (0.72 - 0.60 * far)).max(thread(one, 2.8 * k) * 0.95).max(thread(two, 2.4 * k) * 0.30);
+                            s.put(u, (mid - deep / 2.0) as usize + v, ink, a);
+                        }
+                    }
+                }
+            }
+            Form::Aurora => {
+                // Three soft lights, one for each colour. They are only ever drawn out, so they can be small.
+                s.sized(LIGHT * VEILS, LIGHT);
+                let half = LIGHT as f32 / 2.0;
+                for j in 0..VEILS {
+                    let ink = self.tone(j as f32 / (VEILS - 1) as f32);
+                    for v in 0..LIGHT {
+                        for u in 0..LIGHT {
+                            let out = ((u as f32 + 0.5 - half) / half).hypot((v as f32 + 0.5 - half) / half);
+                            // Gone at the rim without a trace of it.
+                            s.put(j * LIGHT + u, v, ink, (-out * out * 3.6).exp() * smooth((1.0 - out) * 2.2));
+                        }
+                    }
+                }
+            }
+            Form::Beads => {
+                let d = self.bead();
+                let n = beads(self.long as f32, self.size, k).0;
+                s.sized(((d + 2.0) * n as f32) as usize, d as usize * 3 + 3);
                 for i in 0..n {
-                    let mid = (i as f32 * p).round() + d / 2.0;
-                    for row in -rows..=rows {
-                        // The outer ones are a little smaller.
-                        let r = d / 2.0 * (1.0 - 0.08 * row.unsigned_abs() as f32);
-                        let at = (deep / 2.0).floor() + 0.5 + row as f32 * down;
-                        for v in (at - r - 1.0).max(0.0) as usize..(at + r + 1.0) as usize {
-                            for u in (mid - r - 1.0).max(0.0) as usize..(mid + r + 1.0) as usize {
-                                s.put(u, v, self.column(u), inside((u as f32 + 0.5, v as f32 + 0.5), (mid, at), (r, r), r));
+                    let ink = self.tone(i as f32 / (n.max(2) - 1) as f32);
+                    let mid = (i as f32 + 0.5) * (d + 2.0);
+                    for v in 0..d as usize {
+                        for u in (mid - d / 2.0) as usize..((mid + d / 2.0).ceil() as usize).min(s.long) {
+                            let out = (u as f32 + 0.5 - mid).hypot(v as f32 + 0.5 - d / 2.0);
+                            let r = d / 2.0 - 1.0;
+                            s.put(u, v, ink, (r - out + 0.5).clamp(0.0, 1.0));
+                            // Smaller ones below, a half and a quarter as large: a small bead is not made by leaving out most of a large one.
+                            for (part, left) in [(2.0, -d / 4.0), (4.0, d / 4.0)] {
+                                let out = (u as f32 + 0.5 - mid - left).hypot(v as f32 + 0.5 - d / 4.0);
+                                s.put(u, v + d as usize * 2 + 2, ink, (r / part - out + 0.5).clamp(0.0, 1.0));
                             }
+                            // The halo under it: hardly anything in the middle, a little more at its rim, and soft.
+                            let far = (out / r).min(1.0);
+                            s.put(u, v + d as usize + 1, ink, (0.10 + 0.24 * far * far) * smooth((1.0 - out / r) * 5.0));
                         }
                     }
                 }
             }
-            Form::Blocks => {
-                let (tall, step, peak) = self.block();
-                let w = self.block_wide();
-                s.sized(wide, self.deep + peak as usize);
-                for i in 0..n {
-                    let mid = (i as f32 * p).round() + w / 2.0;
-                    let one = |s: &mut Strip, top: f32, high: f32| {
-                        for v in top.max(0.0) as usize..(top + high).ceil() as usize {
-                            for u in (mid - w / 2.0) as usize..(mid + w / 2.0).ceil() as usize {
-                                let a = inside((u as f32 + 0.5, v as f32 + 0.5), (mid, top + high / 2.0), (w / 2.0, high / 2.0), k);
-                                s.put(u, v, self.column(u), a);
-                            }
-                        }
-                    };
-                    let mut top = deep - tall;
-                    while top >= 0.0 {
-                        one(&mut s, top, tall);
-                        top -= step;
-                    }
-                    // Below them, the small one of the peak.
-                    one(&mut s, deep, peak);
-                }
-            }
-            Form::Roots => {
-                let flare = (4.0 * k).round();
-                s.sized(wide, self.deep + flare as usize);
-                let (base, tip) = (w * 0.66, w * 0.34);
-                for i in 0..n {
-                    let mid = (i as f32 * p).round() + w / 2.0;
-                    let across = |u: usize| (u as f32 + 0.5 - mid).abs();
-                    let columns = (mid - base - flare).max(0.0) as usize..(mid + base + flare).ceil() as usize;
-                    // A whole root, thick above and thinning to a round end.
-                    let end = deep - tip - 0.5;
-                    for v in 0..self.deep {
-                        let y = v as f32 + 0.5;
-                        let half = base + (tip - base) * (y / end).min(1.0);
-                        for u in columns.clone() {
-                            let out = if y <= end { across(u) - half } else { across(u).hypot(y - end) - tip };
-                            s.put(u, v, self.column(u), (0.5 - out).clamp(0.0, 1.0));
-                        }
-                    }
-                    // Where it leaves the edge it is drawn out wide, as anything liquid is.
-                    for v in 0..flare as usize {
-                        let near = 1.0 - (v as f32 + 0.5) / flare;
-                        for u in columns.clone() {
-                            s.put(u, self.deep + v, self.column(u), (base * 0.6 + flare * 0.8 * near * near - across(u) + 0.5).clamp(0.0, 1.0));
-                        }
-                    }
-                }
-            }
-            Form::Wave => {
-                let row = self.row();
-                s.sized(wide, row as usize * Self::THICKS);
-                for j in 0..Self::THICKS {
-                    let (mid, half) = (j as f32 * row + row / 2.0, self.thick(j) / 2.0);
-                    for v in (j as f32 * row) as usize..((j + 1) as f32 * row) as usize {
-                        let a = (half - (v as f32 + 0.5 - mid).abs() + 0.5).clamp(0.0, 1.0);
-                        (0..s.long).for_each(|u| s.put(u, v, self.column(u), a));
-                    }
-                }
-            }
-            Form::Ribbon => {
-                s.sized(wide, self.deep);
-                let (mid, full) = (deep / 2.0, deep / 2.0 - 1.5);
-                for v in 0..s.deep {
-                    let from = (v as f32 + 0.5 - mid).abs();
-                    // Soft over three pixels, for it is mostly seen smaller than this.
-                    let cover = ((full - from) / 2.5 + 0.5).clamp(0.0, 1.0);
-                    // A clear edge around a soft body, a little fuller towards the middle. Both grow and shrink with it.
-                    let edge = ((from / full - 0.7) / 0.1).clamp(0.0, 1.0);
-                    let body = 0.55 - 0.25 * (from / full).min(1.0);
-                    (0..s.long).for_each(|u| s.put(u, v, self.column(u), cover * (body + (0.95 - body) * edge)));
-                }
-            }
-            Form::Glow => {
-                let (r, reach) = self.cap();
-                let columns = reach as usize;
-                // The round end with what is beyond it, and beside that, apart from it, the few columns that are stretched along the
-                // straight part.
-                s.sized(columns + 6, self.deep);
-                let soft = ((reach - r) * 0.42).max(r * 0.8);
-                for v in 0..s.deep {
-                    let across = (v as f32 + 0.5 - deep / 2.0).abs();
-                    let dy = (across - self.pill.1 + r).max(0.0);
-                    for u in (0..columns).chain(columns + 2..s.long) {
-                        let x = if u < columns { u as f32 + 0.5 } else { 0.0 };
-                        let out = x.hypot(dy) - r;
-                        let near = (-(out.max(0.0) / soft).powi(2) * 2.0).exp();
-                        // There is little room above and below: the light is drawn out to a point as it goes, and is gone before
-                        // the bar ends, or it would stand there as a box.
-                        let high = deep / 2.0 * (1.0 - 0.7 * smooth((x - r * 0.5) / (reach - r * 0.5)));
-                        let room = smooth((high - across) / (6.0 * k));
-                        // Nothing lies on the pill itself, and nothing ends in a line.
-                        let ends = smooth((reach - x) / (reach - r).max(1.0) * 2.0);
-                        s.put(u, v, self.tone((x / reach).min(1.0)), near * ends * room * (out + 0.5).clamp(0.0, 1.0));
+            Form::Tide => {
+                // Two of them: the one behind is only a shade, the one in front has a crest.
+                s.sized(wide, self.deep * 2);
+                for v in 0..self.deep {
+                    let y = v as f32 + 0.5;
+                    let sink = (y / deep).min(1.0);
+                    let soft = (y / (1.4 * k)).min(1.0);
+                    let crest = (1.0 - ((y - 2.0 * k) / (2.2 * k)).abs()).max(0.0);
+                    let front = soft * (0.62 * (1.0 - sink).powf(1.3) + 0.12).max(crest * 0.98);
+                    let behind = soft * (0.34 * (1.0 - sink) + 0.05);
+                    for u in 0..s.long {
+                        s.put(u, v, self.column(u), front);
+                        s.put(u, self.deep + v, self.column(u), behind);
                     }
                 }
             }
         }
         s
     }
-    /// How large a dot is, from one row to the next, and how many rows there are above the middle one.
-    fn dot(&self) -> (f32, f32, f32) {
-        let k = self.scale;
-        let size = self.size.min(2);
-        let (d, down) = (WIDE[size] * k + 0.3 * k, ([4.0, 4.0, 6.0][size] * k).round().max(2.0));
-        (d, down, ((self.deep as f32 - d) / 2.0 / down).floor().max(0.0))
-    }
-    /// How wide a block is: wider than a bar, so that they are seen as blocks and not as dots.
-    fn block_wide(&self) -> f32 {
-        ((PITCH[self.size.min(2)] - 2.0) * self.scale).round().max(1.0)
-    }
-    /// How high a block is, from one to the next, and how high the mark of the peak is.
-    fn block(&self) -> (f32, f32, f32) {
-        let k = self.scale;
-        ((3.0 * k).round().max(2.0), (4.0 * k).round().max(3.0), (1.5 * k).round().max(1.0))
-    }
-
     /// The pieces as what is heard wants them. Their number depends on nothing but what the sheet is made for.
     pub fn pieces(&self, heard: &Heard, out: &mut Vec<Sprite>) {
         out.clear();
@@ -397,121 +377,117 @@ impl Made {
                 let h = (3.0 * k + level(heard.levels, i, n) * (deep - 3.0 * k)).round();
                 piece([l, (deep - h) / 2.0, r, (deep + h) / 2.0], w / 2.0, STILL, self.fade(shown, far))
             })),
-            Form::Dots => {
-                let (d, down, rows) = self.dot();
-                out.extend((0..n).map(|i| {
-                    let far = i as f32 / n as f32;
-                    let (l, _) = columns(i);
-                    // The middle dot is always there; the others light up above and below it, one pair after the other.
-                    let lit = (level(heard.levels, i, n) * (rows + 0.6)).floor().min(rows);
-                    let reach = lit * down + d / 2.0;
-                    let mid = (deep / 2.0).floor() + 0.5;
-                    piece([l, (mid - reach).floor(), l + d.ceil(), (mid + reach).ceil()], 0.0, STILL, self.fade(shown, far))
-                }))
-            }
-            Form::Blocks => {
-                let (tall, step, peak) = self.block();
-                let many = ((deep - tall) / step).floor() + 1.0;
-                let columns = |i: usize| {
-                    let x = (i as f32 * p).round();
-                    (x, x + self.block_wide())
-                };
-                // The sheet stands on its lower side; turned over where they stand on the upper one.
-                let turn = |up: f32| if self.down { moved(0.0, -up) } else { [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, deep + up, 1.0]] };
-                for i in 0..n {
-                    let far = i as f32 / n as f32;
-                    let (l, r) = columns(i);
-                    let high = (level(heard.levels, i, n) * many * step - (step - tall)).max(tall).round();
-                    out.push(piece([l, deep - high, r, deep], k, turn(0.0), self.fade(shown, far)));
-                }
-                for i in 0..n {
-                    let far = i as f32 / n as f32;
-                    let (l, r) = columns(i);
-                    // The peak stays a moment where the loudest was, and comes down on its own.
-                    let top = heard.peaks.get(i).copied().unwrap_or(0.0);
-                    let at = (top * many * step).round().max(tall);
-                    let above = top > level(heard.levels, i, n) + 0.04;
-                    let seen = if above { 0.9 * self.fade(shown, far) } else { 0.0 };
-                    out.push(piece([l, deep, r, deep + peak], k, turn(at), seen));
-                }
-            }
-            Form::Roots => {
-                let flare = (4.0 * k).round();
-                let margin = w;
-                for i in 0..n {
-                    let far = i as f32 / n as f32;
-                    let (l, r) = columns(i);
-                    let cut = [l - margin, deep, r + margin, deep + flare];
-                    out.push(piece(cut, 0.0, moved(0.0, -deep), self.fade(shown, far)));
-                }
-                for i in 0..n {
-                    let far = i as f32 / n as f32;
-                    let (l, r) = columns(i);
-                    // What is not seen of it has gone back into the edge.
-                    let reach = (3.0 * k + level(heard.levels, i, n) * (deep - 3.0 * k)).round();
-                    out.push(piece([l - 1.0, 0.0, r + 1.0, deep], 0.0, moved(0.0, reach - deep), self.fade(shown, far)));
-                }
-            }
-            Form::Wave => {
-                let (step, row) = (self.stretch(), self.row());
-                let turn = std::f32::consts::TAU / (13.0 * step * [0.75, 1.0, 1.4][self.size.min(2)]);
+            Form::Silk => {
+                let step = self.stretch();
+                let many = (long / step).ceil() as usize;
                 let mid = deep / 2.0;
-                let y = |u: f32| {
-                    // It leaves the pill flat.
-                    let swing = (flowing(heard.levels, u / long) * 1.25).min(1.0) * smooth(u / (18.0 * k)) * (mid - self.thick(0) / 2.0 - 1.0);
-                    mid + swing * (u * turn - heard.phase).sin()
-                };
-                let many = (long / step).ceil() as usize;
-                out.extend((0..many).map(|i| {
-                    let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
-                    let far = (a + b) / 2.0 / long;
-                    let j = (far * (Self::THICKS - 1) as f32).round() as usize;
-                    let centre = j as f32 * row + row / 2.0;
-                    let (from, to) = (y(a), y(b));
-                    let slope = (to - from) / (b - a).max(1.0);
-                    // As thick across the line where it is steep, and not down the column.
-                    let tall = (1.0 + slope * slope).sqrt().min(2.0);
-                    let map = [[1.0, slope, 0.0], [0.0, tall, 0.0], [0.0, from - slope * a - centre * tall, 1.0]];
-                    let ends = smooth((long - b) / (10.0 * k) + 0.25);
-                    piece([a, j as f32 * row, b, (j + 1) as f32 * row], 0.0, map, self.fade(shown, far) * ends)
-                }))
+                let run = heard.phase / std::f32::consts::TAU;
+                let row = deep + VEIL_AIR;
+                for (j, wave) in self.waves().into_iter().enumerate() {
+                    let part = j as f32 / VEILS as f32;
+                    let loud = together(heard.levels, part, part + 1.0 / VEILS as f32);
+                    // Thin where it leaves the pill, full on its way, and drawn out to a point.
+                    let half = |u: f32| {
+                        let u = u / long;
+                        let body = smooth(u / 0.24 + 0.05) * smooth((1.0 - u) / 0.70);
+                        let near = 0.80 + 0.6 * flowing(heard.levels, u);
+                        ((0.16 + 1.10 * loud * near) * body * self.much()).min(1.0) * mid + 0.8
+                    };
+                    // Outwards, by whole waves for each turn, or it would jump when the turn begins again.
+                    let from = (1.0 - (run * [1.0, 2.0, 1.0][j]).fract()) * wave;
+                    out.extend((0..many).map(|i| {
+                        let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
+                        let l = (from + a) % wave;
+                        let map = slant((l, l + b - a), (a, b), (row * (j as f32 + 0.5), mid), mid, (half(a), half(b)));
+                        let far = (a + b) / 2.0 / long;
+                        let ends = smooth(far * 9.0 + 0.15) * smooth((1.0 - far) * 2.4);
+                        piece([l, row * (j as f32 + 0.5) - mid, l + b - a, row * (j as f32 + 0.5) + mid], 0.0, map, smooth(shown * 2.0 - far) * ends * [0.95, 0.85, 0.8][j])
+                    }));
+                }
             }
-            Form::Ribbon => {
-                // As many however long it is.
-                let step = (6.0 * k).round().max((long / 28.0).ceil()).max(2.0);
-                let (mid, full) = (deep / 2.0, deep / 2.0 - 1.5);
-                let many = (long / step).ceil() as usize;
-                let half = |u: f32| {
-                    let ends = smooth((long - u) / (20.0 * k));
-                    let least = [0.6, 1.0, 1.5][self.size.min(2)] * k;
-                    least + flowing(heard.levels, u / long) * (full - least) * smooth(u / (24.0 * k) + 0.08) * ends
+            Form::Aurora => {
+                let (from, side) = (self.pill.0.min(long), (long - self.pill.0).max(1.0));
+                let floor = if self.down { deep } else { 0.0 };
+                let size = LIGHT as f32;
+                let one = |j: usize, at: f32, wide: f32, high: f32, seen: f32| {
+                    // Never beyond the strip, where it would end in a line.
+                    let wide = wide.min((long - at).max(1.0));
+                    let (x, y) = (wide * 2.0 / size, high * 2.0 / size);
+                    let l = size * j as f32;
+                    let map = [[x, 0.0, 0.0], [0.0, y, 0.0], [at - (l + size / 2.0) * x, floor - high, 1.0]];
+                    piece([l, 0.0, l + size, size], 0.0, map, (seen * smooth(shown) * self.much()).min(1.0))
                 };
-                out.extend((0..many).map(|i| {
-                    let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
-                    let (from, to) = (half(a), half(b));
-                    let far = (a + b) / 2.0 / long;
-                    let wide = (b - a).max(1.0);
-                    // A trapezoid as high at its near end as `from` says and at its far end as `to`: the rectangle seen at a slant.
-                    let g = (from / to - 1.0) / wide;
-                    let (grow, high) = (from / to, from / full);
-                    let one = 1.0 - g * a;
-                    let map = [[a * g + grow, mid * g, g], [0.0, high, 0.0], [a * (one - grow), mid * one - high * mid, one]];
-                    piece([a, 0.0, b, deep], 0.0, map, self.fade(shown, far))
-                }))
+                let (bass, mids, high) = (together(heard.levels, 0.0, 0.2), together(heard.levels, 0.2, 0.55), together(heard.levels, 0.55, 1.0));
+                let sway = |turn: f32| (heard.drift + turn).sin();
+                // Below the words of the pill, a line of light that holds both sides together.
+                out.push(one(0, 0.0, from + side * (0.30 + 0.25 * bass), (deep - self.pill.1 * 2.0) / 2.0 + 5.0 * k + 3.0 * k * bass, 0.30 + 0.65 * bass));
+                out.push(one(0, from + side * (0.30 + 0.05 * sway(0.0)), side * (0.30 + 0.12 * bass), deep * (0.72 + 0.42 * bass), 0.14 + 0.80 * bass));
+                out.push(one(1, from + side * (0.50 + 0.08 * sway(2.1)), side * (0.30 + 0.10 * mids), deep * (0.66 + 0.48 * mids), 0.12 + 0.78 * mids));
+                out.push(one(2, from + side * (0.70 + 0.06 * sway(4.2)), side * (0.26 + 0.06 * high), deep * (0.55 + 0.50 * high), 0.08 + 0.72 * high));
             }
-            Form::Glow => {
-                // The bass breathes: the light gets wider and brighter with it.
-                let bass = (heard.levels.iter().take(4).sum::<f32>() / 4.0).clamp(0.0, 1.0);
-                let (r, reach) = self.cap();
-                let straight = (self.pill.0 - r).max(0.0).round();
-                let seen = (0.16 + 0.6 * bass) * smooth(shown) * [0.75, 1.0, 1.0][self.size.min(2)];
-                // Never longer than the strip has room for, or it would end in a line.
-                let breath = (0.35 + 0.65 * bass) * [0.7, 0.85, 1.0][self.size.min(2)];
-                let flat = [[straight / 2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-(reach + 3.0) * straight / 2.0, 0.0, 1.0]];
-                out.push(piece([reach + 3.0, 0.0, reach + 5.0, deep], 0.0, flat, seen));
-                out.push(piece([0.0, 0.0, r, deep], 0.0, moved(straight, 0.0), seen));
-                let wide = [[breath, 0.0, 0.0], [0.0, 1.0, 0.0], [straight + r - r * breath, 0.0, 1.0]];
-                out.push(piece([r, 0.0, reach, deep], 0.0, wide, seen));
+            Form::Beads => {
+                let d = self.bead();
+                let step = BEAD[self.size.min(2)] * k;
+                let n = beads(long, self.size, k).0;
+                let mid = (deep / 2.0).floor() + if deep as usize % 2 == 1 { 0.5 } else { 0.0 };
+                let one = |i: usize, below: bool, wide: f32, seen: f32| {
+                    let large = d - 2.0;
+                    let x = (i as f32 + 0.5) * (d + 2.0);
+                    // The picture that is just large enough.
+                    let (x, y, wide_of, half) = if below {
+                        (x, d * 1.5 + 1.0, large, d / 2.0)
+                    } else if wide > large / 2.0 {
+                        (x, d / 2.0, large, d / 2.0)
+                    } else if wide > large / 4.0 {
+                        (x - d / 4.0, d * 2.25 + 2.0, large / 2.0, d / 4.0)
+                    } else {
+                        (x + d / 4.0, d * 2.25 + 2.0, large / 4.0, d / 8.0 + 1.0)
+                    };
+                    let q = wide / wide_of;
+                    piece([x - half, y - half, x + half, y + half], 0.0, [[q, 0.0, 0.0], [0.0, q, 0.0], [(i as f32 + 0.5) * step - x * q, mid - y * q, 1.0]], seen)
+                };
+                // The ones further out never grow as large.
+                let most = |far: f32| (step * (1.0 - 0.32 * far) - 1.5 * k).min(deep);
+                let least = [2.6, 3.4, 4.4][self.size.min(2)] * k;
+                // Half of it is its own and half that of all around it, so that they swell one after the other, as a string of them does.
+                let loud = |i: usize| (0.5 * level(heard.levels, i, n) + 0.62 * flowing(heard.levels, i as f32 / (n.max(2) - 1) as f32)).min(1.0);
+                for i in 0..n {
+                    let far = i as f32 / n as f32;
+                    let top = heard.peaks.get(i).copied().unwrap_or(0.0).max(loud(i));
+                    // The first one has the pill beside it.
+                    let wide = (least + (most(far) * 1.8 - least) * top).min(deep).min((i as f32 + 0.5) * step * 2.0);
+                    out.push(one(i, true, wide, smooth(top * 3.0) * self.fade(shown, far)));
+                }
+                for i in 0..n {
+                    let far = i as f32 / n as f32;
+                    out.push(one(i, false, least + (most(far) - least) * smooth(loud(i) * 1.05), self.fade(shown, far * 0.8)));
+                }
+            }
+            Form::Tide => {
+                let step = self.stretch();
+                let many = (long / step).ceil() as usize;
+                let (floor, up) = if self.down { (deep, 1.0) } else { (0.0, -1.0) };
+                let turn = std::f32::consts::TAU / (long * 0.42).max(1.0);
+                let shore = |u: f32| smooth(u / (long * 0.22)) * smooth((long - u) / (long * 0.34));
+                let behind = |u: f32| {
+                    let at = u / long;
+                    let even = (flowing(heard.levels, at - 0.09) + flowing(heard.levels, at) + flowing(heard.levels, at + 0.09)) / 3.0;
+                    (0.08 + 0.92 * even.powf(0.8) + 0.05 * (u * turn * 0.7 - heard.phase + 1.9).sin()).clamp(0.02, 0.92)
+                };
+                let front = |u: f32| (0.05 + 0.84 * flowing(heard.levels, u / long).powf(0.85) + 0.035 * (u * turn - heard.phase).sin()).clamp(0.02, 0.86);
+                for (j, high) in [&behind as &dyn Fn(f32) -> f32, &front].into_iter().enumerate() {
+                    let top = if j == 0 { deep } else { 0.0 };
+                    out.extend((0..many).map(|i| {
+                        let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
+                        let h = |u: f32| (high(u) * shore(u) * self.much() * deep).max(0.4);
+                        let (from, to) = (h(a), h(b));
+                        let far = (a + b) / 2.0 / long;
+                        let map = slant((a, b), (a, b), (top + deep, floor), deep, (from, to));
+                        // Turned over where it stands on the upper side.
+                        let map = if up < 0.0 { [map[0], [map[1][0], -map[1][1], map[1][2]], [map[2][0], map[2][1] + 2.0 * map[1][1] * (top + deep), map[2][2]]] } else { map };
+                        piece([a, top, b, top + deep], 0.0, map, smooth(shown * 2.0 - far) * smooth((from + to) / (5.0 * k)))
+                    }));
+                }
             }
             Form::Edge => out.extend((0..self.long).map(|u| {
                 let x = u as f32 + 0.5;
@@ -567,11 +543,17 @@ pub fn compose(sheet: &Strip, pieces: &[Sprite], long: usize, deep: usize, out: 
     }
 }
 
-/// How long a peak of the blocks is held, and how fast it comes down then, in heights a second.
-const HELD: f32 = 0.35;
-const FALL: f32 = 0.9;
+/// How many veils there are, and lights.
+const VEILS: usize = 3;
+const VEIL_AIR: f32 = 6.0;
+/// How large the picture of a light is.
+const LIGHT: usize = 64;
 
-/// The peaks of the blocks, which go on falling after the sound has stopped.
+/// How long the halo of a bead is held, and how fast it comes down then, in heights a second.
+const HELD: f32 = 0.08;
+const FALL: f32 = 1.5;
+
+/// The halos of the beads, which go on sinking after the sound has stopped.
 #[derive(Clone, Debug, Default)]
 pub struct Peaks {
     pub high: Vec<f32>,
@@ -634,16 +616,16 @@ pub fn turned(s: &Strip, lie: &Lie) -> ((f32, f32), usize, usize, Vec<u32>) {
 mod tests {
     use super::*;
     const RED: Colour = Colour { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
-    const ALL: [Form; 8] = [Form::Bars, Form::Wave, Form::Ribbon, Form::Dots, Form::Blocks, Form::Roots, Form::Glow, Form::Edge];
+    const ALL: [Form; 6] = [Form::Bars, Form::Silk, Form::Aurora, Form::Beads, Form::Tide, Form::Edge];
 
     fn made(form: Form, size: usize) -> Made {
-        let deep = if form == Form::Glow { 44 } else { 28 };
+        let deep = if matches!(form, Form::Aurora | Form::Tide) { 44 } else { 28 };
         Made { form, size, scale: 1.0, long: 168, deep, tones: (RED, RED), down: true, even: false, pill: (80.0, 16.0) }
     }
     fn drawn(m: &Made, level: f32, shown: f32) -> Strip {
         let levels = [level; 28];
         let mut pieces = vec![];
-        m.pieces(&Heard { levels: &levels, peaks: &[], phase: 0.3, shown }, &mut pieces);
+        m.pieces(&Heard { levels: &levels, peaks: &[], phase: 0.3, drift: 0.3, shown }, &mut pieces);
         let mut out = Strip::default();
         compose(&m.sheet(), &pieces, m.long, m.deep, &mut out);
         out
@@ -682,12 +664,7 @@ mod tests {
             for size in 0..3 {
                 let m = made(form, size);
                 let (quiet, loud) = (drawn(&m, 0.0, 1.0), drawn(&m, 1.0, 1.0));
-                // The wave is one line however loud: it is where it goes that changes.
-                if form == Form::Wave {
-                    assert!(quiet.px != loud.px && lit(&quiet) > 0, "{size}");
-                } else {
-                    assert!(lit(&loud) > lit(&quiet), "{form:?} {size} {} {}", lit(&loud), lit(&quiet));
-                }
+                assert!(lit(&loud) > lit(&quiet), "{form:?} {size} {} {}", lit(&loud), lit(&quiet));
                 // Premultiplied: no colour is brighter than its pixel is solid.
                 assert!(loud.px.iter().all(|p| (p >> 16 & 255) <= p >> 24), "{form:?}");
                 assert_eq!(lit(&drawn(&m, 1.0, 0.0)), 0, "{form:?}");
@@ -699,10 +676,10 @@ mod tests {
     }
     #[test]
     fn a_line_across_the_whole_bar_takes_no_more_pieces() {
-        for form in [Form::Wave, Form::Ribbon, Form::Glow] {
+        for form in [Form::Silk, Form::Aurora, Form::Tide] {
             let n = |long: usize| {
                 let mut out = vec![];
-                Made { long, ..made(form, 1) }.pieces(&Heard { levels: &[1.0; 28], peaks: &[], phase: 1.0, shown: 1.0 }, &mut out);
+                Made { long, ..made(form, 1) }.pieces(&Heard { levels: &[1.0; 28], peaks: &[], phase: 1.0, drift: 1.0, shown: 1.0 }, &mut out);
                 out.len()
             };
             for long in [200, 700, 1500, 2500] {
@@ -716,44 +693,78 @@ mod tests {
             let m = made(form, 1);
             let n = |level: f32| {
                 let mut out = vec![];
-                m.pieces(&Heard { levels: &[level; 28], peaks: &[1.0; 28], phase: 1.0, shown: 0.5 }, &mut out);
+                m.pieces(&Heard { levels: &[level; 28], peaks: &[1.0; 28], phase: 1.0, drift: 1.0, shown: 0.5 }, &mut out);
                 out.len()
             };
             assert!(n(0.0) == n(1.0) && n(0.0) > 0, "{form:?}");
         }
     }
     #[test]
-    fn a_trapezoid_is_as_high_at_each_end_as_said() {
-        let m = made(Form::Ribbon, 1);
+    fn stretches_side_by_side_make_one_line() {
         let mut levels = [0.0; 28];
         levels[10..18].fill(1.0);
-        let mut pieces = vec![];
-        m.pieces(&Heard { levels: &levels, peaks: &[], phase: 0.0, shown: 1.0 }, &mut pieces);
-        for (i, s) in pieces.iter().enumerate() {
-            let [l, t, r, b] = s.cut;
-            let (near, far) = (carried(&s.map, l, t), carried(&s.map, r, t));
-            assert!((near.0 - l).abs() < 0.01 && (far.0 - r).abs() < 0.01, "{i}");
-            let (low, lower) = (carried(&s.map, l, b), carried(&s.map, r, b));
-            // Mirrored about the middle.
-            assert!((near.1 + low.1 - 28.0).abs() < 0.01 && (far.1 + lower.1 - 28.0).abs() < 0.01, "{i}");
-            // And the next begins where this one ends.
-            if let Some(n) = pieces.get(i + 1) {
-                assert!((carried(&n.map, n.cut[0], 0.0).1 - far.1).abs() < 0.01, "{i}");
+        for (form, down) in [(Form::Silk, true), (Form::Tide, true), (Form::Tide, false)] {
+            let m = Made { down, ..made(form, 1) };
+            let mut pieces = vec![];
+            m.pieces(&Heard { levels: &levels, peaks: &[], phase: 0.7, drift: 0.0, shown: 1.0 }, &mut pieces);
+            for (i, s) in pieces.iter().enumerate() {
+                let [l, t, r, b] = s.cut;
+                let (near, far) = (carried(&s.map, l, t), carried(&s.map, r, t));
+                let (low, lower) = (carried(&s.map, l, b), carried(&s.map, r, b));
+                assert!((near.0 - low.0).abs() < 0.01 && (far.0 - lower.0).abs() < 0.01 && far.0 > near.0, "{form:?} {i}");
+                if form == Form::Tide {
+                    // It stands on the floor, which is the lower side of the screen.
+                    let floor = if down { m.deep as f32 } else { 0.0 };
+                    assert!((low.1 - floor).abs() < 0.01 && (lower.1 - floor).abs() < 0.01, "{i} {low:?}");
+                } else {
+                    assert!((near.1 + low.1 - m.deep as f32).abs() < 0.01, "{i}");
+                }
+                // And the next of the same line begins where this one ends.
+                if let Some(n) = pieces.get(i + 1).filter(|n| n.cut[1] == t) {
+                    let next = carried(&n.map, n.cut[0], n.cut[1]);
+                    assert!((next.0 - far.0).abs() < 0.01 && (next.1 - far.1).abs() < 0.01, "{form:?} {i}");
+                }
+                let w = back(&s.map).unwrap();
+                let there = carried(&s.map, l + 1.0, t + 5.0);
+                let again = carried(&w, there.0, there.1);
+                assert!((again.0 - l - 1.0).abs() < 0.01 && (again.1 - t - 5.0).abs() < 0.2, "{i} {again:?}");
             }
-            let w = back(&s.map).unwrap();
-            let there = carried(&s.map, l + 1.0, 5.0);
-            let again = carried(&w, there.0, there.1);
-            assert!((again.0 - l - 1.0).abs() < 0.01 && (again.1 - 5.0).abs() < 0.01, "{i} {again:?}");
         }
     }
     #[test]
-    fn the_glow_leaves_the_pill_alone() {
-        let m = Made { long: 160, ..made(Form::Glow, 1) };
-        let s = drawn(&m, 1.0, 1.0);
+    fn a_turn_ends_where_it_began() {
+        let levels: [f32; 28] = std::array::from_fn(|i| 0.4 + 0.3 * (i as f32).sin());
+        for form in [Form::Silk, Form::Aurora, Form::Tide] {
+            let m = made(form, 1);
+            let at = |turn: f32| {
+                let (mut pieces, mut out) = (vec![], Strip::default());
+                m.pieces(&Heard { levels: &levels, peaks: &[], phase: turn, drift: turn, shown: 1.0 }, &mut pieces);
+                compose(&m.sheet(), &pieces, m.long, m.deep, &mut out);
+                out
+            };
+            let (a, b) = (at(0.0005), at(std::f32::consts::TAU - 0.0005));
+            let most = a.px.iter().zip(&b.px).map(|(a, b)| (a >> 24).abs_diff(b >> 24)).max().unwrap();
+            assert!(most < 40, "{form:?} {most}");
+        }
+    }
+    #[test]
+    fn nothing_ends_in_a_line() {
+        for form in [Form::Silk, Form::Aurora, Form::Tide] {
+            let m = made(form, 2);
+            let s = drawn(&m, 1.0, 1.0);
+            let most = |u: usize| (0..s.deep).map(|v| s.px[v * s.long + u] >> 24).max().unwrap();
+            assert!(most(s.long - 1) < 40, "{form:?} {}", most(s.long - 1));
+            if form != Form::Aurora {
+                assert!(most(0) < 140, "{form:?} {}", most(0));
+            }
+        }
+    }
+    #[test]
+    fn the_light_leaves_the_words_of_the_pill_alone() {
+        let s = drawn(&Made { long: 230, ..made(Form::Aurora, 1) }, 1.0, 1.0);
         let at = |u: usize, v: usize| s.px[v * s.long + u] >> 24;
-        assert_eq!((at(0, 22), at(70, 22), at(20, 12)), (0, 0, 0));
-        assert!(at(84, 22) > 60 && at(20, 2) > 0 && at(84, 22) > at(130, 22), "{} {} {}", at(84, 22), at(20, 2), at(130, 22));
-        assert_eq!(at(159, 22), 0);
+        assert!(at(0, 22) < 30 && at(30, 22) < 30, "{} {}", at(0, 22), at(30, 22));
+        assert!(at(0, 42) > 90 && at(130, 30) > 60, "{} {}", at(0, 42), at(130, 30));
     }
     #[test]
     fn peaks_stay_a_moment_and_come_down() {
@@ -767,7 +778,7 @@ mod tests {
             after += 0.016;
             assert!(after < 3.0);
         }
-        assert!(after > 1.0 && p.high.iter().all(|h| *h < 0.02), "{after}");
+        assert!(after > 0.4 && p.high.iter().all(|h| *h < 0.02), "{after}");
     }
     #[test]
     fn a_strip_turns_to_every_side() {

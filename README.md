@@ -72,8 +72,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 
 - **Any side, any shape**: the bar and the dock stand at the top, bottom, left or right. The bar is part of the frame, a straight strip, a
   floating piece or three islands; the dock has a shape of its own, down to a bare row of icons.
-- **Music in the bar**: what your computer plays moves in it, as bars, a wave, a ribbon, dots, blocks, roots, a glow, or a liquid along
-  the edge.
+- **Music in the bar**: what your computer plays moves in it, as bars, silk, an aurora, beads or a tide, or as a liquid along the edge.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Colour picker** in quick settings: a loupe follows the pointer on every screen, a click copies the pixel as `#RRGGBB`.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.

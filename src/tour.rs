@@ -1392,28 +1392,18 @@ fn looks() -> Vec<Do> {
         Wait(1500),
         Part("looks"),
     ];
-    let top: [[Do; 3]; 9] = [
+    let top: [[Do; 3]; 7] = [
         look!(1, "k-top-bars"),
-        look!(3, "k-top-wave"),
-        look!(4, "k-top-ribbon"),
-        look!(5, "k-top-dots"),
-        look!(6, "k-top-blocks"),
-        look!(7, "k-top-roots"),
-        look!(8, "k-top-glow"),
+        look!(3, "k-top-silk"),
+        look!(4, "k-top-aurora"),
+        look!(5, "k-top-beads"),
+        look!(6, "k-top-tide"),
         look!(2, "k-top-liquid"),
         look!(0, "k-top-off"),
     ];
     all.extend(top.into_iter().flatten());
     all.extend([Now(|s| s.set(Opt::Side, 2)), Until(|s| arrived(s, Side::Left)), Wait(600)]);
-    let left: [[Do; 3]; 7] = [
-        look!(1, "k-left-bars"),
-        look!(3, "k-left-wave"),
-        look!(4, "k-left-ribbon"),
-        look!(5, "k-left-dots"),
-        look!(6, "k-left-blocks"),
-        look!(7, "k-left-roots"),
-        look!(8, "k-left-glow"),
-    ];
+    let left: [[Do; 3]; 5] = [look!(1, "k-left-bars"), look!(3, "k-left-silk"), look!(4, "k-left-aurora"), look!(5, "k-left-beads"), look!(6, "k-left-tide")];
     all.extend(left.into_iter().flatten());
     all.extend([
         Now(|s| s.set(Opt::Side, 1)),
@@ -1425,15 +1415,7 @@ fn looks() -> Vec<Do> {
         }),
         Wait(700),
     ]);
-    let light: [[Do; 3]; 7] = [
-        look!(1, "k-light-bars"),
-        look!(3, "k-light-wave"),
-        look!(4, "k-light-ribbon"),
-        look!(5, "k-light-dots"),
-        look!(6, "k-light-blocks"),
-        look!(7, "k-light-roots"),
-        look!(8, "k-light-glow"),
-    ];
+    let light: [[Do; 3]; 5] = [look!(1, "k-light-bars"), look!(3, "k-light-silk"), look!(4, "k-light-aurora"), look!(5, "k-light-beads"), look!(6, "k-light-tide")];
     all.extend(light.into_iter().flatten());
     all.extend([
         Now(|s| {
@@ -1444,7 +1426,7 @@ fn looks() -> Vec<Do> {
         Wait(600),
         Part("looks in the panel"),
     ]);
-    let home: [[Do; 7]; 5] = [sung!(3, "k-home-wave"), sung!(4, "k-home-ribbon"), sung!(5, "k-home-dots"), sung!(6, "k-home-blocks"), sung!(7, "k-home-roots")];
+    let home: [[Do; 7]; 3] = [sung!(3, "k-home-silk"), sung!(5, "k-home-beads"), sung!(6, "k-home-tide")];
     all.extend(home.into_iter().flatten());
     all.extend([
         // Every size, both colours of its own, and all of the free bar.
@@ -1456,12 +1438,12 @@ fn looks() -> Vec<Do> {
         Wait(900),
         Shot("k-thin-fading-bars"),
         Now(|s| {
-            s.set(Opt::Music, 7);
+            s.set(Opt::Music, 5);
             s.set(Opt::MusicSize, 2);
             s.set(Opt::MusicColour, 2);
         }),
         Wait(700),
-        Shot("k-wide-song-roots"),
+        Shot("k-wide-song-beads"),
         Now(|s| {
             s.set(Opt::Music, 3);
             s.set(Opt::MusicSize, 1);
@@ -1469,16 +1451,16 @@ fn looks() -> Vec<Do> {
             s.set(Opt::MusicReach, 1);
         }),
         Wait(900),
-        Shot("k-whole-wave"),
+        Shot("k-whole-silk"),
         Now(|s| {
             s.set(Opt::Music, 4);
             s.set(Opt::MusicColour, 0);
         }),
         Wait(700),
-        Shot("k-whole-ribbon"),
-        Now(|s| s.set(Opt::Music, 8)),
+        Shot("k-whole-aurora"),
+        Now(|s| s.set(Opt::Music, 6)),
         Wait(700),
-        Shot("k-whole-glow"),
+        Shot("k-whole-tide"),
         Now(|s| as_made(s)),
         Wait(600),
         Part("looks in the settings"),
@@ -1488,9 +1470,9 @@ fn looks() -> Vec<Do> {
         Wait(900),
         Shot("k-settings"),
         Check("the little pictures move while music plays", |s| s.looks_shown() && s.restless() && !s.swaying()),
-        Check("a look is chosen by its card", |s| s.poke(&Id::Set(Opt::Music, 4)) && s.prefs.music == crate::prefs::Music::Ribbon),
+        Check("a look is chosen by its card", |s| s.poke(&Id::Set(Opt::Music, 4)) && s.prefs.music == crate::prefs::Music::Aurora),
         Wait(600),
-        Shot("k-settings-ribbon"),
+        Shot("k-settings-aurora"),
         Now(|s| lit(s, false)),
         Wait(700),
         Shot("k-settings-light"),
@@ -1507,14 +1489,12 @@ fn looks() -> Vec<Do> {
         Music(true),
         Wait(1200),
     ]);
-    let each: [[Do; 3]; 10] = [
+    let each: [[Do; 3]; 8] = [
         shown!(1, "Windows shows the bars"),
-        shown!(3, "then the wave and nothing of the bars"),
-        shown!(4, "then the ribbon"),
-        shown!(5, "then the dots"),
-        shown!(6, "then the blocks"),
-        shown!(7, "then the roots"),
-        shown!(8, "then the light around the pill"),
+        shown!(3, "then the silk and nothing of the bars"),
+        shown!(4, "then the light"),
+        shown!(5, "then the beads"),
+        shown!(6, "then the tide"),
         shown!(2, "nothing of it stays beside the liquid"),
         shown!(0, "nor when it is off"),
         shown!(6, "and it comes back"),

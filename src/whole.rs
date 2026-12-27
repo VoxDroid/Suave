@@ -96,6 +96,7 @@ impl Shell {
     pub fn begin_whole(&mut self) {
         if self.whole.on {
             self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks(), tongue: self.tongues_shown() });
+            self.snap_now();
         }
     }
     pub fn end_whole(&mut self) {
@@ -103,6 +104,13 @@ impl Shell {
             keys::take(Take::default(), std::sync::Arc::new(|_| {}));
             tray::stop();
             toast::banners(true);
+            crate::os::snap::away(false);
+        }
+    }
+    /// The bar of snap layouts Windows lets down from the upper edge would come out from under ours.
+    pub fn snap_now(&self) {
+        if self.whole.on && !self.discreet {
+            crate::os::snap::away(self.prefs.bar_side == crate::prefs::Place::Top && !self.prefs.snap_bar);
         }
     }
 

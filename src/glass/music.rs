@@ -142,10 +142,10 @@ impl Canvas {
             let Some((sheet, made)) = &self.sheet else { return Ok(()) };
             // Stretches of a line meet edge to edge, and two soft edges side by side would leave a seam. Their edges along the line
             // are soft in the sheet itself.
-            let joined = matches!(made.form, Form::Wave | Form::Ribbon);
+            let joined = matches!(made.form, Form::Silk | Form::Tide);
             while self.both.len() < n {
                 let cut = self.device.CreateRectangleClip()?;
-                let turn = if made.form == Form::Ribbon { Turn::Slant(self.device.CreateMatrixTransform3D()?) } else { Turn::Flat(self.device.CreateMatrixTransform()?) };
+                let turn = if joined { Turn::Slant(self.device.CreateMatrixTransform3D()?) } else { Turn::Flat(self.device.CreateMatrixTransform()?) };
                 let mut pair = vec![];
                 for s in &self.sides {
                     let body: IDCompositionVisual3 = self.device.CreateVisual()?.cast()?;

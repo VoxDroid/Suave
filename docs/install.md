@@ -53,6 +53,7 @@ If the new program does not start, everything is put back as it was, the older v
 |---|---|
 | The taskbar of Windows | How it was is written to `%LOCALAPPDATA%\Suave\taskbar` first. Then it is set to hide by itself, hidden and made transparent, on every screen |
 | Banners of Windows | Turned off, only if Windows lets Suave read your notifications. This is one value in your part of the registry (`...\Notifications\Settings`, `NOC_GLOBAL_SETTING_TOASTS_ENABLED`); what was there before is kept in the file `banners` and in a second value ending in `.Suave` |
+| Bar of snap layouts | Turned off while the bar of Suave stands at the top. One value in your part of the registry (`...\Explorer\Advanced`, `EnableSnapBar`), put back when Suave ends or is removed |
 | Keys | It answers the [keys listed here](shortcuts.md#keys-of-windows-that-suave-takes) while it runs |
 | The notification area | It receives the icons and hands each on to Explorer |
 | Room on the screen | It asks Explorer for the strip at the top, as any program may |
@@ -174,7 +175,7 @@ Without a script, which also works with no network:
 & "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --uninstall          # deletes them too
 ```
 
-Removing ends Suave and its guard, restores the taskbar and the banners, takes away the task (or the `Run` value) and deletes the
+Removing ends Suave and its guard, restores the taskbar, the banners and the bar of snap layouts, takes away the task (or the `Run` value) and deletes the
 program. If somebody deleted the program by hand, the uninstall line fetches a fresh copy and uses that to put things back.
 
 ### What is left behind

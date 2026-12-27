@@ -20,6 +20,7 @@ pub mod pick;
 pub mod picture;
 pub mod reg;
 pub mod session;
+pub mod snap;
 pub mod sound;
 pub mod taskbar;
 pub mod toast;

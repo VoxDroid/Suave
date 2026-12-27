@@ -62,7 +62,7 @@ impl Shell {
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
-            Page::Desks => SET + SAID + SET + FOOT,
+            Page::Desks => SET + SAID + 2.0 * SET + FOOT,
             Page::About => self.about_h(),
             _ => 0.0,
         };
@@ -527,6 +527,7 @@ impl Shell {
         y = self.said(words, x, y, w);
         self.part(p, 2, FROM);
         y = self.switch_line(Opt::Names, "Names in all desktops", self.prefs.names, x, y, w);
+        y = self.switch_line(Opt::SnapBar, "Snap bar of Windows at the top", self.prefs.snap_bar, x, y, w);
         self.part(p, 3, FROM);
         self.action(Id::AllDesks, rect(x, y + 12.0, w, FOOT - 12.0), i::DESKS, "Show all desktops", 0.0);
         y + FOOT

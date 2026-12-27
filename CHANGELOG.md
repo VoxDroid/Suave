@@ -7,6 +7,10 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **What a taskbar has**: the battery, the keyboard layout, a dot while something listens or looks, and do not disturb
 - **A menu of the bar**: Win + X or a right click on the mark for Task Manager, Settings, Terminal, Run and more; a right click on an empty place for the bar itself
 - Shift + click in the dock gives one more window, with Ctrl as administrator
+- **New looks for the music**: silk, aurora, beads and tide take the place of the six from 0.3.0
+- Windows keep as much air below islands and a floating bar as there is above
+- The bar of snap layouts of Windows no longer peeks out from under the bar; it can be had back on the Desktops page
+- The button of an open panel stays inside its island
 
 ## 0.3.1
 

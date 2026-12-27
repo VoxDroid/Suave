@@ -14,7 +14,7 @@ use std::time::Instant;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 /// How much light reaches beyond the pill: beside the clock, and along the whole bar.
-const GLOW: [f32; 2] = [56.0, 200.0];
+const GLOW: [f32; 2] = [190.0, 900.0];
 /// From one card of the looks to the next, and how high each is.
 pub(super) const CARD: (f32, f32) = (66.0, 60.0);
 /// The places where painted pictures are kept: the two sides of the bar, the panel of the song, and two for each card.
@@ -44,6 +44,7 @@ pub struct Tune {
     painted: [Strip; 2],
     /// How far the wave has run, and when it was moved on.
     phase: f32,
+    drift: f32,
     moved: Option<Instant>,
     peaks: Peaks,
     home: Peaks,
@@ -118,9 +119,12 @@ impl Shell {
         let size = self.prefs.music_size.at();
         let whole = self.prefs.reaches();
         let (out, deep) = match form {
-            Form::Glow => st.bar,
-            // They stand on the edge of the screen.
-            Form::Roots => (st.bar.0, (st.bar.1 - 8.0).min(36.0)),
+            // These lie on an edge of the bar itself.
+            Form::Aurora | Form::Tide => st.bar,
+            Form::Silk | Form::Beads => {
+                let full = (st.bar.1 - 6.0).min(36.0);
+                (st.bar.0 + (st.bar.1 - full) / 2.0, full)
+            }
             _ => {
                 let full = (st.bar.1 - 12.0).min(28.0);
                 (st.bar.0 + (st.bar.1 - full) / 2.0, full)
@@ -130,22 +134,23 @@ impl Shell {
         let screen = self.screen();
         let (dx, dy) = st.side.inward();
         // What is one line or one light is as long on both sides; pieces stop where their side has no more room.
-        let one = matches!(form, Form::Wave | Form::Ribbon | Form::Glow);
+        let one = matches!(form, Form::Silk | Form::Tide | Form::Aurora);
         let free = [-1.0, 1.0].map(|way: f32| {
-            let from = st.middle + way * if form == Form::Glow { 0.0 } else { st.clear };
+            let from = st.middle + way * if form == Form::Aurora { 0.0 } else { st.clear };
             (from, ((if way < 0.0 { from - st.room.0 } else { st.room.1 - from }) + 2.0).max(0.0) * k)
         });
         let least = free[0].1.min(free[1].1);
         let fit = |free: f32| match form {
-            Form::Glow => ((st.pill.0 + GLOW[whole as usize]) * k).min(free.max(st.pill.0 * k)).floor(),
-            Form::Wave | Form::Ribbon | Form::Edge => if whole { free } else { free.min(BESIDE * k) }.floor(),
+            Form::Aurora => ((st.pill.0 + GLOW[whole as usize]) * k).min(free.max(st.pill.0 * k)).floor(),
+            Form::Beads => crate::base::music::beads(free.min(BESIDE * k), size, k).1.floor(),
+            Form::Silk | Form::Tide | Form::Edge => if whole { free } else { free.min(BESIDE * k) }.floor(),
             // Whole pieces only, and as many as there is room for.
             _ => length(count(free, size, k).min(count(BESIDE * k, size, k)), size, k).floor(),
         } as usize;
         let shows = free.map(|f| fit(if one { least } else { f.1 }));
         let long = match form {
             // The far end fades by the room there is beside the clock, filled or not.
-            Form::Bars | Form::Dots | Form::Blocks | Form::Roots => (BESIDE * k).round() as usize,
+            Form::Bars | Form::Beads => (BESIDE * k).round() as usize,
             _ => shows[0].max(shows[1]),
         };
         let sides = [0, 1].map(|i| {
@@ -155,12 +160,7 @@ impl Shell {
             let at = (((ax + dx * up) * k).round(), ((ay + dy * up) * k).round());
             (Lie { at, along, across: (dx, dy) }, shows[i].min(long), deep)
         });
-        let mut tones = self.tones();
-        // On a light bar the accent is dark, and a dark light would be a stain: the glow has a bright one of the same hue.
-        if form == Form::Glow && !self.dark {
-            let bright = |c: Colour| crate::theme::oklch(0.68, 0.17 * self.colouring().1.min(1.0), hue(c));
-            tones = (bright(tones.0), bright(tones.1));
-        }
+        let tones = self.tones_of(form);
         let made = Made {
             form,
             size,
@@ -178,6 +178,24 @@ impl Shell {
     /// How loud each band is, as lively as was chosen.
     fn loudness(&self) -> [f32; BANDS] {
         std::array::from_fn(|k| (self.levels[k].x * self.prefs.lively).clamp(0.0, 1.0))
+    }
+    /// The two colours a look is made with.
+    fn tones_of(&mut self, form: Form) -> (Colour, Colour) {
+        let mut tones = self.tones();
+        // In one colour the veils and the lights would melt into one: they are neighbours of it.
+        if matches!(form, Form::Silk | Form::Aurora) && self.prefs.music_colour != MusicColour::Fading {
+            // Orange goes on to rose and not to a yellow that looks like mud, and all else away from green.
+            let h = hue(tones.0);
+            let by = if h < 100.0 { -52.0 } else { 48.0 };
+            tones = (tones.0, Theme::new(self.dark, h + by, self.colouring().1).accent);
+        }
+        // Light wants a colour of its own: on a light bar the accent is dark and would be a stain, on a dark one it is pale.
+        if form == Form::Aurora {
+            let light = if self.dark { 0.76 } else { 0.68 };
+            let bright = |c: Colour| crate::theme::oklch(light, 0.17 * self.colouring().1.min(1.0), hue(c));
+            tones = (bright(tones.0), bright(tones.1));
+        }
+        tones
     }
     /// The colour next to the pill and the one at the far end.
     fn tones(&mut self) -> (Colour, Colour) {
@@ -204,7 +222,8 @@ impl Shell {
         let dt = self.tune.moved.replace(now).map_or(0.0, |t| (now - t).as_secs_f32().min(0.05));
         let loud = self.levels.iter().map(|l| l.x).sum::<f32>() / BANDS as f32;
         if !self.still && loud > 0.005 {
-            self.tune.phase = (self.tune.phase + dt * (2.0 + 9.0 * loud)) % TAU;
+            self.tune.phase = (self.tune.phase + dt * (0.7 + 3.4 * loud)) % TAU;
+            self.tune.drift = (self.tune.drift + dt * (0.45 + 0.9 * loud)) % TAU;
         }
         dt
     }
@@ -212,9 +231,9 @@ impl Shell {
     fn cut_pieces(&mut self, made: &Made, shown: f32) {
         let dt = self.moved_on();
         let levels = self.loudness();
-        let n = count(made.long as f32, made.size, made.scale);
-        self.tune.falling = made.form == Form::Blocks && self.tune.peaks.step(&levels, n, dt);
-        let heard = Heard { levels: &levels, peaks: &self.tune.peaks.high, phase: self.tune.phase, shown };
+        let n = crate::base::music::beads(made.long as f32, made.size, made.scale).0;
+        self.tune.falling = made.form == Form::Beads && self.tune.peaks.step(&levels, n, dt);
+        let heard = Heard { levels: &levels, peaks: &self.tune.peaks.high, phase: self.tune.phase, drift: self.tune.drift, shown };
         made.pieces(&heard, &mut self.tune.pieces);
     }
     /// Let Windows show the music as it is now. `up`: how far the whole bar is from its place. Costs next to nothing, and nothing
@@ -274,7 +293,7 @@ impl Shell {
             rect(a.0.min(b.0) / k, a.1.min(b.1) / k, (a.0 - b.0).abs() / k, (a.1 - b.1).abs() / k)
         });
         // The light lies around the pill, so the two halves and what is between them are one.
-        if form == Form::Glow {
+        if form == Form::Aurora {
             let [a, b] = boxes;
             let (x, y) = (a.x.min(b.x), a.y.min(b.y));
             return vec![rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)];
@@ -285,25 +304,24 @@ impl Shell {
     /// The panel of the song shows the look too, in a box of its own, from the bass at the left to the treble. False where the plain
     /// bars say it best.
     pub(super) fn song_music(&mut self, r: Rect) -> bool {
-        let Some(form) = self.prefs.music.form().filter(|f| !matches!(f, Form::Bars | Form::Glow)) else { return false };
+        let Some(form) = self.prefs.music.form().filter(|f| !matches!(f, Form::Bars | Form::Aurora)) else { return false };
         let dt = self.moved_on();
         let k = self.g.scale;
         let size = self.prefs.music_size.at();
         let levels = self.loudness();
-        let tones = self.tones();
+        let tones = self.tones_of(form);
         // Quiet in colour until it plays.
         let tones = (self.theme.higher.mix(tones.0, self.music_in.x), self.theme.higher.mix(tones.1, self.music_in.x));
         let (long, deep) = ((r.w * k).round() as usize, (r.h * k).round() as usize);
-        if form == Form::Blocks {
-            self.tune.home.step(&levels, count(long as f32, size, k), dt);
+        if form == Form::Beads {
+            self.tune.home.step(&levels, crate::base::music::beads(long as f32, size, k).0, dt);
         }
         let made = Made { form, size, scale: k, long, deep, tones, down: true, even: true, pill: (0.0, 0.0) };
         let mut pieces = vec![];
-        made.pieces(&Heard { levels: &levels, peaks: &self.tune.home.high, phase: self.tune.phase, shown: 1.0 }, &mut pieces);
+        made.pieces(&Heard { levels: &levels, peaks: &self.tune.home.high, phase: self.tune.phase, drift: self.tune.drift, shown: 1.0 }, &mut pieces);
         let mut strip = Strip::default();
         compose(sheet_of(&mut self.tune.sheets, HOME, &made), &pieces, long, deep, &mut strip);
-        // Roots stand on the lower edge here; all else is as high as it is wide either way.
-        let (at, across) = if form == Form::Roots { ((r.x, r.bottom()), -1.0) } else { ((r.x, r.y), 1.0) };
+        let (at, across) = ((r.x, r.y), 1.0);
         let lie = Lie { at: ((at.0 * k).round(), (at.1 * k).round()), along: (1.0, 0.0), across: (0.0, across) };
         lay(&mut self.g, &mut self.tune, HOME, &strip, &lie);
         true
@@ -348,8 +366,8 @@ impl Shell {
         let look = Music::nth(n);
         let k = self.g.scale;
         let form = look.form().or((look == Music::Liquid).then_some(Form::Edge));
-        let glow = form == Some(Form::Glow);
-        let pill = if glow { (15.0, 5.0) } else { (8.0, 3.0) };
+        let glow = form == Some(Form::Aurora);
+        let pill = (8.0, 3.0);
         let middle = (r.cx() * k).round() / k;
         let body = rect(middle - pill.0, r.cy() - pill.1, pill.0 * 2.0, pill.1 * 2.0);
         let Some(form) = form else {
@@ -366,17 +384,16 @@ impl Shell {
         } else {
             (std::array::from_fn(|i| (0.52 + 0.3 * (i as f32 * 0.55).sin() + 0.16 * (i as f32 * 1.7).sin()) * (1.0 - i as f32 / 60.0)), 0.0)
         };
-        let peaks: Vec<f32> = (0..count(r.w * k, 1, k)).map(|i| (crate::base::music::level(&levels, i, count(r.w / 2.0 * k, 1, k).max(1)) + 0.25).min(1.0)).collect();
+        let peaks: Vec<f32> = (0..64).map(|i| crate::base::music::level(&levels, i, crate::base::music::beads((r.w / 2.0 - pill.0 - 5.0) * k, 1, k).0.max(1))).collect();
         // The colour chosen for the music, except on the card that is on, which has its own.
-        let tones = self.tones();
-        let tones = if self.prefs.music.at() == n && self.prefs.music_colour == MusicColour::Accent { (ink, ink) } else { tones };
+        let tones = self.tones_of(form);
+        let tones = if !matches!(form, Form::Silk | Form::Aurora) && self.prefs.music.at() == n && self.prefs.music_colour == MusicColour::Accent { (ink, ink) } else { tones };
         let from = if glow { 0.0 } else { pill.0 + 5.0 };
-        // The light has its round end to show, not a band across the card.
-        let long = ((if glow { pill.0 + 24.0 } else { r.w / 2.0 - from }) * k).floor() as usize;
+        let long = ((r.w / 2.0 - from) * k).floor() as usize;
         let deep = (r.h * k).round() as usize;
         let made = Made { form, size: 1, scale: k, long, deep, tones, down: true, even: true, pill: (pill.0 * k, pill.1 * k) };
         let mut pieces = vec![];
-        made.pieces(&Heard { levels: &levels, peaks: &peaks, phase, shown: 1.0 }, &mut pieces);
+        made.pieces(&Heard { levels: &levels, peaks: &peaks, phase, drift: self.tune.drift, shown: 1.0 }, &mut pieces);
         let mut strip = Strip::default();
         compose(sheet_of(&mut self.tune.sheets, CARDS + n * 2, &made), &pieces, long, deep, &mut strip);
         for (side, way) in [-1.0, 1.0].into_iter().enumerate() {
