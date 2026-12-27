@@ -109,6 +109,7 @@ impl Shell {
                 let of = |what: &str, who: &[String]| (!who.is_empty()).then(|| format!("{what}: {}", who.join(", ")));
                 [of("Microphone", &self.items.mic), of("Camera", &self.items.camera)].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ")
             }
+            Id::Status(Page::News) if self.prefs.quiet && self.whole.refused => "Windows still shows its banners: Suave may not read notifications".into(),
             Id::Status(Page::News) if self.prefs.quiet => "Do not disturb".into(),
             _ => String::new(),
         }

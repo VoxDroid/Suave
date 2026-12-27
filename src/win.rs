@@ -216,10 +216,13 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return LRESULT(0);
         }
         // Windows may end us as soon as we have answered this, so what would outlive us is given back here.
-        WM_ENDSESSION if w.0 != 0 && taskbar::hidden() && DESK.with_borrow(|d| d.ears) == me => {
+        WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.ears) == me => {
+            // Also with the taskbar in its place: being quiet puts the banners away as well.
             toast::banners(true);
-            taskbar::restore();
-            taskbar::goodbye();
+            if taskbar::hidden() {
+                taskbar::restore();
+                taskbar::goodbye();
+            }
         }
         WM_ACTIVATE => DESK.with_borrow_mut(|d| d.say(Ev::Active(w.0 as u16 != WA_INACTIVE as u16))),
         WM_MOUSELEAVE => {

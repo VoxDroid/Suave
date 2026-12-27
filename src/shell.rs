@@ -2136,7 +2136,9 @@ impl Shell {
                         _ => {}
                     }
                 } else if let (Button::Right, None, None, Some(at)) = (b, &was, &hit, self.along_bar()) {
-                    self.bar_menu(Kind::Empty, at);
+                    if menu != Some(Kind::Empty) {
+                        self.bar_menu(Kind::Empty, at);
+                    }
                 } else if was.is_none() && self.open.is_some() && hit.is_none() && !self.inside() {
                     self.show(None);
                 }

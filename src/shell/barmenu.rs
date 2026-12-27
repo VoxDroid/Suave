@@ -216,18 +216,18 @@ impl Shell {
                 let what = match deed {
                     // The dialog is Explorer's, which answers its key also with the taskbar away.
                     Deed::Run => return keys::press(&[VK_LWIN, VK_R]),
-                    Deed::TaskManager => "taskmgr.exe",
-                    Deed::Settings => "ms-settings:",
-                    Deed::Explorer => "explorer.exe",
-                    Deed::Devices => "devmgmt.msc",
-                    Deed::Disks => "diskmgmt.msc",
-                    Deed::Apps => "ms-settings:appsfeatures",
-                    _ => "wt.exe",
+                    Deed::TaskManager => os::tool("taskmgr.exe"),
+                    Deed::Settings => "ms-settings:".into(),
+                    Deed::Explorer => os::tool("explorer.exe"),
+                    Deed::Devices => os::tool("devmgmt.msc"),
+                    Deed::Disks => os::tool("diskmgmt.msc"),
+                    Deed::Apps => "ms-settings:appsfeatures".into(),
+                    _ => os::tool("wt.exe"),
                 };
                 os::spawn("open", move || {
                     // Where there is no Terminal there is still PowerShell.
-                    if !os::open(what) && what == "wt.exe" {
-                        os::open("powershell.exe");
+                    if !os::open(&what) && deed == Deed::Terminal {
+                        os::open(&os::tool("powershell.exe"));
                     }
                 });
             }

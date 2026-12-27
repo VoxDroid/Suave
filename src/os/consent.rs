@@ -15,9 +15,20 @@ const FILES: &str = "NonPackaged";
 
 /// Who is at it right now: a path of a program, or the family name of an app from the Store.
 pub fn at_it(list: &str, what: &str) -> Vec<String> {
+    at_it_since(list, what, started())
+}
+/// When Windows was started, in steps of 100 ns since 1601 as the list counts. What had not stopped before that was cut off with the
+/// power, and is not at it any more.
+fn started() -> u64 {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    let now = u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime);
+    // The clock may have been put right by a little since.
+    now.saturating_sub(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } * 10_000).saturating_sub(120 * 10_000_000)
+}
+fn at_it_since(list: &str, what: &str, since: u64) -> Vec<String> {
     let base = format!(r"{list}\{what}");
     // Begun, and not stopped.
-    let busy = |key: &str| reg::long(Root::User, key, "LastUsedTimeStop") == Some(0) && reg::long(Root::User, key, "LastUsedTimeStart").is_some_and(|t| t > 0);
+    let busy = |key: &str| reg::long(Root::User, key, "LastUsedTimeStop") == Some(0) && reg::long(Root::User, key, "LastUsedTimeStart").is_some_and(|t| t > since);
     let mut all = vec![];
     for name in reg::keys(Root::User, &base) {
         if name == FILES {
@@ -123,6 +134,7 @@ mod tests {
     #[test]
     fn who_has_not_stopped_is_at_it() {
         let p = Place::new("mic");
+        let at_it = |list: &str, what: &str| at_it_since(list, what, 0);
         assert_eq!(at_it(&p.0, MIC), Vec::<String>::new());
         p.put(r"microphone\Some.Recorder_abc", 5, 9);
         p.put(r"microphone\NonPackaged\C:#Tools#talk.exe", 7, 0);
@@ -131,6 +143,9 @@ mod tests {
         p.put(r"webcam\Some.Camera_abc", 8, 0);
         assert_eq!(at_it(&p.0, MIC), [r"C:\Tools\talk.exe"]);
         assert_eq!(at_it(&p.0, CAMERA), ["Some.Camera_abc"]);
+        // One that was cut off with the power long ago.
+        assert_eq!(at_it_since(&p.0, MIC, 7), Vec::<String>::new());
+        assert!(super::at_it(&p.0, MIC).is_empty());
     }
     #[test]
     fn a_change_is_told_and_nothing_else() {

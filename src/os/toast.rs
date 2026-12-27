@@ -322,6 +322,10 @@ impl List {
         let judge = able && if self.banners == Banners::Ours { self.trial } else { self.banners == Banners::Windows && s.now() != Some(0) };
         let free = judge && !limited();
         let _turn = turn();
+        // Given back by `banners` in the meantime, and wished away once more before we came to look.
+        if self.banners == Banners::Ours && s.was().is_none() {
+            self.banners = Banners::Windows;
+        }
         if !able || !WISH.load(Relaxed) {
             if self.banners == Banners::Ours {
                 s.bring_back();
