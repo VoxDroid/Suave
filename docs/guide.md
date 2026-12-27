@@ -156,7 +156,7 @@ Your events are a small file, `agenda.txt`, one readable line each. If you or a 
 it, Suave takes that over.
 
 The week begins on Sunday where Windows
-says so, and on Monday otherwise. It shows dates only: no events and no accounts.
+says so, and on Monday otherwise. It needs no account.
 
 ### To do
 

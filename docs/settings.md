@@ -5,9 +5,9 @@
 Open them with the gear in [quick settings](guide.md#quick-settings). A choice counts at once and is written down a moment later.
 Each setting has a line in [`suave.toml`](#suavetoml), given here as *key*.
 
-- [Look](#look), [Bar](#bar), [Dock](#dock), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
+- [Look](#look), [Bar](#bar), [Dock](#dock), [Calendar](#calendar), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
   [About](#about)
-- [The files](#the-files): [suave.toml](#suavetoml), [look.toml](#looktoml), [dock.txt](#docktxt), [todo.txt](#todotxt),
+- [The files](#the-files): [suave.toml](#suavetoml), [look.toml](#looktoml), [dock.txt](#docktxt), [todo.txt](#todotxt), [agenda.txt](#agendatxt),
   [the rest](#the-rest)
 
 The list of pages also has *Windows settings*, which opens those of Windows.
@@ -85,6 +85,21 @@ Names of days and months are in English.
 | Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
 
 With *Always*, the dock can lie over a window: it keeps no room for itself.
+
+## Calendar
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Week starts | `first-day` | The first day of a week | Windows, Mon, Sun, Sat | Windows |
+| Size | `month-size` | How large the month is | Compact, Large | Compact |
+| Week numbers | `week-numbers` | The number of each week beside it | on, off | off |
+| Weekend set apart | `weekend-apart` | Saturday and Sunday look different | on, off | off |
+| Days of the months beside | `days-around` | The last days of the month before and the first of the next | on, off | on |
+| Reminders | `reminders` | How long before an event it is said, where the event says nothing else | Off, At time, 5 min to 1 day | At time |
+| With a sound | `reminder-sound` | A sound with a reminder | on, off | on |
+| Next event in the bar | `next-in-bar` | What begins soon, beside the date | on, off | off |
+| Second time zone | `second-zone` | A clock of another city under the clock: type its name | | none |
+| Other calendars | `calendars.txt` | An address (https, webcal) or an `.ics` file. Only read | | none |
 
 ## Search
 
@@ -250,6 +265,19 @@ The to-do list:
 A line without a box is an open one, and empty lines are left out. Suave reads the file each time it shows or adds to the list, so
 you can edit it while Suave runs. A file over 64 KiB, or one that is not UTF-8 text, is left alone and never written over. The
 limit of 100 lines of 200 characters is for adding in Suave; what you write by hand is kept.
+
+### agenda.txt
+
+Your events, one line each:
+
+```text
+2027-01-16 15:00 dentist
+2027-01-20..2027-01-24 holiday
+2027-02-01 09:30 standup every weekday
+```
+
+You can edit it while Suave runs, and another program may keep it the same on two computers: before Suave writes, it takes over what
+is new in it. A line Suave does not understand is kept as it is. A file over 256 KiB, or one that is not UTF-8 text, is left alone.
 
 ### The rest
 

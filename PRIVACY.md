@@ -9,6 +9,7 @@ By itself it sends nothing anywhere.
 | --- | --- | --- |
 | You press *Look for a new version*, run `suave.exe --update`, or have turned on *once a day* (it is off) | GitHub | Your internet address and the version of Suave, as with any download |
 | You paste the install line | GitHub | The same |
+| You have added a calendar by its address | The server of that address, by https, at most once an hour while you are there | Your internet address, and the address itself. Your own events are never sent |
 | You choose to search the web, or open an address | Your browser opens it | What your browser shows them. Suave itself asks nobody while you type |
 
 That is all. The network page in quick settings talks to Windows, not to the
@@ -21,6 +22,11 @@ Suave keeps a few small files in `%LOCALAPPDATA%\Suave`, among them:
 - `suave.toml`: your settings; `look.toml`: a look you have saved
 - `dock.txt`: the apps you have pinned
 - `todo.txt`: your to-do list, as plain text
+- `agenda.txt`: your events, as plain text
+- `calendars.txt`: the calendars you have added. An address can be a secret, for
+  whoever has it can read that calendar, so Suave never shows it whole; beside it
+  lies a copy of what each of them said last
+- small links to things you have dragged into the dock
 - notes about how your taskbar and notifications were before, so that they can
   be put back
 

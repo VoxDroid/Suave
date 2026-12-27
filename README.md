@@ -111,8 +111,9 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 | Memory reserved | about 60 to 80 MB, most of it by the graphics driver |
 | The guard | 1 MB |
 
-No browser engine, no service, no account. The to-do list is a small file, `todo.txt`, beside the settings in
-`%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere. It opens your browser when you ask it to
+No browser engine, no service, no account. The to-do list and your events are small files, `todo.txt` and `agenda.txt`, beside
+the settings in `%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere. A calendar you add by its address is fetched from there, at
+most once an hour. It opens your browser when you ask it to
 search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on
 (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.
 [How it stays light](docs/performance.md), and [privacy](PRIVACY.md).
