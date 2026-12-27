@@ -250,6 +250,10 @@ pub(super) fn shapes() -> Vec<Do> {
             // What the rounds before came to is kept for their own check.
             s.g.exact.before = std::mem::take(&mut s.g.exact.far);
             s.g.exact.gross = 0;
+            // The rings would move with whatever else this computer does.
+            s.sys.measure(false);
+            s.cpu.set(0.24);
+            s.memory.set(0.42);
             s.staged = true;
             s.apps.apps.retain(|a| USUAL.contains(&a.name.as_str()));
             s.sys.measure(false);
