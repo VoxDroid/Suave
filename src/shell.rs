@@ -31,6 +31,7 @@ use crate::settings::{Opt, Settings};
 use crate::sheet::Sheet;
 use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
+use crate::view::Tune;
 use crate::whole::{Whole, NEWS, SWITCH_H};
 use crate::win::{self, Button, Ev};
 use dock::layout::{Hover, Row};
@@ -446,7 +447,7 @@ pub struct Shell {
     /// For so many more pictures its arcs stay after that.
     pub lingering: u32,
     pub awake: bool,
-    listening: bool,
+    pub(crate) listening: bool,
     pub papers: Vec<(String, Kept)>,
     pub paper: String,
     pub papers_asked: bool,
@@ -496,8 +497,8 @@ pub struct Shell {
     pub ticking: u32,
     /// Something small has changed since the last picture.
     unpainted: bool,
-    /// What Windows was told about the bars last: their colour and their places.
-    pub swayed: (Colour, Vec<Rect>),
+    /// What stands beside the pill while music plays, and what was last drawn of it.
+    pub tune: Tune,
     /// For the tour: show the bars as they are shown in earnest.
     pub humming_only: bool,
     next_due: Instant,
@@ -729,7 +730,7 @@ impl Shell {
             titling: 0,
             ticking: 0,
             unpainted: false,
-            swayed: Default::default(),
+            tune: Default::default(),
             humming_only: false,
             next_due: Instant::now(),
             beats: 1,
@@ -964,6 +965,10 @@ impl Shell {
         self.swell();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
+    /// Is what stands beside the pill on the screen and still moving on its own, though nothing is heard?
+    fn settling(&self) -> bool {
+        self.tune.falling && self.music_in.x > 0.0 && self.prefs.music == Music::Blocks
+    }
     /// Is the music moving the bars? Then there is news of it as often as it can be shown, and the ear is the clock. In a silent
     /// stretch of a song it is not, and whatever else moves goes at its own pace.
     pub fn paced(&self) -> bool {
@@ -974,6 +979,7 @@ impl Shell {
         // Arcs that Windows still shows go after a picture or two more, also when nothing else would ask for one.
         let arcs = !self.lent && self.lingering > 0;
         arcs || self.unpainted
+            || self.settling()
             || self.ticking > 1
             || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving())
             || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
@@ -1040,8 +1046,10 @@ impl Shell {
         let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0 && self.planner.ticking == 0;
         // A clock or title that has just begun to turn over in the last picture is counted from the next one on.
         let still = still && !self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving());
-        let loud = self.levels.iter().any(|l| l.moving());
-        still && loud && !self.hidden && !self.unseen() && !self.lost && self.beams() && self.prefs.music == Music::Bars && !self.busy() && !self.waving() && self.home_in.x == 0.0
+        let loud = self.levels.iter().any(|l| l.moving()) || self.settling();
+        // The little pictures of the looks move too, and they are painted.
+        let alone = self.prefs.music.form().is_some() && !(self.looks_shown() && self.listening);
+        still && loud && alone && !self.hidden && !self.unseen() && !self.lost && self.beams() && !self.busy() && !self.waving() && self.home_in.x == 0.0
     }
     /// Is the panel of the song open and still? Nothing comes to lie on it, so its spectrum and its line can be painted by themselves.
     pub(crate) fn song_alone(&self) -> bool {
@@ -1054,7 +1062,8 @@ impl Shell {
         let small = panel || self.prefs.music != Music::Liquid && self.home_in.x == 0.0;
         // The song and the switcher come down over what stands in the bar: painted by itself, it would lie on top of them.
         let over = self.song_in.x > 0.0 || self.switch_in.x > 0.0;
-        !self.busy() && !over && (panel || !self.waving()) && (small || !self.levels.iter().any(|s| s.moving()))
+        let looks = self.looks_shown() && self.listening && self.levels.iter().any(|s| s.moving());
+        !self.busy() && !over && !looks && (panel || !self.waving()) && (small || !self.levels.iter().any(|s| s.moving()))
     }
     /// Let `dt` seconds pass for the bars of the music alone.
     pub fn hum(&mut self, dt: f32) {
@@ -1201,6 +1210,7 @@ impl Shell {
         if self.open.is_none() {
             self.icons.values_mut().flatten().for_each(Kept::let_go);
             self.papers.iter_mut().for_each(|p| p.1.let_go());
+            self.tune.rest();
         }
         self.g.rest();
     }
@@ -1358,7 +1368,7 @@ impl Shell {
         // What is shut and stays shut has no width that anybody could see, so it need not glide there. The pill also holds the music
         // apart. Three pieces are seen whether or not anything hangs on them.
         let pieces = self.style.bar == BarShape::Islands;
-        let quiet = self.prefs.music != Music::Bars || self.music_in.x == 0.0;
+        let quiet = self.prefs.music.form().is_none() || self.music_in.x == 0.0;
         for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, pieces), (&mut self.pill_w, &self.pill_d, !quiet || pieces)] {
             if d.x == 0.0 && d.goal == 0.0 && !seen {
                 w.set(w.goal);
@@ -1508,6 +1518,8 @@ impl Shell {
             self.whole.unseen = 0;
             self.whole.now = None;
         }
+        // The page of the bar shows the looks of the music moving.
+        self.hear();
     }
     /// Open quick settings at a page, or close them if that page is what is shown.
     pub fn quick(&mut self, p: Page) {
@@ -2652,7 +2664,7 @@ impl Shell {
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
-        let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || self.open == Some(Panel::Home));
+        let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || self.open == Some(Panel::Home) || self.looks_shown());
         self.music_in.go(on as u8 as f32);
         if on != self.listening {
             self.listening = on;
@@ -2828,6 +2840,7 @@ impl Shell {
                     self.cover_in.set(0.0);
                     self.cover_in.go(1.0);
                     self.cover = t.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| self.g.bitmap(c));
+                    self.tune.new_cover();
                 }
                 self.track = t;
                 if self.track.is_none() {
@@ -2936,7 +2949,7 @@ impl Shell {
         self.choose_glass();
         win::destroy(old.0);
         win::destroy(old.1);
-        self.swayed = Default::default();
+        self.tune = Default::default();
         (self.lent, self.inked, self.lingering) = (false, false, 0);
         self.beats = beats(m.id);
         self.monitor = m;

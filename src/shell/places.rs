@@ -296,8 +296,8 @@ impl Shell {
         }
         self.mark = None;
         self.whole.room = None;
-        self.swayed = Default::default();
         self.choose_glass();
+        self.tune = Default::default();
         self.settle();
         for w in [&mut self.pill_w, &mut self.quick_w, &mut self.start_w] {
             w.set(w.goal);

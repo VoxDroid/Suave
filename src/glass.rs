@@ -15,10 +15,8 @@ use windows::System::Power::{EnergySaverStatus, PowerManager};
 use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG, E_NOTIMPL, HWND};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Texture2D};
-use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
@@ -28,6 +26,9 @@ use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
+
+mod music;
+pub use music::Canvas;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
@@ -202,148 +203,6 @@ fn colour(c: Colour) -> Color {
     Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) }
 }
 
-/// The bars of the music as things of their own above the picture. Beside an upright bar they lie across. Windows moves them: we only say how high they are, and the graphics
-/// card is not asked for a new picture as long as nothing else changes.
-///
-/// They are a tree of DirectComposition above that of the picture, not part of it: a change that is sent this way costs about half.
-/// Left and right of the pill the music is the same, so the two bars of a band share their cut and its height is said once.
-pub struct Bars {
-    device: IDCompositionDesktopDevice,
-    _target: IDCompositionTarget,
-    all: IDCompositionVisual2,
-    /// A very small picture of nothing but the colour, of which every bar shows as much as it needs.
-    ink: IDXGISwapChain1,
-    paint: (ID3D11DeviceContext, ID3D11RenderTargetView),
-    /// One for every two bars, with what it was told last: from the top and down to.
-    cuts: Vec<(IDCompositionRectangleClip, Cell<(f32, f32)>)>,
-    /// The bars, with how visible they were told to be last.
-    each: Vec<(IDCompositionVisual3, Cell<f32>)>,
-    /// Something has been said and not yet sent.
-    unsent: Cell<bool>,
-    /// They lie, and grow to both sides, instead of standing and growing up and down.
-    lying: bool,
-}
-impl Bars {
-    /// `like`: the swap chain of the picture, for its card. `scale`: pixels to a unit.
-    fn new(window: HWND, like: &IDXGISwapChain1, scale: f32) -> Result<Bars> {
-        unsafe {
-            let card: ID3D11Device = like.GetDevice()?;
-            let maker: IDXGIFactory2 = like.GetParent()?;
-            let most = (32.0 * scale).ceil() as u32;
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
-                // More than a bar of the music ever is, either way.
-                Width: most,
-                Height: most,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
-                Scaling: DXGI_SCALING_STRETCH,
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-                ..Default::default()
-            };
-            let ink = maker.CreateSwapChainForComposition(&card, &desc, None)?;
-            let mut view = None;
-            card.CreateRenderTargetView(&ink.GetBuffer::<ID3D11Texture2D>(0)?, None, Some(&mut view))?;
-            let paint = (card.GetImmediateContext()?, view.ok_or_else(Error::empty)?);
-            let device: IDCompositionDesktopDevice = DCompositionCreateDevice3(None::<&IUnknown>)?;
-            let target = device.CreateTargetForHwnd(window, true)?;
-            let all = device.CreateVisual()?;
-            // Or the round ends would be cut in steps.
-            all.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
-            target.SetRoot(&all)?;
-            Ok(Bars { device, _target: target, all, ink, paint, cuts: vec![], each: vec![], unsent: Cell::new(false), lying: false })
-        }
-    }
-    pub fn colour(&self, c: Colour) -> Result<()> {
-        unsafe {
-            self.paint.0.ClearRenderTargetView(&self.paint.1, &[c.r * c.a, c.g * c.a, c.b * c.a, c.a]);
-            self.ink.Present(0, DXGI_PRESENT(0)).ok()
-        }
-    }
-    /// From now on they lie, or stand. All that was said of their length is said again.
-    pub fn lie(&mut self, lying: bool) {
-        if self.lying != lying {
-            self.lying = lying;
-            self.cuts.iter().for_each(|c| c.1.set((-1.0, -1.0)));
-        }
-    }
-    /// One of them, the two of a band one after the other: its box at full length in pixels, how much of that length it has now, and
-    /// how visible it is.
-    pub fn set(&mut self, k: usize, at: Rect, high: f32, seen: f32) -> Result<()> {
-        unsafe {
-            while self.each.len() <= k {
-                if self.cuts.len() <= self.each.len() / 2 {
-                    self.cuts.push((self.device.CreateRectangleClip()?, Cell::new((-1.0, -1.0))));
-                }
-                let body: IDCompositionVisual3 = self.device.CreateVisual()?.cast()?;
-                body.SetContent(&self.ink)?;
-                body.SetClip(&self.cuts[self.each.len() / 2].0)?;
-                self.all.AddVisual(&body, true, None)?;
-                self.each.push((body, Cell::new(-1.0)));
-            }
-            // In whole pixels: at this pace nobody sees less than that.
-            let full = if self.lying { at.w } else { at.h };
-            let half = high.min(full).round() / 2.0;
-            let new = (full / 2.0 - half, full / 2.0 + half);
-            let (cut, told) = &self.cuts[k / 2];
-            if told.replace(new) != new {
-                if self.lying {
-                    cut.SetLeft2(new.0)?;
-                    cut.SetRight2(new.1)?;
-                } else {
-                    cut.SetTop2(new.0)?;
-                    cut.SetBottom2(new.1)?;
-                }
-                self.unsent.set(true);
-            }
-            let (body, told) = &self.each[k];
-            let seen = (seen * 100.0).round() / 100.0;
-            if told.replace(seen) != seen {
-                body.SetOpacity2(seen)?;
-                self.unsent.set(true);
-            }
-        }
-        Ok(())
-    }
-    /// Where they stand. Only when that has changed.
-    pub fn stand(&self, k: usize, at: Rect) -> Result<()> {
-        let (Some((body, _)), Some((cut, _))) = (self.each.get(k), self.cuts.get(k / 2)) else { return Ok(()) };
-        unsafe {
-            body.SetOffsetX2(at.x)?;
-            body.SetOffsetY2(at.y)?;
-            // Across them; along them `set` says how long they are.
-            let round = if self.lying {
-                cut.SetTop2(0.0)?;
-                cut.SetBottom2(at.h)?;
-                at.h / 2.0
-            } else {
-                cut.SetLeft2(0.0)?;
-                cut.SetRight2(at.w)?;
-                at.w / 2.0
-            };
-            cut.SetTopLeftRadiusX2(round)?;
-            cut.SetTopLeftRadiusY2(round)?;
-            cut.SetTopRightRadiusX2(round)?;
-            cut.SetTopRightRadiusY2(round)?;
-            cut.SetBottomLeftRadiusX2(round)?;
-            cut.SetBottomLeftRadiusY2(round)?;
-            cut.SetBottomRightRadiusX2(round)?;
-            cut.SetBottomRightRadiusY2(round)?;
-        }
-        self.unsent.set(true);
-        Ok(())
-    }
-    /// All that was said arrives in one piece. Nothing is sent, and nothing woken, when nothing was.
-    pub fn send(&self) -> Result<()> {
-        if self.unsent.replace(false) {
-            unsafe { self.device.Commit()? };
-        }
-        Ok(())
-    }
-}
-
 /// The arcs of the two rings in the bar, drawn by Windows for the same reason as the bars: a new load is a word to it and
 /// not a picture of ours, also while the arc is on its way.
 pub struct Arcs {
@@ -430,10 +289,10 @@ impl Arcs {
 }
 
 pub struct Backing {
-    /// The bars, once there has been music to show, and until then what is needed to make them. Neither if this Windows cannot;
-    /// they are painted then like everything else.
-    bars: Option<Bars>,
-    unmade: Option<(HWND, IDXGISwapChain1, f32)>,
+    /// What the music is shown on, once there has been music to show, and until then what is needed to make it. Neither if this
+    /// Windows cannot; it is painted then like everything else.
+    music: Option<Canvas>,
+    unmade: Option<(HWND, IDXGISwapChain1)>,
     pub arcs: Option<Arcs>,
     _compositor: Compositor,
     _target: DesktopWindowTarget,
@@ -446,13 +305,13 @@ pub struct Backing {
 
 impl Backing {
     /// Show the swap chain in the window. The thread has to pump messages, because that is when changes are sent.
-    pub fn new(window: HWND, swap: &IDXGISwapChain1, scale: f32) -> Result<Backing> {
+    pub fn new(window: HWND, swap: &IDXGISwapChain1) -> Result<Backing> {
         queue()?;
         unsafe {
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             let compositor = Compositor::new()?;
-            // Below the other tree a window can have, which is left for the bars.
+            // Below the other tree a window can have, which is left for the music.
             let target = compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
             let surface = compositor.cast::<ICompositorInterop>()?.CreateCompositionSurfaceForSwapChain(swap)?;
             let picture = compositor.CreateSurfaceBrushWithSurface(&surface)?;
@@ -468,27 +327,27 @@ impl Backing {
             root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&sprite)?;
             let arcs = Arcs::new(&compositor).and_then(|a| root.Children()?.InsertAtTop(&a.all).map(|_| a)).ok();
-            let unmade = Some((window, swap.clone(), scale));
+            let unmade = Some((window, swap.clone()));
             target.SetRoot(&root)?;
             let glass = make(&compositor, &picture).ok();
-            Ok(Backing { bars: None, unmade, arcs, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
+            Ok(Backing { music: None, unmade, arcs, _compositor: compositor, _target: target, sprite, picture, glass, look: Cell::new(Look::Solid) })
         }
     }
 
-    /// Can Windows be left to show the bars? Not known to be otherwise until it has been tried.
+    /// Can Windows be left to show the music? Not known to be otherwise until it has been tried.
     pub fn beams(&self) -> bool {
-        self.bars.is_some() || self.unmade.is_some()
+        self.music.is_some() || self.unmade.is_some()
     }
-    /// Has there been anything for them to show?
+    /// Has there been anything for it to show?
     pub fn lit(&self) -> bool {
-        self.bars.is_some()
+        self.music.is_some()
     }
-    /// The bars, made the first time they are asked for: a few milliseconds that the start has no use for.
-    pub fn bars(&mut self) -> Option<&mut Bars> {
-        if let Some((window, swap, scale)) = self.unmade.take() {
-            self.bars = Bars::new(window, &swap, scale).ok();
+    /// What the music is shown on, made the first time it is asked for: a few milliseconds that the start has no use for.
+    pub fn music(&mut self) -> Option<&mut Canvas> {
+        if let Some((window, swap)) = self.unmade.take() {
+            self.music = Canvas::new(window, &swap).ok();
         }
-        self.bars.as_mut()
+        self.music.as_mut()
     }
     pub fn look(&self) -> Look {
         self.look.get()

@@ -1,7 +1,7 @@
 //! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
 use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
-use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, Place};
+use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place};
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
 use crate::shell::style::Form;
@@ -38,7 +38,9 @@ impl Shell {
     pub fn settings_h(&self, page: Page) -> f32 {
         let body = match page {
             Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
-            Page::Bar => 2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
+            Page::Bar => {
+                2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0 + 4.0 * SET
+            }
             Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 8.0 * SET + NAME + self.dock_lines() as f32 * SET,
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
@@ -357,8 +359,16 @@ impl Shell {
         y = self.chips(&ways, 3, x, y + AIR, w);
         self.part(p, 3, FROM);
         y = self.group("Music", "", x, y, w);
-        y = self.choose(Opt::Music, "While it plays", Music::WORDS, x, y, w);
-        self.pull_line(Opt::Lively, "Liveliness", true, x, y, w)
+        y = self.music_looks(x, y, w);
+        // The liquid is the outline itself, and off is off: these say nothing there.
+        let drawn = q.music.form().is_some();
+        let from = y;
+        self.muted(drawn, |s| {
+            let y = s.choose(Opt::MusicColour, "Colour", MusicColour::WORDS, x, from, w);
+            let y = s.choose(Opt::MusicReach, "Reach", MusicReach::WORDS, x, y, w);
+            s.choose(Opt::MusicSize, "Size", MusicSize::WORDS, x, y, w);
+        });
+        self.pull_line(Opt::Lively, "Liveliness", q.music != Music::Off, x, from + 3.0 * SET, w)
     }
     /// How high the picture of the dock is: an upright side needs more.
     fn picture_h(&self) -> f32 {

@@ -53,7 +53,11 @@ const HELP: &str = "suave [what]
 const TOUR: &str = "
   --tour <folder> [round]
                   show everything, or one round of it (panels, pages, music, whole, motion, film, hands, sheet, overview,
+<<<<<<< HEAD
                   settings, update, dock, home, place, drop, and when asked for: hum, idle), save pictures, time every frame, and end
+=======
+                  settings, update, dock, home, place, looks, and when asked for: hum, idle), save pictures, time every frame, and end
+>>>>>>> l-look
   --tour <folder> show <folder of wallpapers>
                   the pictures for the project page: nothing in them is from this computer";
 

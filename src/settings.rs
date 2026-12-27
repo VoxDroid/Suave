@@ -2,7 +2,7 @@
 //! `view/settings`.
 use crate::base::field::{Field, To};
 use crate::os::clip;
-use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, Marks, Material, Mode, Music, Place, Prefs, OWN_LONGEST};
+use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Prefs, OWN_LONGEST};
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -30,6 +30,9 @@ pub enum Opt {
     Seconds,
     Dated,
     Music,
+    MusicColour,
+    MusicReach,
+    MusicSize,
     Lively,
     Dock,
     Icons,
@@ -169,6 +172,9 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Seconds => flip(&mut p.seconds),
         Opt::Dated => (p.dated, p.date) = (Dated::nth(n), true),
         Opt::Music => p.music = Music::nth(n),
+        Opt::MusicColour => p.music_colour = MusicColour::nth(n),
+        Opt::MusicReach => p.music_reach = MusicReach::nth(n),
+        Opt::MusicSize => p.music_size = MusicSize::nth(n),
         Opt::Dock => p.dock = Dock::nth(n),
         Opt::Magnify => flip(&mut p.magnify),
         Opt::Labels => flip(&mut p.labels),
@@ -201,6 +207,9 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Clock => p.clock.at(),
         Opt::Dated => p.dated.at(),
         Opt::Music => p.music.at(),
+        Opt::MusicColour => p.music_colour.at(),
+        Opt::MusicReach => p.music_reach.at(),
+        Opt::MusicSize => p.music_size.at(),
         Opt::Dock => p.dock.at(),
         Opt::Marks => p.marks.at(),
         Opt::Columns => (p.columns - prefs::COLUMNS.0) as usize,

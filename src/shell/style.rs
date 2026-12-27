@@ -133,9 +133,10 @@ impl Shell {
         let own = self.island_w + 2.0 * PAD;
         let want = match self.prefs.music {
             _ if self.music_in.goal == 0.0 => 0.0,
-            Music::Bars => BARS,
             Music::Liquid => WAVE,
             Music::Off => 0.0,
+            // All that is drawn beside the pill is as long as the bars were; the light around it needs as much.
+            _ => BARS,
         };
         // Never so long that it reaches the others.
         let c = self.bar_at.length(self.screen()) / 2.0;
