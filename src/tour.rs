@@ -3503,7 +3503,8 @@ impl Tour {
             Now(|s| s.quick(Page::Dock)),
             Wait(1200),
             Shot("224-settings-dock"),
-            Wait(300),
+            Now(|s| s.event(Ev::Wheel(-6000, ((s.g.w - 200.0) * s.monitor.scale) as i32, (400.0 * s.monitor.scale) as i32))),
+            Wait(700),
             Check("the line for Explorer's menu can be turned off and on", |s| set(s, Opt::Explorer, 0) && !s.prefs.explorer && set(s, Opt::Explorer, 0) && s.prefs.explorer),
             Now(|s| {
                 s.show(None);
