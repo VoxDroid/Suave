@@ -194,7 +194,7 @@ impl Shell {
     fn draw_parts(&mut self) {
         self.g.begin_parts();
         if self.beams() {
-            self.sway(0.0);
+            self.sway(self.music_up());
         }
         let (body, pane, glass) = (self.theme.body, self.pane(), self.glass.x);
         if self.titling > 0 && self.titles() {

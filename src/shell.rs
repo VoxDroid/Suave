@@ -1169,7 +1169,7 @@ impl Shell {
     /// Let `dt` seconds pass for the bars of the music alone.
     pub fn hum(&mut self, dt: f32) {
         self.levels.iter_mut().for_each(|l| l.step(dt));
-        self.sway(0.0);
+        self.sway(self.music_up());
     }
     /// Let `dt` seconds pass.
     pub fn advance(&mut self, dt: f32) {

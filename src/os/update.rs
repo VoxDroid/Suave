@@ -333,6 +333,23 @@ pub fn version_of(exe: &Path) -> Option<Version> {
         Some(Version([v.dwProductVersionMS >> 16, v.dwProductVersionMS & 0xFFFF, v.dwProductVersionLS >> 16]))
     }
 }
+const MOMENT: Duration = Duration::from_secs(2);
+/// Somebody still holds the file, or Windows could not ask about it just now.
+fn passes(error: i32) -> bool {
+    matches!(error, 5 | 32 | 4581)
+}
+/// Why Windows does not start a program, in words, and with the number, for that is what one can look for.
+fn refused(error: i32) -> &'static str {
+    match error {
+        // The file is not signed, and Windows knows too little of it: that is what these say.
+        4551 | 4556..=4559 | 4580..=4583 => format!("Smart App Control of Windows blocks the new one ({error}).").leak(),
+        1260 => "A rule of your organisation blocks the new one.",
+        225 | 226 => "Your virus scanner blocks the new one.",
+        5 => "Windows or your virus scanner does not let the new one start (5).",
+        0 => "Windows did not start the new one.",
+        n => format!("Windows did not start the new one (error {n}).").leak(),
+    }
+}
 /// Start it with `--install`, which ends the copies that run, puts this one in their place and starts it. `waits`: we stay to hear
 /// how it went and must not be ended with the others.
 pub fn install(mut checked: Checked, waits: bool) -> Result<Child, &'static str> {
@@ -348,13 +365,17 @@ pub fn install(mut checked: Checked, waits: bool) -> Result<Child, &'static str>
         how.spawn()
     };
     // Out of the job of the task that started us, where there is one, so that it outlives us.
-    let child = start(CREATE_NO_WINDOW.0 | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| start(CREATE_NO_WINDOW.0)).map_err(|e| match e.raw_os_error() {
-        Some(1260 | 4551 | 4556..=4559) => "Windows or your organisation blocks the new one.",
-        Some(225 | 226) => "Your virus scanner blocks the new one.",
-        // With its number, for that is what one can look for.
-        Some(n) => format!("Windows did not start the new one (error {n}).").leak(),
-        None => "Windows did not start the new one.",
-    })?;
+    let once = || start(CREATE_NO_WINDOW.0 | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| start(CREATE_NO_WINDOW.0)).map_err(|e| e.raw_os_error().unwrap_or(0));
+    let mut child = once();
+    // A new file is looked at first by whoever guards this computer, and that can take a moment.
+    for _ in 0..3 {
+        if !child.as_ref().is_err_and(|n| passes(*n)) {
+            break;
+        }
+        std::thread::sleep(MOMENT);
+        child = once();
+    }
+    let child = child.map_err(refused)?;
     checked.started = true;
     Ok(child)
 }
@@ -694,6 +715,17 @@ mod tests {
         assert!(install(checked, true).unwrap().wait().unwrap().success());
     }
     /// Asks the real GitHub for the newest version, as a click on "Look for a new version" does, from a thread as small as ours.
+    #[test]
+    fn why_windows_does_not_start_it_is_said() {
+        for n in [4551, 4556, 4580, 4581, 4582] {
+            assert!(refused(n).starts_with("Smart App Control") && refused(n).contains(&n.to_string()), "{n}");
+        }
+        assert!(refused(225).contains("virus scanner") && refused(1260).contains("organisation") && refused(740).contains("740"));
+        // Only what may be gone in a moment is tried again.
+        assert!(passes(5) && passes(32) && passes(4581) && !passes(4580) && !passes(4551) && !passes(225));
+        // All of it fits in the one line there is.
+        assert!([0, 5, 32, 225, 740, 1260, 4580].into_iter().all(|n| refused(n).len() <= 70));
+    }
     #[test]
     #[ignore]
     fn github_says_which_version_is_the_newest() {

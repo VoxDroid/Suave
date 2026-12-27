@@ -1809,6 +1809,13 @@ impl Tour {
             Now(|s| s.humming_only = true),
             Music(true),
             Wait(5000),
+            // As somebody has it who opens the panel at the end and then a page of the settings while music plays.
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(2500),
+            Now(|s| s.quick(Page::Look)),
+            Wait(2500),
+            Now(|s| s.show(None)),
+            Wait(1500),
             Part("hum"),
             Wait(9000),
             Shot("26-hum"),

@@ -2,6 +2,12 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.5
+
+- **The lit button on islands** has real air around it and stands in the middle of the round end
+- The music goes with its island when that makes way for the settings, and no longer stays behind in the air
+- An update that Windows holds back is tried again, and when Smart App Control or a virus scanner blocks it, that is what is said
+
 ## 0.3.4
 
 - **Silk is whole again**: on the screen it fell into blocks as soon as it moved

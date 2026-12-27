@@ -119,7 +119,8 @@ impl Shell {
     /// How much of the music is seen: it makes way for whatever comes out of the pill.
     fn tuned(&self) -> f32 {
         let out = self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x).max(self.song_in.x).max(self.switch_in.x);
-        self.music_in.x * (1.0 - out * 2.0).max(0.0)
+        // It goes with the piece it stands on.
+        self.music_in.x * (1.0 - out * 2.0).max(0.0) * self.middle_there()
     }
     /// What the look is made for at this stage, and how each side of it lies with how much room it has. `up`: how far the bar is
     /// from its place, towards its side: nothing or less.
@@ -360,6 +361,11 @@ impl Shell {
             Some(form) => of == Some(form) && all == 2 * pieces && seen > 0,
             None => seen == 0,
         }
+    }
+    /// Does Windows show nothing of the music?
+    #[cfg(feature = "tour")]
+    pub fn music_is_away(&mut self) -> bool {
+        self.g.back.music().is_some_and(|c| c.seen().0 == 0)
     }
     /// Are the little pictures of the looks on the screen? They move while music plays.
     pub(crate) fn looks_shown(&self) -> bool {

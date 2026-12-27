@@ -173,6 +173,18 @@ impl Shell {
         let there = if self.style.bar == BarShape::Islands { smooth(self.style.there[piece].x) } else { 1.0 };
         (flow * there - 1.0) * (self.bar() + if self.style.bar.floats() { PAST } else { 0.0 })
     }
+    /// The same for the music, which rides on the middle one also while nothing else moves: that one may have made way for a panel.
+    pub fn music_up(&self) -> f32 {
+        self.piece_up(1, smooth(self.bar_in.x))
+    }
+    /// How much of the middle piece is there.
+    pub fn middle_there(&self) -> f32 {
+        if self.style.bar == BarShape::Islands {
+            smooth(self.style.there[1].x)
+        } else {
+            1.0
+        }
+    }
     /// From where to where along the bar the three pieces reach, as they are now.
     pub fn pieces_along(&self) -> [(f32, f32); 3] {
         self.pieces_of(self.style.first.x, self.pill_w.x, self.quick_w.x)

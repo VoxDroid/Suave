@@ -32,11 +32,24 @@ impl Shell {
     pub(super) fn lit(&self, most: f32) -> f32 {
         most.min(self.prefs.bar_height - 6.0)
     }
+    /// How large a button is that is lit. On a piece that floats it has a good deal of air around it, or it would seem to be cut off where
+    /// the piece ends in a round.
+    pub(super) fn button(&self) -> f32 {
+        if self.style.bar.floats() {
+            SEAT.min(self.prefs.bar_height - 12.0)
+        } else {
+            self.lit(SEAT)
+        }
+    }
+    #[cfg(feature = "tour")]
+    pub fn button_size(&self) -> f32 {
+        self.button()
+    }
     /// From the end of the bar to what stands first and to what stands last: more on a piece, whose end is round.
     fn ends_at(&self) -> (f32, f32) {
         if self.style.bar.floats() {
-            // As much air at the end as there is above and below what stands there.
-            let air = self.side.x + (self.prefs.bar_height - self.lit(SEAT)) / 2.0;
+            // What stands there has its middle in the middle of the round end.
+            let air = self.side.x + (self.prefs.bar_height - SEAT) / 2.0;
             (air, air)
         } else {
             (11.0, 9.0)
@@ -200,7 +213,7 @@ impl Shell {
         let r = self.seat(a, 34.0, 34.0);
         let (hot, down) = self.feel(&Id::Logo);
         let on = self.start_in.x;
-        let s = self.lit(34.0);
+        let s = self.button();
         self.g.fill(r.centred(s, s).inset(down * 1.5, down * 1.5), if self.style.bar.floats() { s / 2.0 } else { lerp(s / 2.0, 11.0, on) }, t.raised.faint(hot).mix(t.accent, on));
         self.g.mark(r.inset(8.5 + down, 8.5 + down), t.accent.mix(t.on_accent, on));
         // To the very end of the bar, which on a piece is not the end of the screen.
@@ -513,7 +526,7 @@ impl Shell {
             self.touch();
         }
         let tab = self.tab.x;
-        let high = self.lit(SEAT);
+        let high = self.button();
         let id = |s: &Seat| match s {
             Seat::Page(page, _) => Id::Status(*page),
             Seat::Battery(_) => Id::Battery,
@@ -522,7 +535,9 @@ impl Shell {
         };
         for (k, (seat, wide)) in seats.iter().enumerate() {
             let (hot, down) = self.feel(&id(seat));
-            let behind = self.seat(starts[k] + 1.0 + down * 1.5, wide - 2.0 - down * 3.0, high - down * 3.0);
+            // As large as it is when it is lit; what is longer than one picture has its own length.
+            let long = if *wide == SEAT && self.style.bar.floats() { high } else { wide - 2.0 };
+            let behind = self.seat(starts[k] + (wide - long) / 2.0 + down * 1.5, long - down * 3.0, high - down * 3.0);
             self.g.fill(behind, 17.0, t.raised.faint(hot));
         }
         // Above the shade of the pointer, which mostly rests on what was just clicked.
