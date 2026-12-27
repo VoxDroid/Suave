@@ -2,6 +2,11 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## Next
+
+- **Islands that make way are gone completely**: the rings of the processor and the memory, the clock and the music no longer stay behind on
+  a box of their own beside an open panel
+
 ## 0.3.7
 
 - **Liquid glass**: at the top of *Clearness* the glass is now truly clear, with a bright edge and all the colours of what is behind it.

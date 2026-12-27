@@ -177,6 +177,10 @@ impl Shell {
     pub fn music_up(&self) -> f32 {
         self.piece_up(1, smooth(self.bar_in.x))
     }
+    /// Is this piece where it belongs? One that has made way for a panel has no body to paint a part of it on.
+    pub fn stands(&self, piece: usize) -> bool {
+        self.style.there[piece].x == 1.0
+    }
     /// How much of the middle piece is there.
     pub fn middle_there(&self) -> f32 {
         if self.style.bar == BarShape::Islands {
