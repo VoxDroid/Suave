@@ -1110,6 +1110,36 @@ impl Shell {
                 .chain(self.planner.rows.values())
                 .any(|s| s.moving())
     }
+    /// What keeps it from resting, for a check that wants to know.
+    #[cfg(feature = "tour")]
+    pub fn stirs(&self) -> String {
+        let mut all: Vec<String> = [
+            ("dirty", self.dirty),
+            ("slide", self.slide.as_ref().is_some_and(|s| s.heading().is_some())),
+            ("overview", self.over_moving()),
+            ("starting", self.starting.is_some()),
+            ("arcs", !self.lent && self.lingering > 0),
+            ("unpainted", self.unpainted),
+            ("settling", self.settling()),
+            ("ticking", self.ticking > 1),
+            ("waving", self.waving()),
+            ("levels", self.levels.iter().any(|l| l.moving())),
+            ("cpu or memory", self.cpu.moving() || self.memory.moving()),
+            ("dock", self.dock.springs().into_iter().any(|s| s.moving())),
+            ("menu", self.menu.springs().into_iter().any(|s| s.moving())),
+            ("slots", self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]).any(|s| s.moving())),
+            ("style", self.style.springs().into_iter().any(|s| s.moving())),
+            ("music", self.music_in.moving()),
+            ("diary", self.diary.springs().into_iter().any(|s| s.moving())),
+        ]
+        .into_iter()
+        .filter(|w| w.1)
+        .map(|w| w.0.to_owned())
+        .collect();
+        all.extend(self.swaps.iter().filter(|s| s.1.t.moving()).map(|s| format!("words {}", s.0)));
+        all.extend(self.anims.iter().filter(|a| a.1.moving()).map(|a| format!("{:?}", a.0)));
+        all.join(", ")
+    }
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
         let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0 && self.planner.ticking == 0;

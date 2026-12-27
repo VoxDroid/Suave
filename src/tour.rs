@@ -4747,6 +4747,9 @@ impl Tour {
                 }
                 Some(Check(n, f)) => {
                     let ok = f(s);
+                    if !ok {
+                        println!("FAIL {n}; still moving: {}", s.stirs());
+                    }
                     self.checks.push((n, ok));
                 }
                 Some(Round(_)) => {}

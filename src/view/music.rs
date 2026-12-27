@@ -195,7 +195,10 @@ impl Shell {
             let bright = |c: Colour| crate::theme::oklch(light, 0.17 * self.colouring().1.min(1.0), hue(c));
             tones = (bright(tones.0), bright(tones.1));
         }
-        tones
+        // Two that nobody can tell apart are one, or its picture would be painted anew for each step of a colour on its way.
+        let even = |v: f32| (v * 85.0).round() / 85.0;
+        let even = |c: Colour| Colour { r: even(c.r), g: even(c.g), b: even(c.b), a: c.a };
+        (even(tones.0), even(tones.1))
     }
     /// The colour next to the pill and the one at the far end.
     fn tones(&mut self) -> (Colour, Colour) {

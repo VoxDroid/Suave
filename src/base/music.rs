@@ -244,7 +244,9 @@ impl Made {
 
     /// From one stretch of a flowing line to the next: as many however long it is.
     fn stretch(&self) -> f32 {
-        (7.0 * self.scale).round().max((self.long as f32 / 24.0).ceil()).max(2.0)
+        // The veils carry their waves in their picture, so only their outline is made of these: half as many will do.
+        let (least, many) = if self.form == Form::Silk { (12.0, 14.0) } else { (7.0, 24.0) };
+        (least * self.scale).round().max((self.long as f32 / many).ceil()).max(2.0)
     }
     /// How much of its room a look takes.
     fn much(&self) -> f32 {
