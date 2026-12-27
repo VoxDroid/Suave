@@ -1,9 +1,5 @@
 //! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
 use crate::agenda::Line;
-use crate::os::battery::Battery;
-use crate::os::tongue::Tongue;
-use crate::shell::barmenu::{Deed, Kind as Menu};
-use crate::shell::items;
 use crate::base::colour::dominant;
 use crate::base::date::Date;
 use crate::base::drops::{Allow, Kind, Thing};
@@ -13,6 +9,7 @@ use crate::base::release::Version;
 use crate::base::side::Side;
 use crate::base::todo::List;
 use crate::newer::Step;
+use crate::os::battery::Battery;
 use crate::os::jump::Jump;
 use crate::os::keys::Key;
 use crate::os::media::Track;
@@ -20,12 +17,15 @@ use crate::os::paper;
 use crate::os::pick;
 use crate::os::picture::{load, save, Picture};
 use crate::os::toast::{Event, Toast};
+use crate::os::tongue::Tongue;
 use crate::os::tray::{Icon, Which};
 use crate::os::update::Release;
 use crate::os::window::Window;
 use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
+use crate::shell::barmenu::{Deed, Kind as Menu};
 use crate::shell::dock::layout::{Act, Row};
+use crate::shell::items;
 use crate::shell::overview::layout::{Win, Zone};
 use crate::shell::{Id, Page, Panel, Shell, What, EMPTY, HOME_W, SETTINGS_W};
 use crate::sys::Msg;
@@ -1325,6 +1325,34 @@ fn items() -> Vec<Do> {
         Wait(2500),
         Check("at rest nothing runs", |s| !s.restless()),
     ]);
+    // The menus on a bar that floats, and between the three islands.
+    let shaped: [(fn(&mut Shell), &'static str, &'static str); 2] =
+        [(|s| s.set(Opt::Shape, 2), "i-floating-mark", "i-floating-bare"), (|s| s.set(Opt::Shape, 3), "i-islands-mark", "i-islands-bare")];
+    for (shape, one, two) in shaped {
+        all.extend(vec![
+            Now(has_items),
+            Now(shape),
+            Wait(300),
+            Until(|s| !s.busy()),
+            Wait(900),
+            Now(|s| right_click(s, Id::Logo)),
+            Wait(900),
+            Shot(one),
+            Check("on this shape too the menu of the mark is all there", |s| menu_out(s, Menu::Mark) && menu_stands(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(700),
+            Now(|s| {
+                let at = bare(s);
+                click_at(s, at, Button::Right);
+            }),
+            Wait(900),
+            Shot(two),
+            Check("and the one of an empty place", menu_stands),
+            Now(|s| key(s, ESCAPE)),
+            Wait(900),
+            Check("nor does anything run", |s| !s.menu.up && s.menu.h.x == 0.0 && !s.restless()),
+        ]);
+    }
     all
 }
 

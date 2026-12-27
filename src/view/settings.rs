@@ -47,7 +47,16 @@ impl Shell {
         let body = match page {
             Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => {
-                2.0 * SET + NAME + self.bar_chips().len().div_ceil(3) as f32 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0 + 4.0 * SET
+                2.0 * SET
+                    + NAME
+                    + self.bar_chips().len().div_ceil(3) as f32 * CHIP_PITCH
+                    + NAME
+                    + 2.0 * SET
+                    + AIR
+                    + 2.0 * CHIP_PITCH
+                    + NAME
+                    + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0
+                    + 4.0 * SET
             }
             Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 8.0 * SET + NAME + self.dock_lines() as f32 * SET,
             Page::Calendar => self.calendar_h(),
