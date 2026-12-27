@@ -125,9 +125,10 @@ settings of Windows.
 1. Set the version in `Cargo.toml` and give it a section in [CHANGELOG.md](../CHANGELOG.md). Suave shows its first lines before it
    updates, so keep the lines short.
 2. Write the details into `.github/releases/<version>.md`: see [what belongs there](../.github/releases/README.md).
-3. Push a tag `v` with the same version, such as `v0.4.0`. The workflow [release.yml](../.github/workflows/release.yml), which may only
-   read, checks that tag and `Cargo.toml` agree, runs the tests and builds the files.
-4. When it is done, the maintainer publishes it under their own name. `-Preview` only shows the text:
+3. Push a tag `v` with the same version, such as `v0.4.0`. The workflow [release.yml](../.github/workflows/release.yml)
+   checks that tag and `Cargo.toml` agree, runs the tests, builds the files and publishes them.
+4. It publishes under the maintainer's name with the secret `RELEASE_TOKEN`: a fine-grained token for this repository alone, with
+   *Contents: read and write*. Without it only the files are built, and this publishes them by hand (`-Preview` only shows the text):
 
    ```powershell
    pwsh .github/release.ps1 v0.4.0

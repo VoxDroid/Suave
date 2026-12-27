@@ -1,7 +1,7 @@
 name: release
 
-# A tag such as v0.2.0 builds the files of a release. It has to be the version in Cargo.toml. The release itself is published by
-# its maintainer, under their own name, with .github/release.ps1.
+# A tag such as v0.2.0 makes a release. It has to be the version in Cargo.toml. It is published with the token RELEASE_TOKEN of the
+# maintainer, so that it stands under their name. Without that secret only the files are built.
 on:
   push:
     tags: ['v*']
@@ -54,3 +54,28 @@ jobs:
           path: out
           if-no-files-found: error
           retention-days: 30
+
+  # Has the token of the maintainer, and runs nothing but the script that publishes.
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - if: env.GH_TOKEN == ''
+        run: echo "::warning::There is no secret RELEASE_TOKEN, so nothing was published. Run .github/release.ps1 by hand."
+      - if: env.GH_TOKEN != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: env.GH_TOKEN != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: suave
+          path: out
+      - if: env.GH_TOKEN != ''
+        shell: pwsh
+        run: ./.github/release.ps1 $env:GITHUB_REF_NAME -Built out -Run $env:GITHUB_RUN_ID

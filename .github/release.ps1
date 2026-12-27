@@ -1,7 +1,8 @@
 # Publishes the release of a tag under the name of whoever is signed in to gh, from the files that the workflow release.yml has built.
+# The workflow does it by itself, with -Built and -Run. By hand:
 #   pwsh .github/release.ps1 v0.4.0            publish it
 #   pwsh .github/release.ps1 v0.4.0 -Preview   only show its text
-param([Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+(-[\w.]+)?$')][string] $Tag, [switch] $Preview)
+param([Parameter(Mandatory)][ValidatePattern('^v\d+\.\d+\.\d+(-[\w.]+)?$')][string] $Tag, [switch] $Preview, [string] $Built, [string] $Run)
 $ErrorActionPreference = 'Stop'
 $repo = 'VoxDroid/Suave'
 $page = "https://github.com/$repo"
@@ -10,13 +11,13 @@ function Check([string] $what) { if ($LASTEXITCODE) { throw "$what did not work.
 $who = gh api user -q .login; Check 'Asking who is signed in'
 if ($who -ne 'VoxDroid') { throw "gh is signed in as $who. Releases are published by VoxDroid." }
 $commit = gh api "repos/$repo/commits/$Tag" -q .sha; Check "Looking for $Tag"
-$run = gh run list --repo $repo --workflow release.yml --commit $commit --json databaseId,conclusion,headBranch | ConvertFrom-Json |
-    Where-Object { $_.headBranch -eq $Tag -and $_.conclusion -eq 'success' } | Select-Object -First 1
-if (-not $run) { throw "There is no finished build of $Tag." }
+$from = if ($Run) { $Run } else { (gh run list --repo $repo --workflow release.yml --commit $commit --json databaseId,conclusion,headBranch | ConvertFrom-Json |
+    Where-Object { $_.headBranch -eq $Tag -and $_.conclusion -eq 'success' } | Select-Object -First 1).databaseId }
+if (-not $from) { throw "There is no finished build of $Tag." }
 
 $out = Join-Path ([IO.Path]::GetTempPath()) "suave-release-$([guid]::NewGuid().ToString('N'))"
 try {
-    gh run download $run.databaseId --repo $repo --name suave --dir $out; Check 'Fetching the build'
+    if ($Built) { Copy-Item $Built $out -Recurse } else { gh run download $from --repo $repo --name suave --dir $out; Check 'Fetching the build' }
     $hash = (Get-FileHash "$out/suave.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
     if ((Get-Content "$out/suave.exe.sha256" -Raw).Trim() -ne "$hash  suave.exe") { throw 'suave.exe is not the file that was built.' }
     $size = '{0:0.0} MB' -f ((Get-Item "$out/suave.exe").Length / 1e6)
@@ -58,7 +59,7 @@ also how to go back.
 
 SHA-256 of ``suave.exe``: ``$hash``
 
-Built by [this run]($page/actions/runs/$($run.databaseId)) from [$($commit.Substring(0, 7))]($page/commit/$commit).
+Built by [this run]($page/actions/runs/$from) from [$($commit.Substring(0, 7))]($page/commit/$commit).
 
 [Guide]($page/blob/$Tag/docs/guide.md) · [Settings]($page/blob/$Tag/docs/settings.md) · [Shortcuts]($page/blob/$Tag/docs/shortcuts.md) · [Troubleshooting]($page/blob/$Tag/docs/troubleshooting.md) · [All changes since $before]($page/compare/$before...$Tag)
 "@
