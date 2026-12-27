@@ -1,6 +1,7 @@
 name: release
 
-# A tag such as v0.2.0 makes a release. It has to be the version in Cargo.toml.
+# A tag such as v0.2.0 builds the files of a release. It has to be the version in Cargo.toml. The release itself is published by
+# its maintainer, under their own name, with .github/release.ps1.
 on:
   push:
     tags: ['v*']
@@ -14,8 +15,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    outputs:
-      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,14 +27,13 @@ jobs:
       - run: cargo test --locked --features tour
       - run: cargo build --locked --release --bin suave
       - name: Pack
-        id: pack
         shell: pwsh
         run: |
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target/release/suave.exe out/
           $hash = (Get-FileHash out/suave.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$PWD/out/suave.exe.sha256", "$hash  suave.exe`n")
-          # The section of this version is the text of the release. The whole file goes with it: Suave shows what is new from it.
+          # The section of this version begins the text of the release. The whole file goes with it: Suave shows what is new from it.
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $inside = $false
           $notes = foreach ($line in Get-Content CHANGELOG.md) {
@@ -45,39 +43,14 @@ jobs:
           $notes = ($notes -join "`n").Trim()
           if (-not $notes) { throw "CHANGELOG.md has no section for $version." }
           [IO.File]::WriteAllText("$PWD/out/notes.md", "$notes`n")
+          $details = ".github/releases/$version.md"
+          if (-not (Test-Path $details)) { throw "There is no $details with the details of this release." }
+          Copy-Item $details out/details.md
           Copy-Item CHANGELOG.md out/
-          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "SHA-256 of suave.exe: $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suave
           path: out
           if-no-files-found: error
-          retention-days: 1
-
-  # May write a release, and runs nothing of the project.
-  publish:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: suave
-          path: out
-      - name: Publish
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EXPECTED: ${{ needs.build.outputs.sha256 }}
-        run: |
-          if ((Get-FileHash out/suave.exe -Algorithm SHA256).Hash -ne $env:EXPECTED) { throw 'This is not the file that was built.' }
-          # Whoever asks for the newest release must never find one of the files missing.
-          gh release create $env:GITHUB_REF_NAME out/suave.exe out/suave.exe.sha256 out/CHANGELOG.md --draft --verify-tag --notes-file out/notes.md --title "Suave $env:GITHUB_REF_NAME"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # One like v0.2.0-beta is only for those who look for it.
-          $kind = if ($env:GITHUB_REF_NAME.Contains('-')) { '--prerelease' } else { '--latest' }
-          gh release edit $env:GITHUB_REF_NAME --draft=false $kind
-          exit $LASTEXITCODE
+          retention-days: 30

@@ -122,18 +122,20 @@ settings of Windows.
 
 ## A release
 
-1. Set the version in `Cargo.toml` and give it a section in [CHANGELOG.md](../CHANGELOG.md). That section becomes the text of the
-   release, and Suave shows its first lines before it updates, so keep the lines short.
-2. Push a tag `v` with the same version, such as `v0.2.0`.
+1. Set the version in `Cargo.toml` and give it a section in [CHANGELOG.md](../CHANGELOG.md). Suave shows its first lines before it
+   updates, so keep the lines short.
+2. Write the details into `.github/releases/<version>.md`: see [what belongs there](../.github/releases/README.md).
+3. Push a tag `v` with the same version, such as `v0.4.0`. The workflow [release.yml](../.github/workflows/release.yml), which may only
+   read, checks that tag and `Cargo.toml` agree, runs the tests and builds the files.
+4. When it is done, the maintainer publishes it under their own name. `-Preview` only shows the text:
 
-The workflow [release.yml](../.github/workflows/release.yml) then does the rest, in two jobs:
+   ```powershell
+   pwsh .github/release.ps1 v0.4.0
+   ```
 
-- **build**, which may only read: checks that tag and `Cargo.toml` agree, runs the tests, builds, writes
-  `suave.exe.sha256` and takes the notes from the changelog;
-- **publish**, which may write a release and runs nothing of the project: checks the SHA-256 again, makes a draft with
-  `suave.exe`, `suave.exe.sha256` and `CHANGELOG.md`, and publishes it.
+   The script checks the SHA-256, makes a draft with `suave.exe`, `suave.exe.sha256` and `CHANGELOG.md`, and publishes it.
 
-A tag with a hyphen, such as `v0.3.0-beta`, becomes a pre-release, which the updater and the install line do not take.
+A tag with a hyphen, such as `v0.4.0-beta`, becomes a pre-release, which the updater and the install line do not take.
 
 Nothing is signed.
 
