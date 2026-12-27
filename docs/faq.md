@@ -8,6 +8,9 @@ you who built the file; the checksum beside a release only shows that it arrived
 keys, hide the taskbar and read notifications, which is its work; [install](install.md#what-the-running-suave-changes) lists what
 it changes, and [PRIVACY.md](../PRIVACY.md) what it reads and sends.
 
+**Can I try it without giving up my taskbar?**
+Yes. Started by itself, without installing, it runs beside the taskbar: see [try it](install.md#try-it-without-installing).
+
 **Does it send anything?**
 Not by itself. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press
 the button, or once a day if you turn that on.
@@ -57,9 +60,10 @@ Its own words are English only.
 While it is installed it is your shell, and leaving it by accident would leave you without one. `suave.exe --quit` ends it.
 
 **Why Rust?**
-The repository has no essay on it. What you get is one native program of about 2 MB that needs no runtime installed beside it.
+What it gives is one native program of about 2 MB that needs no runtime installed beside it.
 
 **Where do I ask something else?**
-See [SUPPORT.md](../SUPPORT.md), or open an [issue](https://github.com/VoxDroid/Suave/issues).
+See [SUPPORT.md](../SUPPORT.md): [discussions](https://github.com/VoxDroid/Suave/discussions) for questions and ideas,
+[issues](https://github.com/VoxDroid/Suave/issues) for faults.
 
 [Index](README.md) · Previous: [Building](building.md)

@@ -26,7 +26,7 @@ until there is room for it, and flows back when you are done. Everything takes i
 
 ## Install
 
-Open PowerShell and paste this line. It asks before it does anything and needs no administrator rights.
+Open PowerShell and paste this line. It asks before it changes anything and needs no administrator rights.
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex

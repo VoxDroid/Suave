@@ -3,7 +3,7 @@
 [Index](README.md) · Previous: [Guide](guide.md) · Next: [Shortcuts](shortcuts.md)
 
 Open them with the gear in [quick settings](guide.md#quick-settings). A choice counts at once and is written down a moment later.
-Each has a line in [`suave.toml`](#suavetoml), given here as *key*.
+Each setting has a line in [`suave.toml`](#suavetoml), given here as *key*.
 
 - [Look](#look), [Bar](#bar), [Dock](#dock), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
   [About](#about)
@@ -32,7 +32,8 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 Glass needs the transparency effects of Windows. It is solid while those are off, while energy saver is on and in a remote
 session.
 
-**The four looks** change colour, material and shape, and leave the bar, the dock and the search as you arranged them. *Suave* is
+**The four looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
+arranged them. *Suave* is
 as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round.
 
 ## Bar
@@ -155,8 +156,8 @@ without your comments. To end the installed one, and to start it again:
 - A value of the wrong kind, or a word that is not one of the choices, is skipped: that setting is as made. The words are lower
   case.
 - A number outside its limits is brought to the nearest limit. `hue` goes round the circle, so 725 is 5.
-- A whole number that does not fit at all, such as a negative `columns`, is skipped.
-- A file that is not TOML, for one quote that is not closed or a name that stands twice, says nothing at all: **everything is
+- A whole number that does not fit at all, such as `columns = -1` or `columns = 900`, is skipped.
+- A file that is not TOML, because a quote is not closed or a name stands twice, says nothing at all: **everything is
   as made**, and the next change in the settings writes over it. Keep a copy of a file you care about.
 - Lines below a `[table]` heading are not read.
 

@@ -41,7 +41,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Enter</kbd> or a click | Go there |
 | <kbd>Del</kbd> or a middle click | Close that window |
 | Letters | Search |
-| <kbd>Esc</kbd> or a right click | Go back |
+| <kbd>Esc</kbd>, or a right click beside the desktops | Go back |
 
 ## Switching windows
 
@@ -142,8 +142,8 @@ While it is installed, or runs with `--whole`, Suave answers these in place of W
 | Volume up, down, mute | |
 | <kbd>Alt</kbd>+<kbd>Space</kbd> | As any program registers a key. It no longer opens the window menu |
 
-While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kbd>+<kbd>Tab</kbd> are taken, and
-<kbd>Alt</kbd>+<kbd>Space</kbd> stays registered.
+While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kbd>+<kbd>Tab</kbd> are taken.
+<kbd>Alt</kbd>+<kbd>Space</kbd> stays Suave's, but opens nothing while a window fills the screen.
 
 ## Keys that stay with Windows
 

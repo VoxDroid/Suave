@@ -5,6 +5,9 @@
 The bar, the dock and every panel are one shape around your screen. A panel is a swelling of that edge: it grows where you clicked
 and flows back when you are done. To close what is open, press <kbd>Esc</kbd>, click beside it, or go to another window.
 
+This is about the installed Suave. [Beside the taskbar](install.md#try-it-without-installing) the only key from anywhere is
+<kbd>Alt</kbd>+<kbd>Space</kbd>, and the banners and the notification area stay with Windows.
+
 - [The bar](#the-bar)
 - [Search](#search)
 - [The dock](#the-dock)
@@ -32,7 +35,7 @@ From left to right:
 | Time and date | Opens the [home panel](#the-home-panel). While a timer or the stopwatch runs, its time stands here too |
 | Icons of the notification area | Once Suave is installed. Those you chose in Windows to be always visible, with the clicks and menus of their own programs. The others are behind the small arrow |
 | Two rings | How busy the processor is and how full the memory is. A click opens the Task Manager |
-| Network, Bluetooth, sound | Each opens its page of [quick settings](#quick-settings). The wheel on the speaker changes the volume |
+| Network, Bluetooth, sound | Each opens its page of [quick settings](#quick-settings). The wheel on the speaker changes the volume. The Bluetooth sign is there while Bluetooth is on |
 | Bell | Your [notifications](#notifications), with a dot when something came |
 | Sliders | [Quick settings](#quick-settings) |
 
@@ -49,7 +52,7 @@ With nothing typed you see your apps, the pinned ones first and the rest by name
 
 Type, and the answers stand above the field, the best one nearest to it.
 
-![Search offering to start a timer of 10 minutes, and below it a search of the web](images/search-timer.webp)
+![Search offering to start a timer of 10 minutes, and above it a search of the web](images/search-timer.webp)
 
 | Type | You get |
 |---|---|
@@ -58,7 +61,7 @@ Type, and the answers stand above the field, the best one nearest to it.
 | `(12+3)*8/2.5` | The result, 48. <kbd>Enter</kbd> copies it |
 | `20% of 340`, `340 + 20%` | 68, and 408 |
 | `sqrt(16)`, `sin 30`, `2pi`, `1920x1080` | Sums with functions (angles in degrees), constants and `x` for times |
-| `timer 10`, `10 min`, `timer 1:30`, `1h 30m` | A timer. After the word `timer` a plain number means minutes |
+| `timer 10`, `10 min`, `timer 1:30`, `1h 30m` | A timer. After the word `timer` a plain number means minutes, and `1:30` is a minute and a half |
 | `stopwatch` | The stopwatch |
 | `todo buy milk`, `to do: call Ana` | Adds that line to your to-do list |
 | `github.com`, `localhost:3000` | Opens the address in your browser |
@@ -81,13 +84,13 @@ in a file also *As administrator* and *Open folder*.
 The dock holds your pinned apps and the ones that are open on this desktop. As made, it shows when no window covers its place,
 and when you touch the lower edge of the screen. It does not keep room for itself.
 
-- **Click** an app to start it or bring it forward. A click on the app in front minimises it. With several windows, a click goes
-  through them.
+- **Click** an app to start it or bring it forward. A click on the app in front minimises it; where that app has several
+  windows, the click goes to the next one instead.
 - **Middle click** opens one more window.
 - **Rest** on an app to see its windows live. Click a picture to go there; the cross or a middle click closes that window. When
   there are too many for pictures, you get a list of their titles.
 
-  ![Two windows of File Explorer shown above its icon in the dock](images/previews.webp)
+  ![Two windows of File Explorer shown above its icon in the dock, with stand-ins where the live pictures are](images/previews.webp)
 
 - **Right click** for the menu.
 - **<kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd>** work like a click on the first nine.
@@ -95,9 +98,9 @@ and when you touch the lower edge of the screen. It does not keep room for itsel
 
 ![The menu of File Explorer: recent files, windows, new window, run as administrator, open file location, unpin, close all windows](images/menu.webp)
 
-The menu has the files the app had open lately, its windows, *New window*, *Run as administrator*, *Open file location*, *Pin to
-dock* or *Unpin from dock*, and *Close all windows*. Arrows and <kbd>Enter</kbd> work in it. The tasks that some programs add to
-their taskbar list are not there.
+The menu has the files the app had open lately, its windows, *New window*, *Pin to dock* or *Unpin from dock* and, while it is
+open, *Close window* or *Close all windows*. For a program in a file it also has *Run as administrator* and *Open file
+location*. Arrows and <kbd>Enter</kbd> work in it. The tasks that some programs add to their taskbar list are not there.
 
 ### Pins
 
@@ -125,8 +128,8 @@ Windows.
 
 ![The home panel with the month beside the music](images/month.webp)
 
-Arrows or the wheel turn the months, and a click on the calendar returns to this month. The week begins on the day Windows says.
-It shows dates only: no events and no accounts.
+Arrows or the wheel turn the months, and a click on the calendar returns to this month. The week begins on Sunday where Windows
+says so, and on Monday otherwise. It shows dates only: no events and no accounts.
 
 ### To do
 
@@ -160,13 +163,13 @@ Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</k
 | **Bluetooth** | The same for Bluetooth |
 | **Moon** | Dark or light, for Windows and its programs too |
 | **Glass** | Solid or glass |
-| **Cup** | Keep awake: the screen does not go dark while this is on |
+| **Cup** | Keep awake: while this is on, the screen does not go dark and the computer does not go to sleep by itself |
 | **Dropper** | [Colour picker](#the-colour-picker) |
 | **Keyboard** | All [shortcuts](shortcuts.md) on one sheet |
 | **Gear** | [Settings](settings.md) |
 | **Volume** | A slider; the arrow beside it opens the sound page |
 | **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
-| **Wallpapers** | Up to four; a click sets it as the wallpaper of Windows |
+| **Wallpapers** | Up to four: the present one, earlier ones and some of those on the computer. A click makes it the wallpaper of Windows |
 | **Lock, sleep, restart** | Sleep and restart ask for a second click |
 | **Power** | The [session screen](#the-session-screen) |
 
@@ -196,6 +199,10 @@ Your "do not disturb", the rules of Windows for being quiet and your choice for 
 banners, the settings of Windows say that "do not disturb" is on; that is how Windows' own banners are kept away. It is as you had
 it as soon as Suave ends.
 
+So for quiet while Suave runs, turn off *Show them as they arrive* in [settings, *Notifications*](settings.md#notifications):
+they then only wait in the list. If you turn "do not disturb" off in Windows while Suave runs, Windows shows its own banners
+again.
+
 ## All desktops at once
 
 ![All desktops side by side, each with its windows, shown here as plain boxes, and a button for a new desktop](images/desktops.webp)
@@ -205,10 +212,11 @@ the picture above has stand-ins.
 
 - Click a desktop or a window to go there.
 - Pull a window onto another desktop.
-- The cross, a middle click or <kbd>Del</kbd> closes a window. The cross on a desktop removes it.
+- The cross, a middle click or <kbd>Del</kbd> closes a window. The cross on a desktop removes the desktop; its windows move to
+  another one.
 - *New desktop* adds one.
 - Arrows or the wheel choose a desktop, <kbd>Tab</kbd> a window on it, <kbd>Enter</kbd> goes there.
-- Start typing to search. <kbd>Esc</kbd> or a right click goes back.
+- Start typing to search. <kbd>Esc</kbd>, or a click beside the desktops, goes back.
 
 This needs Windows 11 24H2 or later. On an older one Windows shows its own view instead.
 
@@ -252,7 +260,8 @@ is the height of 28 bars; no sound is kept.
 
 ## Films and games
 
-When a window fills the screen, Suave steps out of the way. The keys still open its panels. See
-[games](troubleshooting.md#a-key-does-nothing) for what a full-screen game keeps.
+When a window fills the screen, Suave steps out of the way. No banner is shown then; what arrives waits in the list. The keys
+with the Windows key and <kbd>Alt</kbd>+<kbd>Tab</kbd> still work over it, <kbd>Alt</kbd>+<kbd>Space</kbd> does not. The volume keys
+work too, but no level is shown. See [keys](troubleshooting.md#a-key-does-nothing) for what a full-screen game keeps.
 
 [Index](README.md) · Previous: [Install](install.md) · Next: [Settings](settings.md)

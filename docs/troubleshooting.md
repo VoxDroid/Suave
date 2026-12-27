@@ -5,6 +5,7 @@
 - [The taskbar of Windows came back](#the-taskbar-of-windows-came-back)
 - [The taskbar did not come back](#the-taskbar-did-not-come-back)
 - [The bar is gone](#the-bar-is-gone)
+- [The dock does not show](#the-dock-does-not-show)
 - [A key does nothing](#a-key-does-nothing)
 - [Notifications are missing](#notifications-are-missing)
 - [There are no music bars](#there-are-no-music-bars)
@@ -29,6 +30,9 @@ few seconds.
 
 ## The taskbar did not come back
 
+With no taskbar you can still press <kbd>Win</kbd>+<kbd>R</kbd>, type `powershell` and press <kbd>Enter</kbd>, and
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd> still opens the Task Manager.
+
 Try in this order.
 
 1. If Suave is running, end it: `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit`
@@ -50,7 +54,9 @@ By hand, without Suave:
 4. In *System*, *Notifications*, turn off *Do not disturb* if it is on and you did not choose it. That is how Suave keeps the
    banners of Windows away.
 5. Delete the task `Suave` in the Task Scheduler (or the value `Suave` under the `Run` key of the registry), or it starts again
-   at the next sign-in.
+   at the next sign-in. The program is in `%LOCALAPPDATA%\Programs\Suave`; you may delete that folder.
+
+After a power cut or a crash of the whole computer, the taskbar may still be set to hide by itself. Step 3 turns that off.
 
 ## The bar is gone
 
@@ -65,12 +71,18 @@ By hand, without Suave:
 - **It should end.** `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit` ends it and gives the taskbar back until you next
   sign in. There is no button for this in Suave, so that nobody leaves it by accident.
 
+## The dock does not show
+
+As made, it shows while no window covers its place, and when you touch the lower edge of the screen. It is empty, and not there,
+while nothing is pinned and nothing is open. [Settings, *Dock*](settings.md#dock) has *Always*.
+
 ## A key does nothing
 
 - **<kbd>Alt</kbd>+<kbd>Space</kbd>**: another program may have it. Then it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>.
+  While a window fills the screen it opens nothing; installed, <kbd>Win</kbd> alone still does.
 - **Suave only runs beside the taskbar** (not installed): that one key is all it has.
-- **A program with administrator rights is in front**: Windows does not let Suave see the keys then, and they do what they do in
-  plain Windows. Click the mark in the bar instead, or go to another window.
+- **A program with administrator rights is in front**: Windows does not let Suave see the Windows key, <kbd>Alt</kbd>+<kbd>Tab</kbd>
+  or the volume keys then, and they do what they do in plain Windows. Click the mark in the bar instead, or go to another window.
 - **A full-screen game is in front**: only <kbd>Win</kbd> alone and <kbd>Alt</kbd>+<kbd>Tab</kbd> are Suave's; the rest go to the
   game. Windows says what counts as one, and a game in a borderless window may not.
 - **The volume keys or <kbd>Win</kbd>+<kbd>Tab</kbd> behave as in Windows**: see
@@ -78,8 +90,8 @@ By hand, without Suave:
 
 ## Notifications are missing
 
-- **The list says Windows does not let Suave see them.** Allow access to notifications in the privacy settings of Windows. Until
-  then Windows shows its own banners as usual.
+- **The list says Windows does not let Suave see them.** Suave does not ask for that access itself. Allow access to
+  notifications in the privacy settings of Windows. Until then Windows shows its own banners as usual.
 - **No banner, but it is in the list.** Look for "do not disturb" or a rule of Windows for being quiet, for your choice for that
   app in the notification settings of Windows, and for *Show them as they arrive* in Suave's settings. While a window fills the
   screen, Suave shows nothing.

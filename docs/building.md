@@ -70,8 +70,9 @@ cargo run --release --features tour -- --tour C:\temp\suave-tour dock     # one 
 ```
 
 It writes the pictures, and `frames.txt` with each check as `pass` or `FAIL` and the times. It runs on the screen: leave the mouse and keyboard alone, or set `SUAVE_UNSEEN`. It does not hide the taskbar, saves no settings and asks
-nothing of GitHub. It does read your settings and your list of apps, so **pictures of the search show the apps installed on your
-computer**. Look at pictures before you share them.
+nothing of GitHub. It does read your settings, your list of apps and what Windows says about sound and wallpapers, so **pictures can
+show the apps installed on your computer, the names of sound devices and of programs that play, and your wallpapers**. Look at
+pictures before you share them.
 
 | Round | What it shows |
 |---|---|
@@ -112,6 +113,9 @@ cargo run --release --features tour -- --tour C:\temp\suave-show show C:\temp\wa
 $env:SUAVE_HOME = 'C:\temp\suave-home'
 $env:SUAVE_TRACE = 'C:\temp\suave-trace.txt'
 ```
+
+`SUAVE_HOME` moves Suave's own files and nothing else: a copy started with `--whole` still hides the taskbar and changes the same
+settings of Windows.
 
 `SUAVE_DO` belongs to the [install script](install.md#without-questions).
 

@@ -17,7 +17,7 @@ Windows is hidden on all of them.
 
 ## The install line
 
-Open PowerShell and paste this. It asks before it does anything.
+Open PowerShell and paste this. It asks before it changes anything.
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex
@@ -70,7 +70,7 @@ One key answers each one; Enter is not needed after it.
 | When | Keys |
 |---|---|
 | Suave is not installed | `I` install, `C` cancel. Enter means install |
-| It is installed | `U` update or repair, `R` remove, `C` cancel. Enter updates when there is something newer, and otherwise changes nothing |
+| It is installed | `U` update or repair, `R` remove, `C` cancel. Enter updates when there is something newer, and changes nothing when you have the newest |
 | You chose remove | `Y` keep your settings and to-do list, `N` delete them. Enter keeps them |
 
 Escape cancels, and at the last question it keeps your settings.
@@ -110,6 +110,8 @@ It writes its settings to `%LOCALAPPDATA%\Suave`, like the installed one. To end
 & "$HOME\Downloads\suave.exe" --quit
 ```
 
+If you have not installed Suave and are done trying, end it, delete the file, and delete the folder `%LOCALAPPDATA%\Suave`.
+
 To see the whole thing for one run, start it with `--whole`. It takes the place of the taskbar, with the guard, for as long as it
 runs. `--quit` gives the taskbar back.
 
@@ -134,6 +136,9 @@ Three ways, and your settings stay.
 
 Ways 2 and 3 fetch over https from GitHub only, compare the SHA-256 and the version, and never go to an older version.
 
+When you run `suave.exe` with `--update`, `--install` or `--uninstall` yourself, PowerShell gives the prompt back at once and the
+lines of Suave follow. Wait for the last one, and do not close the window before it: that would end the work half done.
+
 Suave can also look once a day. That is off unless you turn it on, in *About*. It only tells you; it installs nothing by itself.
 
 ## Go back to an older version
@@ -153,9 +158,8 @@ The updater never does this. By hand:
 
 ## Remove
 
-Either line removes Suave and gives the taskbar and the Start menu of Windows back.
-
-Keeping your settings and to-do list:
+Removing Suave gives the taskbar and the Start menu of Windows back. This line removes it and keeps your settings and to-do
+list:
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
@@ -163,7 +167,7 @@ irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
 
 Or run the install line, press `R`, and answer whether to keep them.
 
-Without a script:
+Without a script, which also works with no network:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --uninstall --keep   # keeps settings and to-do list
@@ -180,6 +184,7 @@ program. If somebody deleted the program by hand, the uninstall line fetches a f
   Bluetooth, desktops. These are settings of Windows.
 - After an update from inside Suave, a folder named `suave-update-...` with the downloaded program can remain among your
   temporary files. You may delete it.
+- After removing without a script, a file named `suave-removed-....tmp` can remain there too. You may delete it.
 - If you set `SUAVE_HOME`, that folder is never deleted.
 
 ## Smart App Control and SmartScreen
@@ -188,8 +193,8 @@ Suave is not signed yet.
 
 - **SmartScreen** warns about a downloaded file that it does not know. *More info*, then *Run anyway*.
 - **Smart App Control**, where it is turned on, blocks programs without a known signature. The install script says so and changes
-  nothing. Whether to turn it off is your decision; it is a protection of your computer. See *Windows Security*, *App & browser
-  control*.
+  nothing. Whether to turn it off is your decision; it is a protection of your computer. Read what Windows says about turning it
+  on again before you do. See *Windows Security*, *App & browser control*.
 
 ## Computers that somebody else manages
 
