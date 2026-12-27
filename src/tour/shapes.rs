@@ -456,7 +456,8 @@ pub(super) fn shapes() -> Vec<Do> {
                 let round = crate::shell::style::near_round(s.prefs.bar_height, s.prefs.round) * s.prefs.round;
                 // From the middle of the corner's round to that of the button, and the button's own.
                 let off = (round - air - high / 2.0).max(0.0);
-                round - (off.hypot(off) + high / 2.0) >= air * 0.6 - 0.01
+                // A corner sharper than the button's own round leaves it more room, not less.
+                off == 0.0 && round <= air + high / 2.0 || round - (off.hypot(off) + high / 2.0) >= air * 0.6 - 0.01
             }),
             Now(|s| s.show(None)),
             Wait(500),
