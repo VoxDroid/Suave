@@ -14,9 +14,11 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 
 ## Look
 
+![The Look page of the settings](images/set-look.webp)
+
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
-| Looks | | Four looks, one click each | Suave, Glass, Ink, Bloom | Suave |
+| Looks | | Six looks, one click each | Suave, Glass, Ink, Bloom, Line, Isles | Suave |
 | Save this look | | Writes the look to `look.toml` | | |
 | Load saved look | | Takes the look from that file | | |
 | Colour | `hue` | Every colour comes from one. From the wallpaper, or your own from the line | 0 to 359 degrees | From the wallpaper |
@@ -93,6 +95,8 @@ Names of days and months are in English.
 With *Always*, the dock can lie over a window: it keeps no room for itself.
 
 ## Calendar
+
+![The Calendar page of the settings](images/set-calendar.webp)
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|

@@ -4713,7 +4713,84 @@ impl Tour {
             }),
             Wait(700),
             Shot("dock"),
+            Now(|s| s.event(Ev::Leave)),
+            // The other shapes, each at rest and with something open.
+            Now(|s| s.preset(5)),
+            Music(true),
+            Now(|s| s.set(Opt::Music, 3)),
+            Wait(2500),
+            Shot("isles"),
+            Film("isles-open", |s| s.show(Some(Panel::Home)), (480, 0, 960, 340)),
+            Wait(900),
+            Shot("isles-home"),
+            Film("isles-shut", |s| s.show(None), (480, 0, 960, 340)),
+            Wait(600),
+            Dress("iris"),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(1500),
+            Shot("isles-quick"),
+            Now(|s| s.show(None)),
+            Dress("tide"),
+            Now(|s| s.preset(1)),
+            Now(|s| s.set(Opt::Shape, 2)),
+            Wait(2500),
+            Shot("floating"),
+            Dress("moss"),
+            Now(|s| s.preset(0)),
+            Now(|s| s.set(Opt::Side, 2)),
+            Wait(2500),
+            Shot("left"),
+            Now(|s| s.set(Opt::Side, 0)),
+            Dress("dusk"),
+            Wait(2500),
         ];
+        // Every look of the music, over the same evening.
+        let shots = ["m-bars", "m-liquid", "m-silk", "m-aurora", "m-beads", "m-tide", "m-dots", "m-blocks"];
+        let chosen: [fn(&mut Shell); 8] = [
+            |s| s.set(Opt::Music, 1),
+            |s| s.set(Opt::Music, 2),
+            |s| s.set(Opt::Music, 3),
+            |s| s.set(Opt::Music, 4),
+            |s| s.set(Opt::Music, 5),
+            |s| s.set(Opt::Music, 6),
+            |s| s.set(Opt::Music, 7),
+            |s| s.set(Opt::Music, 8),
+        ];
+        for (shot, choose) in shots.into_iter().zip(chosen) {
+            steps.extend([Now(choose), Wait(1300), Shot(shot)]);
+        }
+        steps.extend([
+            Now(|s| s.set(Opt::Music, 1)),
+            Now(|s| {
+                diary(s);
+                s.diary_look(true);
+            }),
+            Wait(500),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Now(|s| {
+                let id = Id::Day(day(s, 0).number());
+                s.poke(&id);
+            }),
+            Wait(1200),
+            Shot("calendar"),
+            Now(|s| s.show(None)),
+            Music(false),
+            Wait(900),
+        ]);
+        for (page, shot) in [
+            ((|s| s.quick(Page::Look)) as fn(&mut Shell), "set-look"),
+            (|s| s.quick(Page::Bar), "set-bar"),
+            (|s| s.quick(Page::Dock), "set-dock"),
+            (|s| s.quick(Page::Calendar), "set-calendar"),
+            (|s| s.quick(Page::Search), "set-search"),
+            (|s| s.quick(Page::Notes), "set-notes"),
+            (|s| s.quick(Page::Desks), "set-desks"),
+            (|s| s.quick(Page::About), "set-about"),
+        ] {
+            steps.extend([Now(page), Wait(1300), Shot(shot)]);
+        }
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
         steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()).chain(items()));

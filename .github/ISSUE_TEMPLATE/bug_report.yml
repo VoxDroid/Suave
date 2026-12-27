@@ -48,7 +48,7 @@ body:
     attributes:
       label: Version of Suave
       description: In the settings under About, or `suave.exe --version`.
-      placeholder: "0.2.0"
+      placeholder: "0.3.6"
     validations:
       required: true
   - type: input

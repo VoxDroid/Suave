@@ -1,6 +1,7 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
-<p align="center">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings,<br>notifications and Alt+Tab, in one program of 1.9 MB.</p>
+<p align="center"><b>Your whole Windows 11 desktop, in one fluid shape.</b></p>
+<p align="center">Suave replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab.<br>Everything flows out of the edge of your screen and takes its colour from your wallpaper.<br>One file of 2.4 MB. Free and open source.</p>
 
 <p align="center">
 <a href="https://github.com/VoxDroid/Suave/releases/latest"><img src="https://img.shields.io/github/v/release/VoxDroid/Suave" alt="Newest release"></a>
@@ -12,74 +13,82 @@
 <img src="https://img.shields.io/badge/Rust-1.90%2B-B7410E" alt="Rust 1.90 or newer">
 </p>
 
-<p align="center"><a href="https://voxdroid.github.io/Suave/">Website</a> · <a href="docs/README.md">Documentation</a> · <a href="https://github.com/VoxDroid/Suave/releases">Releases</a></p>
+<p align="center"><a href="#install"><b>Install</b></a> · <a href="https://voxdroid.github.io/Suave/">See it move</a> · <a href="docs/README.md">Documentation</a> · <a href="https://github.com/VoxDroid/Suave/releases">Releases</a></p>
 
 <p align="center"><img src="docs/images/open.webp" width="100%" alt="The bar grows into the home panel with music and a calendar, and flows back again"></p>
 
-The bar, the dock and every panel are **one shape** around your screen. A panel is not a window that pops up: the edge of the screen swells
-until there is room for it, and flows back when you are done. Everything takes its colour from your wallpaper.
+## Why Suave
 
-> **0.2, early.** It has been tested with one screen; with several, it stands on the main one and the taskbar of Windows is hidden on all
-> of them. It is careful with your taskbar and brings it back even after a crash, but expect rough edges.
-
-**Contents:** [Install](#install) · [What is in it](#what-is-in-it) · [Keys](#keys) · [Light](#light) ·
-[Your taskbar always comes back](#your-taskbar-always-comes-back) · [Documentation](#documentation) · [Build it](#build-it) ·
-[What comes next](#what-comes-next) · [Support](#support) · [Contributing](#contributing) · [Licence](#licence)
+- **It moves like one thing.** A panel is not a window that pops up. The edge of your screen swells until there is room for it, and flows
+  back when you are done. Nothing bounces.
+- **It replaces five things with one.** Bar, dock, search, quick settings, calendar, to-do list, timer, notifications, desktops and the
+  window switcher share one look and one set of keys.
+- **It stays out of the way.** At rest it uses about 0.1 % of one processor core and 4 MB of memory. No browser engine, no service, no
+  account, and nothing about you is sent anywhere.
+- **It gives everything back.** One line installs it, one line removes it, and if it ever fails, your taskbar returns by itself.
 
 ## Install
 
-Open PowerShell and paste this line. It asks before it changes anything and needs no administrator rights.
+Open PowerShell and paste this line. It shows what it will do, asks first, and needs no administrator rights.
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex
 ```
 
-From then on Suave starts when you sign in, and the taskbar and Start menu of Windows stay away. There is no button to leave it by accident.
-The same line updates and keeps your settings, and Suave can also update itself, in its settings, *About*. To remove it and have Windows back as it was:
+Suave then starts when you sign in, in place of the taskbar and Start menu of Windows. The same line updates it and keeps your settings,
+and so does *Settings*, *About*. **To remove it** and have Windows back as it was:
 
 ```powershell
 irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
 ```
 
-Suave is not signed yet, so Smart App Control blocks it where that is turned on.
-
-**Just want a look?** Download `suave.exe` from the [releases](https://github.com/VoxDroid/Suave/releases) and start it. Windows warns you
-about a program it does not know: choose *More info*, then *Run anyway*. Suave then runs beside the taskbar, and
-<kbd>Alt</kbd>+<kbd>Space</kbd> opens its search. This line in PowerShell ends it, with the folder you saved it in:
+**Just want a look?** Download `suave.exe` from the [releases](https://github.com/VoxDroid/Suave/releases) and start it. It runs beside your
+taskbar without installing anything, and <kbd>Alt</kbd>+<kbd>Space</kbd> opens its search. Windows warns you about a program it does not
+know: choose *More info*, then *Run anyway*. This line ends it, with the folder you saved it in:
 
 ```powershell
 & "$HOME\Downloads\suave.exe" --quit
 ```
 
-[Install, update and remove](docs/install.md) says what each line does, what is changed and how to check the download.
-
-## What is in it
-
-![The home panel over an evening in the dunes](docs/images/home.webp)
+### Good to know first
 
 | | |
 |---|---|
+| **Windows** | Windows 11 on an Intel or AMD processor (x64). All desktops at once and the gliding between them need 24H2 or later |
+| **Screens** | Tested with one. With several, Suave stands on the main one, and the taskbar is hidden on all of them |
+| **Signing** | Suave is not signed yet, so Smart App Control blocks it where that is turned on |
+| **Not there yet** | Tiling, names for screen readers, languages other than English, and the tasks programs put into their taskbar list |
+
+[Install, update and remove](docs/install.md) says what each line does, what is changed and how to check the download.
+
+## Make it yours
+
+![Suave in four shapes: a frame with the home panel, glass islands with quick settings, a floating bar, and a bar on the left with the dock on the right](docs/images/shapes.webp)
+
+The bar and the dock stand at the **top, bottom, left or right**. The bar is part of the **frame**, a **straight** strip, a **floating** piece
+or three **islands**, and the dock can have a shape of its own. Take the colour of your wallpaper or any other, dark or light, solid or clear
+glass, round or tight. Six looks are one click away, and you can save your own.
+
+**Your music moves in the bar**, in eight ways: bars, liquid, silk, aurora, beads, tide, dots and blocks.
+
+![The eight looks of the music beside the clock](docs/images/music.webp)
+
+## What is in it
+
+| | |
+|---|---|
+| ![A day with three events and a month, with the song below](docs/images/month.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
+| **A calendar to work with.** Choose a day, type "dentist 15:00" and get reminded. Other calendars can be read along. | **To do, timer and stopwatch.** Type to add, tick it off. A running timer counts in the bar. |
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
-| **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
+| **Quick settings.** Network, Bluetooth, dark mode, keep awake, brightness, wallpapers, and a volume of its own for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your choices for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
-| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Six looks are one click away, and yours can be saved. |
-| ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
-| **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or close; pull icons to another place. | **A calendar to work with.** Choose a day, type "dentist 15:00", get reminded; other calendars can be read along. **To do, timer and stopwatch** stand beside it. A running timer counts in the bar. The search knows them too: `timer 10`, `todo buy milk`. |
-| ![All desktops side by side](docs/images/desktops.webp) | ![The session screen with a warning about unsaved work](docs/images/session.webp) |
-| **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop. Changing desktops, the windows glide while the wallpaper and the bar stand still. Both need Windows 11 24H2 or later. | **Session screen** behind the power button: lock, sleep, sign out, hibernate, restart, shut down. It says which programs mark unsaved work in their title or ask Windows to wait. |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake, knows initials, and takes `timer 10` or `todo buy milk`. | **Settings that show what they do.** Every change is seen at once, and one button brings back how it was made. |
+| ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![All desktops side by side](docs/images/desktops.webp) |
+| **A dock that does what a taskbar does.** Live windows, recent files, pins you pull into place, and files you drop on an app to open them. | **All desktops at once.** Go to one, pull a window to another, add or remove. The windows glide; the wallpaper and the bar stand still. |
 
-![The bar: the desktops, the time with a running timer, the rings for processor and memory, and music beside the clock](docs/images/bar.webp)
-
-- **Any side, any shape**: the bar and the dock stand at the top, bottom, left or right. The bar is part of the frame, a straight strip, a
-  floating piece or three islands; the dock has a shape of its own, down to a bare row of icons.
-- **Music in the bar**: what your computer plays moves in it, as bars, silk, an aurora, beads, a tide, dots or blocks, or as a liquid along the edge.
-- **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
-- **Colour picker** in quick settings: a loupe follows the pointer on every screen, a click copies the pixel as `#RRGGBB`.
-- **Alt+Tab** with large icons. A quick press changes the window without showing anything.
-- **What a taskbar has**: the battery, the keyboard layout, a dot while a program listens or looks, and do not disturb. A right click on the
-  mark, or <kbd>Win</kbd>+<kbd>X</kbd>, opens a menu with Task Manager, Settings, Terminal, Run and the rest.
-- **Drag into the dock**: programs, folders, files and links, and drop a file on an app to open it. Explorer's menu can pin as well.
-- **The dock keeps its own pins**, and an app that flashes for attention is marked on its icon.
+**And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
+microphone or camera · processor and memory as rings, with figures if you like · a session screen that warns of unsaved work · a colour
+picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
 
 The [guide](docs/guide.md) goes through all of it.
 
@@ -101,35 +110,34 @@ taskbar, that is its only key, and the others do what they always did. All of th
 
 ## Light
 
-Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 1080 at 180 Hz:
-
 | | |
 |---|---|
 | The program | 2.4 MB, one file |
-| Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
-| Processor while nothing happens | about 0.1 % of one core, most of it a thread of the graphics driver |
-| Processor while music plays in the bar | a little over 1 % of one core, with the listening |
-| Memory in use | 4 MB at rest, 10 to 20 MB while music plays, up to 100 MB with everything open |
-| Memory reserved | about 60 to 80 MB, most of it by the graphics driver |
-| The guard | 1 MB |
+| While nothing happens | about 0.1 % of one processor core, and 4 MB of memory in use |
+| While music plays in the bar | 1 to 3 % of one core with seven of the eight looks. The liquid takes more, about 13 % |
+| With everything open | up to 100 MB of memory in use |
+| Movement | 180 pictures a second on a screen of 180 Hz; the work for one takes 1 to 3 of the 5.6 ms there are |
 
-No browser engine, no service, no account. The to-do list and your events are small files, `todo.txt` and `agenda.txt`, beside
-the settings in `%LOCALAPPDATA%\Suave`. By itself Suave sends nothing anywhere. A calendar you add by its address is fetched from there, at
-most once an hour. It opens your browser when you ask it to
-search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on
-(it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.
-[How it stays light](docs/performance.md), and [privacy](PRIVACY.md).
+Measured on one computer: a Ryzen 5 5600G with a GeForce RTX 5060 Ti and one screen of 1920 × 1080. Yours will differ.
+[How it stays light](docs/performance.md) says what was measured, with which version, and what the numbers do not say.
 
 ## Your taskbar always comes back
 
-- What it was like is written down before it is hidden.
-- A second, tiny copy of Suave only watches. If Suave falls over, it is back within a second. The third time within two minutes, the guard
-  gives you the taskbar of Windows back instead.
-- While Suave shows your notifications, the settings of Windows say that "do not disturb" is on. That is how Windows' own banners are kept
-  away; it is as you had it as soon as Suave ends.
-- No system files are changed, and nothing is loaded into other programs.
+- What it was like is **written down before** it is hidden.
+- A second, tiny copy of Suave only **watches**. If Suave falls over, it is back within a second. The third time within two minutes, you
+  get the taskbar of Windows back instead.
+- **No system files are changed**, and nothing is loaded into other programs.
+- While Suave shows your notifications, the settings of Windows say that "do not disturb" is on, which keeps Windows' own banners away. It
+  is as you had it as soon as Suave ends.
 
 If something did go wrong, see [troubleshooting](docs/troubleshooting.md#the-taskbar-did-not-come-back).
+
+## Private
+
+By itself Suave sends nothing anywhere. Your to-do list, events and settings are small text files in `%LOCALAPPDATA%\Suave`. It goes online
+only for what you ask of it: a web search opens your browser, a calendar you added by its address is fetched from there at most once an hour,
+and github.com is asked for a newer version when you press the button, or once a day if you turn that on. GitHub then sees your internet
+address and the version of Suave, as with any download. More in [privacy](PRIVACY.md).
 
 ## Documentation
 
@@ -160,14 +168,10 @@ target\release\suave.exe
 
 ## What comes next
 
-Not there yet:
+More things for the bar, other languages, and window buttons that match Suave. After that: more than one screen, and names for screen
+readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
-- more than one screen;
-- tiling;
-- the tasks that programs put into their taskbar list;
-- names for screen readers.
-
-Coming next: more things for the bar, other languages, and windows that look like Suave.
+If you like Suave, **a star helps others find it**.
 
 ## Support
 

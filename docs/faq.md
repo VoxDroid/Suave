@@ -16,7 +16,7 @@ Not by itself. It opens your browser when you ask it to search the web, and it a
 the button, or once a day if you turn that on. A calendar that you add by its address is fetched from that address.
 
 **Is it a theme?**
-No. It is a program that stands in place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab while it runs.
+No, and it does not paint over the taskbar. It is a program of its own that stands in place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab while it runs.
 
 **Does it change system files?**
 No. No file of Windows is changed or deleted, and nothing is loaded into other programs. It changes a few settings of your own
@@ -39,8 +39,15 @@ No. It needs Windows 11; some things need 24H2 or later.
 There is no build for them, and the install script refuses.
 
 **Does it show the battery level?**
-No. The bar has no battery indicator, and the taskbar of Windows that has one is hidden. The settings of Windows show it under
-*System*, *Power & battery*.
+Yes, on a computer that has one, at the end of the bar. *Battery percent* in [settings, *Bar*](settings.md#bar) adds the figure.
+
+**Can the bar stand somewhere else than at the top?**
+At any side, and so can the dock. The bar can be part of the frame, a straight strip, a floating piece or three islands: see
+[settings, *Look*](settings.md#look).
+
+**How do I update it?**
+In settings, *About*, or with the install line again. If *About* says that Windows did not start the new one, see
+[update](install.md#update).
 
 **Games?**
 While a game fills the screen, Suave is out of sight and draws nothing. In a full-screen game only <kbd>Win</kbd> and

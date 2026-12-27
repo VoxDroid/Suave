@@ -25,8 +25,8 @@ handed to Windows. A picture that would be the same is not handed over at all.
 
 ## What Windows moves for us
 
-- The bars of the music beside the clock are not painted. They are visuals of the Windows compositor, and only their height and how
-  visible they are is said again, sixty times a second, and only when it has changed.
+- The music beside the clock is not painted, except for the liquid. Its bars, veils, beads and waves are visuals of the Windows
+  compositor, and only where they stand and how visible they are is said again, and only when it has changed.
 - The arcs of the two rings are drawn by the compositor while nothing lies over that end of the bar.
 - The clock, the title of a window and the time of a timer are painted by themselves, without the rest.
 
@@ -45,14 +45,15 @@ On a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 1080 at 180
 | The program | 2.4 MB, one file |
 | Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
 | Processor while nothing happens | about 0.1 % of one core, most of it a thread of the graphics driver |
-| Processor while music plays in the bar | a little over 1 % of one core, with the listening |
+| Processor while music plays in the bar | about 1 % of one core for bars, aurora, beads, tide, dots and blocks, 2.5 % for silk, about 13 % for the liquid, which is painted |
 | Memory in use | 4 MB at rest, 10 to 20 MB while music plays, up to 100 MB with everything open |
 | Memory reserved | about 60 to 80 MB, most of it by the graphics driver |
 | The guard | 1 MB |
 
 ### What these numbers do not say
 
-- They are from one computer with one screen, for 0.2.0. A laptop, an integrated graphics processor, another screen or another
+- They are from one computer with one screen. The size and the music are from 0.3.6, the rest from 0.2.0. For the music only the
+  moving was measured, with a made-up song; listening adds a little. A laptop, an integrated graphics processor, another screen or another
   driver may give other numbers.
 - Nothing is said about battery life; it was not measured.
 - They are not a comparison with Windows or with any other program.

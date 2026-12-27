@@ -21,6 +21,17 @@ This is about the installed Suave. [Beside the taskbar](install.md#try-it-withou
 - [Music in the bar](#music-in-the-bar)
 - [Films and games](#films-and-games)
 
+## Your first five minutes
+
+1. Press <kbd>Win</kbd> and type the name of an app. <kbd>Enter</kbd> starts it. Try a sum too, or `timer 10`.
+2. Click the **time** in the bar. The home panel flows out, with your music, the month, a to-do list and a timer.
+3. Click the **sliders** at the end of the bar for quick settings, and the **gear** in there for everything you can change. On the page
+   *Look*, try the six looks: one click each, and *Suave* is how it was made.
+4. Right click an app in the **dock** to pin it, or drag one in.
+5. Press <kbd>Win</kbd>+<kbd>/</kbd> to see every shortcut.
+
+It is not for you? The same line that installed it takes it away again: see [remove](install.md#remove).
+
 ## The bar
 
 ![Above, the left end, the middle with a running timer and the right end of the bar. Below, the bars of the music beside the clock](images/bar.webp)
@@ -125,6 +136,8 @@ An installed Suave adds **Pin to Suave's dock** to the right click menu of Explo
 options*). What you pin to the taskbar of Windows joins the dock too.
 
 ### Its side and its shape
+
+![Four shapes of the bar and the dock](images/shapes.webp)
 
 The dock stands across from the bar, or at a side of its own. It is shaped like the bar, or grows out of the edge, lies along it as a
 strip, or floats, and then its roundness, air, length and background are yours to choose: [settings, *Dock*](settings.md#dock).
@@ -281,6 +294,8 @@ Click the dropper in quick settings. A loupe follows the pointer on every screen
 `#RRGGBB` and says so. <kbd>Esc</kbd> or another button leaves. It ends by itself after a minute without use.
 
 ## Music in the bar
+
+![The eight looks of the music](images/music.webp)
 
 While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as silk that flows
 out from the clock, an aurora, beads, a tide that stands in the bar, dots, blocks, or a liquid along the edge of the frame instead, or not at all, and choose its colour,
