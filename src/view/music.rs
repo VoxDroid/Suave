@@ -311,7 +311,7 @@ impl Shell {
     }
     /// The boxes in which the painted music moves, if it is there at all.
     pub(super) fn music_strips(&mut self) -> Vec<Rect> {
-        let Some(form) = self.prefs.music.form().filter(|_| !self.beams() && self.music_in.x >= 0.01) else { return vec![] };
+        let Some(form) = self.prefs.music.form().filter(|_| !self.beams() && self.music_in.x >= 0.01 && self.stands(1)) else { return vec![] };
         let k = self.g.scale;
         let stage = self.music_stage();
         let boxes = self.places(form, &stage, 0.0).1.map(|(lie, long, deep)| {

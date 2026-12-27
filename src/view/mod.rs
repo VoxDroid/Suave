@@ -197,7 +197,7 @@ impl Shell {
             self.sway(self.music_up());
         }
         let (body, pane, glass) = (self.theme.body, self.pane(), self.glass.x);
-        if self.titling > 0 && self.titles() {
+        if self.titling > 0 && self.titles() && self.stands(0) {
             let r = self.plate;
             self.g.only(rect(r.x - 4.0, r.cy() - 14.0, r.w + 8.0, 28.0), body, &pane, glass);
             self.headline();
@@ -215,7 +215,7 @@ impl Shell {
         // The clock, or a timer, which has a place of its own in the pill.
         let timed = self.planner.ticking > 0 && self.planner.drawn.0.is_some();
         let clock = self.ticking > 0;
-        if clock || timed {
+        if (clock || timed) && self.stands(1) {
             let r = self.clock_box;
             let spots = self.spots.len();
             let seat = if clock { self.within_bar(r) } else { self.planner.seat };
@@ -237,7 +237,7 @@ impl Shell {
             self.spots.truncate(spots);
         }
         // Every picture that takes a turn has to get the rings as they are now.
-        if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 {
+        if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 && self.stands(2) {
             self.g.only(self.seat(self.rings, self.rings_wide(), self.lit(30.0)), body, &pane, glass);
             self.meters(self.rings);
             self.g.done();
