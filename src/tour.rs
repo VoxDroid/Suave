@@ -3558,6 +3558,7 @@ impl Tour {
             Wait(1500),
             Shot("cal-31-unreadable"),
             Check("a file that cannot be read is not written over", |s| !s.diary.kept || s.diary.unread && agenda_on_disk().len() == 300 << 10),
+            Check("and what was typed stays where it is, for it could not be kept", |s| !s.diary.kept || !s.diary.field.is_empty() && !s.diary.book.entries().any(|e| e.title == "lost?")),
             Now(|s| {
                 if s.diary.kept {
                     let _ = std::fs::write(crate::os::home().join("agenda.txt"), format!("{} 09:00 put right by hand\n", iso(s.today())));
@@ -3566,8 +3567,15 @@ impl Tour {
             }),
             Wait(600),
             Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Now(|s| {
+                let today = s.today();
+                s.choose_day(today);
+                write(s, "lost? 17:00");
+                key(s, ENTER);
+            }),
             Wait(1500),
-            Check("and once it can, what was added goes after what is in it", |s| {
+            Check("and once it can, what is added goes after what is in it", |s| {
                 !s.diary.kept || agenda_on_disk() == format!("{a} 09:00 put right by hand\n{a} 17:00 lost?\n", a = iso(s.today()))
             }),
             Part("calendar settings"),

@@ -196,7 +196,10 @@ impl Shell {
     /// What has been understood of what is typed, or the way to take the last thing back.
     fn under_the_list(&mut self, r: Rect) {
         let t = self.theme;
-        if !self.diary.field.is_empty() {
+        if self.diary.unread && !self.diary.field.is_empty() {
+            // It could not be kept, so it is not taken, and this is why.
+            self.g.text("Cannot be added: agenda.txt cannot be read", rect(r.x + 8.0, r.y, r.w - 16.0, r.h), 12.5, 600, t.accent, Left);
+        } else if !self.diary.field.is_empty() {
             let words = self.understood_words();
             let back = if self.diary.editing.is_some() { "Change: " } else { "" };
             self.g.text(&format!("{back}{words}"), rect(r.x + 8.0, r.y, r.w - 16.0, r.h), 12.5, 600, t.accent, Left);
