@@ -25,7 +25,7 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 | Strength | `vivid` | How strong the colour is | 20 to 170 % | 100 % |
 | Dark or light | `mode` | | As Windows, Dark, Light | As Windows |
 | Material | `material` | What the frame is made of | Solid, Glass | Solid |
-| Clearness | `clear` | Glass only: from frosted to clear. From 80 % up it is liquid glass: brighter, with a light edge. At 100 % small grey words are harder to read over a white wallpaper | 0 to 100 % | 50 % |
+| Clearness | `clear` | Glass only: from tinted, dark and calm, to frosted liquid glass, bright and full of colour from 80 % up. At 100 % small grey words are harder to read over a white wallpaper | 0 to 100 % | 50 % |
 | Round corners | `round` | How round the corners are | 55 to 145 % | 100 % |
 | Shadow | `shadow` | How deep the shadow is | 0 to 200 % | 100 % |
 | Frame | `frame` | How wide the frame is beside and below the windows | 0 to 20 | 10 |
@@ -36,7 +36,7 @@ session.
 
 **The six looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
 arranged them. *Suave* is
-as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round. *Line* and
+as made. *Glass* is frosted liquid glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round. *Line* and
 *Isles* show the straight bar and the three islands.
 
 ## Bar

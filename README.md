@@ -1,7 +1,7 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
 <p align="center"><b>A fast, lightweight desktop shell for Windows 11, written in Rust.</b></p>
-<p align="center">The look and feel of a riced Linux desktop, without leaving Windows.<br>Bar, dock, launcher, notifications, calendar and music visualizer in <b>one 2.4 MB file</b>.</p>
+<p align="center">The polish of macOS and the freedom of a custom Linux desktop, right on Windows.<br>Bar, dock, launcher, notifications, calendar and music visualizer in <b>one 2.4 MB file</b>.</p>
 <p align="center"><b>4 MB</b> of memory in use at rest · <b>0.1 %</b> of one CPU core at rest · <b>180 fps</b> on a 180 Hz screen<br>No Electron. No web view. No account. No telemetry.</p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 <p align="center"><a href="#install"><b>Install</b></a> · <a href="https://voxdroid.github.io/Suave/">See it move</a> · <a href="docs/README.md">Documentation</a> · <a href="https://github.com/VoxDroid/Suave/releases">Releases</a></p>
 
-<p align="center"><img src="docs/images/open.webp" width="100%" alt="A bar of clear glass grows into the home panel with music and a calendar, and flows back again"></p>
+<p align="center"><img src="docs/images/open.webp" width="100%" alt="A bar of frosted glass grows into the home panel with music and a calendar, and flows back again"></p>
 
 ## Why Suave
 
@@ -68,12 +68,12 @@ know: choose *More info*, then *Run anyway*. This line ends it, with the folder 
 ![Suave in four shapes: glass islands with quick settings, a frame with the home panel, a floating bar, and a bar on the left with the dock on the right](docs/images/shapes.webp)
 
 The bar and the dock stand at the **top, bottom, left or right**. The bar is part of the **frame**, a **straight** strip, a **floating** piece
-or three **islands**, and the dock can have a shape of its own. Take the colour of your wallpaper or any other, dark or light, solid or clear
+or three **islands**, and the dock can have a shape of its own. Take the colour of your wallpaper or any other, dark or light, solid or liquid
 glass, round or tight. Six looks are one click away, and you can save your own.
 
-**Liquid glass**, as clear or as frosted as you like it, blurred live over whatever is behind it:
+**Liquid glass**, blurred live over whatever is behind it. One slider goes from tinted, dark and calm, to frosted, bright and full of colour:
 
-![The home panel as clear glass, and as frosted glass](docs/images/glass.webp)
+![The home panel as frosted glass, and as tinted glass](docs/images/glass.webp)
 
 **Your music moves in the bar**, in eight ways: bars, liquid, silk, aurora, beads, tide, dots and blocks.
 
