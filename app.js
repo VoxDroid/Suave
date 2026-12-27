@@ -179,7 +179,7 @@
     W = frame.clientWidth;
     H = frame.clientHeight;
     side = parseFloat(getComputedStyle(root).getPropertyValue('--side')) || 10;
-    icon = W <= 420 ? 40 : 44;
+    icon = W <= 340 ? 36 : W <= 420 ? 40 : 44;
     dockH = icon + 22;
   }
 
@@ -198,6 +198,7 @@
     }
     if (name) panels[name].el.style.visibility = 'visible';
     dock.inert = name === 'start';
+    query.setAttribute('aria-expanded', String(name === 'start'));
     if (name) hovered = -1;
     if (name === 'home') {
       playing = !reduce.matches;
@@ -416,6 +417,8 @@
       if (split.map(w => w[0]).join('').startsWith(q) && q.length > 1) return 1;
       if (split.some(w => w.startsWith(q))) return 2;
       if (it.words.split(' ').some(w => w.startsWith(q))) return 3;
+      // In order, at most three letters skipped at a time, from the start of a word: "dok".
+      if (q.length > 2 && new RegExp('(^| )' + Array.from(q, c => c.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join('.{0,3}')).test(name)) return 3.5;
       if (q.length > 3 && split.concat(it.words.split(' ')).some(w => near(q, w.slice(0, q.length)))) return 4;
       return 9;
     };
@@ -822,10 +825,26 @@
   // The first screen is drawn like the screen of Suave: the wallpaper in an opening, and the words in a swelling of its edge.
   const slabshape = $('slabshape'), slabBody = slabshape.querySelector('.body'), slabShades = all('.shade', slabshape);
   function shapeHero() {
+    // The edge of the words ends clear of the dock, or takes all of it in: one that ran into the dock would leave a
+    // sharp corner where the two meet.
+    style(slab, 'width', '');
+    slab.classList.remove('tight');
+    const half = (icons.length * (icon + GAP) - GAP + 32) / 2, ROOM = 48;
+    let reach = slab.offsetLeft + slab.offsetWidth;
+    if (W > 600 && reach > W / 2 - half - ROOM && reach < W / 2 + half + ROOM) {
+      const narrow = Math.floor(W / 2 - half - ROOM - slab.offsetLeft);
+      if (narrow >= 400) {
+        slab.classList.add('tight');
+        style(slab, 'width', `${narrow}px`);
+        reach = slab.offsetLeft + narrow;
+      } else {
+        reach = Math.ceil(W / 2 + half + ROOM);
+      }
+    }
     // Room for the dock where it would lie on the words.
-    const under = slab.offsetLeft + slab.offsetWidth > W / 2 - dockWide() / 2 - 24;
+    const under = slab.offsetLeft + slab.offsetWidth > W / 2 - half - 24;
     style(slab, 'paddingBottom', under ? `${dockH + 16}px` : '');
-    const w = hero.clientWidth, h = hero.clientHeight, top = slab.offsetTop, edge = slab.offsetLeft + slab.offsetWidth;
+    const w = hero.clientWidth, h = hero.clientHeight, top = slab.offsetTop, edge = reach;
     // A hair under the frame, so that no seam shows where the two meet.
     const l = side - 1.5, r = w - side + 1.5;
     const wide = edge > w - side - 110;
@@ -853,16 +872,12 @@
     S.film.set(Number(filmAt.value));
     render();
   });
-  // It opens once by itself when it comes into view.
+  // It opens once by itself when it comes into view. It is closed before that, out of sight, so that nothing jumps.
   const once = new IntersectionObserver(es => {
     if (!es.some(e => e.isIntersecting)) return;
     once.disconnect();
-    if (reduce.matches) return;
-    S.film.set(0);
-    render();
-    setTimeout(() => filmTo(11), 350);
+    if (S.film.goal === 0) setTimeout(() => filmTo(11), 250);
   }, { threshold: 0.7 });
-  once.observe($('frames'));
 
   const look = $('look');
   all('[data-look]').forEach(b => {
@@ -956,6 +971,11 @@
   S.pw.set(pill.offsetWidth + 24);
   S.dw.set(dockWide());
   S.sw.set(dockWide());
+  if (!reduce.matches && $('frames').getBoundingClientRect().top > H) {
+    S.film.set(0);
+    filmAt.value = '0';
+    once.observe($('frames'));
+  }
   shapeHero();
   search();
 

@@ -44,6 +44,7 @@ a:hover{text-decoration-thickness:2px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 svg.line{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.k{white-space:nowrap}
 kbd{font:600 .78em/1 var(--font);display:inline-block;padding:.28em .55em;border-radius:7px;background:var(--raised);color:var(--text);white-space:nowrap}
 code{font-family:var(--mono);font-size:.86em}
 p code,dd code,li code{background:var(--raised);padding:.1em .35em;border-radius:6px;overflow-wrap:anywhere}
@@ -109,9 +110,9 @@ figure{margin:0}
 /* ---- Panels: the contents stand on what the frame has made room for ------------------------------------------ */
 .panel{position:fixed;z-index:25;visibility:hidden;line-height:1.35;font-size:14px}
 .js .panel{pointer-events:auto}
-.inner{opacity:0}
+.inner{opacity:0;max-height:calc(100vh - var(--barh) - var(--side) - 8px);max-height:calc(100dvh - var(--barh) - var(--side) - 8px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .home{top:var(--barh);left:50%;width:836px;margin-left:-418px}
-.home .inner{display:grid;grid-template-columns:180px minmax(0,1fr) 224px;gap:28px;align-items:center;padding:16px 30px 24px;transform-origin:50% 0}
+.home .inner{display:grid;grid-template-columns:180px minmax(0,1fr) 224px;gap:28px;align-items:center;padding:20px 30px 22px;transform-origin:50% 0}
 .cover{width:180px;aspect-ratio:1;border-radius:22px;background:url(img/wall-iris-s.webp) 50% 30%/cover}
 .song{margin:0;font-size:17px;font-weight:600}
 .artist,.note{margin:0;font-size:12.5px;color:var(--dim)}
@@ -178,22 +179,35 @@ figure{margin:0}
 .dock>a[aria-current="true"]::after{width:14px}
 .bud{position:absolute;left:0;bottom:72px;transform:translateX(-50%);font-size:12.5px;font-weight:600;line-height:28px;white-space:nowrap;opacity:0;pointer-events:none}
 .nub{position:absolute;left:50%;bottom:0;width:140px;height:20px;margin-left:-70px;visibility:hidden}
+@media (pointer:coarse){.nub{height:32px}}
 .nub::after{content:"";position:absolute;left:50%;bottom:3px;width:44px;height:4px;margin-left:-22px;border-radius:2px;background:var(--dim)}
 @media (max-width:420px){
   .dock>a,.dock>button{left:-20px;width:40px;height:40px;bottom:10px;border-radius:13px}
   .dock{height:60px}
 }
+@media (max-width:340px){
+  .dock>a,.dock>button{left:-18px;width:36px;height:36px;border-radius:12px}
+  .dock{height:58px}
+  .js .status a{display:none}
+}
 
 /* ---- The first screen ---------------------------------------------------------------------------------------- */
 main{display:block}
+/* Focus is put on a place only to read on from it; a ring around all of it says nothing. */
+main:focus,main>section:focus{outline:none}
 .hero{position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;padding:0 var(--side)}
 .js .hero{min-height:calc(100vh - var(--side));min-height:calc(100svh - var(--side));padding-top:var(--barh)}
 .wall{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:62% 40%;z-index:-2}
 .slabshape{position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:hidden}
 .slab{width:min(600px,100%);padding:34px clamp(18px,3.4vw,48px) 30px}
-:root:not(.js) .hero{padding:28vh 16px 16px}
+:root:not(.js) .hero{padding:28vh var(--side) 0}
 :root:not(.js) .frames img{transform:translateY(-91.6667%)}
-:root:not(.js) .slab{background:var(--body);border-radius:30px}
+:root:not(.js) .slab{background:var(--body);border-radius:0 30px 0 0}
+@media (max-width:600px){:root:not(.js) .slab{border-radius:30px 30px 0 0}}
+:root:not(.js) .bar{flex-wrap:nowrap;height:var(--barh)}
+:root:not(.js) .dots{flex-wrap:nowrap;min-width:0;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+@media (max-width:600px){:root:not(.js) .dots{gap:12px}:root:not(.js) .dots a:first-child,:root:not(.js) .dots a:last-child{display:none}}
+@media (max-width:340px){:root:not(.js) .dots{gap:9px;font-size:12.5px}:root:not(.js) .bar{padding:6px 10px;gap:8px}}
 .hero h1{display:flex;align-items:center;gap:.22em;font-size:clamp(58px,8.4vw,104px);line-height:1;letter-spacing:-.035em;margin-bottom:14px}
 .logo{width:.82em;height:.82em;flex:none}
 .logo .tile{fill:var(--accent)}
@@ -201,8 +215,8 @@ main{display:block}
 .lead{font-size:clamp(18px,1.7vw,21px);line-height:1.45;max-width:26em}
 .label{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--dim)}
 .cmd{display:flex;align-items:center;gap:8px;padding:5px 5px 5px 18px;border-radius:26px;background:var(--raised)}
-.cmd code{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;padding:8px 0;scrollbar-width:none;font-size:13px}
-:root:not(.js) .cmd code{white-space:normal;overflow-wrap:anywhere}
+.install{container-type:inline-size}
+.cmd code{flex:1;min-width:0;padding:8px 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .copy{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 18px;border-radius:20px;background:var(--accent);color:var(--on-accent);font-weight:600;font-size:14px;flex:none}
 .undo{margin-top:8px}
 .undo summary{display:inline-block;padding:4px 14px;border-radius:15px;font-size:14px;font-weight:600;cursor:pointer;color:var(--accent);list-style:none}
@@ -210,6 +224,14 @@ main{display:block}
 .undo summary:hover,.undo[open] summary{background:var(--raised)}
 .undo p{margin:10px 2px 8px;font-size:14.5px}
 .undo .copy{background:var(--higher);color:var(--text)}
+/* In a narrow column the button keeps its picture only, so that the line stays whole words. */
+@container (max-width:420px){
+  .cmd{padding-left:14px}
+  .cmd code{font-size:12px}
+  .copy{padding:0 12px}
+  .copy span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+.slab.tight{padding-left:30px;padding-right:30px}
 .needs{margin:14px 0 0;font-size:14.5px;line-height:1.55;color:var(--dim)}
 .needs strong{color:var(--text);font-weight:600}
 .hint{margin:14px 0 0;font-size:13.5px;color:var(--dim)}
@@ -217,10 +239,23 @@ main{display:block}
   .slab{padding:24px 14px 20px}
   .js .hero{padding-top:calc(var(--barh) + 104px)}
   .js .hero .slab{width:100%}
-  .cmd{padding-left:14px}
-  .cmd code{white-space:normal;overflow-wrap:anywhere;line-height:1.5}
-  .copy{padding:0 14px}
-  .copy span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+/* On very large screens the words keep their size against the picture. */
+@media (min-width:1900px) and (min-height:1000px){
+  .slab{width:690px;padding:42px 52px 38px}
+  .hero h1{font-size:120px}
+  .lead{font-size:23px}
+  .needs,.undo p{font-size:16px}
+  .label,.hint,.undo summary{font-size:15px}
+  .cmd code{font-size:14px}
+}
+@media (min-width:2400px) and (min-height:1250px){
+  .slab{width:820px;padding:52px 64px 48px}
+  .hero h1{font-size:144px;margin-bottom:20px}
+  .lead{font-size:27px}
+  .needs,.undo p{font-size:19px}
+  .label,.hint,.undo summary{font-size:17px}
+  .cmd code{font-size:16px}
 }
 
 @media (max-height:760px) and (min-width:601px){
@@ -246,6 +281,7 @@ main{display:block}
 .side .words h2{margin-bottom:24px}
 .side.flip{grid-template-columns:minmax(0,7fr) minmax(0,4fr)}
 .side.flip .words{order:2}
+@media (min-width:901px) and (min-height:600px){.side .words{position:sticky;top:calc(var(--barh) + 28px)}}
 .shots{display:grid;gap:30px}
 .shots .narrow{width:82%;justify-self:end}
 .stack .narrow{width:62%;justify-self:start}
@@ -355,6 +391,25 @@ main{display:block}
   .cover{width:84px;border-radius:16px}
   .home .note{font-size:11.5px}
   .results.grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:520px){
+  .results{max-height:min(390px,calc(100vh - 170px))}
+  .results.grid a{min-height:66px;gap:6px;padding:8px 4px}
+}
+/* A low window: the home panel lies flat, and the rows of the search are closer. */
+@media (max-height:600px) and (min-width:640px){
+  .home{left:0;right:0;width:min(700px,calc(100vw - 2 * var(--side) - 12px));margin:0 auto}
+  .home .inner{grid-template-columns:110px minmax(0,1fr) 210px;gap:18px;padding:10px 20px 14px;align-items:center}
+  .cover{width:110px}
+  .month{grid-column:auto}
+}
+@media (max-height:520px){
+  .results{max-height:calc(100vh - 160px)}
+  .results.grid a{min-height:56px;gap:4px;padding:6px 4px}
+}
+@media (max-width:360px){
+  .js .pill{padding:0 10px;gap:7px}
+  .pill #date{font-size:12.5px}
 }
 @media print{
   .frame,.dockwrap,.panel,.onlyjs{display:none!important}
