@@ -1,0 +1,29 @@
+name: Feature request
+description: Something Suave should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: What are you trying to do?
+      description: The situation, not only the solution. What do you do today instead?
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What should Suave do?
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Pictures, or how another system does it. Suave's code is its own, so please link instead of pasting code of others.
+  - type: checkboxes
+    id: light
+    attributes:
+      label: One thing to know
+      options:
+        - label: I know that Suave is kept light. What would cost something while nobody uses it has little chance.
+          required: true

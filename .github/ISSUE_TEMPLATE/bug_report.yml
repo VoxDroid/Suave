@@ -1,0 +1,86 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If the taskbar of Windows is missing, see [Troubleshooting](https://github.com/VoxDroid/Suave/blob/main/docs/troubleshooting.md) first: it says how to get it back.
+        Screenshots of a shell show a lot: please look for window titles, file names and notifications you do not want to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the search with the Windows key
+        2. Type ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      multiple: true
+      options:
+        - Bar
+        - Dock
+        - Search
+        - Home panel (music, month, to do, timer)
+        - Quick settings
+        - Notifications and their icons
+        - All desktops, or switching windows
+        - Settings and looks
+        - Installing, updating or removing
+        - It fell over or was slow
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Suave
+      description: In the settings under About, or `suave.exe --version`.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Version of Windows
+      description: Press the Windows key, type winver and press Enter.
+      placeholder: "Windows 11 24H2, build 26100.2314"
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: Screens and graphics card
+      description: How many screens, their size, scaling and refresh rate.
+      placeholder: "One, 1920 x 1080, 100 %, 180 Hz, GeForce RTX 5060 Ti"
+  - type: dropdown
+    id: again
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Now and then
+        - Once so far
+  - type: textarea
+    id: settings
+    attributes:
+      label: Your settings
+      description: If it may matter, the content of `suave.toml` in `%LOCALAPPDATA%\Suave`. Take out an address of a search engine you do not want to share.
+      render: toml
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other programs that change the taskbar or use the same keys, or an entry about suave.exe in the Event Viewer (Windows Logs, Application).

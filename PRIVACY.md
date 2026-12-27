@@ -1,0 +1,51 @@
+# Privacy
+
+Suave has no account, no analytics, no advertising and no server of its own.
+By itself it sends nothing anywhere.
+
+## What goes over the network
+
+| When | To whom | What they see |
+| --- | --- | --- |
+| You press *Look for a new version*, run `suave.exe --update`, or have turned on *once a day* (it is off) | GitHub | Your internet address and the version of Suave, as with any download |
+| You paste the install line | GitHub | The same |
+| You choose to search the web, or open an address | Your browser opens it | What your browser shows them. Suave itself asks nobody while you type |
+
+That is all. The network page in quick settings talks to Windows, not to the
+internet.
+
+## What stays on your computer
+
+Suave keeps a few small files in `%LOCALAPPDATA%\Suave`, among them:
+
+- `suave.toml`: your settings; `look.toml`: a look you have saved
+- `dock.txt`: the apps you have pinned
+- `todo.txt`: your to-do list, as plain text
+- notes about how your taskbar and notifications were before, so that they can
+  be put back
+
+Removing Suave without `--keep` deletes them.
+
+## What Suave can see, and what for
+
+A shell stands between you and Windows, so it can see a lot. None of the
+following is written to a file or sent anywhere, except where it says so.
+
+- **Keys.** To answer the Windows key and its other shortcuts, Suave hears the
+  keyboard before other programs do. It looks for its own shortcuts and passes
+  everything else on.
+- **Sound.** While music plays and the bars are shown, Suave listens to what your
+  computer plays, not to the microphone, turns it into the height of a few bars
+  and forgets it.
+- **Windows.** Titles, icons and small live pictures of your windows, for the
+  dock, the switcher and the overview.
+- **Notifications.** Only if you allow it in Windows. They are shown and listed.
+- **Files.** The search asks the index Windows keeps anyway. The menu of the
+  dock shows the files an app has opened lately, as the taskbar does.
+- **The clipboard.** Read when you paste into a field of Suave, written when you
+  copy, choose a result or pick a colour.
+- **The screen.** The colour picker reads the few pixels around the pointer while
+  you use it.
+
+You can check all of this: the program is what is in [src/](src/), and releases
+are built from it by [GitHub Actions](.github/workflows/release.yml).

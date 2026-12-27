@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+title: "Suave: a liquid shell for Windows 11"
+message: "If you refer to Suave in your work, please cite it with this."
+type: software
+authors:
+  - name: "VoxDroid"
+repository-code: "https://github.com/VoxDroid/Suave"
+url: "https://voxdroid.github.io/Suave/"
+license: GPL-3.0-only
+version: "0.2.0"
+date-released: "2026-12-27"
