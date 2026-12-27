@@ -1,0 +1,69 @@
+# Questions
+
+[Index](README.md) · Previous: [Building](building.md)
+
+**Is it safe?**
+It is free software, so you can read what it does, and it needs no administrator rights. It is not signed, so Windows cannot tell
+you who built the file; the checksum beside a release only shows that it arrived whole. It is early software. It does take over
+keys, hide the taskbar and read notifications, which is its work; [install](install.md#what-the-running-suave-changes) lists what
+it changes, and [PRIVACY.md](../PRIVACY.md) what it reads and sends.
+
+**Can I try it without giving up my taskbar?**
+Yes. Started by itself, without installing, it runs beside the taskbar: see [try it](install.md#try-it-without-installing).
+
+**Does it send anything?**
+Not by itself. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press
+the button, or once a day if you turn that on.
+
+**Is it a theme?**
+No. It is a program that stands in place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab while it runs.
+
+**Does it change system files?**
+No. No file of Windows is changed or deleted, and nothing is loaded into other programs. It changes a few settings of your own
+account and puts them back.
+
+**What if it crashes?**
+A second, small copy starts it again. After three falls within two minutes it gives you the taskbar of Windows back.
+
+**How do I get rid of it?**
+One line in PowerShell: see [remove](install.md#remove).
+
+**Does it work with several screens?**
+Not yet. It has been tested with one. With several, Suave stands on the main one, and while it is installed the taskbar of Windows
+is hidden on all of them.
+
+**Windows 10?**
+No. It needs Windows 11; some things need 24H2 or later.
+
+**ARM computers?**
+There is no build for them, and the install script refuses.
+
+**Does it show the battery level?**
+No. The bar has no battery indicator, and the taskbar of Windows that has one is hidden. The settings of Windows show it under
+*System*, *Power & battery*.
+
+**Games?**
+While a game fills the screen, Suave is out of sight and draws nothing. In a full-screen game only <kbd>Win</kbd> and
+<kbd>Alt</kbd>+<kbd>Tab</kbd> are still Suave's. How it fares with anti-cheat programs has not been tested.
+
+**Tiling window managers?**
+Suave does not tile windows, and it has not been tested together with a program that does.
+
+**Screen readers?**
+Not yet: Suave does not give its parts names for them. The high-contrast themes of Windows are not followed either. The animation
+effects and transparency settings of Windows are followed.
+
+**Other languages?**
+Its own words are English only.
+
+**Why is there no button to quit?**
+While it is installed it is your shell, and leaving it by accident would leave you without one. `suave.exe --quit` ends it.
+
+**Why Rust?**
+What it gives is one native program of about 2 MB that needs no runtime installed beside it.
+
+**Where do I ask something else?**
+See [SUPPORT.md](../SUPPORT.md): [discussions](https://github.com/VoxDroid/Suave/discussions) for questions and ideas,
+[issues](https://github.com/VoxDroid/Suave/issues) for faults.
+
+[Index](README.md) · Previous: [Building](building.md)

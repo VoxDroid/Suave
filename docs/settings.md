@@ -1,0 +1,253 @@
+# Settings
+
+[Index](README.md) · Previous: [Guide](guide.md) · Next: [Shortcuts](shortcuts.md)
+
+Open them with the gear in [quick settings](guide.md#quick-settings). A choice counts at once and is written down a moment later.
+Each setting has a line in [`suave.toml`](#suavetoml), given here as *key*.
+
+- [Look](#look), [Bar](#bar), [Dock](#dock), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
+  [About](#about)
+- [The files](#the-files): [suave.toml](#suavetoml), [look.toml](#looktoml), [dock.txt](#docktxt), [todo.txt](#todotxt),
+  [the rest](#the-rest)
+
+The list of pages also has *Windows settings*, which opens those of Windows.
+
+## Look
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Looks | | Four looks, one click each | Suave, Glass, Ink, Bloom | Suave |
+| Save this look | | Writes the look to `look.toml` | | |
+| Load saved look | | Takes the look from that file | | |
+| Colour | `hue` | Every colour comes from one. From the wallpaper, or your own from the line | 0 to 359 degrees | From the wallpaper |
+| Strength | `vivid` | How strong the colour is | 20 to 170 % | 100 % |
+| Dark or light | `mode` | | As Windows, Dark, Light | As Windows |
+| Material | `material` | What the frame is made of | Solid, Glass | Solid |
+| Clearness | `clear` | Glass only: from frosted to clear | 0 to 100 % | 50 % |
+| Round corners | `round` | How round the corners are | 55 to 145 % | 100 % |
+| Shadow | `shadow` | How deep the shadow is | 0 to 200 % | 100 % |
+| Frame | `frame` | How wide the frame is beside and below the windows | 0 to 20 | 10 |
+| Speed | `pace` | How fast things move | Calm to Instant | Quick |
+
+Glass needs the transparency effects of Windows. It is solid while those are off, while energy saver is on and in a remote
+session.
+
+**The four looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
+arranged them. *Suave* is
+as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round.
+
+## Bar
+
+![The Bar page of the settings](images/set-bar.webp)
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Mark | `mark` | The mark at the left, which opens the search | on, off | on |
+| Desktops | `desktops` | The dots | on, off | on |
+| Window title | `title` | The title of the window in front | on, off | on |
+| Processor | `meters` | The ring for the processor | on, off | on |
+| Memory | `memory` | The ring for the memory | on, off | on |
+| Network | `network` | Network and Bluetooth | on, off | on |
+| Sound | `sound` | The speaker | on, off | on |
+| Notifications | `bell` | The bell | on, off | on |
+| Date | `date` | The date beside the clock | on, off | on |
+| Clock | `clock` | | Windows, 12 h, 24 h | Windows |
+| Seconds | `seconds` | Seconds in the clock | on, off | off |
+| How the date is written | `dated` | Today, written six ways. Choosing one also shows the date | `Sat 26 Dec`, `26 Dec`, `Saturday 26`, `26/12`, `12/26`, `2026-12-26` | `Sat 26 Dec` |
+| While it plays | `music` | What the bar does while music plays | Off, Bars, Liquid | Bars |
+| Liveliness | `lively` | How high the music moves | 40 to 180 % | 100 % |
+
+Names of days and months are in English.
+
+## Dock
+
+![The Dock page of the settings](images/set-dock.webp)
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Shown | `dock` | *On touch*: when the pointer asks. *When free*: also while no window covers its place. *Always*: all the time | On touch, When free, Always | When free |
+| Size | `icons` | The size of the icons; they shrink when there is no room for all | 32 to 64 | 44 |
+| Grow under the pointer | `magnify` | | on, off | on |
+| How much | `swell` | How much larger the icon under the pointer gets | 10 to 80 % | 42 % |
+| Names under the pointer | `labels` | The name of the app | on, off | on |
+| Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
+
+With *Always*, the dock can lie over a window: it keeps no room for itself.
+
+## Search
+
+![The Search page of the settings](images/set-search.webp)
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Apps in a row | `columns` | The width of the grid of apps | 4, 5, 6, 7 | 5 |
+| Find files | `files` | Files and folders among the answers | on, off | on |
+| Offer the web | `web` | A search of the web, and opening addresses that are typed | on, off | on |
+| Search engine | `engine` | Who is asked | Google, DuckDuckGo, Bing, Kagi, Own address | Google |
+| The address | `own` | For *Own address*: it starts with `https://` or `http://`, has `%s` where the words go and no spaces, and is at most 300 bytes | | empty |
+
+While an own address does not fit, Google is used.
+
+## Notifications
+
+![The Notifications page of the settings](images/set-notes.webp)
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Show them as they arrive | `banners` | A new one hangs from the bar. Off, they wait in the list | on, off | on |
+| Each stays for | `stays` | | 3, 5, 10, 20 seconds | 5 |
+
+"Do not disturb" and which apps may say something are chosen in Windows; the button on the page leads there.
+
+## Desktops
+
+![The Desktops page of the settings](images/set-desks.webp)
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Changing desktops | `glide`, `at-once` | *Glide*: the windows glide, the wallpaper and bar stay. *At once*: no movement. *Windows*: left to Windows | Glide, At once, Windows | Glide |
+| Names in all desktops | `names` | The names under the desktops | on, off | on |
+| Show all desktops | | Opens [all desktops](guide.md#all-desktops-at-once) | | |
+
+## About
+
+![The About page of the settings](images/set-about.webp)
+
+| Setting | Key | What it does | As made |
+|---|---|---|---|
+| Look for a new version | | Asks github.com. When a newer one is out, the button updates the installed copy | |
+| Look by itself once a day | `update-daily` | The same, at most once a day | off |
+| Project page | | Opens the project on GitHub | |
+| Back to how it was made | | Every setting as at first, after a second click. `look.toml` stays | |
+
+## The animations of Windows
+
+Where the animation effects are turned off in Windows, Suave shows no animations either.
+
+## The files
+
+They are in `%LOCALAPPDATA%\Suave`, or in the folder that `SUAVE_HOME` names. To open it, press <kbd>Win</kbd>+<kbd>R</kbd> and
+type the path.
+
+### suave.toml
+
+One setting on a line, as `key = value`. It is TOML.
+
+```toml
+material = "glass"
+hue = 200
+round = 1.2
+dock = "always"
+seconds = true
+```
+
+End Suave before you edit it by hand: it reads the file when it starts, and writes the whole file again when a setting changes,
+without your comments. To end the installed one, and to start it again:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit
+# edit the file
+& "$env:LOCALAPPDATA\Programs\Suave\suave.exe"
+```
+
+**What happens to wrong lines**
+
+- A name Suave does not know is skipped.
+- A value of the wrong kind, or a word that is not one of the choices, is skipped: that setting is as made. The words are lower
+  case.
+- A number outside its limits is brought to the nearest limit. `hue` goes round the circle, so 725 is 5.
+- A whole number that does not fit at all, such as `columns = -1` or `columns = 900`, is skipped.
+- A file that is not TOML, because a quote is not closed or a name stands twice, says nothing at all: **everything is
+  as made**, and the next change in the settings writes over it. Keep a copy of a file you care about.
+- Lines below a `[table]` heading are not read.
+
+| Key | Type | Values or limits | As made |
+|---|---|---|---|
+| `material` | word | `"solid"`, `"glass"` | `"solid"` |
+| `mode` | word | `"system"`, `"dark"`, `"light"` | `"system"` |
+| `hue` | whole number | degrees, taken round 360; no line: from the wallpaper | no line |
+| `vivid` | number | 0.2 to 1.7 | 1.0 |
+| `clear` | number | 0.0 to 1.0 | 0.5 |
+| `round` | number | 0.55 to 1.45 | 1.0 |
+| `shadow` | number | 0.0 to 2.0 | 1.0 |
+| `frame` | number | 0 to 20 | 10.0 |
+| `pace` | number | 0.55 to 3.0 | 1.0 |
+| `mark` | true or false | | true |
+| `desktops` | true or false | | true |
+| `title` | true or false | | true |
+| `date` | true or false | | true |
+| `dated` | word | `"day-month"`, `"month"`, `"day"`, `"slash"`, `"us"`, `"iso"` | `"day-month"` |
+| `seconds` | true or false | | false |
+| `clock` | word | `"system"`, `"h12"`, `"h24"` | `"system"` |
+| `meters` | true or false | | true |
+| `memory` | true or false | | true |
+| `network` | true or false | | true |
+| `sound` | true or false | | true |
+| `bell` | true or false | | true |
+| `music` | word | `"off"`, `"bars"`, `"liquid"` | `"bars"` |
+| `lively` | number | 0.4 to 1.8 | 1.0 |
+| `dock` | word | `"touch"`, `"free"`, `"always"` | `"free"` |
+| `icons` | number | 32 to 64 | 44.0 |
+| `magnify` | true or false | | true |
+| `swell` | number | 0.1 to 0.8 | 0.42 |
+| `labels` | true or false | | true |
+| `marks` | word | `"lines"`, `"dots"` | `"lines"` |
+| `columns` | whole number | 4 to 7 | 5 |
+| `files` | true or false | | true |
+| `web` | true or false | | true |
+| `engine` | word | `"google"`, `"duck-duck-go"`, `"bing"`, `"kagi"`, `"own"` | `"google"` |
+| `own` | words | a web address with `%s`, at most 300 bytes | `""` |
+| `banners` | true or false | | true |
+| `stays` | number | 3 to 60 seconds | 5.2 |
+| `glide` | true or false | false: desktops are left to Windows | true |
+| `at-once` | true or false | with `glide` true: no movement | false |
+| `names` | true or false | | true |
+| `update-daily` | true or false | | false |
+
+A "number" may be written with or without a point; a "whole number" without one.
+
+Files from older versions still work: `pace` may be `"calm"`, `"quick"` or `"instant"`, `icons` may be `"small"`, `"medium"` or
+`"large"`, and `meters = false` without a `memory` line turns both rings off.
+
+### look.toml
+
+The saved look, written by *Save this look*. It holds only what is seen: `material`, `mode`, `hue`, `vivid`, `clear`, `round`,
+`shadow`, `frame`, `pace`, `mark`, `desktops`, `title`, `date`, `dated`, `seconds`, `clock`, `meters`, `memory`, `network`,
+`sound`, `bell`, `music`, `lively`, `icons`, `magnify`, `swell` and `marks`. Anything else in it is ignored, so a look from
+somebody else cannot change where the web is searched or what is asked of GitHub. A key it does not have goes back to as made.
+
+It is read when you press *Load saved look*. To share a look, share this file.
+
+### dock.txt
+
+Your pins, in order, one id on a line. An id is what `Get-StartApps` lists as `AppID`, or the full path of a program or a
+shortcut. A line that stands twice counts once. A pin that leads nowhere for now is left out of the dock and kept in the file.
+An empty file counts as no file, and the pins of Windows are taken again.
+
+Edit it while Suave is not running.
+
+### todo.txt
+
+The to-do list:
+
+```text
+- [ ] buy milk
+- [x] water the plants
+```
+
+A line without a box is an open one, and empty lines are left out. Suave reads the file each time it shows or adds to the list, so
+you can edit it while Suave runs. A file over 64 KiB, or one that is not UTF-8 text, is left alone and never written over. The
+limit of 100 lines of 200 characters is for adding in Suave; what you write by hand is kept.
+
+### The rest
+
+Suave writes these for itself. Leave them alone.
+
+| File | What it holds |
+|---|---|
+| `taskbar` | How the taskbar of Windows was before Suave hid it |
+| `banners` | How the banner setting of Windows was before Suave turned it off |
+| `icons` | Notes about the icons of the notification area, for the next start |
+| `looked` | When the daily look last asked, and what it found |
+
+[Index](README.md) · Previous: [Guide](guide.md) · Next: [Shortcuts](shortcuts.md)

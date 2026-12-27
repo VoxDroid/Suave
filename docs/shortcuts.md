@@ -1,0 +1,158 @@
+# Shortcuts
+
+[Index](README.md) · Previous: [Settings](settings.md) · Next: [Troubleshooting](troubleshooting.md)
+
+Press <kbd>Win</kbd>+<kbd>/</kbd> for this list on screen, with the shortcuts of Windows on a second half. Type to find one. It is
+also behind the keyboard button of quick settings. On keyboards where `/` is not a key of its own, use the keys that type it
+(German: <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>7</kbd>) or the `/` of the number pad.
+
+![The sheet of all shortcuts](images/keys.webp)
+
+While Suave only runs beside the taskbar, its one key is <kbd>Alt</kbd>+<kbd>Space</kbd>. The Windows key, volume and switching
+keys below are Suave's once it is installed, or started with `--whole`.
+
+## Panels
+
+| Keys | What they do |
+|---|---|
+| <kbd>Win</kbd> or <kbd>Alt</kbd>+<kbd>Space</kbd> | Search |
+| <kbd>Win</kbd>+<kbd>S</kbd> or <kbd>Win</kbd>+<kbd>Q</kbd> | Search too |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Search, if <kbd>Alt</kbd>+<kbd>Space</kbd> is taken by another program |
+| <kbd>Win</kbd>+<kbd>A</kbd> | Quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | Notifications |
+| <kbd>Win</kbd>+<kbd>/</kbd> | This list |
+| <kbd>Esc</kbd> | Close what is open |
+
+## Dock and desktops
+
+| Keys | What they do |
+|---|---|
+| <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Open, show or hide a dock app |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The desktop beside this one |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> | All desktops at once |
+
+## In all desktops
+
+| Keys | What they do |
+|---|---|
+| Arrows | Choose a desktop |
+| Wheel | Choose a desktop too |
+| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Choose a window on it |
+| <kbd>Enter</kbd> or a click | Go there |
+| <kbd>Del</kbd> or a middle click | Close that window |
+| Letters | Search |
+| <kbd>Esc</kbd>, or a right click beside the desktops | Go back |
+
+## Switching windows
+
+| Keys | What they do |
+|---|---|
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | Choose the next window |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Choose the one before |
+
+While choosing a window:
+
+| Keys | What they do |
+|---|---|
+| <kbd>←</kbd> <kbd>→</kbd> | Step along |
+| <kbd>Del</kbd> or <kbd>W</kbd> | Close that window |
+| <kbd>Esc</kbd> | Change nothing |
+| <kbd>Alt</kbd> | Let go to switch to it |
+
+## Volume keys
+
+| Keys | What they do |
+|---|---|
+| Volume up or down | Louder, quieter |
+| Mute | Sound off and on |
+
+## With the mouse
+
+| Where | What it does |
+|---|---|
+| Wheel on the speaker | Volume |
+| Wheel on the dots | Desktop |
+| Wheel on the calendar | Month |
+| Wheel on the brightness slider | Brightness |
+| Right click on a dock app | Its menu |
+| Right click on the dots | All desktops |
+| Middle click on a dock app | New window |
+| Click on the app in front, in the dock | Minimise |
+| Drag in the dock | Move an app |
+| Right click on an app in search | Pin |
+
+## In search
+
+| Keys | What they do |
+|---|---|
+| Arrows | Choose an answer or app |
+| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | The next, the one before |
+| <kbd>Enter</kbd> | Open it |
+| <kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | A word at a time |
+| <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Mark text |
+| <kbd>Ctrl</kbd>+<kbd>Backspace</kbd> | Delete a word |
+| <kbd>Ctrl</kbd>+<kbd>A</kbd> | Mark everything |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy |
+| <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste |
+
+## In the home panel
+
+| Keys | What they do |
+|---|---|
+| <kbd>Tab</kbd> | Month, to do or timer |
+| Letters | Type a task, in To do |
+
+## In the session screen
+
+| Keys | What they do |
+|---|---|
+| <kbd>←</kbd> <kbd>→</kbd> | Choose, then <kbd>Enter</kbd> |
+
+## In the list of shortcuts
+
+| Keys | What they do |
+|---|---|
+| Letters | Type to find a shortcut |
+| <kbd>Tab</kbd> | Suave or Windows |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Scroll |
+| <kbd>PgUp</kbd> <kbd>PgDn</kbd> | Scroll a page |
+
+## Also
+
+These are not on the sheet.
+
+| Where | Keys |
+|---|---|
+| Month | <kbd>←</kbd> <kbd>→</kbd> turn the months, <kbd>Home</kbd> returns to this one |
+| Timer | <kbd>Enter</kbd> or <kbd>Space</kbd> start and pause, <kbd>↑</kbd> <kbd>↓</kbd> a minute more or less, <kbd>←</kbd> <kbd>→</kbd> timer or stopwatch |
+| Menu of a dock app | Arrows or <kbd>Tab</kbd> choose, <kbd>Enter</kbd> does it |
+
+## Keys of Windows that Suave takes
+
+While it is installed, or runs with `--whole`, Suave answers these in place of Windows:
+
+| Keys | Note |
+|---|---|
+| <kbd>Win</kbd> alone | Pressed and released with nothing else |
+| <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Q</kbd>, <kbd>A</kbd>, <kbd>N</kbd>, <kbd>/</kbd> | |
+| <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> | Only where Suave can show all desktops (Windows 11 24H2 or later) |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Not when changing desktops is left to *Windows* in the settings |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | And the keys while choosing |
+| Volume up, down, mute | |
+| <kbd>Alt</kbd>+<kbd>Space</kbd> | As any program registers a key. It no longer opens the window menu |
+
+While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kbd>+<kbd>Tab</kbd> are taken.
+<kbd>Alt</kbd>+<kbd>Space</kbd> stays Suave's, but opens nothing while a window fills the screen.
+
+## Keys that stay with Windows
+
+Every other shortcut with the Windows key works as before: <kbd>Win</kbd>+<kbd>E</kbd>, <kbd>I</kbd>, <kbd>R</kbd>,
+<kbd>D</kbd>, <kbd>L</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>.</kbd>, the arrows for snapping, <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
+<kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> and <kbd>F4</kbd> for desktops, and the rest. So do <kbd>Alt</kbd>+<kbd>F4</kbd>,
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>.
+
+Some keys of Windows work on its taskbar, which is hidden, so they are of little use while Suave is installed:
+<kbd>Win</kbd>+<kbd>B</kbd>, <kbd>Win</kbd>+<kbd>T</kbd> and <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>number</kbd>.
+
+[Index](README.md) · Previous: [Settings](settings.md) · Next: [Troubleshooting](troubleshooting.md)
