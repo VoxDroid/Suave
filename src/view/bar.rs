@@ -415,6 +415,16 @@ impl Shell {
     }
     /// Says where it begins.
     fn status(&mut self) -> f32 {
+        /// What stands at the far end.
+        #[derive(Clone, Copy)]
+        enum Seat {
+            /// A picture that opens a page of quick settings.
+            Page(Page, char),
+            Battery(crate::os::battery::Battery),
+            Tongue,
+            /// Somebody listens or looks.
+            Dot,
+        }
         let t = self.theme;
         let n = &self.net;
         let net = if !n.online {
@@ -424,29 +434,43 @@ impl Shell {
         } else {
             i::CABLE
         };
-        let mut seats = vec![];
+        let (blue, online) = (n.bluetooth == Some(true), net);
+        let mut seats: Vec<(Seat, f32)> = vec![];
+        if self.tongues_shown() {
+            seats.push((Seat::Tongue, SEAT));
+        }
+        if self.prefs.mic && !(self.items.mic.is_empty() && self.items.camera.is_empty()) {
+            seats.push((Seat::Dot, super::items::DOT));
+        }
         if self.prefs.network {
-            seats.push((Page::Net, net));
-            if n.bluetooth == Some(true) {
-                seats.push((Page::Blue, i::BLUETOOTH));
+            seats.push((Seat::Page(Page::Net, online), SEAT));
+            if blue {
+                seats.push((Seat::Page(Page::Blue, i::BLUETOOTH), SEAT));
             }
         }
         if self.prefs.sound {
-            seats.push((Page::Sound, self.speaker()));
+            seats.push((Seat::Page(Page::Sound, self.speaker()), SEAT));
         }
-        if self.prefs.bell && (self.whole.on || !self.whole.news.is_empty()) {
-            seats.push((Page::News, i::BELL));
+        if let Some(b) = self.items.battery.filter(|_| self.prefs.battery) {
+            let long = self.battery_long(b);
+            seats.push((Seat::Battery(b), long));
+        }
+        // Being quiet is said whatever is chosen, or one would wonder why nothing comes.
+        if self.prefs.quiet {
+            seats.push((Seat::Page(Page::News, i::QUIET), SEAT));
+        } else if self.prefs.bell && (self.whole.on || !self.whole.news.is_empty()) {
+            seats.push((Seat::Page(Page::News, i::BELL), SEAT));
         }
         // This one stays whatever is chosen: it is the way back to the settings.
-        seats.push((Page::Main, i::SLIDERS));
+        seats.push((Seat::Page(Page::Main, i::SLIDERS), SEAT));
         let long = self.bar_at.length(self.screen());
-        let left = long - 9.0 - seats.len() as f32 * SEAT;
+        let left = long - 9.0 - seats.iter().map(|s| s.1).sum::<f32>();
         // Where each begins along the bar.
-        let start = |k: usize| left + k as f32 * SEAT;
+        let starts: Vec<f32> = seats.iter().scan(left, |at, s| Some(std::mem::replace(at, *at + s.1))).collect();
         // The light under them glides to the page that is open.
         let on = self.quick_in.x;
-        let here = seats.iter().position(|s| s.0 == self.page).unwrap_or(seats.len() - 1);
-        let goal = start(here) + SEAT / 2.0;
+        let here = seats.iter().position(|s| matches!(s.0, Seat::Page(p, _) if p == self.page)).unwrap_or(seats.len() - 1);
+        let goal = starts[here] + SEAT / 2.0;
         if on < 0.02 {
             self.tab.set(goal);
         } else if self.tab.goal != goal {
@@ -455,23 +479,37 @@ impl Shell {
         }
         let tab = self.tab.x;
         let high = self.lit(SEAT);
-        for (k, (page, _)) in seats.iter().enumerate() {
-            let (hot, down) = self.feel(&Id::Status(*page));
-            let behind = self.seat(start(k) + 1.0 + down * 1.5, SEAT - 2.0 - down * 3.0, high - down * 3.0);
+        let id = |s: &Seat| match s {
+            Seat::Page(page, _) => Id::Status(*page),
+            Seat::Battery(_) => Id::Battery,
+            Seat::Tongue => Id::Tongue,
+            Seat::Dot => Id::Listening,
+        };
+        for (k, (seat, wide)) in seats.iter().enumerate() {
+            let (hot, down) = self.feel(&id(seat));
+            let behind = self.seat(starts[k] + 1.0 + down * 1.5, wide - 2.0 - down * 3.0, high - down * 3.0);
             self.g.fill(behind, 17.0, t.raised.faint(hot));
         }
         // Above the shade of the pointer, which mostly rests on what was just clicked.
         self.g.fill(self.seat(tab - SEAT / 2.0, SEAT, high), lerp(17.0, 11.0, on), t.accent.faint(on));
-        for (k, (page, glyph)) in seats.into_iter().enumerate() {
-            let near = (1.0 - (start(k) + SEAT / 2.0 - tab).abs() / SEAT).clamp(0.0, 1.0) * on;
-            let (x, y) = self.centre(start(k) + SEAT / 2.0);
-            self.g.icon(glyph, (x, y), 16.0, t.text.mix(t.on_accent, near));
-            if page == Page::News {
-                let some = self.anim(&Id::News, 4, (self.whole.unseen > 0) as u8 as f32, false);
-                self.g.fill(rect(x + 7.0 - 3.5 * some, y - 7.0 - 3.5 * some, 7.0 * some, 7.0 * some), 3.5, t.accent.mix(t.on_accent, near));
+        for (k, (seat, wide)) in seats.into_iter().enumerate() {
+            let (x, y) = self.centre(starts[k] + wide / 2.0);
+            let mut end = 0.0;
+            match seat {
+                Seat::Page(page, glyph) => {
+                    let near = (1.0 - (starts[k] + wide / 2.0 - tab).abs() / SEAT).clamp(0.0, 1.0) * on;
+                    self.g.icon(glyph, (x, y), 16.0, t.text.mix(t.on_accent, near));
+                    if page == Page::News {
+                        let some = self.anim(&Id::News, 4, (self.whole.unseen > 0) as u8 as f32, false);
+                        self.g.fill(rect(x + 7.0 - 3.5 * some, y - 7.0 - 3.5 * some, 7.0 * some, 7.0 * some), 3.5, t.accent.mix(t.on_accent, near));
+                    }
+                    end = if page == Page::Main { 9.0 } else { 0.0 };
+                }
+                Seat::Battery(b) => self.draw_battery(b, starts[k], wide),
+                Seat::Tongue => self.draw_tongue((x, y)),
+                Seat::Dot => self.g.fill(rect(x - 4.0, y - 4.0, 8.0, 8.0), 4.0, t.warn),
             }
-            let end = if page == Page::Main { 9.0 } else { 0.0 };
-            self.spot(&Id::Status(page), self.strip(start(k), SEAT + end, 0.0, self.bar()));
+            self.spot(&id(&seat), self.strip(starts[k], wide + end, 0.0, self.bar()));
         }
         let mut left = left;
         let rings = self.rings_shown();
@@ -522,7 +560,8 @@ impl Shell {
     /// May Windows draw the arcs? What it draws for us lies on top of the picture, so only while nothing is over that end of
     /// the bar, while the bar stands where it belongs, and while the arcs stand still in the pictures.
     pub fn lends(&self) -> bool {
-        let out = [&self.level_d, &self.home_in, &self.song_in, &self.quick_in, &self.start_in, &self.switch_in, &self.news_in, &self.sheet.coming, &self.ending.coming];
+        let out =
+            [&self.level_d, &self.home_in, &self.song_in, &self.quick_in, &self.start_in, &self.switch_in, &self.news_in, &self.sheet.coming, &self.ending.coming, &self.menu.h];
         self.beams()
             && self.g.back.arcs.is_some()
             && self.open.is_none()

@@ -309,6 +309,8 @@ pub enum Change {
     Title,
     /// This window asks for attention, as one does that flashes its button on the taskbar. Told every time it does.
     Flash(isize),
+    /// The window in front types with another keyboard layout.
+    Tongue,
 }
 /// What the thread that watches knows. Its callbacks may come while another one is at work, so nothing here is ever borrowed.
 struct Watch {
@@ -340,7 +342,7 @@ impl Watch {
             Change::Moved => 2,
             Change::Title => 3,
             // Which window it is would be lost by waiting. Flashes do not come often, and the others cost next to nothing.
-            Change::Flash(_) | Change::Went(_) => return (self.post)(c),
+            Change::Flash(_) | Change::Went(_) | Change::Tongue => return (self.post)(c),
         };
         let pace = Duration::from_millis(PACE[k]);
         let since = self.last[k].get().map_or(pace, |t| t.elapsed());
@@ -445,6 +447,8 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     const REPLACED: [usize; 2] = [13, 14];
     /// HSHELL_FLASH: HSHELL_REDRAW with the high bit.
     const FLASHED: usize = 0x8006;
+    /// HSHELL_LANGUAGE: another keyboard layout.
+    const TONGUE: usize = 8;
     static SHELL: OnceLock<u32> = OnceLock::new();
     // Whoever closes all windows of a program means those that can be seen; without this one we would be deaf.
     if m == WM_CLOSE {
@@ -465,6 +469,7 @@ unsafe extern "system" fn hear(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             RETITLED if [front(), w.theirs.get()].iter().any(|f| lp.0 == *f || lp.0 == lead(*f)) => w.tell(Change::Title),
             n if REPLACED.contains(&n) => w.tell(Change::List),
             FLASHED => w.tell(Change::Flash(lp.0)),
+            TONGUE => w.tell(Change::Tongue),
             _ => {}
         });
         return LRESULT(0);

@@ -24,6 +24,12 @@ pub enum Key {
     News,
     /// Win+/, whichever key types the "/": the sheet of all shortcuts.
     Sheet,
+    /// Win+X: the menu of the bar.
+    Menu,
+    /// Win+Shift+1 to 9: one more window of that app.
+    More(usize),
+    /// No key of ours: what went by may have changed the keyboard layout.
+    Tongue,
     /// Win+1 to 9, counted from 0.
     App(usize),
     /// Win+Ctrl+Left and Right: -1 or 1
@@ -55,6 +61,8 @@ pub struct Take {
     pub volume: bool,
     /// Win+Tab.
     pub overview: bool,
+    /// Say when the keyboard layout may have changed. Nothing is kept from Windows for it.
+    pub tongue: bool,
 }
 
 const LWIN: u16 = VK_LWIN.0;
@@ -95,6 +103,8 @@ struct Machine {
     win: Option<bool>,
     /// Alt+Tab is going on.
     tabbing: bool,
+    /// Win+Space went by: Windows shows its list of layouts until Win is let go.
+    spaced: bool,
     /// The key that types "/" on the keyboard in use, and whether it takes Shift there. Zero: not asked, as on an American one.
     slash: (u16, bool),
 }
@@ -124,7 +134,18 @@ impl Machine {
             self.press(vk, at, held, game)
         }
     }
+    /// Is this the end of Alt+Shift or Ctrl+Shift, which change the layout, or of Win after Space?
+    fn changes_tongue(&mut self, vk: u16, held: &dyn Fn(u16) -> bool) -> bool {
+        self.take.tongue
+            && match vk {
+                SHIFT | 0xA0 | 0xA1 => held(ALT) || held(CTRL),
+                ALT | CTRL | 0xA2..=0xA5 => held(SHIFT),
+                LWIN | RWIN => std::mem::take(&mut self.spaced),
+                _ => false,
+            }
+    }
     fn release(&mut self, vk: u16, held: &dyn Fn(u16) -> bool) -> Answer {
+        let tongue = self.changes_tongue(vk, held);
         let mut a = Answer::default();
         if self.last.is_some_and(|(k, _)| k == vk) {
             self.last = None;
@@ -139,6 +160,9 @@ impl Machine {
         } else if self.tabbing && matches!(vk, ALT | LALT | RALT) && !(vk == LALT && held(RALT) || vk == RALT && held(LALT)) {
             self.tabbing = false;
             a.post[1] = Some(Key::Choose);
+        }
+        if tongue {
+            a.post[0] = Some(Key::Tongue);
         }
         a
     }
@@ -174,7 +198,13 @@ impl Machine {
             return Answer { keep: true, post: [lost, more], ..Default::default() };
         }
         self.mark(vk, key.is_some());
-        let Some(key) = key else { return pass };
+        let Some(key) = key else {
+            if self.take.tongue && vk == VK_SPACE.0 && (held(LWIN) || held(RWIN)) {
+                self.spaced = true;
+                return Answer { post: [lost, Some(Key::Tongue)], ..Default::default() };
+            }
+            return pass;
+        };
         match key {
             Key::Next | Key::Back => self.tabbing = true,
             Key::Cancel => self.tabbing = false,
@@ -206,6 +236,9 @@ impl Machine {
             _ if take.win && (vk == VK_DIVIDE.0 || vk == slash && (!shifted || held(SHIFT))) => {
                 return (win() && !held(CTRL) && !held(ALT)).then_some(Key::Sheet);
             }
+            VIRTUAL_KEY(n @ 0x31..=0x39) if take.win && held(SHIFT) => {
+                return (win() && !held(CTRL) && !held(ALT)).then_some(Key::More(n as usize - 0x31));
+            }
             VK_TAB if take.overview && !self.tabbing && win() && !held(SHIFT) && !held(CTRL) && !held(ALT) => return Some(Key::Overview),
             VK_TAB if take.tab => {
                 // Ctrl+Alt+Tab and Win+Tab are something else, and AltGr is Ctrl+Alt.
@@ -222,6 +255,7 @@ impl Machine {
             VK_S | VK_Q => Key::Search,
             VK_A => Key::Quick,
             VK_N => Key::News,
+            VK_X => Key::Menu,
             VIRTUAL_KEY(n @ 0x31..=0x39) => Key::App(n as usize - 0x31),
             _ => return None,
         };
@@ -247,7 +281,8 @@ struct Wish {
     /// ... and can be sent messages.
     thread: u32,
 }
-static WISH: Mutex<Wish> = Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false, overview: false }, post: None, alive: false, thread: 0 });
+static WISH: Mutex<Wish> =
+    Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false, overview: false, tongue: false }, post: None, alive: false, thread: 0 });
 
 struct Live {
     machine: Machine,
@@ -462,7 +497,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    pub const ALL: Take = Take { win: true, desks: true, tab: true, volume: true, overview: false };
+    pub const ALL: Take = Take { win: true, desks: true, tab: true, volume: true, overview: false, tongue: false };
     const LSHIFT: u16 = VK_LSHIFT.0;
     const LCTRL: u16 = VK_LCONTROL.0;
     const TAB: u16 = VK_TAB.0;
@@ -612,6 +647,32 @@ pub(crate) mod tests {
         assert_eq!(d.keys(&[W, SH, T, -T, -SH, -W, W, C, T, -T, -C, -W, A, T, -T, -A]), [Key::Next, Key::Choose]);
     }
     #[test]
+    fn the_menu_and_one_more_window() {
+        let mut d = Desk::new(ALL);
+        let (x, two) = (VK_X.0 as i32, 0x32);
+        assert_eq!(d.keys(&[W, x, x, -x, -W]), [Key::Menu]);
+        assert_eq!(d.keys(&[W, SH, two, -two, -SH, -W]), [Key::More(1)]);
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        // With more keys they are Windows' own, and X by itself is a letter.
+        assert_eq!(d.keys(&[x, -x, W, SH, x, -x, -SH, -W, W, C, x, -x, -C, -W, W, C, SH, two, -two, -SH, -C, -W]), []);
+    }
+    #[test]
+    fn a_change_of_layout_is_noticed_and_nothing_is_kept() {
+        let mut d = Desk::new(Take { tongue: true, ..ALL });
+        let space = VK_SPACE.0 as i32;
+        // Alt+Shift and Ctrl+Shift, in either order of letting go.
+        assert_eq!(d.keys(&[A, SH, -SH, -A]), [Key::Tongue]);
+        assert_eq!(d.keys(&[C, SH, -C, -SH]), [Key::Tongue]);
+        assert_eq!(d.opened, []);
+        // Win+Space: at once, and again when Win is let go. Windows gets every one of those keys.
+        assert_eq!(d.keys(&[W, space, -space, -W]), [Key::Tongue, Key::Tongue]);
+        assert!(d.down.is_empty() && d.opened.is_empty());
+        // Typing capitals and AltGr are no change.
+        assert_eq!(d.keys(&[SH, 65, -65, -SH, C, RALT as i32, -(RALT as i32), -C, space, -space]), []);
+        // Not asked for, not told.
+        assert_eq!(Desk::new(ALL).keys(&[A, SH, -SH, -A, W, space, -space, -W]), []);
+    }
+    #[test]
     fn only_what_was_asked_for() {
         let mut d = Desk::new(Take { volume: true, ..Default::default() });
         assert_eq!(d.keys(&[W, -W, W, 83, -83, -W, A, T, -T, -A, W, C, LEFT, -LEFT, -C, -W]), []);
@@ -680,7 +741,8 @@ pub(crate) mod tests {
                     blind = !blind;
                     whole = false;
                 } else if lossy && roll < 6 {
-                    d.machine.set(Take { win: dice.below(2) == 0, desks: dice.below(2) == 0, tab: dice.below(2) == 0, volume: true, overview: dice.below(2) == 0 });
+                    let mut on = || dice.below(2) == 0;
+                    d.machine.set(Take { win: on(), desks: on(), tab: on(), volume: true, overview: on(), tongue: on() });
                     whole = false;
                 } else if roll < 8 {
                     d.now += 3000;

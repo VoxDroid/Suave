@@ -1,7 +1,9 @@
 //! What Suave has to ask Windows. Whatever may take time has a thread of its own and posts what it finds.
 #![allow(dead_code)]
 pub mod apps;
+pub mod battery;
 pub mod clip;
+pub mod consent;
 pub mod edge;
 pub mod files;
 pub mod jump;
@@ -18,6 +20,7 @@ pub mod session;
 pub mod sound;
 pub mod taskbar;
 pub mod toast;
+pub mod tongue;
 pub mod tray;
 pub mod update;
 pub mod ways;

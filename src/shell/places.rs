@@ -113,6 +113,7 @@ impl Shell {
             Panel::Sheet => self.pill_box_of(self.sheet_w(), self.sheet_h()),
             Panel::Session => self.pill_box_of(self.session_w(), self.session_h()),
             Panel::Menu => return None,
+            Panel::Bar => self.barmenu_goal(),
         })
     }
     /// What hangs from the middle of the bar as it is now, `long` along it, with `into` of the bar.
@@ -151,7 +152,7 @@ impl Shell {
         let (bar, dock, screen) = (self.bar_at, self.dock_at, self.screen());
         let mut v = vec![bar.rect(screen, 0.0, bar.length(screen), 0.0, self.bar())];
         match self.open {
-            Some(p @ (Panel::Home | Panel::Sheet | Panel::Session)) => v.extend(self.panel_box(p).map(|b| bar.to_edge(screen, b))),
+            Some(p @ (Panel::Home | Panel::Sheet | Panel::Session | Panel::Bar)) => v.extend(self.panel_box(p).map(|b| bar.to_edge(screen, b))),
             Some(Panel::Start) => v.extend(self.panel_box(Panel::Start).map(|b| dock.to_edge(screen, b))),
             _ => {}
         }
@@ -237,6 +238,7 @@ impl Shell {
             mid: self.dock_mid(),
             bud: (self.dock.x.x - self.dock.w.x / 2.0, self.dock.x.x + self.dock.w.x / 2.0, self.dock.h.x),
             out: self.level_d.x,
+            menu: (self.menu.x.x - self.menu.w.x / 2.0, self.menu.x.x + self.menu.w.x / 2.0, self.menu.h.x),
             waves,
             round: self.prefs.round,
         }
@@ -266,6 +268,7 @@ impl Shell {
             }
             self.turn(None, false);
             self.bud_close();
+            self.barmenu_drop();
             self.level_until = None;
             self.level_d.go(0.0);
         }

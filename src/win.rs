@@ -47,6 +47,10 @@ pub enum Ev {
     Display,
     /// Power has come, gone or run low, or the session has another screen.
     Power,
+    /// The battery is fuller or emptier, or the cable came or went.
+    Battery,
+    /// What `also` waits for has happened: somebody began or stopped to listen or look.
+    Listening,
     /// The display went off, or is on again.
     Asleep(bool),
     /// The session was locked, or is ours again.
@@ -66,6 +70,9 @@ const SHOW: u32 = WAKE + 1;
 const QUIT: u32 = WAKE + 2;
 /// Tells whether the display is on (GUID_CONSOLE_DISPLAY_STATE).
 const DISPLAY: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+/// These tell of the battery: whether the cable is in, and how full it is.
+const CABLE: GUID = GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548);
+const FULL: GUID = GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1);
 /// The class of everything that can be seen, and of the one window that only listens.
 const FACE: PCWSTR = w!("Suave.Face");
 const EARS: PCWSTR = w!("Suave.Ears");
@@ -145,9 +152,16 @@ impl Desk {
             WM_POWERBROADCAST if ears => {
                 if w as u32 != PBT_POWERSETTINGCHANGE {
                     self.say(Ev::Power);
-                } else if let Some(s) = unsafe { (l as *const POWERBROADCAST_SETTING).as_ref() }.filter(|s| s.PowerSetting == DISPLAY) {
-                    // 1 is on and 2 is dimmed.
-                    self.say(Ev::Asleep(s.Data[0] == 0));
+                    if w as u32 == PBT_APMPOWERSTATUSCHANGE {
+                        self.say(Ev::Battery);
+                    }
+                } else if let Some(s) = unsafe { (l as *const POWERBROADCAST_SETTING).as_ref() } {
+                    if s.PowerSetting == DISPLAY {
+                        // 1 is on and 2 is dimmed.
+                        self.say(Ev::Asleep(s.Data[0] == 0));
+                    } else if s.PowerSetting == CABLE || s.PowerSetting == FULL {
+                        self.say(Ev::Battery);
+                    }
                 }
                 return Some(1);
             }
@@ -233,7 +247,9 @@ pub fn begin() -> Result<isize> {
     });
     // Not essential: without them we draw for nobody at times.
     unsafe {
-        let _ = RegisterPowerSettingNotification(HANDLE(ears as _), &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE);
+        for what in [DISPLAY, CABLE, FULL] {
+            let _ = RegisterPowerSettingNotification(HANDLE(ears as _), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
         let _ = WTSRegisterSessionNotification(hwnd(ears), NOTIFY_FOR_THIS_SESSION);
     }
     Ok(ears)
@@ -315,6 +331,10 @@ pub fn held(k: VIRTUAL_KEY) -> bool {
     let state = unsafe { GetKeyState(i32::from(k.0)) };
     state.is_negative()
 }
+/// Is this key down this very moment? `held` goes by the messages that have been read, and a click on us brings none about keys.
+pub fn down_now(k: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(k.0)) }.is_negative()
+}
 /// Take the keyboard.
 pub fn focus(h: isize) {
     earn_focus();
@@ -377,9 +397,23 @@ pub fn pump() {
         }
     }
 }
+thread_local!(static ALSO: Cell<isize> = const { Cell::new(0) });
+/// An event of Windows that `doze` and `nap` wait for besides the messages: when it happens they return, and `Ev::Listening`
+/// is in line. None: nothing but messages.
+pub fn also(event: Option<isize>) {
+    ALSO.set(event.unwrap_or(0));
+}
+fn heard_also() {
+    DESK.with_borrow_mut(|d| d.say(Ev::Listening));
+}
 /// Until something arrives, or so many milliseconds.
 pub fn doze(most: u32) {
-    unsafe { MsgWaitForMultipleObjectsEx(None, most, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    let h = ALSO.get();
+    let also = [HANDLE(h as _)];
+    let done = unsafe { MsgWaitForMultipleObjectsEx((h != 0).then_some(&also[..]), most, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    if h != 0 && done == WAIT_OBJECT_0 {
+        heard_also();
+    }
 }
 /// The same for a short time that has to be kept: `doze` can be late by the whole time between two ticks of Windows.
 pub fn nap(most: Duration) {
@@ -388,9 +422,14 @@ pub fn nap(most: Duration) {
     let Some(timer) = TIMER.with(|t| *t.get_or_init(made)) else { return doze(most.as_millis() as u32) };
     // Negative means from now, in tenths of a microsecond.
     let due = -(most.as_nanos() as i64 / 100);
-    unsafe {
+    let h = ALSO.get();
+    let handles = [timer, HANDLE(h as _)];
+    let done = unsafe {
         let _ = SetWaitableTimer(timer, &due, 0, None, None, false);
-        MsgWaitForMultipleObjectsEx(Some(&[timer]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        MsgWaitForMultipleObjectsEx(Some(&handles[..1 + (h != 0) as usize]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+    };
+    if h != 0 && done.0 == WAIT_OBJECT_0.0 + 1 {
+        heard_also();
     }
 }
 
@@ -422,6 +461,32 @@ mod tests {
         // The letter is another matter: in a text a held space makes many.
         d.hear(1, WM_CHAR, 32, 1 | 1 << 30);
         assert_eq!(d.line, [Ev::Key(VK_RETURN.0), Ev::Key(VK_LEFT.0), Ev::Char(' ')]);
+    }
+    #[test]
+    fn an_event_ends_the_wait_and_is_put_in_line() {
+        use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+        let event = unsafe { CreateEventW(None, false, false, None) }.unwrap();
+        also(Some(event.0 as isize));
+        let heard = |wait: &dyn Fn()| {
+            unsafe { SetEvent(event) }.unwrap();
+            let t = std::time::Instant::now();
+            wait();
+            (next(), t.elapsed() < Duration::from_secs(2))
+        };
+        assert_eq!(heard(&|| doze(5000)), (Some(Ev::Listening), true));
+        // The short wait has a timer of its own besides: the event may only be seen at the second go.
+        let both = heard(&|| {
+            nap(Duration::from_millis(1));
+            nap(Duration::from_millis(1));
+        });
+        assert_eq!(both, (Some(Ev::Listening), true));
+        // Seen once, it is over.
+        doze(5);
+        assert_eq!(next(), None);
+        also(None);
+        unsafe {
+            let _ = CloseHandle(event);
+        }
     }
     #[test]
     fn places_left_of_the_main_screen_are_negative() {

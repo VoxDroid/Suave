@@ -162,7 +162,8 @@ impl Shell {
                     self.g.text(&name, rect(words.x + 3.0, r.y + 1.0, words.w, 32.0), 15.0, 700, t.text, Left);
                 }
                 Row::Name(name) => self.g.text(name, rect(r.x + 10.0, r.y + 6.0, r.w - 20.0, r.h - 6.0), 12.5, 600, t.accent, Left),
-                Row::Gap => {}
+                // The last two are the menu of the bar's.
+                Row::Gap | Row::Bar(_) | Row::Tongue(_) => {}
                 Row::Recent(n) => {
                     let Some(j) = self.dock.jumps.as_ref().filter(|j| j.0 == app).and_then(|j| j.1.get(n)).cloned() else { continue };
                     match self.icons.get(&j.target).and_then(Option::as_ref).and_then(|k| self.g.kept(k)) {

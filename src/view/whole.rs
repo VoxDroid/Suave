@@ -108,6 +108,7 @@ impl Shell {
                     crate::planner::RANG => i::TIMER,
                     crate::planner::LISTED => i::LIST,
                     crate::planner::PICKED => i::PICKER,
+                    crate::shell::items::RUNNING_LOW => i::LOW_BATTERY,
                     _ => i::BELL,
                 };
                 self.g.fill(pic, 11.0, t.raised);
@@ -156,8 +157,14 @@ impl Shell {
             self.g.fill(r.inset(down, down), 16.0, t.raised.mix(t.higher, hot));
             self.g.text("Clear", r, 13.0, 600, t.text, Centre);
             self.spot(&id, r);
-        } else {
-            self.part(p, 1, (0.0, -6.0));
+        }
+        // Where they come is also where they can be told to wait.
+        self.part(p, 1, (0.0, -6.0));
+        self.g.fill(rect(x, y, w, SET), SET / 2.0, t.raised);
+        self.g.icon(i::QUIET, (x + 24.0, y + SET / 2.0), 16.0, t.text);
+        self.switch_line(crate::settings::Opt::Quiet, "Do not disturb", self.prefs.quiet, x + 40.0, y, w - 48.0);
+        y += SET + 6.0;
+        if all.is_empty() {
             let words = if self.whole.refused { "Windows does not let us see them" } else { "Nothing new" };
             self.g.icon(i::BELL, (x + w / 2.0, y + 28.0), 22.0, t.dim);
             self.g.text(words, rect(x, y + 48.0, w, 24.0), 14.0, 500, t.dim, Centre);

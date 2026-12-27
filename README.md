@@ -58,6 +58,11 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 - **Any side**: the bar at the top, the bottom, the left or the right, the dock across from it or at a side of its own. An upright
   bar stands its clock, its icons and its music on top of each other; panels grow out of it sideways. Its height can be chosen.
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
+- **What a taskbar has**: the battery with its percent, if you like, and a word at 15 and 5 %; the keyboard layout in use, where
+  there are two or more (click for the next, right click for the list); a dot while a program listens or looks, with its name;
+  do not disturb, with a crossed bell while it is on.
+- **A menu of the bar**: right click the mark, or press <kbd>Win</kbd>+<kbd>X</kbd>, for Task Manager, Settings, Terminal, Run and the
+  rest; right click an empty place for the bar's settings, the desktop and do not disturb.
 - **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
   the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.
 - **Session screen** behind the power button: lock, sleep, sign out, hibernate, restart, shut down, by mouse or arrow keys, with a
@@ -67,6 +72,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 - **All desktops at once**, with their windows live: go to one, pull a window to another, close one, add or remove a desktop.
 - **A dock that does what a taskbar does.** Rest on an app to see its windows live, right click for its recent files, a new window, pin or
   close; pull icons to another place. The pins are Suave's own. An app that flashes for attention is marked on its icon.
+  <kbd>Shift</kbd>+click gives one more window, with <kbd>Ctrl</kbd> as administrator.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
 
@@ -76,7 +82,8 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 |---|---|
 | <kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Alt</kbd>+<kbd>Space</kbd> | Search |
 | <kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd> | Quick settings, notifications |
-| <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock |
+| <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on the mark | Task Manager, Settings, Terminal, Run, Power and more |
+| <kbd>Win</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | The apps in the dock; with <kbd>Shift</kbd>, one more window |
 | <kbd>Win</kbd>+<kbd>/</kbd> | Every shortcut, of Suave and of Windows; type to find one. Also in quick settings |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
 | <kbd>Win</kbd>+<kbd>Tab</kbd>, or a right click on the desktops | All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches |

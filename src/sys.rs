@@ -3,7 +3,7 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tongue, tray, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -42,6 +42,8 @@ pub enum Msg {
     Picked(pick::Picked),
     /// Whether this computer can hibernate.
     Hibernate(bool),
+    /// The keyboard layouts, with their names.
+    Tongues(Vec<tongue::Tongue>),
 }
 
 /// The way back to the thread that draws.
@@ -216,6 +218,10 @@ impl Services {
     }
     pub fn ask_hibernate(&self) {
         self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));
+    }
+    /// Their names are in the registry, under many others.
+    pub fn name_tongues(&self, ids: Vec<u32>) {
+        self.link.later("tongues", move |l| l.tell(Msg::Tongues(ids.into_iter().map(tongue::describe).collect())));
     }
     /// Let the loupe loose; it says what it found.
     pub fn pick(&self, colours: pick::Colours) {

@@ -289,6 +289,11 @@ impl Shell {
             self.slider(Id::Light, rect(x, y, w, SLIDE), self.shown_light.x, i::SUN);
             y += SLIDE;
         }
+        if self.items.battery.is_some() {
+            self.part(p, 3, FROM);
+            self.power_line(x, y, w);
+            y += POWER;
+        }
         if !self.papers.is_empty() {
             y += 12.0;
             self.part(p, 4, FROM);

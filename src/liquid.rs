@@ -67,7 +67,8 @@ impl Swell {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rim {
     pub thick: f32,
-    pub swells: [Swell; 3],
+    /// The pill, what hangs at the far end, the dock, and the menu of the bar; the volume takes the second or the third.
+    pub swells: [Swell; 4],
     /// The waves of the music: half the width of what they come out from, in the middle, and how deep each swings.
     pub sea: Option<(f32, [f32; WAVES])>,
 }
@@ -113,6 +114,8 @@ pub struct Around {
     pub bud: (f32, f32, f32),
     /// How deep the volume is out.
     pub out: f32,
+    /// The menu of the bar: from and to along it, and how deep.
+    pub menu: (f32, f32, f32),
     /// How deep the free edge of the bar swings, from the pill outwards to both ends.
     pub waves: [f32; WAVES],
     pub round: f32,
@@ -152,6 +155,8 @@ impl Around {
         let far = self.bar.length(screen) - self.thick_of(self.bar.ends().1);
         bar.swells[1] = Swell { from: far - self.end.0, to: END, deep: self.end.1, foot: 26.0, top: 34.0, ..Default::default() };
         bar.sea = Some((w, self.waves));
+        let (from, to, deep) = self.menu;
+        bar.swells[3] = Swell { from, to, deep, foot: 22.0, top: 28.0, ..Default::default() };
         let w = self.tray.0 / 2.0;
         let deep = self.tray.1;
         rims[self.dock as usize].swells[2] = Swell { from: self.mid - w, to: self.mid + w, deep, foot: 24.0, top: 32.0, bud: self.bud };
@@ -265,7 +270,9 @@ fn along(s: &Shape, side: Side, line: f32, way: f32) -> Vec<At> {
     let out = rim.swells[2].there();
     let middle = side.length((s.w, s.h)) / 2.0;
     let level = (rim.sea.is_some() && out).then(|| (middle - LEVEL_LONG / 2.0 - 40.0, middle + LEVEL_LONG / 2.0 + 40.0));
-    let free = |q: &At| !taken.iter().chain(level.iter()).any(|t| q.a >= t.0 && q.a <= t.1);
+    // The menu of the bar stands among the crests as well.
+    let menu = (rim.sea.is_some() && rim.swells[3].there()).then(|| (rim.swells[3].from - 40.0, rim.swells[3].to + 40.0));
+    let free = |q: &At| !taken.iter().chain(level.iter()).chain(menu.iter()).any(|t| q.a >= t.0 && q.a <= t.1);
     before.retain(free);
     let mut rest = after.into_iter().filter(free).collect::<Vec<_>>();
     let mut p = before;
@@ -274,6 +281,18 @@ fn along(s: &Shape, side: Side, line: f32, way: f32) -> Vec<At> {
         // The waves beyond the pill come before what hangs from the far end.
         if flush {
             p.append(&mut rest);
+        }
+        // The menu may come before crests that are written down already, or after some that are still to come.
+        if let (Some((from, to)), Some(first), Some(last)) = (menu, group.first().map(|q| q.a), group.last().map(|q| q.a)) {
+            if first <= to && last >= from {
+                let at = p.iter().position(|q| q.a > from).unwrap_or(p.len());
+                let beyond: Vec<At> = p.split_off(at);
+                let cut = rest.partition_point(|q| q.a < from);
+                p.extend(rest.drain(..cut));
+                p.extend(group);
+                p.extend(beyond);
+                continue;
+            }
         }
         p.extend(group);
     }

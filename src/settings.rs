@@ -49,6 +49,11 @@ pub enum Opt {
     Side,
     Height,
     DockSide,
+    Battery,
+    Percent,
+    Language,
+    Listening,
+    Quiet,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -144,6 +149,11 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Network => flip(&mut p.network),
         Opt::Sound => flip(&mut p.sound),
         Opt::Bell => flip(&mut p.bell),
+        Opt::Battery => flip(&mut p.battery),
+        Opt::Percent => flip(&mut p.percent),
+        Opt::Language => flip(&mut p.language),
+        Opt::Listening => flip(&mut p.mic),
+        Opt::Quiet => flip(&mut p.quiet),
         Opt::Clock => p.clock = Clock::nth(n),
         Opt::Seconds => flip(&mut p.seconds),
         Opt::Dated => (p.dated, p.date) = (Dated::nth(n), true),
@@ -239,6 +249,7 @@ impl Shell {
         if !p.banners {
             self.whole.now = None;
         }
+        self.items_chosen(was);
         if p.material != was.material {
             self.choose_glass();
         }
@@ -455,7 +466,7 @@ mod tests {
             chosen(&mut p, o, 0);
             assert_eq!(p, Prefs::default(), "{o:?}");
         }
-        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
+        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily, Opt::Battery, Opt::Percent, Opt::Language, Opt::Listening, Opt::Quiet] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
             assert_ne!(p, Prefs::default(), "{o:?}");

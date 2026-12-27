@@ -1,9 +1,11 @@
 //! How the shell looks. Everything is drawn anew for every picture; what can be clicked is written down on the way.
 mod about;
 mod bar;
+mod barmenu;
 mod dock;
 mod ending;
 mod home;
+mod items;
 mod overview;
 mod planner;
 mod quick;
@@ -105,6 +107,14 @@ mod i {
         SIGN_OUT 0xF3B1
         HIBERNATE 0xE823
         PICKER 0xEF3C
+        QUIET 0xE7ED
+        MONITOR 0xE9D9
+        TERMINAL 0xE756
+        RUN 0xE768
+        DEVICES 0xE772
+        DISK 0xEDA2
+        SCREEN 0xE7F4
+        LOW_BATTERY 0xE851
     }
 }
 impl Shell {
@@ -143,6 +153,8 @@ impl Shell {
         self.draw_quick();
         self.draw_start();
         self.draw_level();
+        self.draw_bar_menu();
+        self.draw_tip();
         self.lend();
         self.say_places();
         self.g.straight();

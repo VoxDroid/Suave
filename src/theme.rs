@@ -39,6 +39,8 @@ pub struct Theme {
     pub on_accent: Colour,
     pub held: Colour,
     pub on_held: Colour,
+    /// What runs low: reddish whatever the colour of everything else is.
+    pub warn: Colour,
 }
 
 impl Theme {
@@ -57,6 +59,7 @@ impl Theme {
                 on_accent: c(0.26, 0.065),
                 held: c(0.41, 0.068),
                 on_held: c(0.93, 0.038),
+                warn: oklch(0.72, 0.16, 25.0),
             }
         } else {
             Self {
@@ -70,6 +73,7 @@ impl Theme {
                 on_accent: c(0.99, 0.005),
                 held: c(0.86, 0.066),
                 on_held: c(0.29, 0.066),
+                warn: oklch(0.55, 0.19, 27.0),
             }
         }
     }
@@ -91,6 +95,7 @@ impl Theme {
             on_accent: m(self.on_accent, o.on_accent),
             held: m(self.held, o.held),
             on_held: m(self.on_held, o.on_held),
+            warn: m(self.warn, o.warn),
         }
     }
 }
@@ -104,9 +109,15 @@ mod tests {
             for h in (0..360).step_by(5) {
                 for s in [0.0, 0.5, 1.0, crate::prefs::VIVID.1] {
                     let t = Theme::new(dark, h as f32, s);
-                    for (a, b, least) in
-                        [(t.text, t.body, 7.0), (t.dim, t.body, 4.5), (t.dim, t.raised, 4.5), (t.on_accent, t.accent, 4.5), (t.on_held, t.held, 4.5), (t.accent, t.body, 3.0)]
-                    {
+                    for (a, b, least) in [
+                        (t.text, t.body, 7.0),
+                        (t.dim, t.body, 4.5),
+                        (t.dim, t.raised, 4.5),
+                        (t.on_accent, t.accent, 4.5),
+                        (t.on_held, t.held, 4.5),
+                        (t.accent, t.body, 3.0),
+                        (t.warn, t.body, 3.0),
+                    ] {
                         assert!(a.contrast(b) >= least, "{dark} {h} {s}: {:.2} < {least}", a.contrast(b));
                     }
                 }

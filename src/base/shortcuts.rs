@@ -35,11 +35,20 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl Alt Space", "Search, if Alt Space is taken"),
             ("Win A", "Quick settings"),
             ("Win N", "Notifications"),
+            ("Win X", "The menu of the bar"),
             ("Win /", "This list"),
             ("Esc", "Close what is open"),
         ],
     ),
-    everywhere("Dock and desktops", &[("Win 1-9", "Open, show or hide a dock app"), ("Win Ctrl LeftRight", "The desktop beside this one"), ("Win Tab", "All desktops at once")]),
+    everywhere(
+        "Dock and desktops",
+        &[
+            ("Win 1-9", "Open, show or hide a dock app"),
+            ("Win Shift 1-9", "One more window of it"),
+            ("Win Ctrl LeftRight", "The desktop beside this one"),
+            ("Win Tab", "All desktops at once"),
+        ],
+    ),
     within(
         "In all desktops",
         &[
@@ -62,9 +71,9 @@ pub const SUAVE: &[Group] = &[
             ("Wheel", "Desktop, on the dots"),
             ("Wheel", "Month, on the calendar"),
             ("Wheel", "Brightness, on its slider"),
-            ("RightClick", "Menu of a dock app"),
+            ("RightClick", "Menu of a dock app, or the bar"),
             ("RightClick", "All desktops, on the dots"),
-            ("MiddleClick", "New window, on a dock app"),
+            ("MiddleClick | Shift Click", "New window, on a dock app"),
             ("Click", "Minimise, on the app in front"),
             ("Drag", "Move an app in the dock"),
             ("RightClick", "Pin, on an app in search"),
@@ -124,7 +133,6 @@ pub const WINDOWS: &[Group] = &[
             ("Win E", "File Explorer"),
             ("Win I", "Settings"),
             ("Win R", "Run"),
-            ("Win X", "Quick link menu"),
             ("Ctrl Shift Esc", "Task Manager"),
             ("Win V", "Clipboard history"),
             ("Win . | Win ;", "Emoji panel"),
@@ -556,10 +564,13 @@ mod tests {
             Some(Key::Search) => Key::Quick,
             Some(Key::Quick) => Key::News,
             Some(Key::News) => Key::Sheet,
-            Some(Key::Sheet) => Key::Overview,
+            Some(Key::Sheet) => Key::Menu,
+            Some(Key::Menu) => Key::Overview,
             Some(Key::Overview) => Key::App(0),
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
-            Some(Key::App(_)) => Key::Desk(-1),
+            Some(Key::App(_)) => Key::More(0),
+            Some(Key::More(n)) if n < 8 => Key::More(n + 1),
+            Some(Key::More(_)) => Key::Desk(-1),
             Some(Key::Desk(-1)) => Key::Desk(1),
             Some(Key::Desk(_)) => Key::Next,
             Some(Key::Next) => Key::Back,
@@ -570,7 +581,8 @@ mod tests {
             Some(Key::Close) => Key::Louder,
             Some(Key::Louder) => Key::Quieter,
             Some(Key::Quieter) => Key::Mute,
-            Some(Key::Mute) => return None,
+            // Tongue is no key: it has no line.
+            Some(Key::Mute | Key::Tongue) => return None,
         })
     }
     #[test]

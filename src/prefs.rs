@@ -236,6 +236,13 @@ pub struct Prefs {
     pub network: bool,
     pub sound: bool,
     pub bell: bool,
+    /// The battery, on a computer that has one, and how full it is in figures beside it.
+    pub battery: bool,
+    pub percent: bool,
+    /// The keyboard layout, where there are two or more.
+    pub language: bool,
+    /// A dot while a program listens or looks.
+    pub mic: bool,
     pub music: Music,
     pub lively: f32,
     // The dock.
@@ -256,6 +263,8 @@ pub struct Prefs {
     pub own: String,
     // Notifications.
     pub banners: bool,
+    /// Do not disturb: nothing comes down from the bar, all of it waits in the list.
+    pub quiet: bool,
     /// For how many seconds a banner stays.
     pub stays: f32,
     // Desktops.
@@ -304,7 +313,7 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side"
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side", battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -332,6 +341,10 @@ impl Default for Prefs {
             network: true,
             sound: true,
             bell: true,
+            battery: true,
+            percent: false,
+            language: true,
+            mic: true,
             music: Default::default(),
             lively: 1.0,
             dock_side: Default::default(),
@@ -347,6 +360,7 @@ impl Default for Prefs {
             engine: Default::default(),
             own: String::new(),
             banners: true,
+            quiet: false,
             stays: 5.2,
             glide: true,
             at_once: false,
@@ -371,7 +385,7 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 30] = [
+pub const LOOK: [&str; 34] = [
     "material",
     "mode",
     "hue",
@@ -402,6 +416,10 @@ pub const LOOK: [&str; 30] = [
     "bar-side",
     "bar-height",
     "dock-side",
+    "battery",
+    "percent",
+    "language",
+    "mic",
 ];
 /// Looks that are one click away. They leave the bar and the dock as they are arranged, and where they stand.
 pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
@@ -554,6 +572,9 @@ mod tests {
             engine: Engine::Own,
             own: "https://example.org/?q=%s".into(),
             network: false,
+            battery: false,
+            percent: true,
+            quiet: true,
             ..Default::default()
         }
     }
@@ -584,6 +605,7 @@ mod tests {
     #[test]
     fn a_file_from_before_leaves_the_bar_where_it_was() {
         let p = Prefs::read("mark = false\nicons = 40.0\ndock = 'always'");
+        assert_eq!((p.battery, p.percent, p.language, p.mic, p.quiet), (true, false, true, true, false));
         assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Top, 44.0, DockPlace::Across));
         let p = Prefs::read("bar-side = 'bottom'\nbar-height = 200\ndock-side = 'left'");
         assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Bottom, BAR_HEIGHT.2, DockPlace::Left));

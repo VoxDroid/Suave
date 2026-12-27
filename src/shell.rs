@@ -1,5 +1,7 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
+pub mod barmenu;
 pub mod dock;
+pub mod items;
 pub mod overview;
 mod places;
 use crate::base::colour::Colour;
@@ -33,6 +35,7 @@ use crate::sys::{Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::whole::{Whole, NEWS, SWITCH_H};
 use crate::win::{self, Button, Ev};
+use barmenu::Kind;
 use dock::layout::{Hover, Row};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -73,6 +76,8 @@ pub mod quick {
     /// The name of a group.
     pub const NAME: f32 = 38.0;
     pub const SLIDE: f32 = 46.0;
+    /// The line about the battery.
+    pub const POWER: f32 = 32.0;
     pub const FOOT: f32 = 56.0;
     /// One notification, and what is written below the icons.
     pub const NOTE: f32 = 84.0;
@@ -101,6 +106,8 @@ pub enum Panel {
     Menu,
     /// Lock, sleep and the other ways to stop, out of the pill.
     Session,
+    /// The menu of the bar, out of the bar where it was asked for.
+    Bar,
 }
 /// What quick settings show: everything at a glance, or one thing in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -243,6 +250,10 @@ pub enum Id {
     Hibernate,
     /// Pick a colour from the screen.
     Pick,
+    /// The keyboard layout, the battery and the dot for who listens, in the bar.
+    Tongue,
+    Battery,
+    Listening,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -395,6 +406,8 @@ pub struct Shell {
     pub slots: Vec<Slot>,
     pub near: bool,
     pub dock: dock::Docking,
+    pub items: items::Items,
+    pub menu: barmenu::BarMenu,
     region: Vec<(i32, i32, i32, i32)>,
 
     windows: Windows,
@@ -643,6 +656,8 @@ impl Shell {
             slots: vec![],
             near: false,
             dock: Default::default(),
+            items: Default::default(),
+            menu: Default::default(),
             region: vec![],
             windows: Windows::default(),
             wins: vec![],
@@ -743,6 +758,7 @@ impl Shell {
         s.choose_glass();
         s.glass.set(s.glass.goal);
         s.look();
+        s.items_begin();
         win::show(show, true);
         win::show(input, true);
         Ok(s)
@@ -1016,6 +1032,7 @@ impl Shell {
             || own
                 .into_iter()
                 .chain(self.dock.springs())
+                .chain(self.menu.springs())
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
                 .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
                 .chain([&self.music_in])
@@ -1117,6 +1134,7 @@ impl Shell {
         for s in springs
             .into_iter()
             .chain(self.dock.springs_mut())
+            .chain(self.menu.springs_mut())
             .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
             .chain(self.mark.iter_mut().flatten())
@@ -1216,7 +1234,8 @@ impl Shell {
                 Page::Main => {
                     let light = if self.light.is_some() { SLIDE + 8.0 } else { 0.0 };
                     let papers = if self.papers.is_empty() { 0.0 } else { 80.0 };
-                    60.0 + 8.0 + 52.0 + 12.0 + SLIDE + light + papers + 12.0 + 46.0
+                    let power = if self.items.battery.is_some() { POWER } else { 0.0 };
+                    60.0 + 8.0 + 52.0 + 12.0 + SLIDE + light + power + papers + 12.0 + 46.0
                 }
                 Page::Sound => {
                     let mic = if self.sound.mic.device.is_empty() { 0.0 } else { NAME + SLIDE };
@@ -1225,7 +1244,7 @@ impl Shell {
                 Page::Net => HEAD + list(self.net.networks.len().min(MOST_NETS)) + FOOT,
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
-                Page::News => HEAD + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
+                Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Search | Page::Notes | Page::Desks | Page::About => self.settings_h(p),
             }
     }
@@ -1338,6 +1357,9 @@ impl Shell {
             self.page_up.go(most);
         }
         self.bud_aim();
+        if self.menu.up {
+            self.barmenu_aim();
+        }
         self.reach();
     }
     /// Take the mouse where something can be clicked, and nowhere else.
@@ -1402,6 +1424,9 @@ impl Shell {
         if was == Some(Panel::Menu) && p != was || p.is_some() && p != Some(Panel::Menu) {
             self.bud_close();
         }
+        if p != Some(Panel::Bar) {
+            self.barmenu_close();
+        }
         if was == Some(Panel::Quick) && p != was {
             // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
             let _ = self.sys.sound.send(sound::Cmd::Watch(false));
@@ -1424,6 +1449,8 @@ impl Shell {
                 self.level_until = None;
                 self.level_d.go(0.0);
                 let _ = self.sys.light.send(light::Cmd::Look);
+                // How long the battery lasts is new with every look at it.
+                self.power_changed();
                 if !self.papers_asked {
                     self.papers_asked = true;
                     self.sys.choices(4);
@@ -1436,7 +1463,7 @@ impl Shell {
             }
             Some(Panel::Sheet) => self.sheet_open(),
             Some(Panel::Session) => self.session_open(),
-            Some(Panel::Menu) | None => {}
+            Some(Panel::Menu | Panel::Bar) | None => {}
         }
         if p.is_some() && !self.discreet {
             win::focus(self.input);
@@ -1521,6 +1548,8 @@ impl Shell {
             // A dialog belongs to its window.
             self.before = window::lead(self.front);
         }
+        // Every window has a layout of its own.
+        self.ask_tongue();
         // Most of what Windows reports changes nothing that is shown.
         let title = self.title();
         self.wins = wins;
@@ -1544,6 +1573,7 @@ impl Shell {
             self.dirty = true;
             self.g.spoilt();
             if full {
+                self.barmenu_drop();
                 self.open = None;
                 self.bud_drop();
             }
@@ -1911,6 +1941,12 @@ impl Shell {
                 if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_))) {
                     self.turn(None, true);
                 }
+                // And the menu of the bar. The click that opened it, made again, only closes it.
+                let menu = (self.open == Some(Panel::Bar)).then_some(self.menu.kind);
+                // The bar above it is elsewhere too.
+                if menu.is_some() && !self.on_barmenu() {
+                    self.turn(None, true);
+                }
                 // The end of a pull is no click.
                 if self.planner_drop() {
                 } else if let (Some(Id::Seek), Some(v)) = (&was, self.seek.take()) {
@@ -1939,8 +1975,17 @@ impl Shell {
                         (Button::Right, Id::Card(_) | Id::CardClose(_) | Id::Row(_)) => {}
                         (Button::Right | Button::Middle, Id::Desk(_) | Id::NewDesk) => self.overview(),
                         (b, Id::Tray(i)) => self.click_tray(i, b),
+                        (Button::Right, Id::Logo) if menu != Some(Kind::Mark) => self.bar_menu(Kind::Mark, barmenu::AT_MARK),
+                        (Button::Right, Id::Tongue) if menu != Some(Kind::Tongues) => {
+                            let along = self.mouse.map_or(0.0, |m| self.bar_at.of(self.screen(), m).0);
+                            self.bar_menu(Kind::Tongues, along);
+                        }
+                        // As on the taskbar: the wheel pressed on the speaker is sound off and on.
+                        (Button::Middle, Id::Status(Page::Sound)) if !self.discreet => self.act(Id::Mute),
                         _ => {}
                     }
+                } else if let (Button::Right, None, None, Some(at)) = (b, &was, &hit, self.along_bar()) {
+                    self.bar_menu(Kind::Empty, at);
                 } else if was.is_none() && self.open.is_some() && hit.is_none() && !self.inside() {
                     self.show(None);
                 }
@@ -2003,6 +2048,8 @@ impl Shell {
             }
             Ev::Hotkey | Ev::Show => self.show(Some(Panel::Start)),
             Ev::Settings => {
+                // A keyboard may have been added.
+                self.list_tongues();
                 self.read_clock();
                 self.monday = ways::monday();
                 self.windows_dark = os::wishes().dark;
@@ -2021,6 +2068,8 @@ impl Shell {
             // They come in threes, and the taskbar needs a moment to find its place.
             Ev::Display | Ev::Explorer => self.rebuild_soon(400),
             Ev::Power => self.choose_glass(),
+            Ev::Battery => self.power_changed(),
+            Ev::Listening => self.on_consent(),
             Ev::Asleep(on) => {
                 self.over_drop();
                 self.bud_drop();
@@ -2049,6 +2098,11 @@ impl Shell {
             self.hot = hot;
             self.dirty = true;
         }
+    }
+    /// How far along the bar the pointer is, if it is on the bar.
+    fn along_bar(&self) -> Option<f32> {
+        let (along, out) = self.bar_at.of(self.screen(), self.mouse?);
+        (out < self.bar()).then_some(along)
     }
     fn under(&self) -> Option<Id> {
         let (x, y) = self.mouse?;
@@ -2098,7 +2152,11 @@ impl Shell {
         self.bud_hover();
         // The arrows and the pointer choose the same line.
         if let (true, Some(Id::Row(i))) = (moved, &self.hot) {
-            self.dock.sel = Some(*i);
+            if self.menu.up {
+                self.menu.sel = Some(*i);
+            } else {
+                self.dock.sel = Some(*i);
+            }
         }
     }
     /// The button is held on something that can be pulled.
@@ -2200,6 +2258,9 @@ impl Shell {
         }
         if self.open == Some(Panel::Menu) {
             return self.dock_key(k);
+        }
+        if self.open == Some(Panel::Bar) {
+            return self.barmenu_key(k);
         }
         if self.open == Some(Panel::Sheet) {
             return self.sheet_key(k, ctrl, shift);
@@ -2328,7 +2389,11 @@ impl Shell {
             }
             Id::Card(h) => self.go_to_window(h),
             Id::CardClose(h) => self.close_one(h),
+            Id::Row(row) if self.open == Some(Panel::Bar) => self.barmenu_row(row),
             Id::Row(row) => self.bud_row(row),
+            Id::Tongue => self.next_tongue(),
+            Id::Battery => self.quick(Page::Main),
+            Id::Listening => self.quick(Page::Sound),
             Id::Deed(n) => self.deed(n),
             Id::Dock(id) => {
                 self.dock_done(&id);
@@ -2337,6 +2402,13 @@ impl Shell {
                     return self.go_to_window(h);
                 }
                 let Some(t) = self.tasks.iter().find(|t| t.id == id).cloned() else { return };
+                // As on the taskbar: with Shift one more window, with Ctrl and Shift as an administrator.
+                if !self.discreet && win::down_now(VK_SHIFT) {
+                    if win::down_now(VK_CONTROL) {
+                        return self.as_admin(&id);
+                    }
+                    return self.launch(&id);
+                }
                 // A click on the app in front puts it away; with several windows it goes through them.
                 let small = self.wins.iter().any(|w| w.id == self.before && w.minimised);
                 match t.windows.iter().position(|w| *w == self.before).filter(|_| !small) {
@@ -2614,6 +2686,7 @@ impl Shell {
                 return;
             }
             Msg::Windows(Change::Flash(h)) => return self.called(h),
+            Msg::Windows(Change::Tongue) => return self.ask_tongue(),
             Msg::Windows(Change::Went(h)) if !self.windows.went(h) => return,
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the
@@ -2715,6 +2788,7 @@ impl Shell {
                 self.ending.hibernate = Some(can);
                 self.settle();
             }
+            Msg::Tongues(v) => self.on_tongues(v),
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
@@ -2835,6 +2909,7 @@ impl Shell {
         self.slide = None;
         self.over = None;
         self.bud_drop();
+        self.barmenu_drop();
         self.whole.paint(&g);
         self.g = g;
         self.choose_glass();
@@ -2875,6 +2950,7 @@ impl Shell {
         apps::finish_pins();
         self.planner_close();
         self.sys.listen(false);
+        self.items_end();
         self.end_whole();
         self.edge = None;
         edge::settle(Duration::from_secs(2));
