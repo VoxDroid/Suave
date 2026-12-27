@@ -198,6 +198,21 @@ pub fn wishes() -> Wishes {
     Wishes { dark: !on("AppsUseLightTheme"), motion: motion.as_bool(), transparency: on("EnableTransparency"), contrast: contrast.dwFlags.contains(HCF_HIGHCONTRASTON) }
 }
 
+/// A program that comes with Windows, by its whole path. By its name alone Windows would look for it in the folder we were started from
+/// first, where anybody could have put another one.
+pub fn tool(name: &str) -> String {
+    let mut at = [0u16; 260];
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut at)) } as usize;
+    let system = String::from_utf16_lossy(&at[..n.min(at.len())]);
+    match name {
+        // It lies one above the others.
+        "explorer.exe" => format!(r"{}\explorer.exe", system.rsplit_once('\\').map_or(system.as_str(), |s| s.0)),
+        "powershell.exe" => format!(r"{system}\WindowsPowerShell\v1.0\powershell.exe"),
+        // An app from the Store, which Windows gives a name of its own for each user.
+        "wt.exe" => format!(r"{}\Microsoft\WindowsApps\wt.exe", std::env::var("LOCALAPPDATA").unwrap_or_default()),
+        _ => format!(r"{system}\{name}"),
+    }
+}
 /// Open a file, a folder, an address or a page of the settings with whatever is meant for it.
 pub fn open(what: &str) -> bool {
     apps::refresh_variables();
@@ -217,6 +232,15 @@ pub fn earn_focus() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tools_of_windows_are_known_by_their_whole_path() {
+        for name in ["taskmgr.exe", "explorer.exe", "powershell.exe", "devmgmt.msc", "diskmgmt.msc"] {
+            let p = tool(name);
+            assert!(std::path::Path::new(&p).is_absolute() && std::path::Path::new(&p).is_file(), "{p}");
+        }
+        // Not everybody has this one, but it is never looked for by its name alone.
+        assert!(std::path::Path::new(&tool("wt.exe")).is_absolute());
+    }
     #[test]
     fn a_stem_loses_the_folder_and_the_ending() {
         for (p, s) in [(r"C:\A b\some.app.exe", "some.app"), ("plain", "plain"), (r"C:\x\.profile", ".profile"), ("a/b.txt", "b"), ("", "")] {
