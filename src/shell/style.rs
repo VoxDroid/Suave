@@ -324,6 +324,7 @@ impl Shell {
             mid,
             bud: (self.dock.x.x - self.dock.w.x / 2.0, self.dock.x.x + self.dock.w.x / 2.0, self.dock.h.x),
             out: if floats { 0.0 } else { self.level_d.x },
+            menu: (self.menu.x.x - self.menu.w.x / 2.0, self.menu.x.x + self.menu.w.x / 2.0, self.menu.h.x),
             waves,
             round: self.prefs.round,
             square: 1.0 - self.style.framed.x.clamp(0.0, 1.0),

@@ -102,6 +102,17 @@ Windows moves the whole picture when it changes desktops, and everything on it b
 it, and moves live pictures of the windows itself. The wallpaper and the bar stand still. This uses calls that are not documented, as
 Windows 11 24H2 and later have them; if a Windows does not answer to them as expected, Suave notices and leaves the change to Windows.
 
+## What Windows says by itself
+
+The battery, the keyboard layout and who listens are each asked for when Windows says that something has changed, and at no other
+time. The battery comes with the messages about power. Who listens or looks is the list behind the privacy settings, in which
+Windows writes when each program began and stopped; the registry signals an event when that list changes, and the thread that draws
+waits for it together with its messages, so that no thread and no timer is added. The layout of the window in front is asked when
+another window comes to the front, when the shell is told of another layout, and after the keyboard hook has seen Win+Space,
+Alt+Shift or Ctrl+Shift go by.
+
+The menu of the bar is one more bulge of the outline, out of the bar where it was asked for, with the lines of the dock's menu.
+
 ## All desktops at once
 
 The overview is a stage of its own below the shell, there only while it is seen. Each desktop on it is a box of live pictures, of the

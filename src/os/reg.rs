@@ -1,5 +1,5 @@
 //! The registry, a value at a time.
-use windows::core::{Result, HSTRING, PCWSTR};
+use windows::core::{Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::System::Registry::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,30 @@ fn read(root: Root, path: &str, name: &str, kind: REG_ROUTINE_FLAGS) -> Option<V
 pub fn number(root: Root, path: &str, name: &str) -> Option<u32> {
     let b = read(root, path, name, RRF_RT_REG_DWORD)?;
     Some(u32::from_le_bytes(b.try_into().ok()?))
+}
+/// A whole number of 64 bits.
+pub fn long(root: Root, path: &str, name: &str) -> Option<u64> {
+    let b = read(root, path, name, RRF_RT_REG_QWORD)?;
+    Some(u64::from_le_bytes(b.try_into().ok()?))
+}
+/// The names of the keys under this one.
+pub fn keys(root: Root, path: &str) -> Vec<String> {
+    let mut key = HKEY::default();
+    if unsafe { RegOpenKeyExW(root.key(), &HSTRING::from(path), None, KEY_READ, &mut key) }.is_err() {
+        return vec![];
+    }
+    let mut all = vec![];
+    // No name of a key is longer than 255; a path in one is written with # for the backslashes and is not either.
+    let mut name = [0u16; 256];
+    for n in 0.. {
+        let mut len = name.len() as u32;
+        if unsafe { RegEnumKeyExW(key, n, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) }.is_err() {
+            break;
+        }
+        all.push(String::from_utf16_lossy(&name[..len as usize]));
+    }
+    let _ = unsafe { RegCloseKey(key) };
+    all
 }
 pub fn bytes(root: Root, path: &str, name: &str) -> Option<Vec<u8>> {
     read(root, path, name, RRF_RT_REG_BINARY)

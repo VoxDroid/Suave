@@ -76,7 +76,8 @@ impl Swell {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rim {
     pub thick: f32,
-    pub swells: [Swell; 3],
+    /// The pill, what hangs at the far end, the dock, and the menu of the bar; the volume takes the second or the third.
+    pub swells: [Swell; 4],
     /// The waves of the music: half the width of what they come out from, in the middle, and how deep each swings.
     pub sea: Option<(f32, [f32; WAVES])>,
 }
@@ -128,6 +129,8 @@ pub struct Around {
     pub bud: (f32, f32, f32),
     /// How deep the volume is out.
     pub out: f32,
+    /// The menu of the bar: from and to along it, and how deep.
+    pub menu: (f32, f32, f32),
     /// How deep the free edge of the bar swings, from the pill outwards to both ends.
     pub waves: [f32; WAVES],
     pub round: f32,
@@ -175,21 +178,29 @@ impl Around {
         };
         let pill = Swell { from: c - w, to: c + w, deep: self.pill.1, foot: 30.0, top: 32.0, ..Default::default() };
         let hung = Swell { from: far - self.end.0, to: END, deep: self.end.1, foot: 26.0, top: 34.0, ..Default::default() };
+        // The menu of the bar swells out of its face; between islands, where there may be none, it is a piece of its own.
+        let (from, to, deep) = self.menu;
+        let menu = Swell { from, to, deep, foot: 22.0, top: 28.0, ..Default::default() };
         match self.apart.bar {
             Bar::Framed => {
                 let bar = &mut rims[self.bar as usize];
-                (bar.swells[0], bar.swells[1]) = (pill, hung);
+                (bar.swells[0], bar.swells[1], bar.swells[3]) = (pill, hung, menu);
                 bar.sea = Some((w, self.waves));
             }
             Bar::One(p) => {
                 let mut rim = Rim { thick: p.out + p.deep, sea: Some((w, self.waves)), ..Default::default() };
-                (rim.swells[0], rim.swells[1]) = (pill, hung);
+                (rim.swells[0], rim.swells[1], rim.swells[3]) = (pill, hung, menu);
                 pieces[0] = Floater { p, side: self.bar, rim, own: false };
             }
             Bar::Isles(all) => {
                 for (k, p) in all.into_iter().enumerate() {
                     let sea = (k == 1).then_some((self.apart.sea, self.waves));
                     pieces[k] = Floater { p, side: self.bar, rim: Rim { thick: p.out + p.deep, sea, ..Default::default() }, own: false };
+                }
+                if deep > MENU_AIR + 1.0 && to - from > LEAST {
+                    let out = all.iter().map(|p| p.out + p.deep.min(ISLE_MOST)).fold(0.0, f32::max) + MENU_AIR;
+                    let p = pieces::Piece { from, to, out, deep: deep - MENU_AIR, round: 20.0_f32.min((deep - MENU_AIR) / 2.0) };
+                    pieces[4] = Floater { p, side: self.bar, rim: Rim { thick: p.out + p.deep, ..Default::default() }, own: false };
                 }
             }
         }
@@ -211,7 +222,7 @@ impl Around {
                 let mut rim = Rim { thick: p.out + p.deep, ..Default::default() };
                 rim.swells[2] = bud(self.bud);
                 // Last of all, for it can be drawn with a strength of its own.
-                pieces[4] = Floater { p, side: self.dock, rim, own: true };
+                pieces[5] = Floater { p, side: self.dock, rim, own: true };
             }
         }
         if let Some(p) = self.apart.level {
@@ -249,6 +260,9 @@ const CLEAR: f32 = 22.0;
 const CLOSEST: f32 = 30.0;
 
 const LEAST: f32 = 0.05;
+/// Between an island and a menu below it, and how high an island is at most with nothing hanging on it.
+const MENU_AIR: f32 = 6.0;
+const ISLE_MOST: f32 = 56.0;
 
 /// How far the two ends of a side lean apart. A side that is only a few pixels long has no room for round corners; it
 /// starts as a long gentle slope and stands up as it grows.
@@ -339,7 +353,9 @@ fn along(rim: &Rim, length: f32, room: f32, fit: bool, line: f32, way: f32) -> V
     let out = rim.swells[2].there();
     let middle = length / 2.0;
     let level = (rim.sea.is_some() && out).then(|| (middle - LEVEL_LONG / 2.0 - 40.0, middle + LEVEL_LONG / 2.0 + 40.0));
-    let free = |q: &At| !taken.iter().chain(level.iter()).any(|t| q.a >= t.0 && q.a <= t.1);
+    // The menu of the bar stands among the crests as well.
+    let menu = (rim.sea.is_some() && rim.swells[3].there()).then(|| (rim.swells[3].from - 40.0, rim.swells[3].to + 40.0));
+    let free = |q: &At| !taken.iter().chain(level.iter()).chain(menu.iter()).any(|t| q.a >= t.0 && q.a <= t.1);
     before.retain(free);
     let mut rest = after.into_iter().filter(free).collect::<Vec<_>>();
     let mut p = before;
@@ -348,6 +364,18 @@ fn along(rim: &Rim, length: f32, room: f32, fit: bool, line: f32, way: f32) -> V
         // The waves beyond the pill come before what hangs from the far end.
         if flush {
             p.append(&mut rest);
+        }
+        // The menu may come before crests that are written down already, or after some that are still to come.
+        if let (Some((from, to)), Some(first), Some(last)) = (menu, group.first().map(|q| q.a), group.last().map(|q| q.a)) {
+            if first <= to && last >= from {
+                let at = p.iter().position(|q| q.a > from).unwrap_or(p.len());
+                let beyond: Vec<At> = p.split_off(at);
+                let cut = rest.partition_point(|q| q.a < from);
+                p.extend(rest.drain(..cut));
+                p.extend(group);
+                p.extend(beyond);
+                continue;
+            }
         }
         p.extend(group);
     }

@@ -313,6 +313,13 @@ pub struct Prefs {
     pub network: bool,
     pub sound: bool,
     pub bell: bool,
+    /// The battery, on a computer that has one, and how full it is in figures beside it.
+    pub battery: bool,
+    pub percent: bool,
+    /// The keyboard layout, where there are two or more.
+    pub language: bool,
+    /// A dot while a program listens or looks.
+    pub mic: bool,
     pub music: Music,
     pub lively: f32,
     pub music_colour: MusicColour,
@@ -352,6 +359,8 @@ pub struct Prefs {
     pub own: String,
     // Notifications.
     pub banners: bool,
+    /// Do not disturb: nothing comes down from the bar, all of it waits in the list.
+    pub quiet: bool,
     /// For how many seconds a banner stays.
     pub stays: f32,
     // Desktops.
@@ -421,7 +430,8 @@ settings!(
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
-    zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar"
+    zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -450,6 +460,10 @@ impl Default for Prefs {
             network: true,
             sound: true,
             bell: true,
+            battery: true,
+            percent: false,
+            language: true,
+            mic: true,
             music: Default::default(),
             lively: 1.0,
             dock_shape: Default::default(),
@@ -478,6 +492,7 @@ impl Default for Prefs {
             engine: Default::default(),
             own: String::new(),
             banners: true,
+            quiet: false,
             stays: 5.2,
             glide: true,
             at_once: false,
@@ -518,7 +533,7 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 43] = [
+pub const LOOK: [&str; 47] = [
     "material",
     "mode",
     "hue",
@@ -562,6 +577,10 @@ pub const LOOK: [&str; 43] = [
     "music-colour",
     "music-reach",
     "music-size",
+    "battery",
+    "percent",
+    "language",
+    "mic",
 ];
 /// Looks that are one click away. They leave what is in the bar and the dock, and where the two stand; their shape is part of
 /// the look.
@@ -748,6 +767,9 @@ mod tests {
             engine: Engine::Own,
             own: "https://example.org/?q=%s".into(),
             network: false,
+            battery: false,
+            percent: true,
+            quiet: true,
             ..Default::default()
         }
     }
@@ -778,6 +800,7 @@ mod tests {
     #[test]
     fn a_file_from_before_leaves_the_bar_where_it_was() {
         let p = Prefs::read("mark = false\nicons = 40.0\ndock = 'always'");
+        assert_eq!((p.battery, p.percent, p.language, p.mic, p.quiet), (true, false, true, true, false));
         assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Top, 44.0, DockPlace::Across));
         assert_eq!((p.bar_shape, p.dock_shape, p.dock_spot, p.dock_long, p.dock_line), (BarShape::Frame, DockShape::Bar, DockSpot::Middle, false, false));
         assert_eq!((p.dock_round, p.dock_gap, p.dock_air, p.dock_space, p.dock_body), (0.6, 10.0, 11.0, 10.0, 1.0));

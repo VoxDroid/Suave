@@ -708,12 +708,8 @@ impl Shell {
             }
             Act::Admin => {
                 self.turn(None, false);
-                let app = app.to_owned();
                 if !self.discreet {
-                    window::allow();
-                    os::spawn("launch", move || {
-                        apps::launch_as_admin(&app);
-                    });
+                    self.as_admin(app);
                 }
             }
             Act::Folder => {
@@ -734,6 +730,13 @@ impl Shell {
                 all.into_iter().for_each(|h| self.close_one(h));
             }
         }
+    }
+    pub fn as_admin(&mut self, app: &str) {
+        let app = app.to_owned();
+        window::allow();
+        os::spawn("launch", move || {
+            apps::launch_as_admin(&app);
+        });
     }
     /// The card or line of a window was clicked.
     pub fn go_to_window(&mut self, h: isize) {

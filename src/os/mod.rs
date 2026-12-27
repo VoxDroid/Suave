@@ -2,7 +2,9 @@
 #![allow(dead_code)]
 pub mod apps;
 pub mod asked;
+pub mod battery;
 pub mod clip;
+pub mod consent;
 pub mod drag;
 pub mod edge;
 pub mod feeds;
@@ -21,6 +23,7 @@ pub mod session;
 pub mod sound;
 pub mod taskbar;
 pub mod toast;
+pub mod tongue;
 pub mod tray;
 pub mod update;
 pub mod verbs;

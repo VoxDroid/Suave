@@ -5,7 +5,7 @@ use super::{along, at, spot, At, Corner, Loop, Rim, Shape, Swell, END, LEAST, WA
 use crate::base::side::Side;
 
 /// The three pieces of a bar, the dock and the volume.
-pub const MOST: usize = 5;
+pub const MOST: usize = 6;
 
 /// A rounded box along a side of the screen: from and to along it, how far off the edge and how deep, and how round.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

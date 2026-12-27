@@ -1,5 +1,6 @@
 //! Where everything in the bud of the dock stands, and what resting on an icon does when. Nothing here asks Windows.
 use crate::base::rect::{rect, Rect};
+use crate::shell::barmenu::Deed;
 use std::time::{Duration, Instant};
 
 /// Air around what is in the bud; below it only a little, for the dock has air of its own.
@@ -75,16 +76,21 @@ pub enum Row {
     Window(usize),
     Gap,
     Act(Act),
+    /// A line of the menu of the bar, and one keyboard layout in its list.
+    Bar(Deed),
+    Tongue(usize),
 }
 impl Row {
     pub fn chooses(self) -> bool {
-        matches!(self, Row::Recent(_) | Row::Window(_) | Row::Act(_))
+        matches!(self, Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) | Row::Tongue(_))
     }
     fn height(self) -> f32 {
         match self {
             Row::Head => 40.0,
             Row::Name(_) => 28.0,
-            Row::Recent(_) | Row::Window(_) | Row::Act(_) => 34.0,
+            Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) => 34.0,
+            // The language, and the keyboard below it.
+            Row::Tongue(_) => 44.0,
             Row::Gap => 10.0,
         }
     }
@@ -149,10 +155,14 @@ pub fn tall(rows: &[Row]) -> f32 {
 }
 /// From the upper left corner of the bud.
 pub fn places(rows: &[Row]) -> Vec<Rect> {
+    places_in(rows, MENU)
+}
+/// The same in a menu of another width.
+pub fn places_in(rows: &[Row], wide: f32) -> Vec<Rect> {
     let mut y = EDGE;
     rows.iter()
         .map(|r| {
-            let at = rect(EDGE - 2.0, y, MENU - 2.0 * EDGE + 4.0, r.height());
+            let at = rect(EDGE - 2.0, y, wide - 2.0 * EDGE + 4.0, r.height());
             y += r.height();
             at
         })

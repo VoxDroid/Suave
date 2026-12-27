@@ -47,12 +47,12 @@ impl Shell {
         let body = match page {
             Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => {
-                2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0 + 4.0 * SET
+                2.0 * SET + NAME + self.bar_chips().len().div_ceil(3) as f32 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0 + 4.0 * SET
             }
             Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 8.0 * SET + NAME + self.dock_lines() as f32 * SET,
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
-            Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
+            Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
             Page::About => self.about_h(),
             _ => 0.0,
@@ -338,14 +338,10 @@ impl Shell {
         self.tracks.push((Id::Hue, a, b));
     }
 
-    fn set_bar(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
-        let q = self.prefs.clone();
-        self.part(p, 1, FROM);
-        y = self.choose(Opt::Side, "Side", Place::WORDS, x, y, w);
-        // An upright bar is as wide as a lying one is high.
-        y = self.pull_line(Opt::Height, if q.bar_side.side().upright() { "Width" } else { "Height" }, true, x, y, w);
-        y = self.group("In the bar", "", x, y, w);
-        let shown = [
+    /// What can stand in the bar. The battery and the keyboard layout only where there is one, or a choice of them.
+    fn bar_chips(&self) -> Vec<(Opt, &'static str, bool)> {
+        let q = &self.prefs;
+        let mut all = vec![
             (Opt::Mark, "Mark", q.mark),
             (Opt::Desktops, "Desktops", q.desktops),
             (Opt::Title, "Window title", q.title),
@@ -355,8 +351,24 @@ impl Shell {
             (Opt::Sound, "Sound", q.sound),
             (Opt::Bell, "Notifications", q.bell),
             (Opt::Date, "Date", q.date),
-        ]
-        .map(|(o, words, on)| (Id::Set(o, 0), words, on));
+            (Opt::Listening, "Mic or camera", q.mic),
+        ];
+        if self.items.tongues.len() > 1 {
+            all.push((Opt::Language, "Language", q.language));
+        }
+        if self.items.battery.is_some() {
+            all.extend([(Opt::Battery, "Battery", q.battery), (Opt::Percent, "Battery percent", q.percent)]);
+        }
+        all
+    }
+    fn set_bar(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let q = self.prefs.clone();
+        self.part(p, 1, FROM);
+        y = self.choose(Opt::Side, "Side", Place::WORDS, x, y, w);
+        // An upright bar is as wide as a lying one is high.
+        y = self.pull_line(Opt::Height, if q.bar_side.side().upright() { "Width" } else { "Height" }, true, x, y, w);
+        y = self.group("In the bar", "", x, y, w);
+        let shown: Vec<_> = self.bar_chips().into_iter().map(|(o, words, on)| (Id::Set(o, 0), words, on)).collect();
         y = self.chips(&shown, 3, x, y, w);
         self.part(p, 2, FROM);
         y = self.group("Time and date", "", x, y, w);
@@ -483,14 +495,15 @@ impl Shell {
     fn set_notes(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let banners = self.prefs.banners;
         self.part(p, 1, FROM);
+        y = self.switch_line(Opt::Quiet, "Do not disturb", self.prefs.quiet, x, y, w);
         y = self.switch_line(Opt::Banners, "Show them as they arrive", banners, x, y, w);
         let from = y;
         self.muted(banners, |s| _ = s.choose(Opt::Stays, "Each stays for", &["3 s", "5 s", "10 s", "20 s"], x, from, w));
         y += SET;
         self.part(p, 2, FROM);
         // Two lines of one sentence, closer than two of them would be.
-        self.said("Do not disturb, and which apps may say something,", x, y + 3.0, w);
-        self.said("are chosen in Windows.", x, y + 21.0, w);
+        self.said("Which apps may say something, and when Windows is", x, y + 3.0, w);
+        self.said("quiet by itself, is chosen in Windows.", x, y + 21.0, w);
         y += 2.0 * SAID;
         self.foot(p, 3, "Notification settings of Windows", x, y, w)
     }

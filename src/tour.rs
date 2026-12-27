@@ -1,5 +1,9 @@
 //! The shell shows itself: every panel once, with pictures of what it drew and the time of every frame.
 use crate::agenda::Line;
+use crate::os::battery::Battery;
+use crate::os::tongue::Tongue;
+use crate::shell::barmenu::{Deed, Kind as Menu};
+use crate::shell::items;
 use crate::base::colour::dominant;
 use crate::base::date::Date;
 use crate::base::drops::{Allow, Kind, Thing};
@@ -941,6 +945,385 @@ fn places() -> Vec<Do> {
             s.g.exact.far = s.g.exact.before;
             ok
         }),
+    ]);
+    all
+}
+
+/// A battery that is made up.
+fn battery(s: &mut Shell, percent: u8, charging: bool) {
+    s.on_battery(Some(Battery { percent, charging, plugged: charging, left: (!charging).then_some(percent as u32 * 180) }));
+    s.touch();
+}
+/// Three layouts, two of them of one language, and somebody who listens.
+fn has_items(s: &mut Shell) {
+    let of = |id, short: &str, land: &str, name: &str, keys: &str| Tongue { id, short: short.into(), land: land.into(), name: name.into(), keys: keys.into() };
+    s.items.tongues = vec![
+        of(1, "EN", "GB", "English (United Kingdom)", "United States-International"),
+        of(2, "EN", "US", "English (United States)", "US"),
+        of(3, "DE", "DE", "German (Germany)", "German"),
+    ];
+    s.items.tongue = 1;
+    s.items.mic = vec!["Sound Recorder".into()];
+    battery(s, 64, false);
+    s.settle();
+}
+/// A place on the bar where nothing is.
+fn bare(s: &Shell) -> (f32, f32) {
+    s.bar_at.point(s.screen(), s.bar_at.length(s.screen()) * 0.29, s.bar() / 2.0)
+}
+fn right_click(s: &mut Shell, id: Id) {
+    let at = mid(s, &id);
+    click_at(s, at, Button::Right);
+}
+fn there(s: &Shell, id: Id) -> bool {
+    s.spots.iter().any(|p| p.0 == id)
+}
+fn menu_out(s: &Shell, kind: Menu) -> bool {
+    s.open == Some(Panel::Bar) && s.menu.up && s.menu.kind == kind
+}
+/// The menu is all on the screen, beyond the bar, and every line of it can be clicked.
+fn menu_stands(s: &mut Shell) -> bool {
+    let b = s.barmenu_box();
+    let on_screen = b.x >= 0.0 && b.y >= 0.0 && b.right() <= s.g.w && b.bottom() <= s.g.h;
+    let lines: Vec<_> = s.spots.iter().filter(|p| matches!(p.0, Id::Row(_))).cloned().collect();
+    let all = s.barmenu_rows().iter().filter(|r| r.chooses()).count();
+    on_screen
+        && lines.len() == all
+        && lines.iter().all(|(_, r)| r.x >= b.x - 1.0 && r.right() <= b.right() + 1.0 && r.y >= b.y - 1.0 && r.bottom() <= b.bottom() + 1.0 && s.takes(r.cx(), r.cy()))
+}
+/// Nothing is left of the menu: no panel, nothing that moves, and no click is taken where it was.
+fn menu_gone(s: &mut Shell) -> bool {
+    let beyond = s.bar_at.point(s.screen(), s.bar_at.length(s.screen()) * 0.29, s.bar() + 120.0);
+    !s.menu.up && s.menu.h.x == 0.0 && s.open.is_none() && !s.takes(beyond.0, beyond.1) && !s.restless()
+}
+/// The items and the menus with the bar at one side.
+macro_rules! sided {
+    ($name:literal, $n:literal, $side:expr) => {
+        vec![
+            Now(|s| s.set(Opt::Side, $n)),
+            Until(|s| arrived(s, $side)),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(700),
+            Shot(concat!("i-", $name, "-0-bar")),
+            Check(concat!($name, ": the battery, the layout and the dot stand in the bar"), |s| {
+                [Id::Battery, Id::Tongue, Id::Listening].into_iter().all(|id| there(s, id)) && all_reachable(s)
+            }),
+            Now(|s| right_click(s, Id::Logo)),
+            Wait(900),
+            Shot(concat!("i-", $name, "-1-mark")),
+            Check(concat!($name, ": the menu of the mark swells out of the bar"), |s| menu_out(s, Menu::Mark) && menu_stands(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| {
+                let at = bare(s);
+                click_at(s, at, Button::Right);
+            }),
+            Wait(900),
+            Shot(concat!("i-", $name, "-2-empty")),
+            Check(concat!($name, ": and so does that of an empty place"), |s| menu_out(s, Menu::Empty) && menu_stands(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| right_click(s, Id::Tongue)),
+            Wait(900),
+            Shot(concat!("i-", $name, "-3-layouts")),
+            Check(concat!($name, ": and the list of layouts"), |s| menu_out(s, Menu::Tongues) && menu_stands(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| rest_over(s, Id::Listening)),
+            Wait(500),
+            Shot(concat!("i-", $name, "-4-tip")),
+            Now(|s| s.event(Ev::Leave)),
+            Now(|s| s.on_key(Key::Menu)),
+            Wait(900),
+            Check(concat!($name, ": Win+X opens it, with a line chosen"), |s| menu_out(s, Menu::Mark) && s.menu.sel == Some(Row::Bar(Deed::TaskManager))),
+            Now(|s| s.on_key(Key::Menu)),
+            Wait(600),
+            Check(concat!($name, ": and again closes it, with nothing left"), menu_gone),
+        ]
+    };
+}
+/// The battery, the keyboard layout, who listens, do not disturb, and the menus of the bar.
+fn items() -> Vec<Do> {
+    let mut all = vec![
+        Round("items"),
+        Until(|s| !s.apps.apps.is_empty()),
+        Now(|s| {
+            as_made(s);
+            s.staged = true;
+            s.apps.apps.retain(|a| USUAL.contains(&a.name.as_str()));
+            s.sys.measure(false);
+            s.cpu.set(0.24);
+            s.memory.set(0.42);
+            s.wear(true);
+            s.whole.news.clear();
+            s.whole.now = None;
+            docked(s);
+        }),
+        Dress("dusk"),
+        Wait(1500),
+        Part("items"),
+        Check("a computer without a battery shows none", |s| !there(s, Id::Battery) && !there(s, Id::Tongue) && !there(s, Id::Listening)),
+        Now(has_items),
+        Wait(800),
+        Shot("i-01-bar"),
+        Check("with one it stands in the bar, and so do the layout and the dot", |s| [Id::Battery, Id::Tongue, Id::Listening].into_iter().all(|id| there(s, id))),
+        Check("its percent can be asked for", |s| {
+            s.set(Opt::Percent, 0);
+            s.prefs.percent
+        }),
+        Wait(700),
+        Shot("i-02-percent"),
+        Now(|s| battery(s, 40, true)),
+        Wait(500),
+        Shot("i-03-charging"),
+        Now(|s| battery(s, 87, true)),
+        Wait(300),
+        Shot("i-03-charging-full"),
+        Now(|s| battery(s, 16, false)),
+        Wait(300),
+        Check("at 16 % nothing is said", |s| s.whole.now.is_none()),
+        Now(|s| battery(s, 15, false)),
+        Wait(900),
+        Shot("i-04-low"),
+        Check("at 15 % it says that it runs low", |s| s.whole.now.as_ref().is_some_and(|n| n.0.source == items::RUNNING_LOW && n.0.title == "15 % left")),
+        Now(|s| {
+            s.whole.now = None;
+            battery(s, 14, false);
+        }),
+        Wait(300),
+        Check("and only once", |s| s.whole.now.is_none()),
+        Now(|s| battery(s, 5, false)),
+        Wait(900),
+        Check("and once more at 5 %", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title == "5 % left")),
+        Now(|s| {
+            s.whole.now = None;
+            s.settle();
+            battery(s, 64, false);
+        }),
+        Wait(700),
+        Now(|s| rest_over(s, Id::Battery)),
+        Wait(500),
+        Shot("i-05-tip-battery"),
+        Now(|s| rest_over(s, Id::Tongue)),
+        Wait(500),
+        Shot("i-05-tip-layout"),
+        Now(|s| s.event(Ev::Leave)),
+        Check("a click on the layout goes to the next", |s| s.poke(&Id::Tongue) && s.items.tongue == 2),
+        Wait(500),
+        Shot("i-06-next-layout"),
+        Now(|s| right_click(s, Id::Tongue)),
+        Wait(70),
+        Shot("i-07-layouts-mid"),
+        Wait(900),
+        Shot("i-07-layouts"),
+        Check("a right click lists them", |s| menu_out(s, Menu::Tongues) && menu_stands(s)),
+        Check("the arrows go through the list, and Enter takes one", |s| {
+            [0x28, 0x28, 0x28].into_iter().for_each(|k| key(s, k));
+            let third = s.menu.sel == Some(Row::Tongue(2));
+            key(s, ENTER);
+            third && s.items.tongue == 3 && !s.menu.up && s.open.is_none()
+        }),
+        Wait(700),
+        Check("and nothing is left of the list", menu_gone),
+        Part("menus"),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(70),
+        Shot("i-10-mark-mid"),
+        Wait(900),
+        Shot("i-10-mark"),
+        Check("a right click on the mark gives the menu", |s| menu_out(s, Menu::Mark) && menu_stands(s)),
+        Wait(300),
+        Check("standing open, nothing runs", |s| !s.restless()),
+        Now(|s| rest_over(s, Id::Row(Row::Bar(Deed::Devices)))),
+        Wait(500),
+        Shot("i-11-mark-pointed"),
+        Check("the pointer chooses a line, and the arrows go on from there", |s| {
+            key(s, 0x28);
+            s.menu.sel == Some(Row::Bar(Deed::Disks))
+        }),
+        Check("Enter does it and closes", |s| {
+            key(s, ENTER);
+            s.menu.done == Some(Deed::Disks) && !s.menu.up && s.open.is_none()
+        }),
+        Wait(700),
+        Check("nothing is left", menu_gone),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(700),
+        Check("Power opens the session screen", |s| s.poke(&Id::Row(Row::Bar(Deed::Power))) && s.open == Some(Panel::Session) && !s.menu.up),
+        Wait(900),
+        Shot("i-12-power"),
+        Now(|s| s.show(None)),
+        Wait(600),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(700),
+        Check("a click elsewhere closes it, and does what was clicked", |s| s.poke(&Id::Island) && s.open == Some(Panel::Home) && !s.menu.up),
+        Wait(900),
+        Now(|s| s.show(None)),
+        Wait(600),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(700),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(700),
+        Check("the same click again only closes it", menu_gone),
+        Now(|s| {
+            let at = bare(s);
+            click_at(s, at, Button::Right);
+        }),
+        Wait(70),
+        Shot("i-13-empty-mid"),
+        Wait(900),
+        Shot("i-13-empty"),
+        Check("an empty place of the bar has a menu of its own, where it was asked for", |s| {
+            let at = bare(s).0;
+            menu_out(s, Menu::Empty) && menu_stands(s) && (s.barmenu_box().cx() - at).abs() < 2.0
+        }),
+        Check("do not disturb can be turned on there", |s| s.poke(&Id::Row(Row::Bar(Deed::Quiet))) && s.prefs.quiet && !s.menu.up),
+        Wait(700),
+        Shot("i-14-quiet"),
+        Check("then the bell is crossed, and what comes waits without a word", |s| {
+            let before = s.whole.unseen;
+            s.message(Msg::Toast(Event::New(note(7, "Lunch on Sunday?", "I can bring the bread."))));
+            s.whole.now.is_none() && s.whole.unseen == before + 1 && there(s, Id::Status(Page::News))
+        }),
+        Now(|s| rest_over(s, Id::Status(Page::News))),
+        Wait(500),
+        Shot("i-14-quiet-tip"),
+        Now(|s| {
+            s.event(Ev::Leave);
+            s.quick(Page::News);
+        }),
+        Wait(900),
+        Shot("i-15-notifications"),
+        Check("do not disturb stands where the notifications are", |s| there(s, Id::Set(Opt::Quiet, 0)) && fits(s)),
+        Check("and can be turned off there", |s| set(s, Opt::Quiet, 0) && !s.prefs.quiet),
+        Wait(700),
+        Shot("i-15-notifications-off"),
+        Now(|s| s.quick(Page::Main)),
+        Wait(900),
+        Shot("i-16-quick"),
+        Check("quick settings say how long the battery lasts", |s| fits(s) && s.items.battery.is_some_and(|b| b.left.is_some())),
+        Now(|s| s.quick(Page::Bar)),
+        Wait(900),
+        Shot("i-17-settings-bar"),
+        Check("the page of the bar offers what there is", |s| {
+            there(s, Id::Set(Opt::Battery, 0)) && there(s, Id::Set(Opt::Language, 0)) && there(s, Id::Set(Opt::Listening, 0)) && fits(s)
+        }),
+        Now(|s| s.quick(Page::Notes)),
+        Wait(900),
+        Shot("i-18-settings-notes"),
+        Check("and that of notifications the quiet", |s| there(s, Id::Set(Opt::Quiet, 0)) && fits(s)),
+        Now(|s| s.quick(Page::Bar)),
+        Wait(900),
+        Check("each can be taken out of the bar", |s| set(s, Opt::Battery, 0) && set(s, Opt::Language, 0) && set(s, Opt::Listening, 0)),
+        Now(|s| s.show(None)),
+        Wait(900),
+        Check("and then it is not there", |s| !there(s, Id::Battery) && !there(s, Id::Tongue) && !there(s, Id::Listening)),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(300),
+        Now(|s| right_click(s, Id::Logo)),
+        Now(|s| {
+            s.set(Opt::Battery, 0);
+            s.set(Opt::Language, 0);
+            s.set(Opt::Listening, 0);
+        }),
+        Wait(900),
+        Check("turned around half way it goes back all the same", menu_gone),
+        Part("sides"),
+    ];
+    all.extend(sided!("left", 2, Side::Left));
+    all.extend(sided!("right", 3, Side::Right));
+    all.extend(sided!("bottom", 1, Side::Bottom));
+    all.extend(sided!("top", 0, Side::Top));
+    all.extend(vec![
+        // Light, and on glass.
+        Now(|s| lit(s, false)),
+        Wait(900),
+        Shot("i-light-0-bar"),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(900),
+        Shot("i-light-1-mark"),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| battery(s, 12, false)),
+        Wait(400),
+        Now(|s| {
+            s.whole.now = None;
+            s.settle();
+        }),
+        Wait(700),
+        Shot("i-light-2-low"),
+        Now(|s| right_click(s, Id::Tongue)),
+        Wait(900),
+        Shot("i-light-3-layouts"),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| {
+            lit(s, true);
+            battery(s, 64, false);
+            s.set(Opt::Material, 1);
+        }),
+        Wait(900),
+        Now(|s| {
+            let at = bare(s);
+            click_at(s, at, Button::Right);
+        }),
+        Wait(900),
+        Shot("i-glass-empty"),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        // Music as a liquid: the crests make way for the menu on either side of the pill.
+        Now(|s| {
+            s.set(Opt::Material, 0);
+            s.set(Opt::Music, 2);
+        }),
+        Music(true),
+        Wait(900),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(900),
+        Shot("i-liquid-mark"),
+        Now(|s| {
+            key(s, ESCAPE);
+            let at = (s.g.w * 0.68, s.bar() / 2.0);
+            click_at(s, at, Button::Right);
+        }),
+        Wait(900),
+        Shot("i-liquid-empty"),
+        Now(|s| key(s, ESCAPE)),
+        Music(false),
+        Wait(900),
+        // 1280 by 720.
+        Now(|s| {
+            as_made(s);
+            small_screen(s, true);
+        }),
+        Wait(700),
+        Shot("i-small-0-bar"),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(900),
+        Shot("i-small-1-mark"),
+        Check("on a small screen the menu fits", menu_stands),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| s.set(Opt::Side, 2)),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(700),
+        Shot("i-small-2-left"),
+        Now(|s| right_click(s, Id::Logo)),
+        Wait(900),
+        Shot("i-small-3-left-mark"),
+        Check("also out of an upright bar", menu_stands),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| {
+            small_screen(s, false);
+            as_made(s);
+            (s.items.battery, s.items.tongues, s.items.mic) = (None, vec![], vec![]);
+            s.settle();
+            s.touch();
+        }),
+        Until(|s| arrived(s, Side::Top)),
+        Wait(2500),
+        Check("at rest nothing runs", |s| !s.restless()),
     ]);
     all
 }
@@ -4277,7 +4660,7 @@ impl Tour {
         ];
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
-        steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()));
+        steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()).chain(items()));
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()

@@ -9,12 +9,13 @@ use crate::os::toast::{self, Toast};
 use crate::os::tray::{self, Click, Icon, Which};
 use crate::os::window::{self, Window};
 use crate::planner;
+use crate::shell::barmenu::{self, Kind};
 use crate::shell::{Id, Page, Panel, Shell};
 use crate::win::Button;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, VK_DOWN};
 
 /// So long it says that an icon will not answer.
 const READ: Duration = Duration::from_millis(5200);
@@ -94,7 +95,7 @@ impl Shell {
     /// Take over the keys. Without the taskbar gone they stay with Windows.
     pub fn begin_whole(&mut self) {
         if self.whole.on {
-            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks() });
+            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks(), tongue: self.tongues_shown() });
         }
     }
     pub fn end_whole(&mut self) {
@@ -170,7 +171,7 @@ impl Shell {
             return;
         }
         self.whole.unseen += 1;
-        if self.prefs.banners {
+        if self.prefs.banners && !self.prefs.quiet {
             self.whole.now = Some((t, Instant::now() + Duration::from_secs_f32(self.prefs.stays)));
         }
         self.settle();
@@ -187,6 +188,7 @@ impl Shell {
                 self.open_calendar(day.map(Date::numbered));
             }
             agenda::ADDED => self.open_calendar(None),
+            crate::shell::items::RUNNING_LOW => self.quick(Page::Main),
             planner::LISTED => {
                 if self.open != Some(Panel::Home) {
                     self.show(Some(Panel::Home));
@@ -270,6 +272,27 @@ impl Shell {
 
     pub fn on_key(&mut self, k: Key) {
         match k {
+            // What the keys did has not happened yet: a look in a moment, and another for a slow one.
+            Key::Tongue => {
+                self.look_soon(80);
+                return self.look_soon(450);
+            }
+            Key::Menu => {
+                self.unhide();
+                if self.open == Some(Panel::Bar) && self.menu.kind == Kind::Mark {
+                    self.show(None);
+                } else {
+                    self.bar_menu(Kind::Mark, barmenu::AT_MARK);
+                    // With the keys, a line is chosen from the start.
+                    self.barmenu_key(VK_DOWN);
+                }
+            }
+            Key::More(n) => {
+                if let Some(id) = self.tasks.get(n).map(|t| t.id.clone()) {
+                    self.dock_done(&id);
+                    self.launch(&id);
+                }
+            }
             Key::Overview => self.overview(),
             Key::Win | Key::Search => {
                 self.unhide();
