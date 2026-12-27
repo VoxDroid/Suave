@@ -55,6 +55,7 @@ as made. *Glass* is clear glass with round corners. *Ink* is dark, muted and tig
 | Sound | `sound` | The speaker | on, off | on |
 | Notifications | `bell` | The bell | on, off | on |
 | Battery | `battery` | The battery, on a computer that has one | on, off | on |
+| Usage percent | `load-percent` | How busy the processor is and how full the memory, in figures beside their rings | on, off | off |
 | Percent | `percent` | Its percent beside it | on, off | off |
 | Keyboard layout | `language` | The layout in use, where there are two or more. Click for the next, right click for the list | on, off | on |
 | Who listens | `mic` | A dot while a program uses the microphone or the camera, and its name when you point at it | on, off | on |

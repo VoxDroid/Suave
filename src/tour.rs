@@ -863,6 +863,7 @@ fn places() -> Vec<Do> {
         Check("a high bar holds everything in its middle", all_reachable),
         Now(|s| s.set(Opt::Side, 3)),
         Until(|s| arrived(s, Side::Right)),
+        Now(|s| s.set(Opt::LoadPercent, 0)),
         Wait(900),
         Shot("p-high-right"),
         Check("and upright", all_reachable),
@@ -873,6 +874,7 @@ fn places() -> Vec<Do> {
         }),
         Wait(900),
         Shot("p-low-right"),
+        Now(|s| s.set(Opt::LoadPercent, 0)),
         Now(|s| s.set(Opt::Side, 0)),
         Until(|s| arrived(s, Side::Top)),
         Wait(900),
@@ -1073,6 +1075,25 @@ fn items() -> Vec<Do> {
         }),
         Wait(700),
         Shot("i-02-percent"),
+        Check("so can those of the processor and the memory", |s| {
+            let before = s.rings;
+            s.set(Opt::LoadPercent, 0);
+            s.count([0.23, 1.0]);
+            s.prefs.load_percent && before > 0.0
+        }),
+        Wait(700),
+        Check("and each has room for its own", |s| {
+            let wide = |s: &mut Shell, words: &str| s.g.width(words, 12.5, 600);
+            wide(s, "88 %") <= 34.0 && wide(s, "100") <= 34.0
+        }),
+        Shot("i-02-usage"),
+        Check("a figure that changes is painted by itself", |s| {
+            s.count([0.24, 0.51]);
+            s.used == [24, 51] && s.ringing > 0
+        }),
+        Wait(700),
+        Shot("i-02-usage-next"),
+        Now(|s| s.set(Opt::LoadPercent, 0)),
         Now(|s| battery(s, 40, true)),
         Wait(500),
         Shot("i-03-charging"),

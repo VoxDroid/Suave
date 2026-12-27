@@ -489,6 +489,8 @@ pub struct Shell {
     pub called: HashMap<String, String>,
     pub cpu: Spring,
     pub memory: Spring,
+    /// The same two in whole percent, as they are said beside the rings.
+    pub used: [u8; 2],
     meter: load::Meter,
     /// When to ask about the load next.
     measure_at: Instant,
@@ -738,6 +740,7 @@ impl Shell {
             called: HashMap::new(),
             cpu: Spring::unit(0.0, RING),
             memory: Spring::unit(0.0, RING),
+            used: [0; 2],
             meter: load::Meter::default(),
             measure_at: Instant::now(),
             lent: false,
@@ -894,6 +897,9 @@ impl Shell {
             let (cpu, memory) = self.meter.sample();
             // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
             let step = |v: f32| (v * 40.0).round() / 40.0;
+            if !stale {
+                self.count([cpu, memory]);
+            }
             let cpu = if stale { self.cpu.goal } else { step(cpu) };
             self.load(cpu, step(memory));
         }
@@ -953,6 +959,16 @@ impl Shell {
     /// The load is only asked about while the rings are there to be seen.
     fn metered(&self) -> bool {
         self.sys.measuring() && !self.hidden_or_unseen()
+    }
+    /// The figures beside the rings. Only where one of them that is seen has changed is there anything to paint.
+    pub(crate) fn count(&mut self, parts: [f32; 2]) {
+        let used = parts.map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8);
+        let seen = [self.prefs.meters, self.prefs.memory];
+        let news = (0..2).any(|k| seen[k] && used[k] != self.used[k]);
+        self.used = used;
+        if news && self.prefs.load_percent {
+            (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
+        }
     }
     fn load(&mut self, cpu: f32, memory: f32) {
         let lent = self.lent && self.lends();

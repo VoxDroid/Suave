@@ -333,10 +333,23 @@ pub fn version_of(exe: &Path) -> Option<Version> {
         Some(Version([v.dwProductVersionMS >> 16, v.dwProductVersionMS & 0xFFFF, v.dwProductVersionLS >> 16]))
     }
 }
-const MOMENT: Duration = Duration::from_secs(2);
-/// Somebody still holds the file, or Windows could not ask about it just now.
-fn passes(error: i32) -> bool {
-    matches!(error, 5 | 32 | 4581)
+const MOMENT: Duration = Duration::from_millis(1500);
+const TRIES: usize = 8;
+/// Will it be the same however often one asks? That is so where somebody has decided it. Anything else may be gone in a moment: the file
+/// is only just written, and whoever guards this computer looks into it first and holds it until then.
+fn for_good(error: i32) -> bool {
+    matches!(error, 225 | 226 | 740 | 1260 | 4550..=4580 | 4582 | 4583)
+}
+fn patiently<T>(mut start: impl FnMut() -> Result<T, i32>, mut wait: impl FnMut()) -> Result<T, i32> {
+    let mut last = start();
+    for _ in 1..TRIES {
+        if !last.as_ref().is_err_and(|n| !for_good(*n)) {
+            break;
+        }
+        wait();
+        last = start();
+    }
+    last
 }
 /// Why Windows does not start a program, in words, and with the number, for that is what one can look for.
 fn refused(error: i32) -> &'static str {
@@ -366,15 +379,7 @@ pub fn install(mut checked: Checked, waits: bool) -> Result<Child, &'static str>
     };
     // Out of the job of the task that started us, where there is one, so that it outlives us.
     let once = || start(CREATE_NO_WINDOW.0 | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| start(CREATE_NO_WINDOW.0)).map_err(|e| e.raw_os_error().unwrap_or(0));
-    let mut child = once();
-    // A new file is looked at first by whoever guards this computer, and that can take a moment.
-    for _ in 0..3 {
-        if !child.as_ref().is_err_and(|n| passes(*n)) {
-            break;
-        }
-        std::thread::sleep(MOMENT);
-        child = once();
-    }
+    let child = patiently(once, || std::thread::sleep(MOMENT));
     let child = child.map_err(refused)?;
     checked.started = true;
     Ok(child)
@@ -721,10 +726,42 @@ mod tests {
             assert!(refused(n).starts_with("Smart App Control") && refused(n).contains(&n.to_string()), "{n}");
         }
         assert!(refused(225).contains("virus scanner") && refused(1260).contains("organisation") && refused(740).contains("740"));
-        // Only what may be gone in a moment is tried again.
-        assert!(passes(5) && passes(32) && passes(4581) && !passes(4580) && !passes(4551) && !passes(225));
         // All of it fits in the one line there is.
         assert!([0, 5, 32, 225, 740, 1260, 4580].into_iter().all(|n| refused(n).len() <= 70));
+    }
+    #[test]
+    fn a_file_that_is_still_looked_at_is_started_when_it_is_free() {
+        // Held for three tries, by the scanner or by anybody else.
+        for n in [5, 32, 1224, 4581] {
+            let (mut tries, mut waits) = (0, 0);
+            let how = patiently(
+                || {
+                    tries += 1;
+                    if tries > 3 {
+                        Ok(tries)
+                    } else {
+                        Err(n)
+                    }
+                },
+                || waits += 1,
+            );
+            assert_eq!((how, waits), (Ok(4), 3));
+        }
+        // What was decided is not asked again, and nothing is asked for ever.
+        for (n, most) in [(225, 1), (1260, 1), (4551, 1), (4580, 1), (32, TRIES)] {
+            let mut tries = 0;
+            assert_eq!(
+                patiently(
+                    || {
+                        tries += 1;
+                        Err::<(), _>(n)
+                    },
+                    || ()
+                ),
+                Err(n)
+            );
+            assert_eq!(tries, most);
+        }
     }
     #[test]
     #[ignore]

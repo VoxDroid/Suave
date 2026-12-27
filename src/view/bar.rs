@@ -566,7 +566,7 @@ impl Shell {
         let mut left = left;
         let rings = self.rings_shown();
         if rings > 0 {
-            let x = left - 8.0 - rings as f32 * 32.0;
+            let x = left - 4.0 - rings as f32 * 2.0 - self.rings_wide();
             left = x;
             self.rings = x;
             self.meters(x);
@@ -587,14 +587,39 @@ impl Shell {
         self.prefs.meters as usize + self.prefs.memory as usize
     }
     pub(super) fn rings_wide(&self) -> f32 {
-        self.rings_shown() as f32 * 30.0 + 4.0
+        self.rings_shown() as f32 * self.ring_step() + 4.0
+    }
+    /// From one ring to the next: with room for its figures beside it, or below it where the bar stands upright.
+    fn ring_step(&self) -> f32 {
+        match (self.prefs.load_percent, self.bar_at.upright()) {
+            (false, _) => 30.0,
+            (true, false) => 68.0,
+            (true, true) => 46.0,
+        }
+    }
+    /// How much it is, beside the ring whose seat begins at `a`. All of it is said in the same room, so that nothing in the bar moves.
+    fn figures(&mut self, a: f32, percent: u8) {
+        let ink = self.theme.text;
+        if self.bar_at.upright() {
+            let (x, y) = self.centre(a + 38.0);
+            self.g.text(&percent.to_string(), rect(x - 18.0, y - 7.5, 36.0, 15.0), 11.5, 600, ink, Centre);
+        } else {
+            let (x, y) = self.centre(a + 33.0);
+            let words = if percent < 100 { format!("{percent} %") } else { "100".into() };
+            self.g.text(&words, rect(x, y - 10.0, 34.0, 20.0), 12.5, 600, ink, Left);
+        }
     }
     pub(super) fn meters(&mut self, x: f32) {
         let (hot, _) = self.feel(&Id::Load);
         self.g.fill(self.seat(x, self.rings_wide(), self.lit(34.0)), 17.0, self.theme.raised.faint(hot));
-        let glyphs = [(self.prefs.meters, self.cpu.x, i::CHIP), (self.prefs.memory, self.memory.x, i::MEMORY)];
-        for (k, (_, v, glyph)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
-            self.gauge(self.centre(x + 17.0 + k as f32 * 30.0), v, glyph);
+        let [cpu, memory] = self.used;
+        let glyphs = [(self.prefs.meters, self.cpu.x, i::CHIP, cpu), (self.prefs.memory, self.memory.x, i::MEMORY, memory)];
+        for (k, (_, v, glyph, percent)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
+            let a = x + k as f32 * self.ring_step();
+            self.gauge(self.centre(a + 17.0), v, glyph);
+            if self.prefs.load_percent {
+                self.figures(a, percent);
+            }
         }
         self.inked = !self.lent;
     }
@@ -635,7 +660,7 @@ impl Shell {
         let speed = if glide && !self.still { RING * self.prefs.pace } else { 0.0 };
         let (x, k, accent) = (self.rings, self.g.scale, self.theme.accent);
         let all = [(self.prefs.meters, self.cpu.goal), (self.prefs.memory, self.memory.goal)];
-        let places = [self.centre(x + 17.0), self.centre(x + 47.0)];
+        let places = [self.centre(x + 17.0), self.centre(x + 17.0 + self.ring_step())];
         let Some(arcs) = &self.g.back.arcs else { return };
         let mut seat = 0;
         for (n, (shown, v)) in all.into_iter().enumerate() {

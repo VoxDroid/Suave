@@ -356,12 +356,17 @@ impl Shell {
             (Opt::Title, "Window title", q.title),
             (Opt::Meters, "Processor", q.meters),
             (Opt::Memory, "Memory", q.memory),
+        ];
+        if q.meters || q.memory {
+            all.push((Opt::LoadPercent, "Usage percent", q.load_percent));
+        }
+        all.extend([
             (Opt::Network, "Network", q.network),
             (Opt::Sound, "Sound", q.sound),
             (Opt::Bell, "Notifications", q.bell),
             (Opt::Date, "Date", q.date),
             (Opt::Listening, "Mic or camera", q.mic),
-        ];
+        ]);
         if self.items.tongues.len() > 1 {
             all.push((Opt::Language, "Language", q.language));
         }

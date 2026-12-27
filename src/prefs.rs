@@ -320,6 +320,8 @@ pub struct Prefs {
     /// How busy the processor is, in the bar.
     pub meters: bool,
     pub memory: bool,
+    /// Beside each of these two rings, how much it is in figures.
+    pub load_percent: bool,
     pub network: bool,
     pub sound: bool,
     pub bell: bool,
@@ -434,7 +436,7 @@ macro_rules! settings {
 }
 settings!(
     material "material", mode "mode", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
-    desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
+    desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
     glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
@@ -469,6 +471,7 @@ impl Default for Prefs {
             clock: Default::default(),
             meters: true,
             memory: true,
+            load_percent: false,
             network: true,
             sound: true,
             bell: true,
@@ -546,7 +549,7 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 47] = [
+pub const LOOK: [&str; 48] = [
     "material",
     "mode",
     "hue",
@@ -565,6 +568,7 @@ pub const LOOK: [&str; 47] = [
     "clock",
     "meters",
     "memory",
+    "load-percent",
     "network",
     "sound",
     "bell",
@@ -782,6 +786,7 @@ mod tests {
             network: false,
             battery: false,
             percent: true,
+            load_percent: true,
             quiet: true,
             snap_bar: true,
             ..Default::default()

@@ -6,7 +6,9 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 - **The lit button on islands** has real air around it and stands in the middle of the round end
 - The music goes with its island when that makes way for the settings, and no longer stays behind in the air
-- An update that Windows holds back is tried again, and when Smart App Control or a virus scanner blocks it, that is what is said
+- **Silk** is smooth from end to end: no blocks, no steps, and it runs out to fine tips
+- **Usage percent**: the processor and the memory can say how much it is beside their rings (Settings > Bar)
+- Updating from the settings waits while Windows still looks into the new file, instead of giving up at once, and says what blocks it if something does
 
 ## 0.3.4
 

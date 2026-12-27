@@ -251,7 +251,8 @@ impl Made {
 
     /// From one stretch of a flowing line to the next: as many however long it is.
     fn stretch(&self) -> f32 {
-        let (least, many) = (7.0, 24.0);
+        // A veil swells slowly, so its own can be a little longer: each costs something at every step of the music.
+        let (least, many) = if self.form == Form::Silk { (8.0, 20.0) } else { (7.0, 24.0) };
         (least * self.scale).round().max((self.long as f32 / many).ceil()).max(2.0)
     }
     /// How much of its room a look takes.
@@ -266,6 +267,20 @@ impl Made {
     fn tide(&self) -> (f32, f32) {
         let air = (4.0 * self.scale).ceil();
         (air, air + self.deep as f32)
+    }
+    /// Where in the sheet the picture of a veil has its middle, and half its height. From one height to the next they get lower by a
+    /// quarter. Asked for one more than there is of the last, the first number is where all of them end.
+    fn veil(&self, veil: usize, height: usize) -> (f32, f32) {
+        let full = (self.deep as f32 / 2.0 - 1.0).max(1.0);
+        let half = |h: usize| (full * 0.76_f32.powi(h as i32)).max(1.0);
+        let row = |h: usize| (half(h) * 2.0 + VEIL_AIR).ceil();
+        let before: f32 = (0..height).map(row).sum();
+        let all: f32 = (0..HEIGHTS).map(row).sum();
+        let top = all * veil as f32 + before;
+        if height >= HEIGHTS {
+            return (top, 0.0);
+        }
+        ((top + row(height) / 2.0).floor(), half(height))
     }
     /// Beads: how large the picture of one is, with its halo.
     fn bead(&self) -> f32 {
@@ -327,30 +342,39 @@ impl Made {
                 }
             }
             Form::Silk => {
-                // One veil under the other, each a little longer than its wave, so that a stretch can begin anywhere in it.
+                // Each veil in several heights, for a line that is pressed flat falls into steps: what is seen is always taken from the
+                // one that is hardly larger, and in all of them the lines are as soft and as wide.
                 let waves = self.waves();
                 let more = self.stretch() + 2.0;
-                // With air between them, or the rim of one would be seen at the edge of another.
-                let row = deep + VEIL_AIR;
-                s.sized((waves[0] + more) as usize, (row * VEILS as f32) as usize);
-                let half = deep / 2.0 - 1.0;
+                s.sized((waves[0] + more) as usize, self.veil(VEILS - 1, HEIGHTS).0 as usize);
                 for (j, wave) in waves.into_iter().enumerate() {
                     let ink = self.tone(j as f32 / (VEILS - 1) as f32);
-                    let mid = row * (j as f32 + 0.5);
-                    for u in 0..((wave + more) as usize).min(s.long) {
-                        let x = (u as f32 + 0.5) / wave * std::f32::consts::TAU;
-                        // It hangs between two threads that cross, and so it seems to turn.
-                        let one = (0.80 * x.sin() + 0.20 * (2.0 * x + 0.9).sin()) * half;
-                        let two = (0.52 * (x + 2.2).sin() - 0.16 * (2.0 * x).sin()) * half;
-                        let (top, low) = (one.min(two), one.max(two));
-                        for v in 0..self.deep {
-                            let y = v as f32 + 0.5 - deep / 2.0;
-                            let body = smooth((y - top) / (2.6 * k) + 0.5) * smooth((low - y) / (2.6 * k) + 0.5);
-                            // Full at the first thread, and thinner towards the other.
-                            let far = ((y - one).abs() / (two - one).abs().max(1.0)).min(1.0);
-                            let thread = |at: f32, wide: f32| (1.0 - (y - at).abs() / wide).max(0.0);
-                            let a = (body * (0.72 - 0.60 * far)).max(thread(one, 2.8 * k) * 0.95).max(thread(two, 2.4 * k) * 0.30);
-                            s.put(u, (mid - deep / 2.0) as usize + v, ink, a);
+                    for h in 0..HEIGHTS {
+                        let (mid, half) = self.veil(j, h);
+                        for u in 0..((wave + more) as usize).min(s.long) {
+                            let turn = std::f32::consts::TAU / wave;
+                            let x = (u as f32 + 0.5) * turn;
+                            // It hangs between two threads that cross, and so it seems to turn.
+                            let one = (0.80 * x.sin() + 0.20 * (2.0 * x + 0.9).sin()) * half;
+                            let two = (0.52 * (x + 2.2).sin() - 0.16 * (2.0 * x).sin()) * half;
+                            // Where a thread is steep it is wider up and down, or it would grow thin there.
+                            let steep = |slope: f32| (1.0 + (slope * turn * half).powi(2)).sqrt();
+                            let steep_one = steep(0.80 * x.cos() + 0.40 * (2.0 * x + 0.9).cos());
+                            let steep_two = steep(0.52 * (x + 2.2).cos() - 0.32 * (2.0 * x).cos());
+                            let (top, low) = (one.min(two), one.max(two));
+                            let reach = half + VEIL_AIR / 2.0;
+                            for v in (mid - reach).max(0.0) as usize..((mid + reach) as usize).min(s.deep) {
+                                let y = v as f32 + 0.5 - mid;
+                                let edge = 2.0 * k;
+                                let body = smooth((y - top) / edge + 0.5) * smooth((low - y) / edge + 0.5);
+                                // Full at the first thread, and thinner towards the other.
+                                let far = ((y - one).abs() / (two - one).abs().max(1.0)).min(1.0);
+                                let thread = |at: f32, wide: f32| smooth(1.0 - (y - at).abs() / wide);
+                                let line = (thread(one, 2.1 * k * steep_one) * 0.95).max(thread(two, 1.9 * k * steep_two) * 0.34);
+                                let a = body * (0.66 - 0.54 * far);
+                                // The one lies on the other as light does, so that there is no seam between them.
+                                s.put(u, v, ink, a + line * (1.0 - a));
+                            }
                         }
                     }
                 }
@@ -493,26 +517,38 @@ impl Made {
                 let many = (long / step).ceil() as usize;
                 let mid = deep / 2.0;
                 let run = heard.phase / std::f32::consts::TAU;
-                let row = deep + VEIL_AIR;
+                let whole = together(heard.levels, 0.0, 1.0);
                 for (j, wave) in self.waves().into_iter().enumerate() {
                     let part = j as f32 / VEILS as f32;
-                    let loud = together(heard.levels, part, part + 1.0 / VEILS as f32);
-                    // Thin where it leaves the pill, full on its way, and drawn out to a point.
+                    // Its own part of the music, and some of all of it: one that hears nothing would lie there as a stripe.
+                    let loud = 0.65 * together(heard.levels, part, part + 1.0 / VEILS as f32) + 0.35 * whole;
+                    // Thin where it leaves the pill, full on its way, and drawn out to a point: its shape alone ends it. Were it to
+                    // fade, each stretch would be seen as a block a little paler than the last.
                     let half = |u: f32| {
                         let u = u / long;
-                        let body = smooth(u / 0.24 + 0.05) * smooth((1.0 - u) / 0.70);
+                        let body = smooth(u / 0.36) * smooth((1.0 - u) / 0.80);
                         let near = 0.80 + 0.6 * flowing(heard.levels, u);
-                        ((0.16 + 1.10 * loud * near) * body * self.much()).min(1.0) * mid + 0.8
+                        ((0.26 + 1.05 * loud * near) * body * self.much()).min(1.0) * mid + 0.02
                     };
                     // Outwards, by whole waves for each turn, or it would jump when the turn begins again.
                     let from = (1.0 - (run * [1.0, 2.0, 1.0][j]).fract()) * wave;
-                    out.extend((0..many).map(|i| {
-                        let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
+                    // Towards both ends it fades, and there the stretches are so narrow that nobody sees them.
+                    let parts = |i: usize| if i < FADES || i + FADES >= many { NARROW } else { 1 };
+                    out.extend((0..many).flat_map(|i| (0..parts(i)).map(move |p| (i, p))).map(|(i, p)| {
+                        let (start, end) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
+                        let at = |p: usize| start + ((end - start) * p as f32 / parts(i) as f32).round();
+                        let (a, b) = (at(p), if p + 1 == parts(i) { end } else { at(p + 1) });
                         let l = (from + a) % wave;
-                        let map = slant((l, l + b - a), (a, b), (row * (j as f32 + 0.5), mid), mid, (half(a), half(b)));
+                        let ends = (half(a), half(b));
+                        // The lowest picture that is still as high as this has to be.
+                        let h = (0..HEIGHTS).rev().find(|h| self.veil(j, *h).1 >= ends.0.max(ends.1)).unwrap_or(0);
+                        let (centre, high) = self.veil(j, h);
+                        let reach = high + VEIL_AIR / 2.0 - 0.5;
+                        let map = slant((l, l + b - a), (a, b), (centre, mid), high, ends);
                         let far = (a + b) / 2.0 / long;
-                        let ends = smooth(far * 9.0 + 0.15) * smooth((1.0 - far) * 2.4);
-                        piece([l, row * (j as f32 + 0.5) - mid, l + b - a, row * (j as f32 + 0.5) + mid], 0.0, map, smooth(shown * 2.0 - far) * ends * [0.95, 0.85, 0.8][j])
+                        let near = |u: f32| smooth(u * long / (FADES as f32 * step));
+                        let seen = near(far) * near(1.0 - far);
+                        piece([l, centre - reach, l + b - a, centre + reach], 0.0, map, smooth(shown * 2.0 - far) * seen * [0.95, 0.88, 0.84][j])
                     }));
                 }
             }
@@ -662,7 +698,13 @@ pub fn compose(sheet: &Strip, pieces: &[Sprite], long: usize, deep: usize, out: 
 
 /// How many veils there are, and lights.
 const VEILS: usize = 3;
-const VEIL_AIR: f32 = 6.0;
+/// Above and below each picture of a veil together, for its lines are wider than where they are.
+const VEIL_AIR: f32 = 8.0;
+/// How many stretches at each end of a veil it takes to come out of nothing, and in how many parts each of them is cut.
+const FADES: usize = 2;
+const NARROW: usize = 3;
+/// In how many heights each is there.
+const HEIGHTS: usize = 8;
 /// How large the picture of a light is.
 const LIGHT: usize = 64;
 
