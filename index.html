@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Suave, a liquid shell for Windows 11</title>
+<meta name="description" content="Suave takes the place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab on Windows 11. One program of 1.9 MB, free under the GPL.">
+<link rel="canonical" href="https://voxdroid.github.io/Suave/">
+<meta name="theme-color" content="#1c1210">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Suave">
+<meta property="og:url" content="https://voxdroid.github.io/Suave/">
+<meta property="og:title" content="Suave, a liquid shell for Windows 11">
+<meta property="og:description" content="Taskbar, Start, dock and desktops in one program of 1.9 MB.">
+<meta property="og:image" content="https://voxdroid.github.io/Suave/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Suave: the home panel flowing out of the bar over an evening in the dunes">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Suave, a liquid shell for Windows 11">
+<meta name="twitter:description" content="Taskbar, Start, dock and desktops in one program of 1.9 MB.">
+<meta name="twitter:image" content="https://voxdroid.github.io/Suave/social-preview.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<script src="boot.js"></script>
+<script src="liquid.js" defer></script>
+<script src="app.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Suave",
+  "description": "A liquid shell for Windows 11 that takes the place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab.",
+  "applicationCategory": "DesktopEnhancementApplication",
+  "operatingSystem": "Windows 11",
+  "processorRequirements": "x64",
+  "softwareVersion": "0.2.0",
+  "url": "https://voxdroid.github.io/Suave/",
+  "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "author": { "@type": "Person", "name": "VoxDroid", "url": "https://github.com/VoxDroid" },
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+</head>
+<body>
+
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-mark" viewBox="0 0 100 100"><path d="M15.5 37.2C15.5 23.3 24.5 15.5 40.5 15.5H74.1C79 15.5 83 19.3 83 23.9S79 32.4 74.1 32.5L40.9 33.2C38.7 33.3 37 35 37 37.2S38.7 41.1 40.9 41.1H59.5C75.5 41.1 84.5 48.9 84.5 62.8S75.5 84.5 59.5 84.5H25.9C21 84.5 17 80.7 17 76.1S21 67.6 25.9 67.5L59.1 66.8C61.3 66.7 63 65 63 62.8S61.3 58.9 59.1 58.9H40.5C24.5 58.9 15.5 51.1 15.5 37.2Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></symbol>
+  <symbol id="i-shape" viewBox="0 0 24 24"><path d="M3 6h4c2 0 1 6 3 6h4c2 0 1-6 3-6h4v13H3z"/></symbol>
+  <symbol id="i-light" viewBox="0 0 24 24"><path d="M4 20C4 10 11 4 20 4c0 9-6 16-16 16zM4 20l9-9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-4.5"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.200-1.5 2.4"/><path d="M12 18.500v.1"/><circle cx="12" cy="12" r="9.500"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 8h9M18 8h3M3 16h3M12 16h9"/><circle cx="15" cy="8" r="2.6"/><circle cx="9" cy="16" r="2.6"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-dock" viewBox="0 0 24 24"><rect x="3" y="14" width="18" height="6" rx="3"/><path d="M7 17h.1M12 17h.1M17 17h.1"/></symbol>
+  <symbol id="i-desks" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="7" rx="2"/><rect x="8" y="13" width="8" height="7" rx="2"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.1M11 10h.1M15 10h.1M8 14h8"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-sum" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8.500 7.500h7M9 13h.1M12 13h.1M15 13h.1M9 17h.1M12 17h.1M15 17h.1"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar">
+  <button class="mark onlyjs" type="button" id="mark" aria-label="Search this page" aria-haspopup="dialog" aria-expanded="false" aria-controls="start"><svg aria-hidden="true"><use href="#i-mark"/></svg></button>
+
+  <nav class="dots" aria-label="Sections">
+    <a href="#top" data-sec="top"><span>Start</span></a>
+    <a href="#shape" data-sec="shape"><span>The parts</span></a>
+    <a href="#light" data-sec="light"><span>Light</span></a>
+    <a href="#safe" data-sec="safe"><span>Your taskbar</span></a>
+    <a href="#questions" data-sec="questions"><span>Questions</span></a>
+    <a href="#next" data-sec="next"><span>What comes next</span></a>
+  </nav>
+
+  <span class="title onlyjs" id="title" aria-hidden="true">Suave</span>
+
+  <button class="pill onlyjs" type="button" id="pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="home"><b id="time">12:00</b> <span id="date">today</span><span class="sr">, open the home panel</span></button>
+
+  <div class="panel home" id="home" role="dialog" aria-label="Home panel, a demonstration" inert>
+    <div class="inner" id="home-inner">
+      <div class="cover" role="img" aria-label="A made-up cover: violet dunes"></div>
+      <div class="player">
+        <p class="song">A quiet place to land</p>
+        <p class="artist">Low Tide</p>
+        <div class="spectrum" id="spectrum" aria-hidden="true"></div>
+        <svg class="wave" id="wave" viewBox="0 0 220 14" preserveAspectRatio="none" aria-hidden="true"><path class="rest"/><path class="done"/><rect class="knob" y="0" width="4" height="14" rx="2"/></svg>
+        <p class="times"><span id="at">1:25</span><span>3:34</span></p>
+        <div class="controls">
+          <button type="button" id="prev" aria-label="Back to the start of the made-up song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+          <button type="button" id="play" class="play" aria-label="Pause the made-up music" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pause" d="M7 5h4v14H7zM13 5h4v14h-4z"/><path class="go" d="M8 5v14l11-7z"/></svg></button>
+          <button type="button" id="forth" aria-label="Skip ahead in the made-up song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5l11 7-11 7z"/></svg></button>
+        </div>
+        <p class="note">Made-up music: nothing is played.</p>
+      </div>
+      <div class="month">
+        <div class="monthhead">
+          <p id="monthname" aria-live="polite">Month</p>
+          <button type="button" id="before" aria-label="The month before">&#8249;</button>
+          <button type="button" id="after" aria-label="The month after">&#8250;</button>
+        </div>
+        <table id="calendar"><thead><tr><th scope="col" abbr="Sunday">S</th><th scope="col" abbr="Monday">M</th><th scope="col" abbr="Tuesday">T</th><th scope="col" abbr="Wednesday">W</th><th scope="col" abbr="Thursday">T</th><th scope="col" abbr="Friday">F</th><th scope="col" abbr="Saturday">S</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+
+  <div class="status">
+    <a class="seat" href="https://github.com/VoxDroid/Suave" aria-label="Source on GitHub"><svg class="line" aria-hidden="true"><use href="#i-code"/></svg></a>
+    <button class="seat onlyjs" type="button" id="sliders" aria-label="Quick settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="quick"><svg class="line" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+  </div>
+
+  <div class="panel quick" id="quick" role="dialog" aria-label="Quick settings of this page" inert>
+    <div class="inner" id="quick-inner">
+      <p class="group" id="l-wall">Wallpaper</p>
+      <div class="walls" role="radiogroup" aria-labelledby="l-wall">
+        <button type="button" role="radio" data-set="wall" data-value="dusk" aria-label="Dusk"><img src="img/thumb-dusk.webp" width="168" height="100" alt="" loading="lazy"></button>
+        <button type="button" role="radio" data-set="wall" data-value="tide" aria-label="Tide"><img src="img/thumb-tide.webp" width="168" height="100" alt="" loading="lazy"></button>
+        <button type="button" role="radio" data-set="wall" data-value="moss" aria-label="Moss"><img src="img/thumb-moss.webp" width="168" height="100" alt="" loading="lazy"></button>
+        <button type="button" role="radio" data-set="wall" data-value="iris" aria-label="Iris"><img src="img/thumb-iris.webp" width="168" height="100" alt="" loading="lazy"></button>
+      </div>
+      <p class="group" id="l-mode">Dark or light</p>
+      <div class="seg" role="radiogroup" aria-labelledby="l-mode">
+        <button type="button" role="radio" data-set="mode" data-value="system">System</button>
+        <button type="button" role="radio" data-set="mode" data-value="dark">Dark</button>
+        <button type="button" role="radio" data-set="mode" data-value="light">Light</button>
+      </div>
+      <p class="group" id="l-material">Material</p>
+      <div class="seg" role="radiogroup" aria-labelledby="l-material">
+        <button type="button" role="radio" data-set="material" data-value="solid">Solid</button>
+        <button type="button" role="radio" data-set="material" data-value="glass">Glass</button>
+      </div>
+      <p class="note">As in Suave, every colour comes from the wallpaper.</p>
+    </div>
+  </div>
+</header>
+
+<div class="frame onlyjs" id="frame" aria-hidden="true">
+  <div class="frost" id="frost"></div>
+  <svg id="frame-svg">
+    <path class="shade s1"/><path class="shade s2"/><path class="shade s3"/>
+    <path class="body" fill-rule="evenodd"/>
+    <path class="rim"/>
+  </svg>
+</div>
+
+<main id="main">
+
+<section class="hero" id="top" data-title="Suave">
+  <img class="wall" id="wall" src="img/wall-dusk.webp" srcset="img/wall-dusk-s.webp 960w, img/wall-dusk.webp 1920w" sizes="100vw" width="1920" height="1080" alt="" fetchpriority="high">
+  <svg class="slabshape onlyjs" id="slabshape" aria-hidden="true"><path class="shade s1"/><path class="shade s2"/><path class="shade s3"/><path class="body" fill-rule="evenodd"/></svg>
+  <div class="slab" id="slab">
+    <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path class="tile" d="M0 33C0 11.9 11.9 0 33 0H67C88.1 0 100 11.9 100 33V67C100 88.1 88.1 100 67 100H33C11.9 100 0 88.1 0 67Z"/><use href="#i-mark"/></svg>Suave</h1>
+    <p class="lead">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab.</p>
+    <div class="install">
+      <p class="label" id="l-install">Paste this into PowerShell</p>
+      <div class="cmd">
+        <code id="cmd-install" tabindex="0">irm https://raw.githubusercontent.com/VoxDroid/Suave/main/install.ps1 | iex</code>
+        <button type="button" class="copy onlyjs" data-copy="cmd-install" aria-describedby="l-install"><svg class="line" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
+      </div>
+      <details class="undo">
+        <summary>How to undo it</summary>
+        <p>Run the same line again and press R: Windows is as it was. Or remove it with its own line, which keeps your settings:</p>
+        <div class="cmd">
+          <code id="cmd-remove" tabindex="0">irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex</code>
+          <button type="button" class="copy onlyjs" data-copy="cmd-remove"><svg class="line" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
+        </div>
+      </details>
+    </div>
+    <p class="needs">Windows 11 on x64, no administrator rights. It says what it will do and asks before it changes anything.
+      <strong>Version 0.2.0 is early:</strong> it is not signed, and it has been tested with one screen.</p>
+    <p class="hint onlyjs">This page is built the same way. Choose the time in the bar, or press <kbd>/</kbd> to search.</p>
+  </div>
+</section>
+
+<section class="block shape" id="shape" data-title="One shape">
+  <div class="head">
+    <h2>One shape around your screen</h2>
+    <p>The bar, the dock and every panel are one outline. A panel is not a window that pops up: the edge of the screen swells until there is room for it, and flows back when you are done.</p>
+  </div>
+  <figure class="film">
+    <div class="frames" id="frames"><img src="img/shape.webp" width="960" height="4080" loading="lazy" decoding="async" alt="The home panel with music and a calendar, grown out of the bar"></div>
+    <figcaption>
+      <span class="scrub onlyjs">
+        <button type="button" id="film-play">Open and close</button>
+        <label><span class="sr">How far the panel is open</span><input type="range" id="film-at" min="0" max="11" step="1" value="11"></label>
+      </span>
+      <span>Pictures of Suave itself. The container leads, the contents follow, and nothing bounces.</span>
+    </figcaption>
+  </figure>
+  <div class="pair uneven">
+    <figure>
+      <img src="img/quick.webp" width="680" height="600" loading="lazy" decoding="async" alt="Quick settings flowing out of the right end of the bar, with network, volume and four wallpapers">
+      <figcaption><b>Quick settings.</b> Network, Bluetooth, dark mode, keep awake, volume, brightness (external screens too) and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for every program.</figcaption>
+    </figure>
+    <figure>
+      <img src="img/news.webp" width="680" height="600" loading="lazy" decoding="async" alt="Three notifications in a list below the bar">
+      <figcaption><b>Notifications.</b> They hang from the bar for a moment and wait in a list. Your &#8220;do not disturb&#8221; and the choices you made for single apps still count.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="block side" id="search" data-title="Search">
+  <div class="words">
+    <h2>Search from the edge</h2>
+    <p>Press <kbd>Win</kbd> or <kbd>Alt</kbd>+<kbd>Space</kbd>. Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials.</p>
+    <p>It knows the list and the timer too: <code>timer 10</code>, <code>10 min</code>, <code>todo buy milk</code>. Files come from the index Windows keeps anyway.</p>
+  </div>
+  <div class="shots">
+    <figure>
+      <img src="img/apps.webp" width="960" height="480" loading="lazy" decoding="async" alt="The search open at the bottom of the screen as a grid of apps, with a button to pin one to the dock">
+      <figcaption>A right click on an app offers to pin it to the dock.</figcaption>
+    </figure>
+    <figure class="narrow">
+      <img src="img/sum.webp" width="960" height="440" loading="lazy" decoding="async" alt="The sum (12+3)*8/2.5 typed into the search field, with the answer 48 above it">
+      <figcaption>A sum is answered while you type.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="panel" data-title="Home panel">
+  <figure class="big">
+    <img src="img/home.webp" width="900" height="320" loading="lazy" decoding="async" alt="The home panel: cover, spectrum and controls of a song, and a month beside them">
+  </figure>
+  <div class="split">
+    <h2>Music, a month, a list and a timer</h2>
+    <div>
+      <p>Choose the time in the bar. What plays is there with its cover and a spectrum, and the month beside it. Two tabs hold a to-do list you fill by typing, and a timer with a stopwatch.</p>
+      <p>What your computer plays also moves in the bar, beside the clock or as a liquid along the edge. A running timer counts there, and at its end rings at most three times.</p>
+    </div>
+  </div>
+  <div class="pair">
+    <figure>
+      <img src="img/todo.webp" width="900" height="320" loading="lazy" decoding="async" alt="The home panel with a to-do list of four tasks">
+      <figcaption>Type to add a task, tick it, pull it into place.</figcaption>
+    </figure>
+    <figure>
+      <img src="img/timer.webp" width="900" height="320" loading="lazy" decoding="async" alt="The home panel with a timer at 14 minutes 58 seconds">
+      <figcaption>The time that is left stands beside the clock.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="block side flip" id="docked" data-title="Dock">
+  <div class="words">
+    <h2>A dock that does what a taskbar does</h2>
+    <p>Rest on an app to see its windows live. Right click for its recent files, a new window, pin or close. Pull icons to another place.</p>
+    <p>The pins are Suave&#8217;s own, taken from those of Windows the first time. An app that flashes for attention is marked on its icon.</p>
+    <p>All icons of the notification area are there too, the hidden ones as well, with the clicks and menus of their own programs.</p>
+  </div>
+  <div class="shots stack">
+    <figure>
+      <img src="img/previews.webp" width="760" height="310" loading="lazy" decoding="async" alt="Two window cards, Pictures and Downloads, swelling out of the dock">
+      <figcaption>Each card is a live picture of a window. These ones stand empty, made for this picture.</figcaption>
+    </figure>
+    <figure class="narrow">
+      <img src="img/menu.webp" width="480" height="576" loading="lazy" decoding="async" alt="The menu of File Explorer: recent files, open windows, new window, run as administrator, unpin and close">
+    </figure>
+  </div>
+</section>
+
+<section class="block desktops" id="desktops" data-title="All desktops">
+  <figure class="big">
+    <img src="img/desktops.webp" width="1440" height="777" loading="lazy" decoding="async" alt="Four desktops side by side, one of them chosen, and a button for a new one">
+    <figcaption>The windows here are empty ones made for the picture; on your screen they are live.</figcaption>
+  </figure>
+  <div class="split">
+    <h2>All desktops at once</h2>
+    <div>
+      <p><kbd>Win</kbd>+<kbd>Tab</kbd>, or a right click on the dots in the bar. Go to one, pull a window to another, close one, add or remove a desktop.</p>
+      <p>Between desktops the windows glide while the wallpaper and the bar stand still. This uses calls that Windows does not document; if a new Windows changes them, Suave leaves the change to Windows.</p>
+    </div>
+  </div>
+</section>
+
+<section class="block side" id="yours" data-title="Make it yours">
+  <div class="words">
+    <h2>Make it yours</h2>
+    <p>Behind the gear: any colour or the one of your wallpaper, dark or light, solid or clear glass, round or tight corners, what stands in the bar, the dock and the search.</p>
+    <p>Four looks are one click away, and yours can be saved.</p>
+    <div class="seg looks onlyjs" role="radiogroup" aria-label="Picture of a look">
+      <button type="button" role="radio" aria-checked="true" data-look="suave">Suave</button>
+      <button type="button" role="radio" aria-checked="false" data-look="glass">Glass</button>
+      <button type="button" role="radio" aria-checked="false" data-look="ink">Ink</button>
+      <button type="button" role="radio" aria-checked="false" data-look="bloom">Bloom</button>
+    </div>
+  </div>
+  <div class="shots">
+    <figure>
+      <img id="look" src="img/look-suave.webp" width="960" height="800" loading="lazy" decoding="async" alt="The settings of Suave, page Look, in the look called Suave">
+    </figure>
+  </div>
+</section>
+
+<section class="block keys" id="keys" data-title="Shortcuts">
+  <h2>Shortcuts</h2>
+    <figure class="sheet">
+      <img src="img/keys.webp" width="1360" height="840" loading="lazy" decoding="async" alt="The shortcut sheet of Suave, grown out of the bar, with three columns of keys and a search field">
+      <figcaption>If another program has <kbd>Alt</kbd>+<kbd>Space</kbd>, it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>.</figcaption>
+    </figure>
+    <table class="shortcuts">
+      <tbody>
+        <tr><th scope="row"><kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd>, <kbd>Alt</kbd>+<kbd>Space</kbd></th><td>Search</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>A</kbd>, <kbd>Win</kbd>+<kbd>N</kbd></th><td>Quick settings, notifications</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd></th><td>The apps in the dock</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>/</kbd></th><td>Every shortcut, of Suave and of Windows; type to find one</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>&#8592;</kbd> <kbd>&#8594;</kbd></th><td>The next desktop</td></tr>
+        <tr><th scope="row"><kbd>Win</kbd>+<kbd>Tab</kbd></th><td>All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches</td></tr>
+        <tr><th scope="row"><kbd>Alt</kbd>+<kbd>Tab</kbd></th><td>Choose a window; then arrows, <kbd>Del</kbd> to close it, <kbd>Esc</kbd> to change nothing</td></tr>
+      </tbody>
+    </table>
+  <dl class="also">
+    <div><dt>Alt+Tab</dt><dd>Large icons. A quick press changes the window without showing anything.</dd></div>
+    <div><dt>Session screen</dt><dd>Behind the power button: lock, sleep, sign out, hibernate, restart, shut down, with a second press for what ends the session. It says which programs mark unsaved work in their title or ask Windows to wait.</dd></div>
+    <div><dt>Colour picker</dt><dd>In quick settings: a loupe follows the pointer on every screen, and a click copies the pixel as <code>#RRGGBB</code>.</dd></div>
+    <div><dt>Updates</dt><dd>From the About page or <code>suave.exe --update</code>. What is fetched is checked against the SHA-256 of the release before it is started.</dd></div>
+  </dl>
+</section>
+
+<section class="block light" id="light" data-title="Light">
+  <div class="head">
+    <h2>Light</h2>
+    <p>Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 &#215; 1080 at 180 Hz. One computer and one screen: yours will differ. No browser engine, no service, no account.</p>
+  </div>
+  <dl class="numbers">
+    <div class="n1"><dt>1.9 MB</dt><dd>The program, one file.</dd></div>
+    <div class="n2"><dt>4 MB</dt><dd>Memory in use at rest. 10 to 20 MB while music plays, up to 100 MB with everything open.</dd></div>
+    <div class="n3"><dt>0.1 %</dt><dd>About this much of one processor core while nothing happens, most of it a thread of the graphics driver.</dd></div>
+    <div class="n4"><dt>1 %</dt><dd>A little over this much of one core while music plays in the bar, with the listening.</dd></div>
+    <div class="n5"><dt>180</dt><dd>Pictures a second while things move. The work for one takes 1 to 3 of the 5.6 ms there are.</dd></div>
+    <div class="n6"><dt>60 to 80 MB</dt><dd>Memory reserved, most of it by the graphics driver.</dd></div>
+    <div class="n7"><dt>1 MB</dt><dd>The guard that watches.</dd></div>
+  </dl>
+  <p class="quiet">To time every picture on your own computer: build with <code>cargo build --release --features tour</code> and run <code>suave.exe --tour &lt;folder&gt;</code>, which writes down how long each one took.</p>
+</section>
+
+<section class="block safe" id="safe" data-title="Your taskbar">
+  <div class="head">
+    <h2>Your taskbar always comes back</h2>
+    <p>A shell that takes something from Windows has to be able to give it back, also when it fails.</p>
+  </div>
+  <ol class="chain">
+    <li><b>Written down first.</b> What the taskbar was like is saved before it is hidden.</li>
+    <li><b>A guard watches.</b> A second, tiny copy of Suave only watches. If Suave falls over, it is back within a second. The third time within two minutes, the guard gives you the taskbar of Windows back instead.</li>
+    <li><b>One line removes it.</b> The same line that installs it can remove it, or run the line for removal. You are asked for no administrator rights.</li>
+    <li><b>No file of Windows is changed.</b> Nothing is loaded into other programs, and only your own account is touched. Suave starts when you sign in; in safe mode it does not.</li>
+    <li><b>Do not disturb, borrowed.</b> While Suave shows your notifications, the settings of Windows say that &#8220;do not disturb&#8221; is on. That keeps its own banners away, and it is as you had it as soon as Suave ends.</li>
+  </ol>
+  <div class="net">
+    <h3>What goes over the network</h3>
+    <p>By itself Suave sends nothing. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.</p>
+    <p>The to-do list is a small file, <code>todo.txt</code>, beside the settings in <code>%LOCALAPPDATA%\Suave</code>. There is no account.</p>
+    <p>An update is fetched over https from GitHub and compared with the SHA-256 of its release. Suave is not signed, so this trusts whoever can publish a release.</p>
+  </div>
+</section>
+
+<section class="block questions" id="questions" data-title="Questions">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details name="faq">
+      <summary>Why does Windows warn me about it?</summary>
+      <p>Suave is not signed yet. Smart App Control blocks it where that is turned on. For a <code>suave.exe</code> you downloaded, Windows warns about a program it does not know: <i>More info</i>, then <i>Run anyway</i>.</p>
+    </details>
+    <details name="faq">
+      <summary>Can I look at it without installing?</summary>
+      <p>Yes. Download <code>suave.exe</code> from the <a href="https://github.com/VoxDroid/Suave/releases">releases</a> and start it. It runs beside the taskbar, and <kbd>Alt</kbd>+<kbd>Space</kbd> opens its search. This ends it, with the folder you saved it in: <code>&amp; "$HOME\Downloads\suave.exe" --quit</code></p>
+    </details>
+    <details name="faq">
+      <summary>Does it replace Explorer?</summary>
+      <p>No. Explorer keeps running and draws the desktop. Suave takes the place of the taskbar, the Start menu and Alt+Tab, and hides the taskbar while it runs.</p>
+    </details>
+    <details name="faq">
+      <summary>How do I update it?</summary>
+      <p>The install line updates too, says which version you have and what is new, and keeps your settings. Or use the About page in its settings, or <code>suave.exe --update</code>.</p>
+    </details>
+    <details name="faq">
+      <summary>Does it work with two screens, or a screen reader?</summary>
+      <p>Not yet. It has been tested with one screen. There is no tiling, its parts have no names for screen readers, and the tasks that programs put into their taskbar list are not there.</p>
+    </details>
+    <details name="faq">
+      <summary>Will it run on Windows 10, or on ARM?</summary>
+      <p>No. It needs Windows 11 and an Intel or AMD processor (x64). The install line stops on anything else and changes nothing.</p>
+    </details>
+    <details name="faq">
+      <summary>Where are my settings?</summary>
+      <p>In <code>%LOCALAPPDATA%\Suave</code>, as plain files such as <code>suave.toml</code> and <code>todo.txt</code>. Removing with the line for removal keeps them.</p>
+    </details>
+    <details name="faq">
+      <summary>What does it cost?</summary>
+      <p>Nothing. It is free software under the GNU General Public License, version 3.</p>
+    </details>
+  </div>
+</section>
+
+<section class="block next" id="next" data-title="What comes next">
+  <h2>What comes next</h2>
+  <p class="large">Not there yet: more than one screen, tiling, the tasks that programs put into their taskbar list, and names for screen readers.</p>
+  <p>Coming next: the bar on other sides, other shapes, widgets, a calendar you can work with, and dragging apps into the dock.</p>
+</section>
+
+</main>
+
+<footer class="foot">
+  <nav aria-label="The project">
+    <h2>The project</h2>
+    <ul>
+      <li><a href="https://github.com/VoxDroid/Suave/tree/main/docs">Documentation</a></li>
+      <li><a href="https://github.com/VoxDroid/Suave/releases">Releases</a></li>
+      <li><a href="https://github.com/VoxDroid/Suave">Source</a></li>
+      <li><a href="https://github.com/VoxDroid/Suave/issues">Report a problem</a></li>
+      <li><a href="https://github.com/VoxDroid/Suave/discussions">Discussions</a></li>
+      <li><a href="https://github.com/VoxDroid/Suave/security">Security, reported privately</a></li>
+    </ul>
+  </nav>
+  <nav aria-label="Support">
+    <h2>Support it</h2>
+    <ul>
+      <li><a href="https://ko-fi.com/izeno">Ko-fi</a></li>
+      <li><a href="https://buymeacoffee.com/izeno">Buy Me a Coffee</a></li>
+      <li><a href="https://liberapay.com/izeno">Liberapay</a></li>
+      <li><a href="https://opencollective.com/voxdroid">Open Collective</a></li>
+    </ul>
+  </nav>
+  <div class="licence">
+    <p>Copyright &#169; 2026 VoxDroid. Suave is free software under the <a href="https://github.com/VoxDroid/Suave/blob/main/LICENSE">GNU General Public License, version 3</a>.</p>
+    <p>This page loads nothing from other hosts and sets no cookies. What you choose in its quick settings is kept in your browser.</p>
+  </div>
+</footer>
+
+<div class="dockwrap onlyjs" id="dockwrap">
+  <nav class="dock" id="dock" aria-label="Dock">
+    <button type="button" id="d-search" data-label="Search" aria-label="Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="start"><svg class="line" aria-hidden="true"><use href="#i-search"/></svg></button>
+    <a href="#shape" data-sec="shape" data-label="The parts" aria-label="The parts"><svg class="line" aria-hidden="true"><use href="#i-shape"/></svg></a>
+    <a href="#light" data-sec="light" data-label="Light" aria-label="Light"><svg class="line" aria-hidden="true"><use href="#i-light"/></svg></a>
+    <a href="#safe" data-sec="safe" data-label="Your taskbar" aria-label="Your taskbar"><svg class="line" aria-hidden="true"><use href="#i-shield"/></svg></a>
+    <a href="#questions" data-sec="questions" data-label="Questions" aria-label="Questions"><svg class="line" aria-hidden="true"><use href="#i-ask"/></svg></a>
+    <a href="https://github.com/VoxDroid/Suave" data-label="Source" aria-label="Source on GitHub"><svg class="line" aria-hidden="true"><use href="#i-code"/></svg></a>
+  </nav>
+  <span class="bud" id="bud" aria-hidden="true"></span>
+  <button type="button" class="nub" id="nub" aria-label="Show the dock" tabindex="-1"></button>
+</div>
+
+<div class="panel start" id="start" role="dialog" aria-label="Search this page" inert>
+  <div class="inner" id="start-inner">
+    <div class="results grid" id="results" role="listbox" aria-label="Results"></div>
+    <div class="field">
+      <svg class="line" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="query" type="text" role="combobox" aria-expanded="true" aria-controls="results" aria-autocomplete="list" aria-label="Search this page, or type a sum" placeholder="Search, or type a sum" autocomplete="off" spellcheck="false" maxlength="200">
+    </div>
+    <p class="sr" id="said" aria-live="polite"></p>
+  </div>
+</div>
+
+<p class="sr" id="toast" aria-live="polite"></p>
+
+</body>
+</html>
