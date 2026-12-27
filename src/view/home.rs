@@ -70,6 +70,9 @@ impl Shell {
         self.progress(rect(r.x + 2.0, r.y + 60.0, MIDDLE, 22.0));
     }
     fn spectrum(&mut self, r: Rect) {
+        if self.song_music(r) {
+            return;
+        }
         let n = self.levels.len();
         let step = (r.w / n as f32).ceil();
         for k in 0..n {

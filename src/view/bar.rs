@@ -3,12 +3,11 @@
 //! above the other.
 use super::*;
 use crate::base::date::{clock, clock_parts, DAYS, MONTHS};
+use crate::base::music::{Form, BESIDE};
 use std::f32::consts::TAU;
 
 /// Room for one picture at the far end.
 const SEAT: f32 = 34.0;
-/// One bar of the music, with the air beside it.
-const BEAT: f32 = 6.0;
 /// The arc of a ring: how far out, and how thick.
 const ARC: f32 = 10.5;
 const THICK: f32 = 2.5;
@@ -66,8 +65,10 @@ impl Shell {
 
         // The window in front. It keeps clear of the music. An upright bar has no room for words like that.
         self.plate = Rect::default();
+        // What stands beside the pill needs its room; the light only lies behind.
+        let beside = self.prefs.music.form().is_some_and(|f| f != Form::Glow);
         if !upright {
-            let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
+            let waves = lerp(40.0, BESIDE + 36.0, if beside { self.music_in.x } else { 0.0 });
             self.plate = self.strip(end + 16.0, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), 0.0, self.bar());
             self.headline();
         }
@@ -79,11 +80,23 @@ impl Shell {
             (false, true) => 76.0,
             (false, false) => 16.0,
         };
-        self.sea = (end + clear, status - 6.0);
+        // All along the bar it begins where the words of the title end, the old ones too while they turn over.
+        let titled = !upright && self.prefs.title && self.prefs.music_reach == crate::prefs::MusicReach::Whole;
+        let words = titled.then(|| {
+            let now = self.title();
+            let was = self.swaps.get("title").filter(|s| s.t.moving()).map(|s| s.was.clone()).unwrap_or_default();
+            let wide = self.g.width(&now, 13.0, 500).max(self.g.width(&was, 13.0, 500)).min(self.plate.w);
+            if wide > 0.0 {
+                wide + 14.0
+            } else {
+                0.0
+            }
+        });
+        self.sea = (words.map_or(end + clear, |w| self.plate.x + w), status - 6.0);
         if self.beams() {
             self.sway(up);
         } else {
-            self.music(self.sea);
+            self.music();
         }
         self.whole();
     }
@@ -124,105 +137,9 @@ impl Shell {
         x + long
     }
 
-    /// Does Windows show the bars? For pictures of the shell they have to be painted.
+    /// Does Windows show the music? For pictures of the shell it has to be painted.
     pub fn beams(&self) -> bool {
         (!self.discreet || self.humming_only) && self.g.back.beams()
-    }
-    /// The boxes in which its bars move, if they are there at all. They touch neither the edge of the bar nor anything else in it.
-    pub(super) fn music_strips(&self) -> Vec<Rect> {
-        if self.beams() || self.prefs.music != crate::prefs::Music::Bars || self.music_in.x < 0.01 {
-            return vec![];
-        }
-        let from = self.pill_half() + 10.0;
-        let (c, wide) = (self.bar_at.length(self.screen()) / 2.0, self.levels.len() as f32 * BEAT);
-        let cut = |l: f32, r: f32| (l.max(self.sea.0 - 2.0), r.min(self.sea.1 + 2.0) - l.max(self.sea.0 - 2.0));
-        [cut(c - from - wide, c - from), cut(c + from, c + from + wide)].into_iter().filter(|s| s.1 > 0.0).map(|(a, long)| self.seat(a, long, self.lit(30.0))).collect()
-    }
-    /// From the middle of the bar to where the music begins. A panel that hangs below a lying bar is as long as the pill there; one
-    /// beside an upright bar takes none of it.
-    fn pill_half(&self) -> f32 {
-        if self.bar_at.upright() {
-            self.island_w / 2.0
-        } else {
-            self.pill_w.x.max(self.island_w) / 2.0
-        }
-    }
-    /// How far a bar of the music reaches across at its loudest.
-    fn beat_full(&self) -> f32 {
-        (self.bar() - 12.0).min(28.0)
-    }
-    /// How much of the music is seen: it makes way for whatever comes out of the pill.
-    fn tuned(&self) -> f32 {
-        let out = self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x).max(self.song_in.x).max(self.switch_in.x);
-        self.music_in.x * (1.0 - out * 2.0).max(0.0)
-    }
-    /// The music, from the pill outwards: the bass next to it, the treble at the ends.
-    /// `room`: from the desktops to the first icon.
-    pub(super) fn music(&mut self, room: (f32, f32)) {
-        let shown = self.tuned();
-        if self.prefs.music != crate::prefs::Music::Bars || shown < 0.01 {
-            return;
-        }
-        let a = self.g.alpha;
-        let upright = self.bar_at.upright();
-        for k in 0..self.levels.len() {
-            let (h, seen) = self.beam(k, shown);
-            self.g.alpha = a * seen;
-            for r in self.stands(k, room).into_iter().flatten() {
-                let r = if upright { r.centred(h, 3.0) } else { r.centred(3.0, h) };
-                self.g.fill(r, 1.5, self.theme.accent);
-            }
-        }
-        self.g.alpha = a;
-    }
-    /// How long one bar of the music is, and how visible.
-    fn beam(&self, k: usize, shown: f32) -> (f32, f32) {
-        let far = k as f32 / self.levels.len() as f32;
-        (3.0 + (self.levels[k].x * self.prefs.lively).min(1.0) * (self.beat_full() - 3.0), smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
-    }
-    /// Its two places at full length, before and after the pill; none where something else has the room.
-    fn stands(&self, k: usize, room: (f32, f32)) -> [Option<Rect>; 2] {
-        let from = self.pill_half() + 10.0;
-        [-1.0, 1.0].map(|side| {
-            let x = self.bar_at.length(self.screen()) / 2.0 + side * (from + k as f32 * BEAT + 1.5);
-            (x >= room.0 && x <= room.1).then(|| self.seat(x - 1.5, 3.0, self.beat_full()))
-        })
-    }
-    /// Let Windows show the bars as they are now. `up`: how far the whole bar is from its place. Costs next to nothing, and nothing
-    /// at all for bars that have not changed.
-    pub fn sway(&mut self, up: f32) {
-        let shown = if self.prefs.music == crate::prefs::Music::Bars { self.tuned() } else { 0.0 };
-        if shown == 0.0 && !self.g.back.lit() {
-            return;
-        }
-        let (room, k, accent, veil) = (self.sea, self.g.scale, self.theme.accent, self.veil.0);
-        let all: Vec<_> = (0..self.levels.len()).map(|n| (self.beam(n, shown), self.stands(n, room))).collect();
-        let (upright, full, (dx, dy)) = (self.bar_at.upright(), self.beat_full(), self.bar_at.inward());
-        // Where they cannot be made, the next picture paints them.
-        let Some(bars) = self.g.back.bars() else { return self.touch() };
-        bars.lie(upright);
-        if self.swayed.0 != accent {
-            self.swayed.0 = accent;
-            let _ = bars.colour(accent);
-        }
-        for (n, ((h, seen), at)) in all.into_iter().enumerate() {
-            for (side, r) in at.into_iter().enumerate() {
-                let i = n * 2 + side;
-                let r = r.map(|r| rect(((r.x + dx * up) * k).round(), ((r.y + dy * up) * k).round(), (r.w * k).round(), (r.h * k).round()));
-                // As large as the others where it is not seen: its cut is that of the bar across.
-                let (w, h_) = if upright { (full, 3.0) } else { (3.0, full) };
-                let place = r.unwrap_or(rect(-99.0, -99.0, (w * k).round(), (h_ * k).round()));
-                let _ = bars.set(i, place, h * k, if r.is_some() { seen * veil } else { 0.0 });
-                if self.swayed.1.len() <= i {
-                    self.swayed.1.push(Rect::default());
-                }
-                if self.swayed.1[i] != place {
-                    self.swayed.1[i] = place;
-                    let _ = bars.stand(i, place);
-                }
-            }
-        }
-        let _ = bars.send();
     }
 
     /// The pill with the time, and the timer in it while one runs.

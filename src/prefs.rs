@@ -2,6 +2,7 @@
 use crate::base::date::{Date, DAYS, DAYS_LONG, MONTHS};
 use crate::base::find::encode;
 use crate::base::flat::{self, Value};
+use crate::base::music::Form;
 use crate::base::side::Side;
 use std::path::PathBuf;
 
@@ -151,7 +152,34 @@ choice!(
 );
 choice!(
     /// What the bar does while music plays.
-    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid" }
+    Music, Bars { Off = "Off", Bars = "Bars", Liquid = "Liquid", Wave = "Wave", Ribbon = "Ribbon", Dots = "Dots", Blocks = "Blocks", Roots = "Roots", Glow = "Glow" }
+);
+impl Music {
+    /// The picture that stands beside the pill. None where there is nothing to draw: the liquid is the outline itself.
+    pub fn form(self) -> Option<Form> {
+        match self {
+            Music::Off | Music::Liquid => None,
+            Music::Bars => Some(Form::Bars),
+            Music::Wave => Some(Form::Wave),
+            Music::Ribbon => Some(Form::Ribbon),
+            Music::Dots => Some(Form::Dots),
+            Music::Blocks => Some(Form::Blocks),
+            Music::Roots => Some(Form::Roots),
+            Music::Glow => Some(Form::Glow),
+        }
+    }
+}
+choice!(
+    /// The colour of the music: the accent, the accent that turns into a second colour further out, or that of the song's picture.
+    MusicColour, Accent { Accent = "Accent", Fading = "Fading", Song = "Song" }
+);
+choice!(
+    /// How far the music reaches along the bar.
+    MusicReach, Near { Near = "By the clock", Whole = "Whole bar" }
+);
+choice!(
+    /// How large its pieces are, and so how many there are.
+    MusicSize, Normal { Thin = "Thin", Normal = "Normal", Wide = "Wide" }
 );
 choice!(
     /// When the dock is there: while nothing covers it, all the time, or only when the pointer asks for it.
@@ -238,6 +266,9 @@ pub struct Prefs {
     pub bell: bool,
     pub music: Music,
     pub lively: f32,
+    pub music_colour: MusicColour,
+    pub music_reach: MusicReach,
+    pub music_size: MusicSize,
     // The dock.
     pub dock_side: DockPlace,
     pub dock: Dock,
@@ -304,7 +335,8 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side"
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
+    music_colour "music-colour", music_reach "music-reach", music_size "music-size"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -334,6 +366,9 @@ impl Default for Prefs {
             bell: true,
             music: Default::default(),
             lively: 1.0,
+            music_colour: Default::default(),
+            music_reach: Default::default(),
+            music_size: Default::default(),
             dock_side: Default::default(),
             dock: Default::default(),
             icons: 44.0,
@@ -371,7 +406,7 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 30] = [
+pub const LOOK: [&str; 33] = [
     "material",
     "mode",
     "hue",
@@ -402,6 +437,9 @@ pub const LOOK: [&str; 30] = [
     "bar-side",
     "bar-height",
     "dock-side",
+    "music-colour",
+    "music-reach",
+    "music-size",
 ];
 /// Looks that are one click away. They leave the bar and the dock as they are arranged, and where they stand.
 pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
@@ -541,7 +579,10 @@ mod tests {
             hue: Some(200),
             vivid: 1.5,
             round: 0.7,
-            music: Music::Off,
+            music: Music::Glow,
+            music_colour: MusicColour::Song,
+            music_reach: MusicReach::Whole,
+            music_size: MusicSize::Thin,
             frame: 4.0,
             date: false,
             dated: Dated::Iso,

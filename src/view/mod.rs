@@ -4,6 +4,7 @@ mod bar;
 mod dock;
 mod ending;
 mod home;
+mod music;
 mod overview;
 mod planner;
 mod quick;
@@ -16,6 +17,7 @@ use crate::base::colour::Colour;
 use crate::base::date::{DAYS, MONTHS};
 use crate::base::rect::{rect, Rect};
 use crate::gfx::Align::{self, *};
+pub use music::Tune;
 pub use whole::PER_ROW;
 
 use crate::base::side::Side;
@@ -157,11 +159,6 @@ impl Shell {
             self.sway(0.0);
         }
         let (body, pane, glass) = (self.theme.body, self.pane(), self.glass.x);
-        for r in self.music_strips() {
-            self.g.only(r, body, &pane, glass);
-            self.music(self.sea);
-            self.g.done();
-        }
         if self.titling > 0 && self.titles() {
             let r = self.plate;
             self.g.only(rect(r.x - 4.0, r.cy() - 14.0, r.w + 8.0, 28.0), body, &pane, glass);
@@ -186,6 +183,18 @@ impl Shell {
             let seat = if clock { self.within_bar(r) } else { self.planner.seat };
             self.g.only(seat, body, &pane, glass);
             self.island();
+            self.g.done();
+            self.spots.truncate(spots);
+        }
+        // After the words, which it may lie beside: what they are painted in can reach into it.
+        for r in self.music_strips() {
+            let spots = self.spots.len();
+            self.g.only(r, body, &pane, glass);
+            self.music();
+            // The light lies around the pill, which is painted with it.
+            if self.prefs.music == crate::prefs::Music::Glow {
+                self.island();
+            }
             self.g.done();
             self.spots.truncate(spots);
         }

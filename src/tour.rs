@@ -41,6 +41,8 @@ enum Do {
     Film(&'static str, fn(&mut Shell), (u32, u32, u32, u32)),
     /// Pretend that a song plays, or that it has stopped.
     Music(bool),
+    /// The song plays on, but nothing of it is heard.
+    Hush,
     /// Put this wallpaper behind everything, and have its colour. In the round "show" only.
     Dress(&'static str),
     /// A picture with the loupe over this point, in parts of the screen: what it shows is what is there.
@@ -789,6 +791,184 @@ fn places() -> Vec<Do> {
             s.g.exact.far = s.g.exact.before;
             ok
         }),
+    ]);
+    all
+}
+
+/// One look of the music, chosen, and a picture of it.
+macro_rules! look {
+    ($n:literal, $name:literal) => {
+        [Now(|s| s.set(Opt::Music, $n)), Wait(700), Shot($name)]
+    };
+}
+/// One look chosen while the music plays, and whether Windows shows it and nothing else.
+macro_rules! shown {
+    ($n:literal, $name:literal) => {
+        [Now(|s| s.set(Opt::Music, $n)), Wait(400), Check($name, Shell::music_is_shown)]
+    };
+}
+/// The song panel with a look in it.
+macro_rules! sung {
+    ($n:literal, $name:literal) => {
+        [Now(|s| s.set(Opt::Music, $n)), Wait(300), Now(|s| s.show(Some(Panel::Home))), Wait(900), Shot($name), Now(|s| s.show(None)), Wait(500)]
+    };
+}
+/// The looks of the music: each in the bar at the top and at the left, dark and light and on glass, in the song panel, and their
+/// little pictures in the settings.
+fn looks() -> Vec<Do> {
+    let mut all = vec![
+        Round("looks"),
+        Until(|s| !s.apps.apps.is_empty()),
+        Now(|s| {
+            as_made(s);
+            s.sys.measure(false);
+            s.cpu.set(0.24);
+            s.memory.set(0.42);
+            s.wear(true);
+        }),
+        Dress("dusk"),
+        Music(true),
+        Wait(1500),
+        Part("looks"),
+    ];
+    let top: [[Do; 3]; 9] = [
+        look!(1, "k-top-bars"),
+        look!(3, "k-top-wave"),
+        look!(4, "k-top-ribbon"),
+        look!(5, "k-top-dots"),
+        look!(6, "k-top-blocks"),
+        look!(7, "k-top-roots"),
+        look!(8, "k-top-glow"),
+        look!(2, "k-top-liquid"),
+        look!(0, "k-top-off"),
+    ];
+    all.extend(top.into_iter().flatten());
+    all.extend([Now(|s| s.set(Opt::Side, 2)), Until(|s| arrived(s, Side::Left)), Wait(600)]);
+    let left: [[Do; 3]; 7] = [
+        look!(1, "k-left-bars"),
+        look!(3, "k-left-wave"),
+        look!(4, "k-left-ribbon"),
+        look!(5, "k-left-dots"),
+        look!(6, "k-left-blocks"),
+        look!(7, "k-left-roots"),
+        look!(8, "k-left-glow"),
+    ];
+    all.extend(left.into_iter().flatten());
+    all.extend([
+        Now(|s| s.set(Opt::Side, 1)),
+        Until(|s| arrived(s, Side::Bottom)),
+        Wait(600),
+        Now(|s| {
+            lit(s, false);
+            s.set(Opt::Material, 1);
+        }),
+        Wait(700),
+    ]);
+    let light: [[Do; 3]; 7] = [
+        look!(1, "k-light-bars"),
+        look!(3, "k-light-wave"),
+        look!(4, "k-light-ribbon"),
+        look!(5, "k-light-dots"),
+        look!(6, "k-light-blocks"),
+        look!(7, "k-light-roots"),
+        look!(8, "k-light-glow"),
+    ];
+    all.extend(light.into_iter().flatten());
+    all.extend([
+        Now(|s| {
+            as_made(s);
+            lit(s, true);
+        }),
+        Until(|s| arrived(s, Side::Top)),
+        Wait(600),
+        Part("looks in the panel"),
+    ]);
+    let home: [[Do; 7]; 5] = [sung!(3, "k-home-wave"), sung!(4, "k-home-ribbon"), sung!(5, "k-home-dots"), sung!(6, "k-home-blocks"), sung!(7, "k-home-roots")];
+    all.extend(home.into_iter().flatten());
+    all.extend([
+        // Every size, both colours of its own, and all of the free bar.
+        Now(|s| {
+            s.set(Opt::Music, 1);
+            s.set(Opt::MusicReach, 1);
+            s.set(Opt::MusicColour, 1);
+        }),
+        Wait(900),
+        Shot("k-whole-fading-bars"),
+        Now(|s| {
+            s.set(Opt::Music, 3);
+            s.set(Opt::MusicSize, 0);
+        }),
+        Wait(700),
+        Shot("k-whole-thin-wave"),
+        Now(|s| {
+            s.set(Opt::Music, 7);
+            s.set(Opt::MusicSize, 2);
+            s.set(Opt::MusicColour, 2);
+        }),
+        Wait(700),
+        Shot("k-whole-wide-roots-song"),
+        Now(|s| s.set(Opt::Music, 8)),
+        Wait(700),
+        Shot("k-whole-glow"),
+        Now(|s| as_made(s)),
+        Wait(600),
+        Part("looks in the settings"),
+        Now(|s| s.quick(Page::Bar)),
+        Wait(600),
+        Now(|s| s.page_up.go((s.page_h(s.page) - s.quick_h()).max(0.0))),
+        Wait(900),
+        Shot("k-settings"),
+        Check("the little pictures move while music plays", |s| s.looks_shown() && s.restless() && !s.swaying()),
+        Check("a look is chosen by its card", |s| s.poke(&Id::Set(Opt::Music, 4)) && s.prefs.music == crate::prefs::Music::Ribbon),
+        Wait(600),
+        Shot("k-settings-ribbon"),
+        Now(|s| lit(s, false)),
+        Wait(700),
+        Shot("k-settings-light"),
+        Now(|s| lit(s, true)),
+        Music(false),
+        Wait(2000),
+        Until(|s| !s.busy() && !s.paced() && s.ticking <= 1),
+        Check("and hold still when it stops", |s| !s.restless()),
+        Now(|s| s.show(None)),
+        Wait(600),
+        // From here on Windows shows the music, as in earnest.
+        Part("looks shown by Windows"),
+        Now(|s| s.humming_only = true),
+        Music(true),
+        Wait(1200),
+    ]);
+    let each: [[Do; 3]; 10] = [
+        shown!(1, "Windows shows the bars"),
+        shown!(3, "then the wave and nothing of the bars"),
+        shown!(4, "then the ribbon"),
+        shown!(5, "then the dots"),
+        shown!(6, "then the blocks"),
+        shown!(7, "then the roots"),
+        shown!(8, "then the light around the pill"),
+        shown!(2, "nothing of it stays beside the liquid"),
+        shown!(0, "nor when it is off"),
+        shown!(6, "and it comes back"),
+    ];
+    all.extend(each.into_iter().flatten());
+    all.extend([
+        Wait(1500),
+        Check("while it plays nothing is painted for it", |s| s.swaying()),
+        Hush,
+        // The peaks of the blocks fall for a while.
+        Wait(3500),
+        // A minute that begins just then is painted, and has nothing to do with this.
+        Until(|s| !s.busy() && !s.paced() && s.ticking <= 1),
+        Check("in silence nothing runs", |s| !s.restless()),
+        Music(false),
+        Wait(2000),
+        Until(|s| !s.busy() && !s.paced() && s.ticking <= 1),
+        Check("and without music nothing of it is left", |s| s.g.back.music().is_some_and(|c| c.seen().0 == 0) && !s.restless()),
+        Now(|s| {
+            s.humming_only = false;
+            as_made(s);
+        }),
+        Wait(600),
     ]);
     all
 }
@@ -2886,7 +3066,7 @@ impl Tour {
         ];
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
-        steps.splice(show..show, places());
+        steps.splice(show..show, places().into_iter().chain(looks()));
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()
@@ -2958,6 +3138,10 @@ impl Tour {
                         previous: true,
                         seek: true,
                     })));
+                }
+                Some(Hush) => {
+                    self.music = None;
+                    s.levels.iter_mut().for_each(|l| l.go(0.0));
                 }
                 Some(Check(n, f)) => {
                     let ok = f(s);

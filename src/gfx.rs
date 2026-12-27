@@ -333,7 +333,7 @@ impl Gfx {
             let target = dc.CreateBitmapFromDxgiSurface(&swap.GetBuffer::<IDXGISurface>(0)?, Some(&props))?;
             dc.SetTarget(&target);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let back = Backing::new(window, &swap.cast()?, scale)?;
+            let back = Backing::new(window, &swap.cast()?)?;
             let frame = Frame::new(&dc, w, h, scale)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let capital = |name: &str| -> Option<f32> {

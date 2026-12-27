@@ -60,11 +60,15 @@ box of the clip that nothing reaches is not clipped to at all, and a picture tha
 
 ## Music
 
-The bars in the bar are not painted: they are visuals of DirectComposition, in a tree of their own above the picture, and only their
-height and how visible they are is said again. Said this way it costs about half of what it costs to say it to the compositor that shows
-the picture, and no work of the graphics card here. The ear is their clock, sixty times a second, so that a beat waits for no second one,
-and nothing is sent for what has not changed. A bar falls by the time that has passed and not by the sound that has come in, or it would
-fall in uneven steps. The spectrum and the line of the song in the open panel are painted, but alone.
+What stands beside the pill is not painted: it is made of visuals of DirectComposition, in a tree of their own above the picture. Each
+look (`base/music.rs`) is a small still picture, painted once, and pieces cut out of it; while music plays only their cuts, their places
+and how visible they are is said again, and a piece and its mirror image on the other side of the pill share one of each. A wave is
+short stretches of a line, each slanted; a ribbon is trapezoids, rectangles seen at a slant. Handing over a picture of its own for every
+beat was tried, and cost three times as much as all of the rest together: it wakes the graphics card. For pictures of the shell the same
+pieces are laid on one another by the processor. Said to a tree of its own it costs about half of what it costs to say it to the
+compositor that shows the picture, and no work of the graphics card here. The ear is the clock, sixty times a second, so that a beat
+waits for no second one, and nothing is sent for what has not changed. A bar falls by the time that has passed and not by the sound that
+has come in, or it would fall in uneven steps. The spectrum and the line of the song in the open panel are painted, but alone.
 
 ## Text
 
