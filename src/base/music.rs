@@ -214,6 +214,53 @@ fn slant(cut: (f32, f32), to: (f32, f32), rest: (f32, f32), high: f32, ends: (f3
     [[m, rest.1 * g, g], [0.0, up, 0.0], [to.0 - cut.0 * m, rest.1 * one - up * rest.0, one]]
 }
 
+/// Both ends of a veil. It fades there, and what fades is cut so narrow that nobody sees where one part ends: the first two stretches
+/// in three each, or where they are long, only the tip of the first in four. It is the same number either way.
+#[derive(Clone, Copy)]
+struct Tips {
+    step: f32,
+    short: f32,
+}
+impl Tips {
+    fn wide(self) -> bool {
+        self.step > self.short
+    }
+    /// Over how much it fades.
+    fn long(self) -> f32 {
+        if self.wide() {
+            self.short
+        } else {
+            self.step * 2.0
+        }
+    }
+    fn parts(self, i: usize, many: usize) -> usize {
+        match i.min(many - 1 - i) {
+            0 if self.wide() => 5,
+            0 | 1 if !self.wide() => 3,
+            _ => 1,
+        }
+    }
+    /// From where to where the part `p` of the stretch `i` goes, which reaches from `of.0` to `of.1`.
+    fn part(self, of: (f32, f32), i: usize, many: usize, p: usize) -> (f32, f32) {
+        let (parts, long) = (self.parts(i, many), of.1 - of.0);
+        let tip = self.short.min(long * 0.8) / 4.0;
+        let edge = |p: usize| {
+            if p == 0 {
+                of.0
+            } else if p >= parts {
+                of.1
+            } else if !self.wide() {
+                of.0 + (long * p as f32 / parts as f32).round()
+            } else if i == 0 {
+                of.0 + (tip * p as f32).round()
+            } else {
+                of.1 - (tip * (parts - p) as f32).round()
+            }
+        };
+        (edge(p), edge(p + 1))
+    }
+}
+
 /// How much of the pixel around this point lies inside a box with round corners: its middle, half its sides, and its radius.
 fn inside(at: (f32, f32), mid: (f32, f32), half: (f32, f32), r: f32) -> f32 {
     let r = r.min(half.0).min(half.1);
@@ -252,7 +299,7 @@ impl Made {
     /// From one stretch of a flowing line to the next: as many however long it is.
     fn stretch(&self) -> f32 {
         // A veil swells slowly, so its own can be a little longer: each costs something at every step of the music.
-        let (least, many) = if self.form == Form::Silk { (8.0, 20.0) } else { (7.0, 24.0) };
+        let (least, many) = if self.form == Form::Silk { (8.0, 21.0) } else { (7.0, 24.0) };
         (least * self.scale).round().max((self.long as f32 / many).ceil()).max(2.0)
     }
     /// How much of its room a look takes.
@@ -513,9 +560,11 @@ impl Made {
                 }
             }
             Form::Silk => {
-                let step = self.stretch();
-                let many = (long / step).ceil() as usize;
+                // All of one length, or a sliver that is left over would end it.
+                let many = (long / self.stretch()).ceil().max(1.0) as usize;
+                let step = long / many as f32;
                 let mid = deep / 2.0;
+                let tips = Tips { step, short: TIP * self.scale };
                 let run = heard.phase / std::f32::consts::TAU;
                 let whole = together(heard.levels, 0.0, 1.0);
                 for (j, wave) in self.waves().into_iter().enumerate() {
@@ -532,12 +581,9 @@ impl Made {
                     };
                     // Outwards, by whole waves for each turn, or it would jump when the turn begins again.
                     let from = (1.0 - (run * [1.0, 2.0, 1.0][j]).fract()) * wave;
-                    // Towards both ends it fades, and there the stretches are so narrow that nobody sees them.
-                    let parts = |i: usize| if i < FADES || i + FADES >= many { NARROW } else { 1 };
-                    out.extend((0..many).flat_map(|i| (0..parts(i)).map(move |p| (i, p))).map(|(i, p)| {
-                        let (start, end) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
-                        let at = |p: usize| start + ((end - start) * p as f32 / parts(i) as f32).round();
-                        let (a, b) = (at(p), if p + 1 == parts(i) { end } else { at(p + 1) });
+                    out.extend((0..many).flat_map(|i| (0..tips.parts(i, many)).map(move |p| (i, p))).map(|(i, p)| {
+                        let (start, end) = ((i as f32 * step).round(), ((i + 1) as f32 * step).round());
+                        let (a, b) = tips.part((start, end), i, many, p);
                         let l = (from + a) % wave;
                         let ends = (half(a), half(b));
                         // The lowest picture that is still as high as this has to be.
@@ -546,7 +592,7 @@ impl Made {
                         let reach = high + VEIL_AIR / 2.0 - 0.5;
                         let map = slant((l, l + b - a), (a, b), (centre, mid), high, ends);
                         let far = (a + b) / 2.0 / long;
-                        let near = |u: f32| smooth(u * long / (FADES as f32 * step));
+                        let near = |u: f32| smooth(u * long / tips.long());
                         let seen = near(far) * near(1.0 - far);
                         piece([l, centre - reach, l + b - a, centre + reach], 0.0, map, smooth(shown * 2.0 - far) * seen * [0.95, 0.88, 0.84][j])
                     }));
@@ -700,9 +746,8 @@ pub fn compose(sheet: &Strip, pieces: &[Sprite], long: usize, deep: usize, out: 
 const VEILS: usize = 3;
 /// Above and below each picture of a veil together, for its lines are wider than where they are.
 const VEIL_AIR: f32 = 8.0;
-/// How many stretches at each end of a veil it takes to come out of nothing, and in how many parts each of them is cut.
-const FADES: usize = 2;
-const NARROW: usize = 3;
+/// Over how much of its way a veil comes out of nothing at each end.
+const TIP: f32 = 16.0;
 /// In how many heights each is there.
 const HEIGHTS: usize = 8;
 /// How large the picture of a light is.
@@ -867,6 +912,21 @@ mod tests {
                 drawn(&Made { long: 3, deep: 1, ..m }, 1.0, 1.0);
                 drawn(&Made { long: 0, deep: 0, ..m }, 1.0, 1.0);
             }
+        }
+    }
+    #[test]
+    fn the_tips_of_a_veil_fade_in_steps_too_small_to_see() {
+        for long in [90, 115, 168, 300, 700, 2500] {
+            let mut pieces = vec![];
+            Made { long, ..made(Form::Silk, 1) }.pieces(&Heard { levels: &[0.8; 28], peaks: &[], phase: 0.7, drift: 0.0, shown: 1.0 }, &mut pieces);
+            let one = &pieces[..pieces.len() / VEILS];
+            // Faint at both ends, and never much paler or stronger than the part before.
+            assert!(one[0].seen < 0.06 && one.last().unwrap().seen < 0.06, "{long}: {} {}", one[0].seen, one.last().unwrap().seen);
+            for w in one.windows(2) {
+                assert!((w[0].seen - w[1].seen).abs() < 0.36, "{long}: {} {}", w[0].seen, w[1].seen);
+            }
+            // What fades is narrow, however long the bar is.
+            assert!(one.iter().filter(|s| s.seen < 0.9).all(|s| s.cut[2] - s.cut[0] <= 6.0), "{long}");
         }
     }
     #[test]

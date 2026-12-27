@@ -472,6 +472,8 @@ pub(super) fn shapes() -> Vec<Do> {
     for (look, shot) in [((|s| s.set(Opt::Music, 3)) as fn(&mut Shell), "s-away-silk"), (|s| s.set(Opt::Music, 1), "s-away-bars")] {
         all.extend(vec![
             Now(|s| ended(s, 1.25, 39.0)),
+            // As in earnest: Windows moves the music.
+            Now(|s| s.humming_only = true),
             Now(look),
             Until(formed),
             Music(true),
@@ -486,6 +488,11 @@ pub(super) fn shapes() -> Vec<Do> {
             Check("and comes back with it", |s| !s.music_is_away()),
             Music(false),
             Wait(900),
+            Now(|s| {
+                s.humming_only = false;
+                s.touch();
+            }),
+            Wait(300),
         ]);
     }
     // However round all is and however high the bar: the button of an open panel stays inside its island, with air all around it.
