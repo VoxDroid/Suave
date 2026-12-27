@@ -11,11 +11,10 @@ impl Shell {
         }
         let t = self.theme;
         let w = self.session_w();
-        let x0 = (self.g.w / 2.0 - w / 2.0).round();
-        let y0 = BAR + 8.0;
-        let open = self.pill_box();
-        self.g.clip(Rect { y: BAR - 10.0, h: open.h - BAR + 10.0, ..open }, 32.0);
-        self.grown((self.g.w / 2.0, BAR), self.pill_w.x, w, p);
+        let b = self.pill_box_of(w, self.session_h());
+        let (x0, y0) = (b.x.round(), b.y + self.pad(8.0, 20.0));
+        self.g.clip(self.hanging(self.pill_w.x, 10.0), 32.0);
+        self.grown(self.anchor(), self.hung_wide(), w, p);
         let spots = self.spots.len();
         let all = self.choices();
         let place = |k: f32| rect(x0 + EDGE + k * (TILE.0 + GAP), y0, TILE.0, TILE.1);
@@ -61,7 +60,7 @@ impl Shell {
         if let Some(say) = self.ending.warning.clone() {
             self.part(p, all.len(), (0.0, -6.0));
             let wide = self.g.width(&say, 13.0, 500).ceil().min(w - 2.0 * EDGE - 24.0);
-            let x = (self.g.w / 2.0 - (wide + 24.0) / 2.0).round();
+            let x = (b.cx() - (wide + 24.0) / 2.0).round();
             let y = y0 + TILE.1 + 6.0;
             self.g.icon(i::WARNING, (x + 8.0, y + (NOTE - 6.0) / 2.0), 13.0, t.accent);
             self.g.text(&say, rect(x + 24.0, y, wide + 2.0, NOTE - 6.0), 13.0, 500, t.dim, Left);

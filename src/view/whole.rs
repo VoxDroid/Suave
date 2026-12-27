@@ -37,22 +37,22 @@ impl Shell {
         let mut x = right;
         for i in shown.into_iter().rev() {
             x -= TRAY;
-            let r = rect(x, 6.0, TRAY, 32.0);
+            let r = self.seat(x, TRAY, self.lit(32.0));
             let id = Id::Tray(self.whole.tray[i].which.clone());
             let (hot, _) = self.feel(&id);
             self.g.fill(r, 11.0, t.raised.faint(hot));
             self.tray_icon(i, r.middle(), 16.0);
-            self.spot(&id, rect(x, 0.0, TRAY, BAR));
+            self.spot(&id, self.strip(x, TRAY, 0.0, self.bar()));
         }
         if !others.is_empty() {
             x -= TRAY;
             let id = Id::Status(Page::Tray);
             let (hot, down) = self.feel(&id);
             let on = self.anim(&id, 5, (self.open == Some(Panel::Quick) && self.page == Page::Tray) as u8 as f32, false);
-            let r = rect(x, 6.0, TRAY, 32.0);
+            let r = self.seat(x, TRAY, self.lit(32.0));
             self.g.fill(r.inset(down, down), 11.0, t.raised.faint(hot).mix(t.accent, on));
             self.g.icon(i::DOWN, r.middle(), 10.0, t.dim.mix(t.text, hot).mix(t.on_accent, on));
-            self.spot(&id, rect(x, 0.0, TRAY, BAR));
+            self.spot(&id, self.strip(x, TRAY, 0.0, self.bar()));
         }
         x
     }
@@ -127,16 +127,15 @@ impl Shell {
     pub(super) fn draw_news(&mut self) {
         let p = self.news_in.x;
         let Some(n) = self.whole.now.as_ref().map(|n| n.0.clone()).or_else(|| self.last_news.clone()).filter(|_| p > 0.01) else { return };
-        let right = self.g.w - self.side.x;
-        let inside = rect(right - self.quick_w.x, BAR - 4.0, self.quick_w.x + 34.0, self.quick_d.x + 4.0);
-        self.g.clip(inside, 34.0);
-        self.grown((right, BAR), self.quick_w.x, NEWS.0, p);
+        self.g.clip(self.end_hanging(4.0), 34.0);
+        self.grown_end(NEWS.0, p);
         self.part(p, 0, (0.0, -6.0));
-        let r = rect(right - NEWS.0 + 6.0, BAR - 4.0, NEWS.0 - 12.0, NEWS.1);
+        let b = self.end_box(NEWS.0, NEWS.1);
+        let r = rect(b.x + 6.0, b.y + self.pad(-4.0, 4.0), NEWS.0 - 12.0, NEWS.1);
         self.toast(&n, r, 2);
         let live = self.open.is_none() && self.whole.now.is_some();
         if live {
-            self.spot(&Id::News, rect(r.x - 6.0, BAR, NEWS.0, NEWS.1));
+            self.spot(&Id::News, b);
         }
         let (hot, _) = self.feel(&Id::News);
         if live {
@@ -187,25 +186,28 @@ impl Shell {
         let Some((all, at)) = self.whole.switch.as_ref().map(|s| (s.all.clone(), s.at)).or_else(|| self.last_switch.clone()) else { return };
         let (wide, cell) = self.switch_w(all.len());
         self.g.clip(self.pill_box(), 32.0);
-        self.grown((self.g.w / 2.0, 0.0), self.pill_w.x, wide, p);
+        self.grown_over(self.hung_wide(), wide, p);
         self.part(p, 0, (0.0, -6.0));
-        let left = (self.g.w - cell * all.len() as f32) / 2.0;
+        let b = self.over_bar_box(wide, SWITCH_H);
+        let left = b.cx() - cell * all.len() as f32 / 2.0;
         let at_x = self.anim(&Id::Switch(usize::MAX), 0, at as f32 / 100.0, true) * 100.0;
-        self.g.fill(rect(left + at_x * cell + 4.0, 16.0, cell - 8.0, cell - 8.0), cell * 0.27, t.held);
+        self.g.fill(rect(left + at_x * cell + 4.0, b.y + 16.0, cell - 8.0, cell - 8.0), cell * 0.27, t.held);
         for (k, w) in all.iter().enumerate() {
             let app = self.apps.owner(&w.app, &w.exe);
-            let c = (left + (k as f32 + 0.5) * cell, 12.0 + cell / 2.0);
+            let c = (left + (k as f32 + 0.5) * cell, b.y + 12.0 + cell / 2.0);
             let s = cell * 0.61;
             let (a, still) = (self.g.alpha, if w.minimised { 0.5 } else { 1.0 });
             self.g.alpha = a * still;
             self.picture(&app, rect(c.0 - s / 2.0, c.1 - s / 2.0, s, s));
             self.g.alpha = a;
             if self.whole.switch.is_some() {
-                self.spot(&Id::Switch(k), rect(left + k as f32 * cell, 0.0, cell, BAR + SWITCH_H));
+                let x = left + k as f32 * cell;
+                let tall = if self.bar_at.upright() { rect(x, b.y, cell, b.h) } else { self.strip(x, cell, 0.0, self.bar() + SWITCH_H) };
+                self.spot(&Id::Switch(k), tall);
             }
         }
         let title = all.get(at).map(|w| if self.discreet { self.name(&self.apps.owner(&w.app, &w.exe)) } else { w.title.clone() }).unwrap_or_default();
-        self.g.text(&title, rect(self.g.w / 2.0 - wide / 2.0 + 24.0, 16.0 + cell, wide - 48.0, 28.0), 14.0, 600, t.text, Centre);
+        self.g.text(&title, rect(b.cx() - wide / 2.0 + 24.0, b.y + 16.0 + cell, wide - 48.0, 28.0), 14.0, 600, t.text, Centre);
         self.whole();
         self.g.unclip();
     }

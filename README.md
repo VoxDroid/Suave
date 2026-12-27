@@ -49,12 +49,14 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
 | **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness (external screens too) and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for every program. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
-| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what stands in the bar, the dock, the search. Four looks are one click away, and yours can be saved. |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, where the bar and the dock stand and what is in them, the search. Four looks are one click away, and yours can be saved. |
 
 ![The dock](docs/images/dock.webp)
 
 ![Every shortcut on one sheet](docs/images/keys.webp)
 
+- **Any side**: the bar at the top, the bottom, the left or the right, the dock across from it or at a side of its own. An upright
+  bar stands its clock, its icons and its music on top of each other; panels grow out of it sideways. Its height can be chosen.
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
 - **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
   the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.

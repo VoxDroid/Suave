@@ -41,13 +41,16 @@ pub struct Grid {
     pub cols: usize,
 }
 
+/// How much of each side of the screen is taken: top, right, bottom and left.
+pub type Taken = [f32; 4];
+
 /// `n` miniatures of the screen, as large as there is room for between the bar and the frame, in rows that are centred, and the
 /// button for one more below them. Everything begins on a whole unit.
-pub fn grid(screen: (f32, f32), bar: f32, side: f32, n: usize) -> Grid {
+pub fn grid(screen: (f32, f32), [above, right, below, left]: Taken, n: usize) -> Grid {
     let n = n.max(1);
     let (w, h) = screen;
     let aspect = w / h;
-    let room = (w - 2.0 * (side + AIR), h - bar - side - 2.0 * TOP - GAP - PLUS.1);
+    let room = (w - left - right - 2.0 * AIR, h - above - below - 2.0 * TOP - GAP - PLUS.1);
     let wide = |cols: usize| {
         let rows = n.div_ceil(cols) as f32;
         let across = (room.0 - (cols - 1) as f32 * GAP) / cols as f32;
@@ -62,16 +65,16 @@ pub fn grid(screen: (f32, f32), bar: f32, side: f32, n: usize) -> Grid {
     let ch = (cw / aspect).floor();
     let rows = n.div_ceil(cols);
     let tall = rows as f32 * (ch + LABEL) + (rows - 1) as f32 * GAP + GAP + PLUS.1;
-    let top = (bar + TOP + ((h - side - TOP) - (bar + TOP) - tall) / 2.0).floor();
+    let top = (above + TOP + ((h - below - TOP) - (above + TOP) - tall) / 2.0).floor();
     let cells = (0..n)
         .map(|i| {
             let (row, col) = (i / cols, i % cols);
             let here = (n - row * cols).min(cols) as f32;
-            let left = ((w - here * cw - (here - 1.0) * GAP) / 2.0).round();
-            rect(left + col as f32 * (cw + GAP), top + row as f32 * (ch + LABEL + GAP), cw, ch)
+            let x = ((left - right + w - here * cw - (here - 1.0) * GAP) / 2.0).round();
+            rect(x + col as f32 * (cw + GAP), top + row as f32 * (ch + LABEL + GAP), cw, ch)
         })
         .collect();
-    let plus = rect(((w - PLUS.0) / 2.0).round(), top + tall - PLUS.1, PLUS.0, PLUS.1);
+    let plus = rect(((left - right + w - PLUS.0) / 2.0).round(), top + tall - PLUS.1, PLUS.0, PLUS.1);
     Grid { cells, plus, cols }
 }
 
@@ -232,6 +235,7 @@ pub fn moved(wins: &mut Vec<Win>, h: isize, to: usize) {
 mod tests {
     use super::*;
     const SCREEN: (f32, f32) = (1920.0, 1080.0);
+    const TOP_BAR: Taken = [44.0, 10.0, 10.0, 10.0];
     fn win(h: isize, desk: Option<usize>, at: Rect) -> Win {
         Win { h, desk, at, ..Default::default() }
     }
@@ -240,7 +244,7 @@ mod tests {
     fn every_miniature_is_on_the_screen_and_none_on_another() {
         for screen in [SCREEN, (1280.0, 720.0), (3440.0, 1440.0), (1080.0, 1920.0)] {
             for n in 1..=20 {
-                let g = grid(screen, 44.0, 10.0, n);
+                let g = grid(screen, TOP_BAR, n);
                 assert_eq!(g.cells.len(), n);
                 for (i, c) in g.cells.iter().enumerate() {
                     assert!(c.x >= 10.0 && c.right() <= screen.0 - 10.0 && c.y >= 44.0 && c.bottom() + LABEL <= g.plus.y, "{screen:?} {n}: {c:?}");
@@ -256,14 +260,33 @@ mod tests {
         }
     }
     #[test]
+    fn the_miniatures_keep_clear_of_the_bar_on_any_side() {
+        for side in 0..4 {
+            let mut taken = [10.0; 4];
+            taken[side] = 56.0;
+            for screen in [SCREEN, (1280.0, 720.0)] {
+                for n in 1..=12 {
+                    let g = grid(screen, taken, n);
+                    let [above, right, below, left] = taken;
+                    for c in g.cells.iter().chain([&g.plus]) {
+                        assert!(c.x >= left && c.right() <= screen.0 - right && c.y >= above && c.bottom() <= screen.1 - below, "{side} {screen:?} {n}: {c:?}");
+                    }
+                    // In the middle of what is open.
+                    let middle = (left + screen.0 - right) / 2.0;
+                    assert!((g.plus.cx() - middle).abs() <= 0.5, "{side}: {:?}", g.plus);
+                }
+            }
+        }
+    }
+    #[test]
     fn the_grid_is_as_large_as_it_can_be_and_even() {
-        let one = grid(SCREEN, 44.0, 10.0, 1);
+        let one = grid(SCREEN, TOP_BAR, 1);
         assert_eq!((one.cols, one.cells[0].cx()), (1, 960.0));
         assert!(one.cells[0].w <= 0.6 * 1920.0);
         for (n, cols) in [(2, 2), (3, 2), (4, 2), (5, 3), (9, 3), (10, 4)] {
-            assert_eq!(grid(SCREEN, 44.0, 10.0, n).cols, cols, "{n}");
+            assert_eq!(grid(SCREEN, TOP_BAR, n).cols, cols, "{n}");
         }
-        let g = grid(SCREEN, 44.0, 10.0, 5);
+        let g = grid(SCREEN, TOP_BAR, 5);
         assert_eq!(g.cells[1].x - g.cells[0].right(), GAP);
         assert_eq!(g.cells[3].y - g.cells[0].bottom(), LABEL + GAP);
         // The shorter last row is in the middle.
@@ -277,7 +300,7 @@ mod tests {
     }
     #[test]
     fn what_is_on_top_is_hit_and_the_crosses_only_where_the_pointer_is() {
-        let g = grid(SCREEN, 44.0, 10.0, 2);
+        let g = grid(SCREEN, TOP_BAR, 2);
         let wins = [win(2, Some(0), rect(0.0, 44.0, 960.0, 1026.0)), win(1, Some(0), rect(0.0, 44.0, 1920.0, 1026.0)), win(3, None, rect(1500.0, 500.0, 300.0, 300.0))];
         let at = |on, x: f32, y: f32| hit(&zones(&g.cells, g.plus, 1920.0, &wins, on), x, y);
         let (a, b) = (g.cells[0], g.cells[1]);
@@ -300,13 +323,13 @@ mod tests {
         let full = close_at(a, a);
         assert!(full.0 - corner.0 > CROSS);
         // With one desktop there is nothing to remove.
-        let one = grid(SCREEN, 44.0, 10.0, 1);
+        let one = grid(SCREEN, TOP_BAR, 1);
         assert!(!zones(&one.cells, one.plus, 1920.0, &wins, (Some(0), None)).iter().any(|z| z.0 == Zone::Remove(0)));
         assert_eq!(over(Some(Zone::Close(2, 1))), (Some(1), Some(2)));
     }
     #[test]
     fn a_window_is_dropped_where_it_is_let_go() {
-        let g = grid(SCREEN, 44.0, 10.0, 3);
+        let g = grid(SCREEN, TOP_BAR, 3);
         let at = |x, y| drop_at(&g.cells, g.plus, x, y, 0);
         assert_eq!(at(g.cells[1].cx(), g.cells[1].cy()), Some(Onto::To(1)));
         assert_eq!(at(g.cells[2].x - 10.0, g.cells[2].cy()), Some(Onto::To(2)));

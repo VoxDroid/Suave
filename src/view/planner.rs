@@ -338,10 +338,9 @@ impl Shell {
         let even: String = k.text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
         14.0 + 14.0 + 6.0 + self.g.width(&even, 13.5, 600).ceil()
     }
-    /// Small and calm: a ring and the time, from `x` on.
-    pub(super) fn draw_tick(&mut self, k: &Tick, x: f32) {
+    /// The ring of the timer around `c`: how much of it is left.
+    pub(super) fn tick_ring(&mut self, k: &Tick, c: (f32, f32)) {
         let t = self.theme;
-        let c = (x + 14.0 + 6.5, 22.0);
         let ink = if k.paused { t.dim } else { t.accent };
         self.g.ring(rect(c.0 - 6.0, c.1 - 6.0, 12.0, 12.0), 6.0, 2.0, t.higher);
         if k.done {
@@ -353,7 +352,13 @@ impl Shell {
             let p: Vec<(f32, f32)> = (0..=steps).map(|n| (n as f32 / 32.0).min(part) * TAU).map(|a| (c.0 + a.sin() * 6.0, c.1 - a.cos() * 6.0)).collect();
             self.g.line(&p, 2.0, ink);
         }
-        let words = rect(c.0 + 13.0, 0.0, self.g.width(&k.text, 13.5, 600) + 4.0, BAR);
+    }
+    /// Small and calm: a ring and the time, from `x` on, in the bar whose middle is at `cy`.
+    pub(super) fn draw_tick(&mut self, k: &Tick, x: f32, cy: f32) {
+        let t = self.theme;
+        let c = (x + 14.0 + 6.5, cy);
+        self.tick_ring(k, c);
+        let words = rect(c.0 + 13.0, cy - self.bar() / 2.0, self.g.width(&k.text, 13.5, 600) + 4.0, self.bar());
         self.g.text(
             &k.text,
             words,

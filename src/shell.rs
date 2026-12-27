@@ -1,11 +1,13 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod dock;
 pub mod overview;
+mod places;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
 use crate::base::find::{address, score};
 use crate::base::rect::Rect;
+use crate::base::side::Side;
 use crate::base::sum;
 use crate::base::{clockwork, todo};
 use crate::desk::{self, Desks, Slide};
@@ -13,7 +15,7 @@ use crate::ear;
 use crate::ending::Ending;
 use crate::gfx::{Gfx, Kept};
 use crate::glass::{plain, Look, Pane, CLEAREST, FROSTED};
-use crate::liquid::{Shape, WAVES};
+use crate::liquid::WAVES;
 use crate::motion::{lerp, Spring, Swap};
 use crate::newer::Newer;
 use crate::os::keys::Key;
@@ -38,7 +40,6 @@ use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-pub const BAR: f32 = 44.0;
 /// How often the load is asked about.
 const PULSE: Duration = Duration::from_secs(2);
 /// How fast the rings go to where a new load puts them, whoever moves them.
@@ -46,7 +47,8 @@ pub const RING: f32 = 8.0;
 pub const GAP: f32 = 10.0;
 pub const HOME_W: f32 = 836.0;
 pub const HOME_H: f32 = 264.0;
-pub const SONG: (f32, f32) = (440.0, 34.0);
+/// The panel that names a new song, with what of it lies over the bar.
+pub const SONG: (f32, f32) = (440.0, 78.0);
 pub const QUICK_W: f32 = 400.0;
 /// The settings come with a list of their pages beside them, and take more room than what is at a glance.
 pub const SETTINGS_W: f32 = 660.0;
@@ -304,6 +306,17 @@ pub struct Shell {
     pub stage: (i32, i32, i32, i32),
     edge: Option<edge::Edge>,
     room: bool,
+    /// The sides the bar and the dock are at, which is not yet what was chosen while they are on their way there.
+    pub bar_at: Side,
+    pub dock_at: Side,
+    /// 1 while the bar stands out of its side, 0 once it has sunk into the frame to go to another.
+    pub rise: Spring,
+    /// The page of quick settings that was open when the bar left, to be opened where it arrives.
+    reopen: Option<Page>,
+    /// The height of the bar has changed, and so the room it wants.
+    retake: bool,
+    /// The sides and thicknesses of the room asked for last and the time before: Windows may still say the one before.
+    strips: [(Side, i32); 2],
     pub sys: Services,
     pub quit: bool,
     /// On the way out; gone by then at the latest.
@@ -503,6 +516,15 @@ pub struct Shell {
     hand_back: Option<Instant>,
 }
 
+/// What is left of this part of the screen beside a strip of so many pixels on one of its sides.
+fn without((x, y, w, h): (i32, i32, i32, i32), (side, px): (Side, i32)) -> (i32, i32, i32, i32) {
+    match side {
+        Side::Top => (x, y + px, w, h - px),
+        Side::Right => (x, y, w - px, h),
+        Side::Bottom => (x, y, w, h - px),
+        Side::Left => (x + px, y, w - px, h),
+    }
+}
 fn stage_of(m: &Screen) -> (i32, i32, i32, i32) {
     os::room(m.id).unwrap_or((m.x, m.y, m.w, m.h))
 }
@@ -518,7 +540,7 @@ fn aside(stage: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
 
 /// What turns over in the bar and moves nothing around it. It is painted by itself.
 fn alone(key: &str) -> bool {
-    matches!(key, "clock" | "date" | "title")
+    matches!(key, "clock" | "hours" | "date" | "title")
 }
 
 impl Shell {
@@ -538,7 +560,10 @@ impl Shell {
             mode => mode == Mode::Dark,
         };
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
-        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, (BAR * monitor.scale) as i32));
+        let bar_at = prefs.bar_side.side();
+        let dock_at = prefs.dock_side.side(bar_at);
+        let px_bar = (prefs.bar_height * monitor.scale) as i32;
+        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
         // What is in a panel keeps step with the depth of the panel, or words would hang in the air before there is
@@ -552,6 +577,12 @@ impl Shell {
             stage,
             edge,
             room,
+            bar_at,
+            dock_at,
+            rise: Spring::unit(1.0, speed::SHAPE),
+            reopen: None,
+            retake: false,
+            strips: [(bar_at, px_bar); 2],
             sys: Services::start(link, whole, discreet),
             quit: false,
             leaving: None,
@@ -794,6 +825,10 @@ impl Shell {
             let cpu = if stale { self.cpu.goal } else { step(cpu) };
             self.load(cpu, step(memory));
         }
+        if self.retake && self.down.is_none() {
+            self.retake = false;
+            self.take_edge();
+        }
         self.whole_tick(now);
         self.newer_tick(now);
         self.dock_tick(now);
@@ -816,9 +851,7 @@ impl Shell {
                 self.recheck = Some(now + Duration::from_millis(500));
             } else {
                 // Our own strip is no news.
-                let bar = (BAR * self.monitor.scale) as i32;
-                let (x, y, w, h) = self.stage;
-                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && a != (x, y + bar, w, h - bar)) {
+                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && !self.strips.iter().any(|s| a == without(self.stage, *s))) {
                     self.rebuild_soon(0);
                 }
             }
@@ -901,9 +934,10 @@ impl Shell {
         // While the pointer is on what stands above an icon, the icons keep still, and with them what stands there.
         let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| s.app.clone());
         let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
-        let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| m.0);
+        let screen = self.screen();
+        let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| self.dock_at.of(screen, m).0);
         let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
-        let mut at = (self.g.w - rest) / 2.0;
+        let mut at = self.dock_mid() - rest / 2.0;
         for s in &mut self.slots {
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + GAP);
@@ -949,6 +983,7 @@ impl Shell {
             &self.dock_d,
             &self.level_d,
             &self.bar_in,
+            &self.rise,
             &self.page_in,
             &self.page_up,
             &self.tab,
@@ -1024,7 +1059,7 @@ impl Shell {
         self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
         // While one of them turns over, and until every picture that takes a turn has it as it is.
         let turns = |keys: &[&str]| keys.iter().any(|k| self.swaps.get(k).is_some_and(|s| s.t.moving()));
-        let (title, clock_turns) = (turns(&["title"]), turns(&["clock", "date"]));
+        let (title, clock_turns) = (turns(&["title"]), turns(&["clock", "hours", "date"]));
         self.titling = if title { crate::gfx::TURNS } else { self.titling.saturating_sub(1) };
         self.ticking = if clock_turns { crate::gfx::TURNS } else { self.ticking.saturating_sub(1) };
         self.planner.ticking = self.planner.ticking.saturating_sub(1);
@@ -1051,6 +1086,7 @@ impl Shell {
             &mut self.dock_d,
             &mut self.level_d,
             &mut self.bar_in,
+            &mut self.rise,
             &mut self.page_in,
             &mut self.page_up,
             &mut self.tab,
@@ -1112,6 +1148,7 @@ impl Shell {
             self.bud_aim();
         }
         self.bud_rest();
+        self.move_over();
         if self.open != Some(Panel::Quick) && self.quick_in.x < 0.01 && self.page != Page::Main {
             // Nothing of the page is seen any more.
             (self.page, self.page_was) = (Page::Main, Page::Main);
@@ -1161,7 +1198,7 @@ impl Shell {
         let wish = self.prefs.icons;
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
-        let room = self.g.w - 2.0 * self.prefs.frame - 122.0;
+        let room = self.opening_of(self.dock_at).1 - 122.0;
         wish.min((room / n - GAP).floor()).max(16.0)
     }
     pub fn dock_h(&self) -> f32 {
@@ -1169,36 +1206,6 @@ impl Shell {
     }
     pub fn dock_room(&self) -> f32 {
         self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + GAP)).sum::<f32>() - GAP + 32.0
-    }
-    pub fn shape(&self) -> Shape {
-        let (sd, dd) = (self.start_d.x, self.dock_d.x);
-        // The dock turns into the search panel and back, so the two share one shape.
-        let share = (sd / 80.0).clamp(0.0, 1.0);
-        let w = crate::motion::lerp(self.dock_w, self.start_w.x, share);
-        let mut waves = [0.0; WAVES];
-        if self.prefs.music == Music::Liquid {
-            // They sink as the pill grows.
-            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x) * 2.5).max(0.0);
-            for (i, w) in waves.iter_mut().enumerate() {
-                let far = i as f32 / WAVES as f32;
-                let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
-                *w = (loud * self.prefs.lively).min(1.2) * 26.0 * (1.0 - far * far) * self.music_in.x * calm;
-            }
-        }
-        let flow = crate::motion::smooth(self.bar_in.x);
-        Shape {
-            waves,
-            w: self.g.w,
-            h: self.g.h,
-            bar: BAR * flow,
-            side: self.side.x * flow,
-            pill: (self.pill_wide(), self.pill_d.x),
-            quick: (self.quick_w.x, self.quick_d.x),
-            dock: (w, sd.max(dd)),
-            bud: (self.dock.x.x - self.dock.w.x / 2.0, self.dock.x.x + self.dock.w.x / 2.0, self.dock.h.x),
-            level: (self.level_d.x, LEVEL.1),
-            round: self.prefs.round,
-        }
     }
     /// How long a page of quick settings is.
     pub fn page_h(&self, p: Page) -> f32 {
@@ -1223,7 +1230,15 @@ impl Shell {
             }
     }
     pub fn quick_h(&self) -> f32 {
-        self.page_h(self.page).min(self.g.h - BAR - 80.0)
+        self.page_h(self.page).min(self.page_most())
+    }
+    /// As deep as a page may be: it stays clear of the far side of the screen.
+    pub fn page_most(&self) -> f32 {
+        if self.bar_at.upright() {
+            self.g.h - 2.0 * self.prefs.frame - 60.0
+        } else {
+            self.g.h - self.bar() - 80.0
+        }
     }
     /// The programs whose loudness can be set.
     pub fn heard(&self) -> &[sound::Voice] {
@@ -1240,13 +1255,6 @@ impl Shell {
         // An empty list says so.
         let list = if self.grid { (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL } else { self.hits.len().max(1) as f32 * ROW + 4.0 };
         18.0 + list + FIELD
-    }
-    fn covered(&self) -> bool {
-        let k = self.monitor.scale;
-        let (w, h) = (self.dock_w.max(200.0) * k, (self.dock_h() + self.prefs.frame) * k);
-        let (l, t) = (self.stage.0 as f32 + (self.stage.2 as f32 - w) / 2.0, (self.stage.1 + self.stage.3) as f32 - h);
-        let r = (l as i32, t as i32, (l + w) as i32, self.stage.1 + self.stage.3);
-        self.wins.iter().any(|w| !w.minimised && w.screen == self.monitor.id && window::covers(w.id, &self.monitor, r))
     }
     /// Send every part of the shape where it belongs now.
     pub fn settle(&mut self) {
@@ -1269,46 +1277,46 @@ impl Shell {
         self.start_in.go(start);
         self.song_in.go(song as u8 as f32);
         // On a small screen the settings reach below the clock, and nothing else can hang from the bar there.
-        let free = quick == 0.0 || self.g.w - self.prefs.frame - self.page.wide() - 60.0 > (self.g.w + self.island_w) / 2.0 + 12.0;
+        let bar = self.bar_at;
+        let long = bar.length(self.screen());
+        let free = quick == 0.0 || long - self.prefs.frame - bar.turn(self.page.wide(), self.quick_h()).0 - 60.0 > (long + self.island_w) / 2.0 + 12.0;
         let hover = self.hot == Some(Id::Island) && free;
         let (w, d) = if choosing {
-            (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H - BAR)
+            self.over_bar_size(self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H)
         } else if home > 0.0 {
-            (HOME_W, HOME_H)
+            bar.turn(HOME_W, HOME_H)
         } else if sheet > 0.0 {
-            (self.sheet_w(), self.sheet_h())
+            bar.turn(self.sheet_w(), self.sheet_h())
         } else if session > 0.0 {
-            (self.session_w(), self.session_h())
+            bar.turn(self.session_w(), self.session_h())
         } else if song {
-            SONG
+            self.over_bar_size(SONG.0, SONG.1)
         } else {
             (self.island_w + 24.0, if hover { 7.0 } else { 0.0 })
         };
         self.pill_w.go(w);
         self.pill_d.go(d);
-        self.quick_w.go(if quick > 0.0 {
-            self.page.wide()
+        let end = if quick > 0.0 {
+            bar.turn(self.page.wide(), self.quick_h())
         } else if news {
-            NEWS.0
+            bar.turn(NEWS.0, NEWS.1)
         } else {
-            250.0
-        });
-        self.quick_d.go(if quick > 0.0 {
-            self.quick_h()
-        } else if news {
-            NEWS.1
-        } else {
-            0.0
-        });
-        self.start_w.go(if start > 0.0 { self.start_wide() } else { self.dock_w });
-        self.start_d.go(if start > 0.0 { self.start_h() } else { 0.0 });
+            (250.0, 0.0)
+        };
+        self.quick_w.go(end.0);
+        self.quick_d.go(end.1);
+        let search = if start > 0.0 { self.dock_at.turn(self.start_wide(), self.start_h()) } else { (self.dock_w, 0.0) };
+        self.start_w.go(search.0);
+        self.start_d.go(search.1);
         let wanted = match self.prefs.dock {
             Dock::Always => true,
             Dock::Free => !self.covered(),
             Dock::Touch => false,
         };
-        // A sheet that reaches down to the dock sends it away.
-        let low = sheet > 0.0 && BAR + self.sheet_h() > self.g.h - self.prefs.frame - self.dock_h() - 8.0;
+        // A panel that reaches where the dock stands sends it away, and so does a way to another side.
+        let (bar_to, dock_to) = self.wanted_sides();
+        self.rise.go((bar_to == self.bar_at) as u8 as f32);
+        let low = self.dock_crowded() || dock_to != self.dock_at;
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
         let held = self.dock.up || self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.call_until.is_some();
@@ -1335,47 +1343,11 @@ impl Shell {
     /// Take the mouse where something can be clicked, and nowhere else.
     fn reach(&mut self) {
         let k = self.monitor.scale;
-        let (w, h) = (self.g.w, self.g.h);
-        let (side, deep) = (self.prefs.frame, self.dock_h());
-        let mut v = vec![(0.0, 0.0, w, BAR)];
-        let mut mid = |w_: f32, y0: f32, y1: f32| v.push(((w - w_) / 2.0, y0, (w + w_) / 2.0, y1));
-        match self.open {
-            Some(Panel::Home) => mid(HOME_W, 0.0, BAR + HOME_H),
-            Some(Panel::Start) => mid(self.start_wide(), h - side - self.start_h(), h),
-            Some(Panel::Sheet) => mid(self.sheet_w(), 0.0, BAR + self.sheet_h()),
-            Some(Panel::Session) => mid(self.session_w(), 0.0, BAR + self.session_h()),
-            _ => {}
-        }
-        if self.song.is_some() {
-            mid(SONG.0, 0.0, BAR + SONG.1);
-        }
-        if self.open != Some(Panel::Start) {
-            // Icons grow out of the dock; a thin line along the edge calls it back.
-            let deep = if self.dock_d.goal > 0.0 { deep + side + if self.near { 24.0 } else { 0.0 } } else { 2.0 };
-            mid(self.dock_w.max(200.0) + if self.near { 90.0 } else { 0.0 }, h - deep, h);
-        }
-        if self.whole.now.is_some() && self.open.is_none() {
-            v.push((w - side - NEWS.0, 0.0, w, BAR + NEWS.1));
-        }
-        if let Some(s) = self.whole.seen() {
-            let wide = self.switch_w(s.all.len()).0;
-            v.push(((w - wide) / 2.0, 0.0, (w + wide) / 2.0, SWITCH_H));
-        }
-        if self.open == Some(Panel::Quick) {
-            v.push((w - side - self.page.wide(), 0.0, w, BAR + self.quick_h()));
-        }
-        if self.dock.up {
-            let b = self.bud_goal();
-            v.push((b.x, b.y - 4.0, b.right(), h - side - self.dock_h() + 8.0));
-        }
-        if self.over_up() {
-            // Every click is for it, also beside the miniatures.
-            v.push((0.0, 0.0, w, h));
-        }
+        let v = self.clickable();
         let px: Vec<_> = if self.hidden || self.leaving.is_some() {
             vec![]
         } else {
-            v.iter().map(|b| ((b.0 * k) as i32, (b.1 * k) as i32, (b.2 * k).ceil() as i32, (b.3 * k).ceil() as i32)).collect()
+            v.iter().map(|b| ((b.x * k) as i32, (b.y * k) as i32, (b.right() * k).ceil() as i32, (b.bottom() * k).ceil() as i32)).collect()
         };
         if px != self.region {
             win::touch_only(self.input, &px);
@@ -1722,8 +1694,12 @@ impl Shell {
         let (x, y) = ((x * k) as i32, (y * k) as i32);
         self.region.iter().any(|b| x >= b.0 && x < b.2 && y >= b.1 && y < b.3)
     }
+    /// Is the title of the window in front in the bar? An upright one has no room for it.
+    pub fn titles(&self) -> bool {
+        self.prefs.title && !self.bar_at.upright()
+    }
     pub fn title(&self) -> String {
-        if self.discreet || !self.prefs.title {
+        if self.discreet || !self.titles() {
             return String::new();
         }
         self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| steady(&w.title).to_string()).unwrap_or_default()
@@ -2066,20 +2042,6 @@ impl Shell {
             Ev::End => self.quit = true,
         }
     }
-    /// Is the pointer on one of our panels, even if on nothing in particular?
-    fn inside(&self) -> bool {
-        let Some((x, y)) = self.mouse else { return false };
-        let (w, h) = (self.g.w, self.g.h);
-        match self.open {
-            Some(Panel::Home) => (x - w / 2.0).abs() < HOME_W / 2.0 && y < BAR + HOME_H,
-            Some(Panel::Quick) => x > w - self.prefs.frame - self.page.wide() && y > BAR && y < BAR + self.quick_h(),
-            Some(Panel::Start) => (x - w / 2.0).abs() < self.start_wide() / 2.0 && y > h - self.prefs.frame - self.start_h(),
-            Some(Panel::Sheet) => (x - w / 2.0).abs() < self.sheet_w() / 2.0 && y < BAR + self.sheet_h(),
-            Some(Panel::Menu) => self.on_bud(),
-            Some(Panel::Session) => (x - w / 2.0).abs() < self.session_w() / 2.0 && y < BAR + self.session_h(),
-            None => false,
-        }
-    }
     /// Something has moved under the pointer: see what is there now.
     pub(crate) fn point_again(&mut self) {
         let hot = self.under();
@@ -2123,7 +2085,11 @@ impl Shell {
             }
         }
         let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.prefs.frame + 24.0 } else { 4.0 };
-        let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| y > self.g.h - deep && (x - self.g.w / 2.0).abs() < self.dock_w.max(200.0) / 2.0 + 45.0);
+        let near = self.open != Some(Panel::Start)
+            && at.is_some_and(|p| {
+                let (along, out) = self.dock_at.of(self.screen(), p);
+                out < deep && (along - self.dock_mid()).abs() < self.dock_w.max(200.0) / 2.0 + 45.0
+            });
         if near != self.near {
             self.near = near;
             self.swell();
@@ -2633,7 +2599,7 @@ impl Shell {
 
     pub fn message(&mut self, m: Msg) {
         match m {
-            Msg::Windows(Change::Title) if !self.prefs.title => return,
+            Msg::Windows(Change::Title) if !self.titles() => return,
             Msg::Windows(Change::Title) => {
                 let (now, was) = (window::caption(self.before), self.title());
                 if let Some(w) = self.wins.iter_mut().find(|w| w.id == self.before) {
@@ -2887,10 +2853,7 @@ impl Shell {
         self.hidden = false;
         self.dirty = true;
         self.hear();
-        if self.room {
-            let part = Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..self.monitor.clone() };
-            self.edge = Some(edge::Edge::take(&part, (BAR * self.monitor.scale) as i32));
-        }
+        self.take_edge();
         win::show(self.show, true);
         win::show(self.input, true);
         self.look();
@@ -2927,6 +2890,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_strip_on_any_side_leaves_the_rest() {
+        let stage = (0, 0, 1920, 1080);
+        assert_eq!(without(stage, (Side::Top, 44)), (0, 44, 1920, 1036));
+        assert_eq!(without(stage, (Side::Bottom, 44)), (0, 0, 1920, 1036));
+        assert_eq!(without(stage, (Side::Left, 56)), (56, 0, 1864, 1080));
+        assert_eq!(without(stage, (Side::Right, 56)), (0, 0, 1864, 1080));
+    }
     #[test]
     fn a_double_click_never_ends_the_session() {
         let now = Instant::now();

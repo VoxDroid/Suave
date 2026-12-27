@@ -18,6 +18,7 @@ use crate::base::rect::{rect, Rect};
 use crate::gfx::Align::{self, *};
 pub use whole::PER_ROW;
 
+use crate::base::side::Side;
 use crate::glass::Pane;
 use crate::liquid::{outline, soften};
 use crate::motion::{lerp, smooth, Swap};
@@ -118,17 +119,18 @@ impl Shell {
         self.g.begin(self.quiet);
         self.veil = (1.0, 0.0);
         self.fit = ((0.0, 0.0), 1.0);
-        let shape = self.shape();
+        // Around the opening there is one line; the frame is all beyond it.
+        let edge = outline(&self.shape()).into_iter().next().map(|l| soften(&l.corners)).unwrap_or_default();
         let pane = self.pane();
         // Around the overview the frame and what is in it are one surface, without a shadow between them.
         let open = self.over.as_ref().map_or(0.0, |o| o.openness(self.g.w) * o.alpha);
         let pane = Pane { shade: pane.shade * smooth(self.bar_in.x) * (1.0 - open), ..pane };
-        self.g.liquid(soften(&outline(&shape)), self.theme.body, &pane, self.glass.x);
+        self.g.liquid(edge, self.theme.body, &pane, self.glass.x);
         self.draw_overview();
-        // What stands in the bar comes down with it.
-        let flow = smooth(self.bar_in.x);
+        // What stands in the bar comes in with it, out of its side.
+        let flow = smooth(self.bar_in.x) * smooth(self.rise.x);
         self.veil.0 = smooth(flow * 2.5 - 1.5);
-        self.draw_bar((flow - 1.0) * BAR);
+        self.draw_bar((flow - 1.0) * self.bar());
         self.veil = (1.0, 0.0);
         self.draw_dock();
         self.draw_bud();
@@ -160,9 +162,9 @@ impl Shell {
             self.music(self.sea);
             self.g.done();
         }
-        if self.titling > 0 {
+        if self.titling > 0 && self.titles() {
             let r = self.plate;
-            self.g.only(rect(r.x - 4.0, 8.0, r.w + 8.0, 28.0), body, &pane, glass);
+            self.g.only(rect(r.x - 4.0, r.cy() - 14.0, r.w + 8.0, 28.0), body, &pane, glass);
             self.headline();
             self.g.done();
         }
@@ -181,14 +183,15 @@ impl Shell {
         if clock || timed {
             let r = self.clock_box;
             let spots = self.spots.len();
-            self.g.only(if clock { rect(r.x, 7.0, r.w, 30.0) } else { self.planner.seat }, body, &pane, glass);
+            let seat = if clock { self.within_bar(r) } else { self.planner.seat };
+            self.g.only(seat, body, &pane, glass);
             self.island();
             self.g.done();
             self.spots.truncate(spots);
         }
         // Every picture that takes a turn has to get the rings as they are now.
         if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 {
-            self.g.only(rect(self.rings, 7.0, self.rings_wide(), 30.0), body, &pane, glass);
+            self.g.only(self.seat(self.rings, self.rings_wide(), self.lit(30.0)), body, &pane, glass);
             self.meters(self.rings);
             self.g.done();
         }
@@ -220,6 +223,18 @@ impl Shell {
     /// the way.
     fn grown(&mut self, from: (f32, f32), now: f32, whole: f32, p: f32) {
         self.fit = (from, if p >= 1.0 && now >= whole { 1.0 } else { (now / whole).min(p).clamp(0.2, 1.0) });
+    }
+    /// The same for what lies over the bar itself, and so grows out of the edge of the screen: the song and the switcher. Beside an
+    /// upright bar it grows out of the bar like everything else.
+    fn grown_over(&mut self, now: f32, whole: f32, p: f32) {
+        let (bar, screen) = (self.bar_at, self.screen());
+        let middle = bar.length(screen) / 2.0;
+        if bar.upright() {
+            self.grown(self.anchor(), now, whole, p);
+        } else {
+            let out = (self.bar() + self.pill_d.x) / SONG.1;
+            self.grown(bar.point(screen, middle, 0.0), now, whole, out);
+        }
     }
     fn whole(&mut self) {
         self.fit = ((0.0, 0.0), 1.0);
@@ -322,8 +337,38 @@ impl Shell {
             self.spot(&id, r);
         }
     }
-    fn pill_box(&self) -> Rect {
-        rect((self.g.w - self.pill_w.x) / 2.0, 0.0, self.pill_w.x, BAR + self.pill_d.x)
+    /// The far end of the bar, where quick settings and notifications hang, as they are now, with `into` of the bar and a little
+    /// more than the frame beyond the end.
+    fn end_hanging(&self, into: f32) -> Rect {
+        let (long, screen) = (self.quick_w.x, self.screen());
+        self.strip(self.bar_at.length(screen) - self.side.x - long, long + 34.0, self.bar() - into, self.quick_d.x + into)
+    }
+    /// What is in them grows out of that corner. `whole`: how wide it all is.
+    fn grown_end(&mut self, whole: f32, p: f32) {
+        let (bar, screen) = (self.bar_at, self.screen());
+        let now = if bar.upright() { self.quick_d.x } else { self.quick_w.x };
+        self.grown(bar.point(screen, bar.length(screen) - self.side.x, self.bar()), now, whole, p);
+    }
+    /// Where what hangs on the bar grows from: the middle of its inner side.
+    fn anchor(&self) -> (f32, f32) {
+        self.bar_at.point(self.screen(), self.bar_at.length(self.screen()) / 2.0, self.bar())
+    }
+    /// How wide what hangs from the pill is by now.
+    fn hung_wide(&self) -> f32 {
+        if self.bar_at.upright() {
+            self.pill_d.x
+        } else {
+            self.pill_w.x
+        }
+    }
+    /// How far from the top of its box what is in a panel begins: `near` below a bar at the top, `far` above one at the bottom, and
+    /// between the two beside an upright one.
+    fn pad(&self, near: f32, far: f32) -> f32 {
+        match self.bar_at {
+            Side::Top => near,
+            Side::Bottom => far,
+            _ => (near + far) / 2.0,
+        }
     }
     fn speaker(&self) -> char {
         if self.sound.out.muted || self.sound.out.volume < 0.005 {

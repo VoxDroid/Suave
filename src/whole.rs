@@ -7,7 +7,7 @@ use crate::os::toast::{self, Toast};
 use crate::os::tray::{self, Click, Icon, Which};
 use crate::os::window::{self, Window};
 use crate::planner;
-use crate::shell::{Id, Page, Panel, Shell, BAR};
+use crate::shell::{Id, Page, Panel, Shell};
 use crate::win::Button;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -221,7 +221,12 @@ impl Shell {
         let Some(r) = self.spots.iter().find(|s| matches!(&s.0, Id::Tray(w) if *w == which)).map(|s| s.1) else { return };
         let k = self.monitor.scale;
         window::allow();
-        let at = (self.stage.0 + (r.cx() * k) as i32, self.stage.1 + (r.bottom().max(BAR) * k) as i32);
+        // Menus open beside the bar, away from its side.
+        let (bar, screen) = (self.bar_at, self.screen());
+        let (along, out) = bar.of(screen, r.middle());
+        let face = (out + bar.turn(r.w, r.h).1 / 2.0).max(self.bar());
+        let (x, y) = bar.point(screen, along, face);
+        let at = (self.stage.0 + (x * k) as i32, self.stage.1 + (y * k) as i32);
         if !tray::click(&icon.which, c, at.0, at.1) {
             let name = if icon.exe.is_empty() { "the program".into() } else { window::describe(&icon.exe) };
             self.whole.deaf = Some((name, Instant::now() + READ));

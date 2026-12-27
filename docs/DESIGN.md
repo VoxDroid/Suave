@@ -34,6 +34,17 @@ One outline runs around the screen, and everything Suave shows is inside it. A p
 box: each has only as much radius as the line has room for, so a bulge that is a few pixels deep is already soft. Width, depth and contents of
 a panel share one speed. The contents are laid out once and scaled with the panel, so nothing reflows on the way.
 
+## Any side
+
+Each of the four sides has a thickness and what swells out of it, said as how far along the side and how far out from it
+(`base/side.rs`), so that the same swelling stands at any side. The bar, the dock and the volume are laid out in those two words
+(`shell/places.rs`). What is inside a panel stays upright; only its place changes. Swellings of one side that run into each other are
+drawn as one line, as far out as the farthest of them. Those of two neighbouring sides may cross for a moment on their way; the frame is
+filled by winding, so that they stay one.
+
+A side that is chosen anew is not jumped to. What hangs on the bar goes back into it, the bar sinks into the frame, and only then
+comes out on the other side, where the room for windows is asked for anew, so that they move once. The dock does the same.
+
 ## Two windows
 
 A window can let every click through or none. So there are two of the same size: the face that shows and never feels, and the skin that feels
@@ -91,7 +102,8 @@ nobody can see any more, is marked on its app until it has been looked at.
 - **Hiding it**: it is told to hide by itself, so that it needs no room, and is made invisible.
 - **Icons**: programs send them to a window of the class `Shell_TrayWnd`. Suave has one in front of Explorer's, reads what comes by, and hands
   it on, so Explorer knows everything too and has it when Suave ends.
-- **Room for the bar** is asked of Explorer as any program may. When the program dies, Explorer takes it back.
+- **Room for the bar** is asked of Explorer as any program may, on whichever side it stands. When the program dies, Explorer takes it
+  back.
 - **Notifications** are read with the permission Windows asks for. Banners of Windows are switched off only while Suave shows its own.
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.

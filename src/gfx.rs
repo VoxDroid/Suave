@@ -232,6 +232,8 @@ pub struct Exact {
     pub differed: u32,
     pub worst: u8,
     pub far: u32,
+    /// `far` as it was before a round that is held to its own limit.
+    pub before: u32,
     whole: Option<ID2D1Bitmap1>,
 }
 /// Pictures that take turns.

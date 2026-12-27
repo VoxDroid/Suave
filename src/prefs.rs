@@ -2,6 +2,7 @@
 use crate::base::date::{Date, DAYS, DAYS_LONG, MONTHS};
 use crate::base::find::encode;
 use crate::base::flat::{self, Value};
+use crate::base::side::Side;
 use std::path::PathBuf;
 
 /// What a setting can be: read from the file, and written into it.
@@ -115,6 +116,36 @@ macro_rules! choice {
 }
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
+    /// The side of the screen the bar stands at.
+    Place, Top { Top = "Top", Bottom = "Bottom", Left = "Left", Right = "Right" }
+);
+choice!(
+    /// Where the dock stands: across from the bar, or at a side of its own. Where that is the bar's, it goes across.
+    DockPlace, Across { Across = "Across", Bottom = "Bottom", Left = "Left", Right = "Right", Top = "Top" }
+);
+impl Place {
+    pub fn side(self) -> Side {
+        match self {
+            Place::Top => Side::Top,
+            Place::Bottom => Side::Bottom,
+            Place::Left => Side::Left,
+            Place::Right => Side::Right,
+        }
+    }
+}
+impl DockPlace {
+    pub fn side(self, bar: Side) -> Side {
+        let own = match self {
+            DockPlace::Across => None,
+            DockPlace::Bottom => Some(Side::Bottom),
+            DockPlace::Left => Some(Side::Left),
+            DockPlace::Right => Some(Side::Right),
+            DockPlace::Top => Some(Side::Top),
+        };
+        own.filter(|s| *s != bar).unwrap_or(bar.across())
+    }
+}
+choice!(
     /// Dark or light, or whatever Windows is.
     Mode, System { System = "As Windows", Dark = "Dark", Light = "Light" }
 );
@@ -189,6 +220,9 @@ pub struct Prefs {
     /// How fast things move, 1 as it was made.
     pub pace: f32,
     // The bar.
+    pub bar_side: Place,
+    /// How high the bar is, and how wide where it stands upright.
+    pub bar_height: f32,
     pub mark: bool,
     pub desktops: bool,
     pub title: bool,
@@ -205,6 +239,7 @@ pub struct Prefs {
     pub music: Music,
     pub lively: f32,
     // The dock.
+    pub dock_side: DockPlace,
     pub dock: Dock,
     /// The size of its icons.
     pub icons: f32,
@@ -269,7 +304,7 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily"
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -283,6 +318,8 @@ impl Default for Prefs {
             shadow: 1.0,
             frame: 10.0,
             pace: 1.0,
+            bar_side: Default::default(),
+            bar_height: BAR_HEIGHT.1,
             mark: true,
             desktops: true,
             title: true,
@@ -297,6 +334,7 @@ impl Default for Prefs {
             bell: true,
             music: Default::default(),
             lively: 1.0,
+            dock_side: Default::default(),
             dock: Default::default(),
             icons: 44.0,
             magnify: true,
@@ -327,15 +365,45 @@ pub const PACE: (f32, f32) = (0.55, 3.0);
 pub const LIVELY: (f32, f32) = (0.4, 1.8);
 pub const ICONS: (f32, f32) = (32.0, 64.0);
 pub const SWELL: (f32, f32) = (0.1, 0.8);
+/// The lowest and the highest bar, with the one it was made with between them.
+pub const BAR_HEIGHT: (f32, f32, f32) = (36.0, 44.0, 56.0);
 pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 27] = [
-    "material", "mode", "hue", "vivid", "clear", "round", "shadow", "frame", "pace", "mark", "desktops", "title", "date", "dated", "seconds", "clock", "meters", "memory",
-    "network", "sound", "bell", "music", "lively", "icons", "magnify", "swell", "marks",
+pub const LOOK: [&str; 30] = [
+    "material",
+    "mode",
+    "hue",
+    "vivid",
+    "clear",
+    "round",
+    "shadow",
+    "frame",
+    "pace",
+    "mark",
+    "desktops",
+    "title",
+    "date",
+    "dated",
+    "seconds",
+    "clock",
+    "meters",
+    "memory",
+    "network",
+    "sound",
+    "bell",
+    "music",
+    "lively",
+    "icons",
+    "magnify",
+    "swell",
+    "marks",
+    "bar-side",
+    "bar-height",
+    "dock-side",
 ];
-/// Looks that are one click away. They leave the bar and the dock as they are arranged.
+/// Looks that are one click away. They leave the bar and the dock as they are arranged, and where they stand.
 pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
 
 /// Speeds were words once, and so were the sizes of the dock.
@@ -386,6 +454,7 @@ impl Prefs {
         keep(&mut self.icons, ICONS, 44.0);
         keep(&mut self.swell, SWELL, 0.42);
         keep(&mut self.stays, (STAYS[0], 60.0), 5.2);
+        keep(&mut self.bar_height, (BAR_HEIGHT.0, BAR_HEIGHT.2), BAR_HEIGHT.1);
         self.columns = self.columns.clamp(COLUMNS.0, COLUMNS.1);
         self.hue = self.hue.map(|h| h % 360);
         if self.own.len() > OWN_LONGEST {
@@ -479,6 +548,9 @@ mod tests {
             dock: Dock::Touch,
             icons: 58.0,
             columns: 7,
+            bar_side: Place::Left,
+            bar_height: 52.0,
+            dock_side: DockPlace::Top,
             engine: Engine::Own,
             own: "https://example.org/?q=%s".into(),
             network: false,
@@ -508,6 +580,26 @@ mod tests {
         assert_eq!(Prefs::read("pace = 2\nicons = 40").pace, 2.0);
         // Turned off one by one, the other stays.
         assert!(Prefs::read("meters = false\nmemory = true").memory);
+    }
+    #[test]
+    fn a_file_from_before_leaves_the_bar_where_it_was() {
+        let p = Prefs::read("mark = false\nicons = 40.0\ndock = 'always'");
+        assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Top, 44.0, DockPlace::Across));
+        let p = Prefs::read("bar-side = 'bottom'\nbar-height = 200\ndock-side = 'left'");
+        assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Bottom, BAR_HEIGHT.2, DockPlace::Left));
+        assert_eq!(Prefs::read("bar-side = 'sideways'\nbar-height = nan").bar_height, 44.0);
+    }
+    #[test]
+    fn the_dock_never_stands_where_the_bar_does() {
+        for bar in Place::ALL {
+            for dock in DockPlace::ALL {
+                let side = dock.side(bar.side());
+                assert_ne!(side, bar.side(), "{bar:?} {dock:?}");
+            }
+            assert_eq!(DockPlace::Across.side(bar.side()), bar.side().across());
+        }
+        assert_eq!(DockPlace::Left.side(Side::Top), Side::Left);
+        assert_eq!(DockPlace::Left.side(Side::Left), Side::Right);
     }
     #[test]
     fn the_web_is_asked_where_it_was_chosen() {

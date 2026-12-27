@@ -4,8 +4,8 @@ use crate::desk::peek::fit;
 use crate::shell::dock::layout::{self, Act, Hover, Previews, Row};
 use crate::shell::dock::Shown;
 
-/// From where the contents come.
-const FROM: (f32, f32) = (0.0, 8.0);
+/// From how far within the dock the contents come.
+const FROM: f32 = 8.0;
 /// The round cross that closes a window.
 const CROSS: f32 = 22.0;
 
@@ -15,15 +15,15 @@ const MADE_UP: (f32, f32) = (16.0, 9.0);
 impl Shell {
     pub(super) fn draw_bud(&mut self) {
         let b = self.bud_box();
-        let Some(shown) = self.dock.shown.clone().filter(|_| b.h >= 1.0 && self.dock_d.x >= 1.0 && self.start_in.x < 0.4) else {
+        let Some(shown) = self.dock.shown.clone().filter(|_| self.dock.h.x >= 1.0 && self.dock_d.x >= 1.0 && self.start_in.x < 0.4) else {
             // While somebody rests on an icon, the stage that is being made ready stays.
             if !matches!(self.dock.hover, Hover::Waiting(..)) && !self.dock.up {
                 self.bud_dark();
             }
             return;
         };
-        // The contents come up out of the dock, and go down into it.
-        self.g.clip(rect(b.x, b.y, b.w, b.h + 12.0), 30.0);
+        // The contents come out of the dock, and go back into it.
+        self.g.clip(self.dock_at.toward(b, 12.0), 30.0);
         let spots = self.spots.len();
         let mut shots = vec![];
         let turn = self.dock.turn.x;
@@ -48,14 +48,23 @@ impl Shell {
     }
     fn bud_leaf(&mut self, shown: &Shown, shots: &mut Vec<(isize, Rect, f32)>) {
         let (w, h) = self.bud_size(shown);
-        let (x, top) = (self.dock.x.x, self.dock_top());
-        self.grown((x, top), self.dock.w.x, w, self.dock.come.x);
-        let (left, up) = ((x - w / 2.0).round(), (top - h).round());
+        let (dock, screen) = (self.dock_at, self.screen());
+        let (along, face) = (self.dock.x.x, self.dock_face());
+        let across = if dock.upright() { self.dock.h.x } else { self.dock.w.x };
+        self.grown(dock.point(screen, along, face), across, w, self.dock.come.x);
+        let (long, deep) = dock.turn(w, h);
+        let r = dock.rect(screen, along - long / 2.0, long, face, deep);
+        let (left, up) = (r.x.round(), r.y.round());
         if shown.menu {
             self.bud_menu(&shown.app, (left, up));
         } else {
             self.bud_cards(&shown.app, (left, up), shots);
         }
+    }
+
+    fn bud_from(&self) -> (f32, f32) {
+        let (x, y) = self.dock_at.inward();
+        (-x * FROM, -y * FROM)
     }
 
     fn window_title(&self, h: isize, app: &str) -> String {
@@ -84,10 +93,11 @@ impl Shell {
         let p = self.bud_previews(app);
         let windows = self.bud_windows(app);
         let come = self.dock.come.x;
+        let from = self.bud_from();
         for (k, card) in p.cards.iter().enumerate() {
             let Some(h) = windows.get(k).copied() else { break };
             let r = card.moved(at.0, at.1);
-            self.part(come, k, FROM);
+            self.part(come, k, from);
             let id = Id::Card(h);
             let (hot, down) = self.feel(&id);
             let near = hot.max(if self.hot == Some(Id::CardClose(h)) && self.mouse.is_some() { 1.0 } else { 0.0 });
@@ -121,7 +131,7 @@ impl Shell {
         }
         if p.more > 0 {
             let y = p.cards.last().map_or(layout::EDGE, |c| c.bottom() + 4.0);
-            self.part(come, p.cards.len(), FROM);
+            self.part(come, p.cards.len(), from);
             self.g.text(&format!("and {} more", p.more), rect(at.0, at.1 + y, p.wide, 36.0), 13.0, 500, t.dim, Centre);
         }
     }
@@ -132,11 +142,12 @@ impl Shell {
         let places: Vec<Rect> = layout::places(&rows).into_iter().map(|r| r.moved(at.0, at.1)).collect();
         let windows = self.bud_windows(app);
         let come = self.dock.come.x;
+        let from = self.bud_from();
         let sel = self.dock.sel.and_then(|s| rows.iter().position(|r| *r == s));
-        self.part(come, 0, FROM);
+        self.part(come, 0, from);
         self.glide(sel.map(|i| places[i]), 13.0, t.raised);
         for (k, (row, r)) in rows.iter().copied().zip(places).enumerate() {
-            self.part(come, k / 2, FROM);
+            self.part(come, k / 2, from);
             let glyph_at = (r.x + 20.0, r.cy());
             let words = rect(r.x + 42.0, r.y, r.w - 52.0, r.h);
             let down = if row.chooses() { self.feel(&Id::Row(row)).1 } else { 0.0 };

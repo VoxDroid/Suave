@@ -10,17 +10,23 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let base = self.g.h - self.side.x - 13.0 + (self.dock_h() - self.dock_d.x);
+        let (dock, screen) = (self.dock_at, self.screen());
+        let mid = self.dock_mid();
+        // The side of the icons that is towards the edge of the screen, as far out from it. Along the dock and out from its side is
+        // how all of it is laid.
+        let base = self.side.x + 13.0 - (self.dock_h() - self.dock_d.x);
+        let at = |a: f32, long: f32, out: f32, deep: f32| dock.rect(screen, a, long, out, deep);
+        let hand = self.mouse.map(|m| dock.of(screen, m).0);
         let clickable = self.dock_d.goal > 0.0 && self.open != Some(Panel::Start);
         let mut label = None;
         // The one in the hand is drawn last, above the others, where the hand has it.
         let pulled = self.dock.drag.as_ref().filter(|d| d.on).map(|d| (d.app.clone(), d.grab));
         let mut order: Vec<(crate::shell::Slot, (f32, f32))> = self.slots.clone().into_iter().zip(self.dock_places()).collect();
-        if let (Some((app, grab)), Some((x, _))) = (&pulled, self.mouse) {
+        if let (Some((app, grab)), Some(x)) = (&pulled, hand) {
             if let Some(i) = order.iter().position(|o| o.0.id == *app) {
                 let mut held = order.remove(i);
                 let half = (self.dock_w / 2.0 - 16.0 - held.1 .1 / 2.0).max(0.0);
-                held.1 .0 = (x - grab).clamp(self.g.w / 2.0 - half, self.g.w / 2.0 + half);
+                held.1 .0 = (x - grab).clamp(mid - half, mid + half);
                 order.push(held);
             }
         }
@@ -37,7 +43,7 @@ impl Shell {
             let calls = self.dock.calling(&slot.id).is_some();
             let called = self.anim(&id, 5, calls as u8 as f32, false);
             let out = self.anim(&id, 7, (self.dock.up && self.dock.shown.as_ref().is_some_and(|s| s.app == slot.id)) as u8 as f32, false);
-            let plate = rect(c - size / 2.0 - 3.0, base - size - 3.0, size + 6.0, size + 6.0);
+            let plate = at(c - size / 2.0 - 3.0, size + 6.0, base - 3.0, size + 6.0);
             for (seen, colour) in [(out, t.raised), (called, t.held)] {
                 if seen > 0.01 {
                     let a = self.g.alpha;
@@ -46,7 +52,7 @@ impl Shell {
                     self.g.alpha = a;
                 }
             }
-            self.picture(&slot.id, rect(c - s / 2.0, base - s + (s - size) / 2.0 - lift * 3.0, s, s));
+            self.picture(&slot.id, at(c - s / 2.0, s, base - (s - size) / 2.0 + lift * 3.0, s));
             let front = task.windows.contains(&self.before) && !calls;
             let begun = self.starting.as_ref().is_some_and(|a| a.0 == slot.id);
             let open = self.anim(&id, 2, (!task.windows.is_empty() || begun) as u8 as f32, false);
@@ -63,23 +69,25 @@ impl Shell {
                 let d = lerp(4.0, 5.0, on) * open;
                 for k in 0..n {
                     let x = c + off + (k as f32 - (n - 1) as f32 / 2.0) * 8.0;
-                    self.g.fill(rect(x - d / 2.0, base + 6.0 - d / 2.0, d, d), d / 2.0, ink);
+                    self.g.fill(at(x - d / 2.0, d, base - 6.0 - d / 2.0, d), d / 2.0, ink);
                 }
             } else {
                 let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
-                self.g.fill(rect(c + off - w / 2.0, base + 4.0, w, 4.0 * open), 2.0, ink);
+                self.g.fill(at(c + off - w / 2.0, w, base - 4.0 - 4.0 * open, 4.0 * open), 2.0, ink);
             }
             if hot > 0.01 && self.prefs.labels {
-                label = Some((self.name(&slot.id), c, base - size, hot));
+                label = Some((self.name(&slot.id), c, base + size, hot));
             }
             if clickable && slot.there.goal > 0.0 {
-                self.spot(&id, rect(c - size / 2.0 - GAP / 2.0, base - size - 4.0, size + GAP, size + 20.0));
+                self.spot(&id, at(c - size / 2.0 - GAP / 2.0, size + GAP, base - 16.0, size + 20.0));
             }
         }
         // Not where something else stands, or an icon is in the hand.
         if let Some((name, c, top, hot)) = label.filter(|_| !self.dock.up && pulled.is_none() && self.dock.h.x < 8.0) {
             let w = self.g.width(&name, 13.0, 600) + 26.0;
-            let r = rect(c - w / 2.0, top - 44.0 + (1.0 - hot) * 5.0, w, 31.0);
+            // Beyond the icon, away from the edge; beside it where the dock stands upright.
+            let out = top + 13.0 - (1.0 - hot) * 5.0;
+            let r = if dock.upright() { at(c - 15.5, 31.0, out, w) } else { at(c - w / 2.0, w, out, 31.0) };
             self.g.alpha = hot * smooth(shown);
             self.g.fill(r, 13.0, t.lid);
             self.g.text(&name, r, 13.0, 600, t.text, Centre);
@@ -93,18 +101,19 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let bottom = self.g.h - self.side.x;
-        let shape = self.shape();
-        let (wide, deep) = shape.dock;
-        self.g.clip(rect((self.g.w - wide) / 2.0, bottom - deep, wide, deep + 34.0), 34.0);
+        let (dock, screen) = (self.dock_at, self.screen());
+        let (long, deep) = self.around().tray;
+        let mid = self.dock_mid();
+        self.g.clip(dock.toward(dock.rect(screen, mid - long / 2.0, long, self.side.x, deep), 34.0), 34.0);
         let spots = self.spots.len();
         let from = (0.0, 6.0);
         let all = self.start_wide();
-        self.grown((self.g.w / 2.0, bottom), wide, all, p);
-        let x = self.g.w / 2.0 - all / 2.0 + APPS_EDGE;
+        self.grown(dock.point(screen, mid, self.side.x), if dock.upright() { deep } else { long }, all, p);
+        let whole = self.dock_box_of(all, self.start_h());
+        let x = whole.x + APPS_EDGE;
         let w = all - 2.0 * APPS_EDGE;
 
-        let field = rect(x, bottom - 14.0 - 54.0, w, 54.0);
+        let field = rect(x, whole.bottom() - 14.0 - 54.0, w, 54.0);
         self.part(p, 0, from);
         self.g.fill(field, 27.0, t.raised);
         // What can be done with an app takes the place of what was typed.
@@ -246,11 +255,18 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let edge = self.g.w - self.side.x;
-        let r = rect(edge - d, self.g.h / 2.0 - LEVEL.1 / 2.0, d, LEVEL.1);
-        self.g.clip(rect(r.x, r.y, r.w + 30.0, r.h), 24.0);
+        let (side, screen) = (self.level_side(), self.screen());
+        // It stands on whatever is on that side; with a whole panel there, there is no room for it.
+        let under = self.around().under_level();
+        if under >= 100.0 {
+            return;
+        }
+        let line = if side == self.bar_at { self.bar() } else { self.side.x };
+        let r = side.rect(screen, side.length(screen) / 2.0 - LEVEL.1 / 2.0, LEVEL.1, line + under, d);
+        self.g.clip(side.toward(r, 30.0), 24.0);
         self.g.alpha = smooth(d / LEVEL.0 * 2.0 - 1.0);
-        let c = r.x + LEVEL.0 / 2.0 + 2.0;
+        // It comes out with its inner face first.
+        let c = if side == Side::Right { r.x + LEVEL.0 / 2.0 + 2.0 } else { r.right() - LEVEL.0 / 2.0 - 2.0 };
         let v = if self.sound.out.muted { 0.0 } else { self.shown_volume.x };
         self.g.text(&format!("{}", (v * 100.0).round()), rect(c - 28.0, r.y + 14.0, 56.0, 22.0), 14.0, 700, t.text, Centre);
         let bar = rect(c - 15.0, r.y + 44.0, 30.0, 156.0);

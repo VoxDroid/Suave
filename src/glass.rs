@@ -202,7 +202,7 @@ fn colour(c: Colour) -> Color {
     Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) }
 }
 
-/// The bars of the music as things of their own above the picture. Windows moves them: we only say how high they are, and the graphics
+/// The bars of the music as things of their own above the picture. Beside an upright bar they lie across. Windows moves them: we only say how high they are, and the graphics
 /// card is not asked for a new picture as long as nothing else changes.
 ///
 /// They are a tree of DirectComposition above that of the picture, not part of it: a change that is sent this way costs about half.
@@ -220,6 +220,8 @@ pub struct Bars {
     each: Vec<(IDCompositionVisual3, Cell<f32>)>,
     /// Something has been said and not yet sent.
     unsent: Cell<bool>,
+    /// They lie, and grow to both sides, instead of standing and growing up and down.
+    lying: bool,
 }
 impl Bars {
     /// `like`: the swap chain of the picture, for its card. `scale`: pixels to a unit.
@@ -227,10 +229,11 @@ impl Bars {
         unsafe {
             let card: ID3D11Device = like.GetDevice()?;
             let maker: IDXGIFactory2 = like.GetParent()?;
+            let most = (32.0 * scale).ceil() as u32;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
-                // More than a bar of the music ever is.
-                Width: (4.0 * scale).ceil() as u32,
-                Height: (32.0 * scale).ceil() as u32,
+                // More than a bar of the music ever is, either way.
+                Width: most,
+                Height: most,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -250,7 +253,7 @@ impl Bars {
             // Or the round ends would be cut in steps.
             all.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
             target.SetRoot(&all)?;
-            Ok(Bars { device, _target: target, all, ink, paint, cuts: vec![], each: vec![], unsent: Cell::new(false) })
+            Ok(Bars { device, _target: target, all, ink, paint, cuts: vec![], each: vec![], unsent: Cell::new(false), lying: false })
         }
     }
     pub fn colour(&self, c: Colour) -> Result<()> {
@@ -259,7 +262,14 @@ impl Bars {
             self.ink.Present(0, DXGI_PRESENT(0)).ok()
         }
     }
-    /// One of them, the two of a band one after the other: its box at full height in pixels, how much of that height it has now, and
+    /// From now on they lie, or stand. All that was said of their length is said again.
+    pub fn lie(&mut self, lying: bool) {
+        if self.lying != lying {
+            self.lying = lying;
+            self.cuts.iter().for_each(|c| c.1.set((-1.0, -1.0)));
+        }
+    }
+    /// One of them, the two of a band one after the other: its box at full length in pixels, how much of that length it has now, and
     /// how visible it is.
     pub fn set(&mut self, k: usize, at: Rect, high: f32, seen: f32) -> Result<()> {
         unsafe {
@@ -274,12 +284,18 @@ impl Bars {
                 self.each.push((body, Cell::new(-1.0)));
             }
             // In whole pixels: at this pace nobody sees less than that.
-            let half = high.min(at.h).round() / 2.0;
-            let new = (at.h / 2.0 - half, at.h / 2.0 + half);
+            let full = if self.lying { at.w } else { at.h };
+            let half = high.min(full).round() / 2.0;
+            let new = (full / 2.0 - half, full / 2.0 + half);
             let (cut, told) = &self.cuts[k / 2];
             if told.replace(new) != new {
-                cut.SetTop2(new.0)?;
-                cut.SetBottom2(new.1)?;
+                if self.lying {
+                    cut.SetLeft2(new.0)?;
+                    cut.SetRight2(new.1)?;
+                } else {
+                    cut.SetTop2(new.0)?;
+                    cut.SetBottom2(new.1)?;
+                }
                 self.unsent.set(true);
             }
             let (body, told) = &self.each[k];
@@ -297,9 +313,16 @@ impl Bars {
         unsafe {
             body.SetOffsetX2(at.x)?;
             body.SetOffsetY2(at.y)?;
-            cut.SetLeft2(0.0)?;
-            cut.SetRight2(at.w)?;
-            let round = at.w / 2.0;
+            // Across them; along them `set` says how long they are.
+            let round = if self.lying {
+                cut.SetTop2(0.0)?;
+                cut.SetBottom2(at.h)?;
+                at.h / 2.0
+            } else {
+                cut.SetLeft2(0.0)?;
+                cut.SetRight2(at.w)?;
+                at.w / 2.0
+            };
             cut.SetTopLeftRadiusX2(round)?;
             cut.SetTopLeftRadiusY2(round)?;
             cut.SetTopRightRadiusX2(round)?;
@@ -336,7 +359,7 @@ struct Curve {
     ring: CompositionEllipseGeometry,
     stroke: CompositionSpriteShape,
     /// Told last: where, how large and how full.
-    told: Cell<(f32, f32, f32)>,
+    told: Cell<((f32, f32), f32, f32)>,
 }
 impl Arcs {
     fn new(c: &Compositor) -> Result<Arcs> {
@@ -352,7 +375,7 @@ impl Arcs {
             stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
             stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
             all.Shapes()?.Append(&stroke)?;
-            Ok(Curve { ring, stroke, told: Cell::new((0.0, 0.0, 0.0)) })
+            Ok(Curve { ring, stroke, told: Cell::new(((0.0, 0.0), 0.0, 0.0)) })
         };
         let each = [one()?, one()?];
         Ok(Arcs { all, ink, inked: Cell::new(None), each, straight: c.CreateLinearEasingFunction()? })
@@ -371,7 +394,7 @@ impl Arcs {
     pub fn set(&self, k: usize, at: (f32, f32), radius: f32, width: f32, full: f32, speed: f32) -> Result<()> {
         let a = &self.each[k];
         let full = full.clamp(0.0, 1.0);
-        let new = (at.0, radius, full);
+        let new = (at, radius, full);
         let old = a.told.replace(new);
         if (old.0, old.1) != (new.0, new.1) {
             let at = Vector2 { X: at.0, Y: at.1 };
@@ -711,10 +734,12 @@ impl Frame {
         unsafe {
             let g = dc.GetFactory()?.CreatePathGeometry()?;
             let s = g.Open()?;
-            s.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            // The screen is walked the other way round than the opening, so that what the opening's line crosses of itself is body:
+            // two panels that run into each other on their way stay one, with no hole between them.
+            s.SetFillMode(D2D1_FILL_MODE_WINDING);
             let (l, t, r, b) = (-60.0, -60.0, self.size.0 + 60.0, self.size.1 + 60.0);
             s.BeginFigure(pt((l, t)), D2D1_FIGURE_BEGIN_FILLED);
-            s.AddLines(&[pt((r, t)), pt((r, b)), pt((l, b))]);
+            s.AddLines(&[pt((l, b)), pt((r, b)), pt((r, t))]);
             s.EndFigure(D2D1_FIGURE_END_CLOSED);
             if let Some(b) = bends.first() {
                 s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_FILLED);
@@ -733,14 +758,15 @@ impl Frame {
 fn around(p: &[(f32, f32)]) -> (f32, f32, f32, f32) {
     p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)))
 }
-/// Is this point inside the closed line? By how often a line from it to the right crosses it; curves are taken as a few straight pieces.
+/// Is this point in the opening? By how often a line from it to the right goes down across the closed line rather than up, as the
+/// fill of the frame has it; curves are taken as a few straight pieces.
 fn holds(line: &[Bend], at: (f32, f32)) -> bool {
     let Some(mut before) = line.last().map(|b| b.to) else { return false };
-    let mut inside = false;
+    let mut turns = 0;
     let mut to = |p: (f32, f32)| {
         let q = std::mem::replace(&mut before, p);
         if (q.1 > at.1) != (p.1 > at.1) && at.0 < q.0 + (at.1 - q.1) / (p.1 - q.1) * (p.0 - q.0) {
-            inside = !inside;
+            turns += if p.1 > q.1 { 1 } else { -1 };
         }
     };
     for b in line {
@@ -751,7 +777,7 @@ fn holds(line: &[Bend], at: (f32, f32)) -> bool {
             to((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
         }
     }
-    inside
+    turns > 0
 }
 /// Where the picture of the frame changes when the edge goes from `old` to `new`: a box, in pixels, around each stretch that differs,
 /// old and new together, so that everything between the two is in it.

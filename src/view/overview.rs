@@ -26,10 +26,10 @@ impl Shell {
         let cells = o.cells(w);
         let flying = o.flying();
         if !o.live() {
-            let side = self.side.x;
             self.g.alpha = o.alpha;
             // Only the opening: the frame is drawn already.
-            self.g.clip(rect(side, BAR, w - 2.0 * side, h - BAR - side), 26.0);
+            let [above, right, below, left] = crate::base::side::Side::ALL.map(|s| if s == self.bar_at { self.bar() } else { self.side.x });
+            self.g.clip(rect(left, above, w - left - right, h - above - below), 26.0);
             self.g.fill(rect(0.0, 0.0, w, h), 0.0, t.body);
             let paper = self.papers.iter().position(|p| p.0 == self.paper);
             for (i, cell) in cells.iter().enumerate() {
@@ -52,8 +52,10 @@ impl Shell {
             }
             // A panel is a part of the outline, which was drawn before all this.
             if self.start_d.x > 1.0 {
-                let (wide, deep) = self.shape().dock;
-                self.g.fill(rect((w - wide) / 2.0, h - side - deep, wide, deep + 40.0), 32.0, t.body);
+                let (long, deep) = self.around().tray;
+                let dock = self.dock_at;
+                let r = dock.rect((w, h), self.dock_mid() - long / 2.0, long, self.side.x, deep);
+                self.g.fill(dock.toward(r, 40.0), 32.0, t.body);
             }
             self.g.unclip();
             return;

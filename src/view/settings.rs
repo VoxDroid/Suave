@@ -1,6 +1,6 @@
 //! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
 use super::*;
-use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music};
+use crate::prefs::{self, Clock, Dated, Dock, DockPlace, Engine, Marks, Material, Mode, Music, Place};
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
 use crate::theme::{oklch, Theme};
@@ -36,8 +36,8 @@ impl Shell {
     pub fn settings_h(&self, page: Page) -> f32 {
         let body = match page {
             Page::Look => NAME + LOOK_CARD + 10.0 + BUTTON + SAID + NAME + 3.0 * SET + NAME + 6.0 * SET,
-            Page::Bar => NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
-            Page::Dock => 6.0 * SET,
+            Page::Bar => 2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
+            Page::Dock => 7.0 * SET,
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
@@ -305,6 +305,9 @@ impl Shell {
     fn set_bar(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();
         self.part(p, 1, FROM);
+        y = self.choose(Opt::Side, "Side", Place::WORDS, x, y, w);
+        // An upright bar is as wide as a lying one is high.
+        y = self.pull_line(Opt::Height, if q.bar_side.side().upright() { "Width" } else { "Height" }, true, x, y, w);
         y = self.group("In the bar", "", x, y, w);
         let shown = [
             (Opt::Mark, "Mark", q.mark),
@@ -336,6 +339,7 @@ impl Shell {
     fn set_dock(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();
         self.part(p, 1, FROM);
+        y = self.choose(Opt::DockSide, "Side", DockPlace::WORDS, x, y, w);
         y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);
         y = self.pull_line(Opt::Icons, "Size", true, x, y, w);
         self.part(p, 2, FROM);

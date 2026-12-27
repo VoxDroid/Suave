@@ -2,7 +2,7 @@
 //! `view/settings`.
 use crate::base::field::{Field, To};
 use crate::os::clip;
-use crate::prefs::{self, Clock, Dated, Dock, Engine, Marks, Material, Mode, Music, Prefs, OWN_LONGEST};
+use crate::prefs::{self, Clock, Dated, Dock, DockPlace, Engine, Marks, Material, Mode, Music, Place, Prefs, OWN_LONGEST};
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -46,6 +46,9 @@ pub enum Opt {
     Turn,
     Names,
     Daily,
+    Side,
+    Height,
+    DockSide,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -104,6 +107,7 @@ pub fn slid(p: &mut Prefs, o: Opt, v: f32) {
         Opt::Lively => p.lively = step(along(prefs::LIVELY, v), 0.1),
         Opt::Icons => p.icons = step(along(prefs::ICONS, v), 2.0),
         Opt::Swell => p.swell = step(along(prefs::SWELL, v), 0.02),
+        Opt::Height => p.bar_height = along((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), v).round(),
         _ => {}
     }
 }
@@ -121,6 +125,7 @@ pub fn stands(p: &Prefs, o: Opt) -> (f32, String) {
         Opt::Icons => (part(prefs::ICONS, p.icons), format!("{}", p.icons.round())),
         // Said as how much larger the icon under the pointer gets.
         Opt::Swell => (part(prefs::SWELL, p.swell), percent(p.swell)),
+        Opt::Height => (part((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), p.bar_height), format!("{}", p.bar_height.round())),
         _ => (0.0, String::new()),
     }
 }
@@ -156,6 +161,8 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
+        Opt::Side => p.bar_side = Place::nth(n),
+        Opt::DockSide => p.dock_side = DockPlace::nth(n),
         _ => {}
     }
 }
@@ -174,6 +181,8 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Stays => (0..prefs::STAYS.len()).min_by(|a, b| (prefs::STAYS[*a] - p.stays).abs().total_cmp(&(prefs::STAYS[*b] - p.stays).abs())).unwrap_or(1),
         Opt::Turn if !p.glide => 2,
         Opt::Turn => p.at_once as usize,
+        Opt::Side => p.bar_side.at(),
+        Opt::DockSide => p.dock_side.at(),
         _ => 0,
     }
 }
@@ -247,6 +256,7 @@ impl Shell {
             self.settings.address = Field::new(&p.own);
             self.settings.typing = false;
         }
+        self.moved_bar(was);
         self.kept_chosen();
     }
     /// One of the answers was clicked.
@@ -371,7 +381,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SLIDERS: [Opt; 9] = [Opt::Vivid, Opt::Clear, Opt::Round, Opt::Shadow, Opt::Frame, Opt::Pace, Opt::Lively, Opt::Icons, Opt::Swell];
+    const SLIDERS: [Opt; 10] = [Opt::Vivid, Opt::Clear, Opt::Round, Opt::Shadow, Opt::Frame, Opt::Pace, Opt::Lively, Opt::Icons, Opt::Swell, Opt::Height];
     #[test]
     fn every_slider_reaches_both_ends_and_stays_where_it_is_put() {
         for o in SLIDERS {
@@ -429,6 +439,8 @@ mod tests {
             (Opt::Engine, 5),
             (Opt::Stays, 4),
             (Opt::Turn, 3),
+            (Opt::Side, 4),
+            (Opt::DockSide, 5),
         ] {
             for n in 0..answers {
                 let mut p = Prefs::default();
