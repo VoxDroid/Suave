@@ -6,6 +6,9 @@
 //! the same swelling stands at any side of the screen.
 use crate::base::side::Side;
 
+mod pieces;
+pub use pieces::{Apart, Bar, Floater, Piece, Tray};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Corner {
     pub x: f32,
@@ -23,6 +26,12 @@ pub struct Bend {
     pub c1: (f32, f32),
     pub c2: (f32, f32),
     pub to: (f32, f32),
+    /// The first of a further closed line: the straight line to `from` begins at its own end, not at the one before.
+    pub new: bool,
+}
+/// The closed lines of a list of bends, one after the other.
+pub fn figures(line: &[Bend]) -> impl Iterator<Item = &[Bend]> {
+    line.chunk_by(|_, b| !b.new)
 }
 
 /// The curve starts earlier than a circle would and bends more gently at its ends.
@@ -37,7 +46,7 @@ pub fn soften(p: &[Corner]) -> Vec<Bend> {
             let (la, lb) = ((a.x - c.x).hypot(a.y - c.y), (b.x - c.x).hypot(b.y - c.y));
             let r = (c.r * REACH).min(la / 2.0).min(lb / 2.0);
             let toward = |o: Corner, l: f32, m: f32| if l < 0.01 { (c.x, c.y) } else { (c.x + (o.x - c.x) / l * m, c.y + (o.y - c.y) / l * m) };
-            Bend { from: toward(a, la, r), c1: toward(a, la, r * PULL), c2: toward(b, lb, r * PULL), to: toward(b, lb, r) }
+            Bend { from: toward(a, la, r), c1: toward(a, la, r * PULL), c2: toward(b, lb, r * PULL), to: toward(b, lb, r), new: false }
         })
         .collect()
 }
@@ -81,6 +90,10 @@ pub struct Shape {
     pub rims: [Rim; 4],
     /// How round the corners are; 1 as it was made, which is also what nothing means.
     pub round: f32,
+    /// How square the corners of the opening are, where there is no frame around it: 0 as the frame has them.
+    pub square: f32,
+    /// What stands off the edge: pieces of the bar, the dock and the volume.
+    pub pieces: [Floater; pieces::MOST],
 }
 
 /// One closed line of the shape. Around the opening there is one; a piece that floats on its own would be another, with the body
@@ -89,6 +102,8 @@ pub struct Shape {
 pub struct Loop {
     pub corners: Vec<Corner>,
     pub island: bool,
+    /// The piece of the dock, which can have a strength of its own.
+    pub own: bool,
 }
 
 /// What the shell grows out of its sides, in its own words. All lengths may be zero.
@@ -116,6 +131,11 @@ pub struct Around {
     /// How deep the free edge of the bar swings, from the pill outwards to both ends.
     pub waves: [f32; WAVES],
     pub round: f32,
+    pub square: f32,
+    /// How much rounder than it was made the dock's swell is: 0 as it was, below it squarer.
+    pub dock_soft: f32,
+    /// What is not one with the frame, and how.
+    pub apart: Apart,
 }
 /// How long the volume is, along its side.
 pub const LEVEL_LONG: f32 = 250.0;
@@ -133,9 +153,9 @@ impl Around {
     /// What the volume stands on top of: the dock, where it has that side. On the bar it stands out of the bar itself, and only a
     /// whole panel is in its way.
     pub fn under_level(&self) -> f32 {
-        if self.level == self.dock {
+        if self.level == self.dock && !matches!(self.apart.dock, Tray::Piece(_)) {
             self.tray.1
-        } else if self.level == self.bar && self.pill.1 >= COVERED {
+        } else if self.level == self.bar && self.apart.bar == Bar::Framed && self.pill.1 >= COVERED {
             self.pill.1
         } else {
             0.0
@@ -144,33 +164,80 @@ impl Around {
     pub fn shape(&self) -> Shape {
         let screen = (self.w, self.h);
         let mut rims = Side::ALL.map(|s| Rim { thick: self.thick_of(s), ..Default::default() });
-        let c = self.bar.length(screen) / 2.0;
+        let mut pieces = [Floater::default(); pieces::MOST];
+        let length = self.bar.length(screen);
+        let c = length / 2.0;
         let w = self.pill.0 / 2.0;
-        let bar = &mut rims[self.bar as usize];
-        bar.swells[0] = Swell { from: c - w, to: c + w, deep: self.pill.1, foot: 30.0, top: 32.0, ..Default::default() };
-        // The far end of the bar is where the next side begins.
-        let far = self.bar.length(screen) - self.thick_of(self.bar.ends().1);
-        bar.swells[1] = Swell { from: far - self.end.0, to: END, deep: self.end.1, foot: 26.0, top: 34.0, ..Default::default() };
-        bar.sea = Some((w, self.waves));
+        // The far end of the bar is where the next side begins, or where its piece stops.
+        let far = match self.apart.bar {
+            Bar::One(p) => p.to,
+            _ => length - self.thick_of(self.bar.ends().1),
+        };
+        let pill = Swell { from: c - w, to: c + w, deep: self.pill.1, foot: 30.0, top: 32.0, ..Default::default() };
+        let hung = Swell { from: far - self.end.0, to: END, deep: self.end.1, foot: 26.0, top: 34.0, ..Default::default() };
+        match self.apart.bar {
+            Bar::Framed => {
+                let bar = &mut rims[self.bar as usize];
+                (bar.swells[0], bar.swells[1]) = (pill, hung);
+                bar.sea = Some((w, self.waves));
+            }
+            Bar::One(p) => {
+                let mut rim = Rim { thick: p.out + p.deep, sea: Some((w, self.waves)), ..Default::default() };
+                (rim.swells[0], rim.swells[1]) = (pill, hung);
+                pieces[0] = Floater { p, side: self.bar, rim, own: false };
+            }
+            Bar::Isles(all) => {
+                for (k, p) in all.into_iter().enumerate() {
+                    let sea = (k == 1).then_some((self.apart.sea, self.waves));
+                    pieces[k] = Floater { p, side: self.bar, rim: Rim { thick: p.out + p.deep, sea, ..Default::default() }, own: false };
+                }
+            }
+        }
         let w = self.tray.0 / 2.0;
         let deep = self.tray.1;
-        rims[self.dock as usize].swells[2] = Swell { from: self.mid - w, to: self.mid + w, deep, foot: 24.0, top: 32.0, bud: self.bud };
+        let soft = 1.0 + self.dock_soft;
+        let dock = Swell { from: self.mid - w, to: self.mid + w, deep, foot: 24.0 * soft, top: 32.0 * soft, bud: self.bud };
+        // What swells out of a flat face: the pictures and menus of the dock, where it is a strip or a piece.
+        let bud = |(from, to, up): (f32, f32, f32)| Swell { from, to, deep: if to - from > LEAST { up } else { 0.0 }, foot: 24.0, top: 32.0, ..Default::default() };
+        match self.apart.dock {
+            Tray::Swell => rims[self.dock as usize].swells[2] = dock,
+            Tray::Strip(strip) => {
+                let rim = &mut rims[self.dock as usize];
+                rim.thick += strip;
+                // The search swells out of the strip; with none of it out, what is left of the slot is the bud.
+                rim.swells[2] = if deep - strip > LEAST { Swell { deep: deep - strip, bud: (0.0, 0.0, 0.0), ..dock } } else { bud(self.bud) };
+            }
+            Tray::Piece(p) => {
+                let mut rim = Rim { thick: p.out + p.deep, ..Default::default() };
+                rim.swells[2] = bud(self.bud);
+                // Last of all, for it can be drawn with a strength of its own.
+                pieces[4] = Floater { p, side: self.dock, rim, own: true };
+            }
+        }
+        if let Some(p) = self.apart.level {
+            pieces[3] = Floater { p, side: self.level, rim: Rim { thick: p.out + p.deep, ..Default::default() }, own: false };
+        }
         let under = self.under_level();
         if self.out > LEAST && under < COVERED {
             // On the screen's middle, whatever else is on that side.
             let c = self.level.length(screen) / 2.0;
             let (from, to) = (c - LEVEL_LONG / 2.0, c + LEVEL_LONG / 2.0);
+            // Where the side is thicker by a strip of the dock, the volume is measured from its face.
+            let strip = match self.apart.dock {
+                Tray::Strip(s) if self.level == self.dock => s,
+                _ => 0.0,
+            };
             let rim = &mut rims[self.level as usize];
             // Out of the dock it swells as its bud does, which takes care of steps of a few pixels.
             let holds = &mut rim.swells[2];
-            if self.level == self.dock && holds.there() && holds.bud.2 <= LEAST {
+            if self.level == self.dock && self.apart.dock == Tray::Swell && holds.there() && holds.bud.2 <= LEAST {
                 holds.bud = (from, to, self.out);
             } else {
-                let slot = if self.level == self.bar { 2 } else { 1 };
-                rim.swells[slot] = Swell { from, to, deep: under + self.out, foot: 24.0, top: 24.0, ..Default::default() };
+                let slot = if self.level == self.bar && self.apart.bar == Bar::Framed { 2 } else { 1 };
+                rim.swells[slot] = Swell { from, to, deep: (under - strip).max(0.0) + self.out, foot: 24.0, top: 24.0, ..Default::default() };
             }
         }
-        Shape { w: self.w, h: self.h, rims, round: self.round }
+        Shape { w: self.w, h: self.h, rims, round: self.round, square: self.square, pieces }
     }
 }
 
@@ -209,7 +276,10 @@ pub fn outline(s: &Shape) -> Vec<Loop> {
     let (l, t, r, b) = (left.thick, top.thick, s.w - right.thick, s.h - bottom.thick);
     // What reaches into the far corner of a side takes that corner out with it.
     let flush = |rim: &Rim| rim.swells.iter().filter(|w| w.to == END && w.there()).map(|w| w.deep).fold(0.0, f32::max);
-    let corners = [at(l, t, 26.0), at(r, t + flush(top), 26.0), at(r - flush(right), b - flush(bottom), 26.0), at(l + flush(left), b, 26.0)];
+    // Without a frame the corners are square, and only what has grown into one is soft.
+    let soft = |hung: f32| 26.0 * (1.0 - s.square * (1.0 - (hung / 40.0).min(1.0)));
+    let (hl, ht, hr, hb) = (flush(left), flush(top), flush(right), flush(bottom));
+    let corners = [at(l, t, soft(0.0)), at(r, t + ht, soft(ht)), at(r - hr, b - hb, soft(hr.max(hb))), at(l + hl, b, soft(hl))];
     let mut p: Vec<Corner> = vec![];
     for (side, corner) in Side::ALL.into_iter().zip(corners) {
         p.push(corner);
@@ -227,7 +297,9 @@ pub fn outline(s: &Shape) -> Vec<Loop> {
                 at(q.a, out, q.r)
             }
         };
-        let points = along(s, side, line, way);
+        let rim = &s.rims[side as usize];
+        let length = side.length((s.w, s.h));
+        let points = along(rim, length, length / 2.0 - s.rims[side.ends().0 as usize].thick - 40.0, side.upright(), line, way);
         // Clockwise, the lower side and the left one are walked from their far ends.
         match side {
             Side::Top | Side::Right => p.extend(points.into_iter().map(on)),
@@ -237,12 +309,14 @@ pub fn outline(s: &Shape) -> Vec<Loop> {
     if s.round > 0.0 {
         p.iter_mut().for_each(|c| c.r *= s.round);
     }
-    vec![Loop { corners: p, island: false }]
+    let mut all = vec![Loop { corners: p, island: false, own: false }];
+    all.extend(s.pieces.iter().filter_map(|f| pieces::line(s, f)));
+    all
 }
 
 /// The corners of one side between its two ends, from its start to its far end.
-fn along(s: &Shape, side: Side, line: f32, way: f32) -> Vec<At> {
-    let rim = &s.rims[side as usize];
+/// `length` of the side, `room` from its middle to where the waves have to end, and `fit`: they may move together to fit.
+fn along(rim: &Rim, length: f32, room: f32, fit: bool, line: f32, way: f32) -> Vec<At> {
     // Each swelling on its own, then those that run into each other become one, as drops do.
     let mut all: Vec<(bool, Vec<At>)> = rim.swells.iter().filter(|w| w.there()).map(|w| (w.to == END, alone(w))).collect();
     all.sort_by(|a, b| a.1[0].a.total_cmp(&b.1[0].a));
@@ -260,10 +334,10 @@ fn along(s: &Shape, side: Side, line: f32, way: f32) -> Vec<At> {
         reach = reach.max(end);
     }
     let taken: Vec<(f32, f32)> = one.iter().filter(|g| g.1.len() > 1).map(|g| g.1.iter().flatten().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.a), a.1.max(p.a)))).collect();
-    let (mut before, after) = waves(s, side, line, way);
+    let (mut before, after) = waves(rim, length, room, fit, line, way);
     // The volume stands on the bar where the waves would be.
     let out = rim.swells[2].there();
-    let middle = side.length((s.w, s.h)) / 2.0;
+    let middle = length / 2.0;
     let level = (rim.sea.is_some() && out).then(|| (middle - LEVEL_LONG / 2.0 - 40.0, middle + LEVEL_LONG / 2.0 + 40.0));
     let free = |q: &At| !taken.iter().chain(level.iter()).any(|t| q.a >= t.0 && q.a <= t.1);
     before.retain(free);
@@ -285,7 +359,7 @@ fn along(s: &Shape, side: Side, line: f32, way: f32) -> Vec<At> {
 fn alone(w: &Swell) -> Vec<At> {
     let (from, to, up) = w.bud;
     if w.to != END && up > LEAST && to - from > LEAST {
-        return budding(w.from, w.to, w.deep, w.bud);
+        return budding(w.from, w.to, w.deep, w.bud, (w.foot, w.top));
     }
     let q = lean(w.deep);
     let mut p = vec![spot(w.from - q, 0.0, w.foot), spot(w.from + q, w.deep, w.top)];
@@ -297,15 +371,13 @@ fn alone(w: &Swell) -> Vec<At> {
 
 /// The crests before the pill and those after it, with a valley after each; the softening makes one long curve of them. They stay
 /// clear of the corners.
-fn waves(s: &Shape, side: Side, line: f32, way: f32) -> (Vec<At>, Vec<At>) {
-    let rim = &s.rims[side as usize];
+fn waves(rim: &Rim, length: f32, room: f32, fit: bool, line: f32, way: f32) -> (Vec<At>, Vec<At>) {
     let Some((half, waves)) = rim.sea else { return Default::default() };
-    let c = side.length((s.w, s.h)) / 2.0;
-    let room = c - s.rims[side.ends().0 as usize].thick - 40.0;
+    let c = length / 2.0;
     let calm = waves.iter().all(|v| *v < LEAST);
-    let step = if side.upright() { STEP.min((room - half - CLEAR) / WAVES as f32) } else { STEP };
+    let step = if fit { STEP.min((room - half - CLEAR) / WAVES as f32) } else { STEP };
     // A step that was made to fit may be over by the last bit of a number.
-    let slack = if side.upright() { 0.01 } else { 0.0 };
+    let slack = if fit { 0.01 } else { 0.0 };
     if calm || step < CLOSEST || half + CLEAR + WAVES as f32 * step > room + slack {
         return Default::default();
     }
@@ -398,22 +470,22 @@ const STEPS: f32 = 48.0;
 
 /// A swelling and what swells out of it, as one: both stand on the line of the side, so where the bud is longer than the dock it
 /// reaches down to that line. From the start of the side to its end.
-fn budding(left: f32, right: f32, d: f32, (from, to, up): (f32, f32, f32)) -> Vec<At> {
+fn budding(left: f32, right: f32, d: f32, (from, to, up): (f32, f32, f32), (foot, round): (f32, f32)) -> Vec<At> {
     let (tall, low, q) = (lean(d + up), lean(up), lean(d));
-    let top = |a: f32| At { a, d, up, r: 32.0 };
+    let top = |a: f32| At { a, d, up, r: round };
     // One side, seen as the right one: `edge` of the dock and of the bud, `way` 1.0 to the right and -1.0 to the left. From the
     // line of the side outwards.
     let side = |edge: f32, mine: f32, way: f32| -> Vec<At> {
         let inside = (edge - mine) * way;
         if inside <= 0.0 {
-            return vec![spot(mine + tall * way, 0.0, 24.0), top(mine - tall * way)];
+            return vec![spot(mine + tall * way, 0.0, foot), top(mine - tall * way)];
         }
-        let mut p = vec![spot(edge + q * way, 0.0, 24.0), spot(edge - q * way, d, 32.0)];
+        let mut p = vec![spot(edge + q * way, 0.0, foot), spot(edge - q * way, d, round)];
         let lift = (STEPS - inside).clamp(0.0, up);
         // The corner inside the step. Where it would come to stand right above the end of the dock, one slope does it all.
         let wide = (inside - q - low).max(0.0);
         if lift < up || wide >= up.min(STEPS) / 2.0 {
-            p.push(At { a: mine + low.min(inside - q) * way, d, up: lift, r: 24.0 });
+            p.push(At { a: mine + low.min(inside - q) * way, d, up: lift, r: foot });
         }
         p.push(top(mine - low * way));
         p
@@ -439,7 +511,7 @@ pub fn mark(r: crate::base::rect::Rect) -> Vec<Bend> {
                 let (x, y) = if turned { (1.0 - b[i], 1.0 - b[i + 1]) } else { (b[i], b[i + 1]) };
                 (r.x + x * r.w, r.y + y * r.h)
             };
-            Bend { from: at(0), c1: at(2), c2: at(4), to: at(6) }
+            Bend { from: at(0), c1: at(2), c2: at(4), to: at(6), new: false }
         })
     };
     half(false).chain(half(true)).collect()

@@ -28,8 +28,10 @@ impl Shell {
         if !o.live() {
             self.g.alpha = o.alpha;
             // Only the opening: the frame is drawn already.
-            let [above, right, below, left] = crate::base::side::Side::ALL.map(|s| if s == self.bar_at { self.bar() } else { self.side.x });
-            self.g.clip(rect(left, above, w - left - right, h - above - below), 26.0);
+            // Where nothing frames the screen it is all covered, or with square corners at the bar.
+            let floats = self.style.bar.floats();
+            let [above, right, below, left] = crate::base::side::Side::ALL.map(|s| if floats { 0.0 } else { self.edge_of(s) });
+            self.g.clip(rect(left, above, w - left - right, h - above - below), 26.0 * self.style.framed.x);
             self.g.fill(rect(0.0, 0.0, w, h), 0.0, t.body);
             let paper = self.papers.iter().position(|p| p.0 == self.paper);
             for (i, cell) in cells.iter().enumerate() {
@@ -54,7 +56,7 @@ impl Shell {
             if self.start_d.x > 1.0 {
                 let (long, deep) = self.around().tray;
                 let dock = self.dock_at;
-                let r = dock.rect((w, h), self.dock_mid() - long / 2.0, long, self.side.x, deep);
+                let r = dock.rect((w, h), self.dock_mid() - long / 2.0, long, self.dock_lift(), deep);
                 self.g.fill(dock.toward(r, 40.0), 32.0, t.body);
             }
             self.g.unclip();

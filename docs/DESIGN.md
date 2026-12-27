@@ -20,6 +20,7 @@ base/     boxes, colours, dates, search, sums, a text field: no Windows in it, a
 os/       one file for each thing asked of Windows: windows, apps, sound, network, tray, notifications, keys, taskbar, ...
 gfx       the graphics card, text, and the picture that is shown          glass   what is behind a pane of glass
 liquid    the one shape: where the edge runs, and how round it is         motion  springs
+          (liquid/pieces: what floats by itself; shell/style: the shapes)
 prefs     what can be chosen, and the file it is kept in                 settings what a choice does
 view/     what the bar and each panel look like                           shell   what there is, and what a click does
 whole     what is only needed when there is no other shell                desk    the desktops of Windows, and the two stages
@@ -41,6 +42,19 @@ Each of the four sides has a thickness and what swells out of it, said as how fa
 (`shell/places.rs`). What is inside a panel stays upright; only its place changes. Swellings of one side that run into each other are
 drawn as one line, as far out as the farthest of them. Those of two neighbouring sides may cross for a moment on their way; the frame is
 filled by winding, so that they stay one.
+
+## Shapes
+
+The frame is one closed line with the body outside it. What floats is further closed lines with the body inside them
+(`liquid/pieces.rs`), walked the other way round, so that one fill, one shadow and one light on the edge serve all of it. A piece
+is laid out like a side of the frame: the same swellings and waves come out of its inner face. A straight bar is the frame with no
+sides and square corners; a straight dock is its side made thicker. Where the bar is three pieces nothing swells out of them: the
+piece a panel belongs to grows into the panel, and the others make way when it would reach them.
+
+The dock has a shape of its own (`shell/style.rs`). A floating dock can have a strength of its own, so it is filled by itself,
+and throws as much shadow as there is of it; where it is seen through, the glass of Windows is put under the picture, which only
+shows where the picture is not solid. A frame and a straight bar flow into each other. To and from a floating shape the bar goes
+out at its edge and the new one comes in, the frame flowing away first or in last.
 
 A side that is chosen anew is not jumped to. What hangs on the bar goes back into it, the bar sinks into the frame, and only then
 comes out on the other side, where the room for windows is asked for anew, so that they move once. The dock does the same.

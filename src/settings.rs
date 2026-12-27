@@ -2,7 +2,7 @@
 //! `view/settings`.
 use crate::base::field::{Field, To};
 use crate::os::clip;
-use crate::prefs::{self, Clock, Dated, Dock, DockPlace, Engine, Marks, Material, Mode, Music, Place, Prefs, OWN_LONGEST};
+use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, Marks, Material, Mode, Music, Place, Prefs, OWN_LONGEST};
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -49,6 +49,16 @@ pub enum Opt {
     Side,
     Height,
     DockSide,
+    Shape,
+    DockShape,
+    DockRound,
+    DockGap,
+    DockAir,
+    DockSpace,
+    DockLong,
+    DockSpot,
+    DockBody,
+    DockLine,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -108,6 +118,11 @@ pub fn slid(p: &mut Prefs, o: Opt, v: f32) {
         Opt::Icons => p.icons = step(along(prefs::ICONS, v), 2.0),
         Opt::Swell => p.swell = step(along(prefs::SWELL, v), 0.02),
         Opt::Height => p.bar_height = along((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), v).round(),
+        Opt::DockRound => p.dock_round = step(v.clamp(0.0, 1.0), 0.05),
+        Opt::DockGap => p.dock_gap = along(prefs::DOCK_GAP, v).round(),
+        Opt::DockAir => p.dock_air = along((prefs::DOCK_AIR.0, prefs::DOCK_AIR.2), v).round(),
+        Opt::DockSpace => p.dock_space = along(prefs::DOCK_SPACE, v).round(),
+        Opt::DockBody => p.dock_body = step(v.clamp(0.0, 1.0), 0.05),
         _ => {}
     }
 }
@@ -126,6 +141,11 @@ pub fn stands(p: &Prefs, o: Opt) -> (f32, String) {
         // Said as how much larger the icon under the pointer gets.
         Opt::Swell => (part(prefs::SWELL, p.swell), percent(p.swell)),
         Opt::Height => (part((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), p.bar_height), format!("{}", p.bar_height.round())),
+        Opt::DockRound => (p.dock_round, percent(p.dock_round)),
+        Opt::DockGap => (part(prefs::DOCK_GAP, p.dock_gap), format!("{}", p.dock_gap.round())),
+        Opt::DockAir => (part((prefs::DOCK_AIR.0, prefs::DOCK_AIR.2), p.dock_air), format!("{}", p.dock_air.round())),
+        Opt::DockSpace => (part(prefs::DOCK_SPACE, p.dock_space), format!("{}", p.dock_space.round())),
+        Opt::DockBody => (p.dock_body, percent(p.dock_body)),
         _ => (0.0, String::new()),
     }
 }
@@ -163,6 +183,11 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Daily => flip(&mut p.update_daily),
         Opt::Side => p.bar_side = Place::nth(n),
         Opt::DockSide => p.dock_side = DockPlace::nth(n),
+        Opt::Shape => p.bar_shape = BarShape::nth(n),
+        Opt::DockShape => p.dock_shape = DockShape::nth(n),
+        Opt::DockLong => p.dock_long = n == 1,
+        Opt::DockSpot => p.dock_spot = DockSpot::nth(n),
+        Opt::DockLine => flip(&mut p.dock_line),
         _ => {}
     }
 }
@@ -183,6 +208,10 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Turn => p.at_once as usize,
         Opt::Side => p.bar_side.at(),
         Opt::DockSide => p.dock_side.at(),
+        Opt::Shape => p.bar_shape.at(),
+        Opt::DockShape => p.dock_shape.at(),
+        Opt::DockLong => p.dock_long as usize,
+        Opt::DockSpot => p.dock_spot.at(),
         _ => 0,
     }
 }
@@ -239,8 +268,17 @@ impl Shell {
         if !p.banners {
             self.whole.now = None;
         }
-        if p.material != was.material {
+        if (p.material, p.dock_body, p.dock_shape) != (was.material, was.dock_body, was.dock_shape) {
             self.choose_glass();
+        }
+        if p.dock_spot != was.dock_spot {
+            // The icons glide to their new place.
+            let new = std::mem::replace(&mut self.prefs, was.clone());
+            let old = self.dock_mid_goal();
+            self.prefs = new;
+            let by = old - self.dock_mid_goal();
+            self.style.shift.set(self.style.shift.x + by);
+            self.style.shift.go(0.0);
         }
         if (p.meters, p.memory) != (was.meters, was.memory) {
             self.sys.measure(p.meters || p.memory);
@@ -381,7 +419,23 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SLIDERS: [Opt; 10] = [Opt::Vivid, Opt::Clear, Opt::Round, Opt::Shadow, Opt::Frame, Opt::Pace, Opt::Lively, Opt::Icons, Opt::Swell, Opt::Height];
+    const SLIDERS: [Opt; 15] = [
+        Opt::Vivid,
+        Opt::Clear,
+        Opt::Round,
+        Opt::Shadow,
+        Opt::Frame,
+        Opt::Pace,
+        Opt::Lively,
+        Opt::Icons,
+        Opt::Swell,
+        Opt::Height,
+        Opt::DockRound,
+        Opt::DockGap,
+        Opt::DockAir,
+        Opt::DockSpace,
+        Opt::DockBody,
+    ];
     #[test]
     fn every_slider_reaches_both_ends_and_stays_where_it_is_put() {
         for o in SLIDERS {
@@ -441,6 +495,10 @@ mod tests {
             (Opt::Turn, 3),
             (Opt::Side, 4),
             (Opt::DockSide, 5),
+            (Opt::Shape, 4),
+            (Opt::DockShape, 4),
+            (Opt::DockLong, 2),
+            (Opt::DockSpot, 3),
         ] {
             for n in 0..answers {
                 let mut p = Prefs::default();
@@ -455,7 +513,7 @@ mod tests {
             chosen(&mut p, o, 0);
             assert_eq!(p, Prefs::default(), "{o:?}");
         }
-        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily] {
+        for o in [Opt::Magnify, Opt::Labels, Opt::Files, Opt::Web, Opt::Banners, Opt::Names, Opt::Daily, Opt::DockLine] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
             assert_ne!(p, Prefs::default(), "{o:?}");

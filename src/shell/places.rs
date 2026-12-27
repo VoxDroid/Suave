@@ -1,8 +1,8 @@
 //! Where everything stands: at which side the bar and the dock are, the boxes of what grows out of them, and the way from one side to
 //! another. Views draw in these boxes and clicks are taken there. What is in a panel is upright wherever it is; only its place moves.
+use super::style::Form;
 use super::*;
 use crate::base::side::{Screen as Size, Side};
-use crate::liquid::{Around, Shape};
 
 /// The box, stretched to the far end of the side it hangs on: what is flush in that corner takes clicks right into it.
 fn to_far_end(side: Side, (w, h): Size, r: Rect) -> Rect {
@@ -20,21 +20,22 @@ impl Shell {
     pub fn screen(&self) -> Size {
         (self.g.w, self.g.h)
     }
-    /// The thickness of the bar: its height, or its width where it stands upright.
+    /// How far the bar takes the screen from its edge: its height, or its width where it stands upright, with the air under
+    /// it where it floats.
     pub fn bar(&self) -> f32 {
-        self.prefs.bar_height
+        self.lift() + self.prefs.bar_height
     }
     /// Where the bar and the dock are meant to be.
     pub fn wanted_sides(&self) -> (Side, Side) {
         let bar = self.prefs.bar_side.side();
         (bar, self.prefs.dock_side.side(bar))
     }
-    /// The thickness of a side once everything is where it belongs.
+    /// What a side keeps clear once everything is where it belongs: the bar's room, or the frame or the air around the pieces.
     pub fn thick(&self, side: Side) -> f32 {
         if side == self.bar_at {
             self.bar()
         } else {
-            self.prefs.frame
+            self.frame_goal()
         }
     }
     /// The middle of what is left of a side between the two at its ends, and how long that is.
@@ -43,16 +44,14 @@ impl Shell {
         let (from, to) = (self.thick(first), side.length(self.screen()) - self.thick(last));
         ((from + to) / 2.0, to - from)
     }
-    /// The middle of the dock, along its side.
-    pub fn dock_mid(&self) -> f32 {
-        self.opening_of(self.dock_at).0
-    }
     /// The volume comes in at the right, unless the bar or the dock has that side.
     pub fn level_side(&self) -> Side {
-        if self.bar_at == Side::Right || self.dock_at == Side::Right {
-            Side::Left
+        let side = if self.bar_at == Side::Right || self.dock_at == Side::Right { Side::Left } else { Side::Right };
+        // A floating dock is not part of the frame and cannot carry it; then it stands on the bar.
+        if side == self.dock_at && self.style.dock == Form::Floating && !self.style.bar.floats() {
+            self.bar_at
         } else {
-            Side::Right
+            side
         }
     }
 
@@ -75,7 +74,7 @@ impl Shell {
         if self.bar_at.upright() {
             self.pill_box_of(w, h)
         } else {
-            self.bar_at.rect(self.screen(), self.g.w / 2.0 - w / 2.0, w, 0.0, h)
+            self.bar_at.rect(self.screen(), self.g.w / 2.0 - w / 2.0, w, self.lift(), h)
         }
     }
     /// How long the bar swells for such a box, and how deep.
@@ -83,7 +82,7 @@ impl Shell {
         if self.bar_at.upright() {
             (h, w)
         } else {
-            (w, h - self.bar())
+            (w, h - self.prefs.bar_height)
         }
     }
     /// A box of this size at the far end of the bar: quick settings and notifications, at the right or at the lower end.
@@ -97,12 +96,15 @@ impl Shell {
         let (dock, screen) = (self.dock_at, self.screen());
         let (long, deep) = dock.turn(w, h);
         let mut start = self.dock_mid() - long / 2.0;
+        // All of it on the screen, also where the dock stands near one end of its side.
+        let (first, last) = dock.ends();
+        let air = if self.style.dock == Form::Floating { self.prefs.dock_gap } else { 0.0 };
+        let (low, high) = (self.thick(first) + air, dock.length(screen) - self.thick(last) - air - long);
+        start = start.clamp(low, high.max(low));
         if dock.upright() {
-            let (first, last) = dock.ends();
-            let (low, high) = (self.thick(first), screen.1 - self.thick(last) - long);
-            start = start.clamp(low, high.max(low)).round();
+            start = start.round();
         }
-        dock.rect(screen, start, long, self.side.x, deep)
+        dock.rect(screen, start, long, self.dock_lift(), deep)
     }
     /// Where a panel comes to stand.
     pub fn panel_box(&self, p: Panel) -> Option<Rect> {
@@ -126,8 +128,9 @@ impl Shell {
     }
     /// Where the dock takes its room, from its side of the screen.
     fn dock_span(&self) -> Rect {
-        let long = self.dock_w.max(200.0);
-        self.dock_at.rect(self.screen(), self.dock_mid() - long / 2.0, long, 0.0, self.prefs.frame + self.dock_h())
+        let (mid, long) = self.dock_body();
+        let long = long.max(200.0);
+        self.dock_at.rect(self.screen(), mid - long / 2.0, long, 0.0, self.dock_lift_goal() + self.dock_h())
     }
     /// Is a panel where the dock stands? Then the dock makes way. The sheet wants some air besides.
     pub(super) fn dock_crowded(&self) -> bool {
@@ -149,7 +152,15 @@ impl Shell {
     /// Where clicks are taken: the bar, and whatever has come out.
     pub(super) fn clickable(&self) -> Vec<Rect> {
         let (bar, dock, screen) = (self.bar_at, self.dock_at, self.screen());
-        let mut v = vec![bar.rect(screen, 0.0, bar.length(screen), 0.0, self.bar())];
+        // The bar, from the edge to its inner face; beside a floating piece clicks go to what is behind.
+        let mut v: Vec<Rect> = match self.style.bar {
+            BarShape::Floating => vec![bar.rect(screen, self.side.x, bar.length(screen) - 2.0 * self.side.x, 0.0, self.bar())],
+            BarShape::Islands => {
+                let all = self.pieces_goal().into_iter().zip(&self.style.there);
+                all.filter(|((a, b), s)| b > a && s.goal > 0.0).map(|((a, b), _)| bar.rect(screen, a, b - a, 0.0, self.bar())).collect()
+            }
+            _ => vec![bar.rect(screen, 0.0, bar.length(screen), 0.0, self.bar())],
+        };
         match self.open {
             Some(p @ (Panel::Home | Panel::Sheet | Panel::Session)) => v.extend(self.panel_box(p).map(|b| bar.to_edge(screen, b))),
             Some(Panel::Start) => v.extend(self.panel_box(Panel::Start).map(|b| dock.to_edge(screen, b))),
@@ -160,9 +171,10 @@ impl Shell {
         }
         if self.open != Some(Panel::Start) {
             // Icons grow out of the dock; a thin line along the edge calls it back.
-            let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.prefs.frame + if self.near { 24.0 } else { 0.0 } } else { 2.0 };
-            let long = self.dock_w.max(200.0) + if self.near { 90.0 } else { 0.0 };
-            v.push(dock.rect(screen, self.dock_mid() - long / 2.0, long, 0.0, deep));
+            let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + if self.near { 24.0 } else { 0.0 } } else { 2.0 };
+            let (mid, long) = self.dock_body();
+            let long = long.max(200.0) + if self.near { 90.0 } else { 0.0 };
+            v.push(dock.rect(screen, mid - long / 2.0, long, 0.0, deep));
         }
         let end = |w, h| to_far_end(bar, screen, bar.to_edge(screen, self.end_box(w, h)));
         if self.whole.now.is_some() && self.open.is_none() {
@@ -179,7 +191,7 @@ impl Shell {
             let b = self.bud_goal();
             let (along, out) = dock.of(screen, b.middle());
             let (long, deep) = dock.turn(b.w, b.h);
-            let from = self.side.x + self.dock_h() - 8.0;
+            let from = self.dock_lift() + self.dock_h() - 8.0;
             v.push(dock.rect(screen, along - long / 2.0, long, from, out + deep / 2.0 + 4.0 - from));
         }
         if self.over_up() {
@@ -202,49 +214,6 @@ impl Shell {
         b.has(x, y)
     }
 
-    // ---------------------------------------------------------------- the shape
-
-    pub fn around(&self) -> Around {
-        let (sd, dd) = (self.start_d.x, self.dock_d.x);
-        // The dock turns into the search panel and back, so the two share one shape.
-        let share = (sd / 80.0).clamp(0.0, 1.0);
-        let long = crate::motion::lerp(self.dock_w, self.start_w.x, share);
-        let mut waves = [0.0; WAVES];
-        if self.prefs.music == Music::Liquid {
-            // They sink as the pill grows.
-            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x) * 2.5).max(0.0);
-            for (i, w) in waves.iter_mut().enumerate() {
-                let far = i as f32 / WAVES as f32;
-                let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
-                *w = (loud * self.prefs.lively).min(1.2) * 26.0 * (1.0 - far * far) * self.music_in.x * calm;
-            }
-        }
-        let flow = crate::motion::smooth(self.bar_in.x);
-        // While it goes to another side the bar sinks into the frame, and comes out of it over there.
-        let rise = crate::motion::smooth(self.rise.x);
-        let bar = if rise >= 1.0 { self.bar() } else { crate::motion::lerp(self.side.x, self.bar(), rise) };
-        Around {
-            w: self.g.w,
-            h: self.g.h,
-            bar: self.bar_at,
-            dock: self.dock_at,
-            level: self.level_side(),
-            thick: bar * flow,
-            frame: self.side.x * flow,
-            pill: (self.pill_wide(), self.pill_d.x),
-            end: (self.quick_w.x, self.quick_d.x),
-            tray: (long, sd.max(dd)),
-            mid: self.dock_mid(),
-            bud: (self.dock.x.x - self.dock.w.x / 2.0, self.dock.x.x + self.dock.w.x / 2.0, self.dock.h.x),
-            out: self.level_d.x,
-            waves,
-            round: self.prefs.round,
-        }
-    }
-    pub fn shape(&self) -> Shape {
-        self.around().shape()
-    }
-
     // ---------------------------------------------------------------- from one side to another
 
     /// Room for the bar at its side, asked for anew: the newest wish counts, so windows move once.
@@ -252,14 +221,16 @@ impl Shell {
         if self.room {
             let (x, y, w, h) = self.stage;
             let part = Screen { x, y, w, h, ..self.monitor.clone() };
-            let px = (self.bar() * self.monitor.scale) as i32;
+            // As it is going to be: a gap that is still on its way would move windows twice.
+            let px = (self.bar_goal() * self.monitor.scale) as i32;
             self.strips = [(self.bar_at, px), self.strips[0]];
             self.edge = Some(edge::Edge::take(&part, px, self.bar_at));
         }
     }
-    /// The sides or the height were chosen anew.
+    /// The sides, the shape or the height were chosen anew.
     pub(crate) fn moved_bar(&mut self, was: &Prefs) {
-        if (self.prefs.bar_side, self.prefs.dock_side) != (was.bar_side, was.dock_side) && self.wanted_sides().0 != self.bar_at {
+        let moved = (self.prefs.bar_side, self.prefs.dock_side) != (was.bar_side, was.dock_side) && self.wanted_sides().0 != self.bar_at;
+        if moved || self.prefs.bar_shape != was.bar_shape && self.has_to_leave() {
             // What hangs from the bar goes back into it, and comes out again where the bar comes out.
             if self.open == Some(Panel::Quick) {
                 self.reopen = Some(self.page);
@@ -269,15 +240,23 @@ impl Shell {
             self.level_until = None;
             self.level_d.go(0.0);
         }
-        if self.prefs.bar_height != was.bar_height {
+        let floated = self.prefs.bar_shape.floats() && self.prefs.frame != was.frame;
+        if self.prefs.bar_height != was.bar_height || floated {
             // Windows are moved once the hand has let go.
             self.retake = true;
         }
     }
-    /// Every picture until the bar and the dock are where they belong: each goes in at one side, and only then comes out at the other.
+    /// Every picture until the bar and the dock are where they belong, in the shape that was chosen: what cannot flow there
+    /// goes in at one place, and only then comes out at the other.
     pub(super) fn move_over(&mut self) {
         let (bar, dock) = self.wanted_sides();
-        if bar == self.bar_at && dock == self.dock_at {
+        let (shape, form) = self.wanted_forms();
+        // A frame and a straight bar are one and the same at the moment they are exchanged.
+        if shape != self.style.bar && !self.has_to_leave() {
+            self.style.bar = shape;
+            self.settle();
+        }
+        if bar == self.bar_at && dock == self.dock_at && shape == self.style.bar && form == self.style.dock {
             if self.rise.x > 0.9 {
                 if let Some(page) = self.reopen.take().filter(|_| self.open.is_none()) {
                     self.quick(page);
@@ -286,12 +265,24 @@ impl Shell {
             return;
         }
         let mut arrived = false;
-        if bar != self.bar_at && self.rise.x < 0.01 {
+        // What is one with the frame leaves only once the frame has gone with it, if it is to float.
+        let gone = self.rise.x < 0.01 && (self.style.bar.floats() || !shape.floats() || self.style.framed.x < 0.01 && self.side.x < 0.5);
+        if (bar != self.bar_at || shape != self.style.bar) && gone {
             self.bar_at = bar;
+            if shape != self.style.bar {
+                self.style.bar = shape;
+                // Nothing of a frame is seen here: it is where it was, or comes in from nothing.
+                self.side.set(if shape.floats() { self.prefs.frame } else { 0.0 });
+                self.style.framed.set(0.0);
+                self.style.first.set(0.0);
+                self.style.there.iter_mut().for_each(|s| s.set(1.0));
+            }
             arrived = true;
         }
-        if dock != self.dock_at && bar == self.bar_at && self.dock_d.x < 1.0 {
+        if (dock != self.dock_at || form != self.style.dock) && bar == self.bar_at && self.dock_d.x < 1.0 {
             self.dock_at = dock;
+            self.style.dock = form;
+            self.style.shift.set(0.0);
             self.dock_d.set(0.0);
             self.bud_drop();
             arrived = true;
@@ -306,6 +297,7 @@ impl Shell {
         self.mark = None;
         self.whole.room = None;
         self.swayed = Default::default();
+        self.choose_glass();
         self.settle();
         for w in [&mut self.pill_w, &mut self.quick_w, &mut self.start_w] {
             w.set(w.goal);

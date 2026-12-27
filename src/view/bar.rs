@@ -1,8 +1,9 @@
 //! The bar: the mark, the desktops, the pill with the time and the music around it, and what is on at the far end. It is laid out as
 //! so far along it and so far across, and so stands at any side of the screen. An upright one has a pill of its own, with one thing
-//! above the other.
+//! above the other. Where it is three pieces, the start, the pill and the far end each come and go by themselves.
 use super::*;
 use crate::base::date::{clock, clock_parts, DAYS, MONTHS};
+use crate::prefs::BarShape;
 use std::f32::consts::TAU;
 
 /// Room for one picture at the far end.
@@ -22,24 +23,62 @@ impl Shell {
     }
     /// The same, in the middle of the bar.
     pub(super) fn seat(&self, a: f32, long: f32, thick: f32) -> Rect {
-        self.strip(a, long, (self.bar() - thick) / 2.0, thick)
+        self.strip(a, long, self.lift() + (self.prefs.bar_height - thick) / 2.0, thick)
     }
     /// The middle of the bar, this far along it.
     fn centre(&self, a: f32) -> (f32, f32) {
-        self.bar_at.point(self.screen(), a, self.bar() / 2.0)
+        self.bar_at.point(self.screen(), a, self.lift() + self.prefs.bar_height / 2.0)
     }
     /// How thick what lies behind a picture is: thinner on a low bar, or it would touch its edges.
     pub(super) fn lit(&self, most: f32) -> f32 {
-        most.min(self.bar() - 6.0)
+        most.min(self.prefs.bar_height - 6.0)
+    }
+    /// From the end of the bar to what stands first and to what stands last: more on a piece, whose end is round.
+    fn ends_at(&self) -> (f32, f32) {
+        if self.style.bar.floats() {
+            (self.side.x + 6.0, self.side.x + 4.0)
+        } else {
+            (11.0, 9.0)
+        }
+    }
+    /// From here on is drawn on this piece of the bar, which may be on its way. Says what has been written down so far.
+    fn on_piece(&mut self, piece: usize, flow: f32) -> usize {
+        let (up, (dx, dy)) = (self.piece_up(piece, flow), self.bar_at.inward());
+        self.g.shifted((0.0, 0.0), 1.0, (dx * up, dy * up));
+        // While a piece grows or shrinks, its words stay inside it.
+        if self.style.bar == BarShape::Islands && piece != 1 && self.piece_moving(piece) {
+            let (a, b) = self.pieces_along()[piece];
+            let r = self.strip(a, b - a, self.lift(), self.prefs.bar_height);
+            self.g.clip(r, self.prefs.bar_height / 2.0);
+        }
+        self.spots.len()
+    }
+    fn piece_moving(&self, piece: usize) -> bool {
+        match piece {
+            0 => self.style.first.moving(),
+            _ => self.quick_w.moving() && self.quick_d.x == 0.0,
+        }
+    }
+    /// A piece that is on its way out takes no clicks.
+    fn off_piece(&mut self, piece: usize, spots: usize) {
+        if self.style.bar == BarShape::Islands {
+            if piece != 1 && self.piece_moving(piece) {
+                self.g.unclip();
+            }
+            if self.style.there[piece].goal == 0.0 {
+                self.spots.truncate(spots);
+            }
+        }
     }
     /// The part of a box in the bar that lies in the middle of the bar, to be painted by itself.
     pub(super) fn within_bar(&self, r: Rect) -> Rect {
         let (a, long) = if self.bar_at.upright() { (r.y, r.h) } else { (r.x, r.w) };
         self.seat(a, long, self.lit(30.0))
     }
-    /// `up`: how far it still is from its place, towards its side: nothing or less.
-    pub(super) fn draw_bar(&mut self, up: f32) {
+    /// `flow`: how far the bar has come from its side.
+    pub(super) fn draw_bar(&mut self, flow: f32) {
         let seen = self.veil.0;
+        let up = self.piece_up(1, flow);
         if seen < 0.01 {
             if self.beams() {
                 // Nothing may be left hanging in the air.
@@ -49,37 +88,84 @@ impl Shell {
             return;
         }
         self.g.alpha = seen;
-        let (dx, dy) = self.bar_at.inward();
-        self.g.shifted((0.0, 0.0), 1.0, (dx * up, dy * up));
         let upright = self.bar_at.upright();
         let c = self.bar_at.length(self.screen()) / 2.0;
+        let isles = self.style.bar == BarShape::Islands;
+        let (begin, _) = self.ends_at();
+        let high = self.prefs.bar_height;
 
         // What stands at the start, and where it ends.
-        let mut end = 1.0;
+        let spots = self.on_piece(0, flow);
+        let mut end = begin - 10.0;
         if self.prefs.mark {
-            self.logo();
-            end = 45.0;
+            self.logo(begin);
+            end = begin + 34.0;
         }
         if self.prefs.desktops {
-            end = self.dots(if self.prefs.mark { 55.0 } else { 11.0 });
+            end = self.dots(if self.prefs.mark { begin + 44.0 } else { begin });
         }
 
         // The window in front. It keeps clear of the music. An upright bar has no room for words like that.
         self.plate = Rect::default();
+        let mut first = end;
         if !upright {
-            let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
-            self.plate = self.strip(end + 16.0, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), 0.0, self.bar());
+            let from = end + 16.0;
+            if isles {
+                // As long as the words, and no longer than there is room for before the middle one.
+                let title = self.title();
+                let words = if title.is_empty() { 0.0 } else { self.g.width(&title, 13.0, 500).ceil() + 2.0 };
+                let wide = words.min((c - self.island_w / 2.0 - from - 40.0).min(420.0)).max(0.0);
+                self.plate = self.strip(from, wide, self.lift(), high);
+                if wide > 0.0 {
+                    first = from + wide;
+                }
+            } else {
+                let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
+                self.plate = self.strip(from, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), self.lift(), high);
+            }
             self.headline();
         }
+        self.off_piece(0, spots);
+        if isles {
+            let empty = !self.prefs.mark && !self.prefs.desktops && self.plate.w == 0.0;
+            // The desktops have a pill of their own that ends as the mark begins; words want more air.
+            let air = if self.plate.w > 0.0 { 14.0 } else { 6.0 };
+            let long = if empty { 0.0 } else { (first - self.side.goal + air).round() };
+            if (long - self.style.first.goal).abs() > 0.5 {
+                self.style.first.go(long);
+                self.settle();
+                self.touch();
+            }
+        }
 
+        let spots = self.on_piece(1, flow);
         self.island();
+        self.off_piece(1, spots);
+
+        let spots = self.on_piece(2, flow);
         let status = self.status();
+        self.off_piece(2, spots);
+        if isles {
+            let long = (self.bar_at.length(self.screen()) - self.side.goal - status + 10.0).round();
+            if (long - self.style.status).abs() > 0.5 {
+                self.style.status = long;
+                self.settle();
+                self.touch();
+            }
+        }
+
         let clear = match (upright, self.prefs.title) {
             (true, _) => 10.0,
             (false, true) => 76.0,
             (false, false) => 16.0,
         };
         self.sea = (end + clear, status - 6.0);
+        if isles {
+            // The music stays on the middle piece, which has made itself long enough for it.
+            let [(_, a), (l, r), (b, _)] = self.pieces_along();
+            self.sea = ((a + 8.0).max(l + 8.0), (b - 8.0).min(r - 8.0));
+        }
+        self.on_piece_of_music(flow);
         if self.beams() {
             self.sway(up);
         } else {
@@ -87,17 +173,24 @@ impl Shell {
         }
         self.whole();
     }
+    /// The music rides on the middle piece.
+    fn on_piece_of_music(&mut self, flow: f32) {
+        let (up, (dx, dy)) = (self.piece_up(1, flow), self.bar_at.inward());
+        self.g.shifted((0.0, 0.0), 1.0, (dx * up, dy * up));
+    }
 
     /// The mark opens the search.
-    fn logo(&mut self) {
+    fn logo(&mut self, a: f32) {
         let t = self.theme;
-        let r = self.seat(11.0, 34.0, 34.0);
+        let r = self.seat(a, 34.0, 34.0);
         let (hot, down) = self.feel(&Id::Logo);
         let on = self.start_in.x;
         let s = self.lit(34.0);
         self.g.fill(r.centred(s, s).inset(down * 1.5, down * 1.5), lerp(s / 2.0, 11.0, on), t.raised.faint(hot).mix(t.accent, on));
         self.g.mark(r.inset(8.5 + down, 8.5 + down), t.accent.mix(t.on_accent, on));
-        self.spot(&Id::Logo, self.strip(0.0, 49.0, 0.0, self.bar()));
+        // To the very end of the bar, which on a piece is not the end of the screen.
+        let from = self.lift();
+        self.spot(&Id::Logo, self.strip(from, a + 38.0 - from, 0.0, self.bar()));
     }
     /// Desktops, and one more that does not exist yet. The pill grows for a new one. Says where it ends.
     fn dots(&mut self, x: f32) -> f32 {
@@ -141,7 +234,10 @@ impl Shell {
     /// From the middle of the bar to where the music begins. A panel that hangs below a lying bar is as long as the pill there; one
     /// beside an upright bar takes none of it.
     fn pill_half(&self) -> f32 {
-        if self.bar_at.upright() {
+        if self.style.bar == BarShape::Islands {
+            // The middle piece is as long as the music; its words are not.
+            self.island_w / 2.0 + 6.0
+        } else if self.bar_at.upright() {
             self.island_w / 2.0
         } else {
             self.pill_w.x.max(self.island_w) / 2.0
@@ -149,7 +245,7 @@ impl Shell {
     }
     /// How far a bar of the music reaches across at its loudest.
     fn beat_full(&self) -> f32 {
-        (self.bar() - 12.0).min(28.0)
+        (self.prefs.bar_height - 12.0).min(28.0)
     }
     /// How much of the music is seen: it makes way for whatever comes out of the pill.
     fn tuned(&self) -> f32 {
@@ -288,7 +384,7 @@ impl Shell {
             self.turning("date", &date, true, words(x + a + 9.0, b + 2.0).moved(0.0, (SIZES.0 - SIZES.1) * 0.35), SIZES.1, 500, t.dim, Left);
         }
         self.clock_box = r;
-        self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song.is_some() { SONG.1 } else { self.bar() }));
+        self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song.is_some() { self.lift() + SONG.1 } else { self.bar() }));
         if let Some(k) = self.planner.faded.clone() {
             let from = x + a + b;
             let wide = self.tick_width(&k);
@@ -440,7 +536,8 @@ impl Shell {
         // This one stays whatever is chosen: it is the way back to the settings.
         seats.push((Page::Main, i::SLIDERS));
         let long = self.bar_at.length(self.screen());
-        let left = long - 9.0 - seats.len() as f32 * SEAT;
+        let (_, last) = self.ends_at();
+        let left = long - last - seats.len() as f32 * SEAT;
         // Where each begins along the bar.
         let start = |k: usize| left + k as f32 * SEAT;
         // The light under them glides to the page that is open.
@@ -470,7 +567,7 @@ impl Shell {
                 let some = self.anim(&Id::News, 4, (self.whole.unseen > 0) as u8 as f32, false);
                 self.g.fill(rect(x + 7.0 - 3.5 * some, y - 7.0 - 3.5 * some, 7.0 * some, 7.0 * some), 3.5, t.accent.mix(t.on_accent, near));
             }
-            let end = if page == Page::Main { 9.0 } else { 0.0 };
+            let end = if page == Page::Main { last - self.lift() } else { 0.0 };
             self.spot(&Id::Status(page), self.strip(start(k), SEAT + end, 0.0, self.bar()));
         }
         let mut left = left;
@@ -530,6 +627,7 @@ impl Shell {
             && self.down.is_none()
             && self.bar_in.x == 1.0
             && self.rise.x == 1.0
+            && self.style.there[2].x == 1.0
             && !self.cpu.moving()
             && !self.memory.moving()
             && out.into_iter().all(|s| s.x == 0.0 && !s.moving())

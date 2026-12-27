@@ -146,6 +146,24 @@ impl DockPlace {
     }
 }
 choice!(
+    /// How the bar stands: one with a frame around the screen, a plain strip, a piece by itself, or three of them.
+    BarShape, Frame { Frame = "Frame", Straight = "Straight", Floating = "Floating", Islands = "Islands" }
+);
+choice!(
+    /// The dock's own shape: as the bar has it, swelling out of its side, a strip along it, or a piece by itself.
+    DockShape, Bar { Bar = "As the bar", Attached = "Attached", Straight = "Straight", Floating = "Floating" }
+);
+choice!(
+    /// Where the dock's icons stand along its side.
+    DockSpot, Middle { Start = "Start", Middle = "Middle", End = "End" }
+);
+impl BarShape {
+    /// Off the edge of the screen, in pieces of its own.
+    pub fn floats(self) -> bool {
+        matches!(self, BarShape::Floating | BarShape::Islands)
+    }
+}
+choice!(
     /// Dark or light, or whatever Windows is.
     Mode, System { System = "As Windows", Dark = "Dark", Light = "Light" }
 );
@@ -220,6 +238,7 @@ pub struct Prefs {
     /// How fast things move, 1 as it was made.
     pub pace: f32,
     // The bar.
+    pub bar_shape: BarShape,
     pub bar_side: Place,
     /// How high the bar is, and how wide where it stands upright.
     pub bar_height: f32,
@@ -239,6 +258,20 @@ pub struct Prefs {
     pub music: Music,
     pub lively: f32,
     // The dock.
+    pub dock_shape: DockShape,
+    /// How round the dock is, from nearly square to a full pill.
+    pub dock_round: f32,
+    /// The air between a floating dock and the edge of the screen, between its own edge and the icons, and between two icons.
+    pub dock_gap: f32,
+    pub dock_air: f32,
+    pub dock_space: f32,
+    /// A floating dock as long as its side, not only as its icons.
+    pub dock_long: bool,
+    pub dock_spot: DockSpot,
+    /// How much of a floating dock's body there is: all of it, some as glass, or none.
+    pub dock_body: f32,
+    /// A thin line around a floating dock.
+    pub dock_line: bool,
     pub dock_side: DockPlace,
     pub dock: Dock,
     /// The size of its icons.
@@ -304,7 +337,9 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side"
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
+    bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
+    dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -318,6 +353,7 @@ impl Default for Prefs {
             shadow: 1.0,
             frame: 10.0,
             pace: 1.0,
+            bar_shape: Default::default(),
             bar_side: Default::default(),
             bar_height: BAR_HEIGHT.1,
             mark: true,
@@ -334,6 +370,15 @@ impl Default for Prefs {
             bell: true,
             music: Default::default(),
             lively: 1.0,
+            dock_shape: Default::default(),
+            dock_round: DOCK_ROUND,
+            dock_gap: 10.0,
+            dock_air: DOCK_AIR.1,
+            dock_space: 10.0,
+            dock_long: false,
+            dock_spot: Default::default(),
+            dock_body: 1.0,
+            dock_line: false,
             dock_side: Default::default(),
             dock: Default::default(),
             icons: 44.0,
@@ -365,13 +410,19 @@ pub const PACE: (f32, f32) = (0.55, 3.0);
 pub const LIVELY: (f32, f32) = (0.4, 1.8);
 pub const ICONS: (f32, f32) = (32.0, 64.0);
 pub const SWELL: (f32, f32) = (0.1, 0.8);
+/// As round as the dock was made.
+pub const DOCK_ROUND: f32 = 0.6;
+pub const DOCK_GAP: (f32, f32) = (0.0, 24.0);
+/// The least and the most air around the icons of the dock, with what it was made with between them.
+pub const DOCK_AIR: (f32, f32, f32) = (6.0, 11.0, 20.0);
+pub const DOCK_SPACE: (f32, f32) = (2.0, 22.0);
 /// The lowest and the highest bar, with the one it was made with between them.
 pub const BAR_HEIGHT: (f32, f32, f32) = (36.0, 44.0, 56.0);
 pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 30] = [
+pub const LOOK: [&str; 40] = [
     "material",
     "mode",
     "hue",
@@ -402,9 +453,20 @@ pub const LOOK: [&str; 30] = [
     "bar-side",
     "bar-height",
     "dock-side",
+    "bar-shape",
+    "dock-shape",
+    "dock-round",
+    "dock-gap",
+    "dock-air",
+    "dock-space",
+    "dock-long",
+    "dock-place",
+    "dock-body",
+    "dock-line",
 ];
-/// Looks that are one click away. They leave the bar and the dock as they are arranged, and where they stand.
-pub const PRESETS: [&str; 4] = ["Suave", "Glass", "Ink", "Bloom"];
+/// Looks that are one click away. They leave what is in the bar and the dock, and where the two stand; their shape is part of
+/// the look.
+pub const PRESETS: [&str; 6] = ["Suave", "Glass", "Ink", "Bloom", "Line", "Isles"];
 
 /// Speeds were words once, and so were the sizes of the dock.
 fn once(key: &str, word: &str) -> Option<f32> {
@@ -455,6 +517,11 @@ impl Prefs {
         keep(&mut self.swell, SWELL, 0.42);
         keep(&mut self.stays, (STAYS[0], 60.0), 5.2);
         keep(&mut self.bar_height, (BAR_HEIGHT.0, BAR_HEIGHT.2), BAR_HEIGHT.1);
+        keep(&mut self.dock_round, (0.0, 1.0), DOCK_ROUND);
+        keep(&mut self.dock_gap, DOCK_GAP, 10.0);
+        keep(&mut self.dock_air, (DOCK_AIR.0, DOCK_AIR.2), DOCK_AIR.1);
+        keep(&mut self.dock_space, DOCK_SPACE, 10.0);
+        keep(&mut self.dock_body, (0.0, 1.0), 1.0);
         self.columns = self.columns.clamp(COLUMNS.0, COLUMNS.1);
         self.hue = self.hue.map(|h| h % 360);
         if self.own.len() > OWN_LONGEST {
@@ -480,12 +547,23 @@ impl Prefs {
             shadow: usual.shadow,
             frame: usual.frame,
             pace: usual.pace,
+            bar_shape: usual.bar_shape,
+            dock_shape: usual.dock_shape,
+            dock_round: usual.dock_round,
+            dock_gap: usual.dock_gap,
+            dock_air: usual.dock_air,
+            dock_space: usual.dock_space,
+            dock_long: usual.dock_long,
+            dock_body: usual.dock_body,
+            dock_line: usual.dock_line,
             ..self.clone()
         };
         match n {
             1 => Prefs { material: Material::Glass, clear: 0.8, round: 1.25, vivid: 1.2, shadow: 0.8, frame: 8.0, ..plain },
             2 => Prefs { mode: Mode::Dark, hue: Some(255), vivid: 0.3, round: 0.65, shadow: 1.3, frame: 4.0, pace: 1.6, ..plain },
             3 => Prefs { mode: Mode::Light, hue: Some(350), vivid: 1.5, round: 1.45, frame: 14.0, ..plain },
+            4 => Prefs { bar_shape: BarShape::Straight, vivid: 0.55, round: 0.85, shadow: 0.7, ..plain },
+            5 => Prefs { bar_shape: BarShape::Islands, material: Material::Glass, clear: 0.6, round: 1.25, ..plain },
             _ => plain,
         }
     }
@@ -551,6 +629,16 @@ mod tests {
             bar_side: Place::Left,
             bar_height: 52.0,
             dock_side: DockPlace::Top,
+            bar_shape: BarShape::Islands,
+            dock_shape: DockShape::Floating,
+            dock_round: 0.25,
+            dock_gap: 0.0,
+            dock_air: 16.0,
+            dock_space: 4.0,
+            dock_long: true,
+            dock_spot: DockSpot::End,
+            dock_body: 0.5,
+            dock_line: true,
             engine: Engine::Own,
             own: "https://example.org/?q=%s".into(),
             network: false,
@@ -585,6 +673,10 @@ mod tests {
     fn a_file_from_before_leaves_the_bar_where_it_was() {
         let p = Prefs::read("mark = false\nicons = 40.0\ndock = 'always'");
         assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Top, 44.0, DockPlace::Across));
+        assert_eq!((p.bar_shape, p.dock_shape, p.dock_spot, p.dock_long, p.dock_line), (BarShape::Frame, DockShape::Bar, DockSpot::Middle, false, false));
+        assert_eq!((p.dock_round, p.dock_gap, p.dock_air, p.dock_space, p.dock_body), (0.6, 10.0, 11.0, 10.0, 1.0));
+        let p = Prefs::read("bar-shape = 'islands'\ndock-shape = 'bar'\ndock-gap = 99\ndock-air = -4\ndock-body = 7\ndock-place = 'end'");
+        assert_eq!((p.bar_shape, p.dock_shape, p.dock_gap, p.dock_air, p.dock_body, p.dock_spot), (BarShape::Islands, DockShape::Bar, 24.0, 6.0, 1.0, DockSpot::End));
         let p = Prefs::read("bar-side = 'bottom'\nbar-height = 200\ndock-side = 'left'");
         assert_eq!((p.bar_side, p.bar_height, p.dock_side), (Place::Bottom, BAR_HEIGHT.2, DockPlace::Left));
         assert_eq!(Prefs::read("bar-side = 'sideways'\nbar-height = nan").bar_height, 44.0);
@@ -647,7 +739,12 @@ mod tests {
             assert_eq!((q.engine, q.network), (Engine::Bing, false));
         }
         assert_eq!(p.preset(0), Prefs { hue: None, ..p.clone() });
-        assert!((1..4).all(|n| p.preset(n) != p.preset(0) && p.preset(n) != p.preset((n % 3) + 1)));
+        for n in 0..PRESETS.len() {
+            assert!((n + 1..PRESETS.len()).all(|m| p.preset(n) != p.preset(m)), "{n}");
+        }
+        // The first four are looks of the frame; choosing one from a floating bar goes back to it.
+        let afloat = Prefs { bar_shape: BarShape::Floating, ..p.clone() };
+        assert!((0..4).all(|n| afloat.preset(n).bar_shape == BarShape::Frame));
     }
     #[test]
     fn dates_are_written() {

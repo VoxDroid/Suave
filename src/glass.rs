@@ -4,7 +4,7 @@
 use crate::base::colour::Colour;
 use crate::base::damage::{differ, Area};
 use crate::base::rect::Rect;
-use crate::liquid::Bend;
+use crate::liquid::{figures, Bend};
 use std::cell::{Cell, OnceCell};
 use std::f32::consts::TAU;
 use windows::core::*;
@@ -565,7 +565,8 @@ const PROPS: [&str; 9] = [
 ];
 
 /// The frame of the screen: the body with the opening cut out of it, the shadow it throws into the opening and,
-/// on glass, the light at its edge.
+/// on glass, the light at its edge. What floats by itself is body too, one closed line after the other; one of them,
+/// the last, can have a strength of its own.
 pub struct Frame {
     size: (f32, f32),
     scale: f32,
@@ -588,6 +589,15 @@ pub struct Frame {
     body: Option<ID2D1GeometryRealization>,
     lit: bool,
     edge: Edge,
+    /// Where in `last` the piece with a strength of its own begins, how strong it is, and what is made of it. Made only
+    /// once there is such a piece.
+    own: Option<Own>,
+    own_edge: Option<Edge>,
+}
+struct Own {
+    from: usize,
+    strength: f32,
+    body: ID2D1GeometryRealization,
 }
 /// How soft the shadow is.
 const SOFT: f32 = 7.0;
@@ -638,17 +648,32 @@ impl Frame {
             )?;
             let ink = dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
             let edge = Edge::new(dc)?;
-            Ok(Frame { size: (w as f32 / scale, h as f32 / scale), scale, small, shadow, fit, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge })
+            let size = (w as f32 / scale, h as f32 / scale);
+            Ok(Frame { size, scale, small, shadow, fit, blur, light, invert, glow, ink, last: vec![], body: None, lit: false, edge, own: None, own_edge: None })
         }
     }
     /// Make what a picture of this shape needs. Before anything is clipped, as it draws elsewhere on the way. `glass` is 0 for an
-    /// opaque body and 1 for one on glass.
-    pub fn ready(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], glass: f32) -> Result<()> {
+    /// opaque body and 1 for one on glass. `own`: where the closed line begins that has a strength of its own, and how strong.
+    pub fn ready(&mut self, dc: &ID2D1DeviceContext, opening: &[Bend], own: Option<(usize, f32)>, glass: f32) -> Result<()> {
         unsafe {
             let dc1: ID2D1DeviceContext1 = dc.cast()?;
-            if self.body.is_none() || self.last != opening {
-                self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, opening)?, 0.1 / self.scale)?);
-                self.edge.trace(dc, opening, 1.0 / self.scale)?;
+            if self.body.is_none() || self.last != opening || self.own.as_ref().map(|o| (o.from, o.strength)) != own {
+                let flat = 0.1 / self.scale;
+                let main = &opening[..own.map_or(opening.len(), |o| o.0.min(opening.len()))];
+                self.body = Some(dc1.CreateFilledGeometryRealization(&self.around(dc, main)?, flat)?);
+                self.edge.trace(dc, main, 1.0 / self.scale)?;
+                self.own = None;
+                if let Some((from, strength)) = own.filter(|o| o.0 < opening.len()) {
+                    let piece = &opening[from..];
+                    let body = dc1.CreateFilledGeometryRealization(&self.piece(dc, piece)?, flat)?;
+                    self.own = Some(Own { from, strength, body });
+                    if self.own_edge.is_none() {
+                        self.own_edge = Some(Edge::new(dc)?);
+                    }
+                    if let Some(e) = &mut self.own_edge {
+                        e.trace(dc, piece, 1.0 / self.scale)?;
+                    }
+                }
                 self.last = opening.to_vec();
                 self.lit = false;
                 self.soften(&dc1)?;
@@ -669,6 +694,8 @@ impl Frame {
         // Away from the edge there is one colour, or nothing.
         if self.clear_of(at) {
             if !holds(&self.last, at.middle()) {
+                let own = self.own.as_ref().filter(|o| winds(&self.last[o.from..], at.middle()) != 0);
+                let back = own.map_or(back, |o| D2D1_COLOR_F { a: back.a * o.strength, ..back });
                 unsafe { dc.Clear(Some(&back)) };
             }
             return Ok(());
@@ -683,11 +710,20 @@ impl Frame {
             self.ink.SetColor(&back);
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
             dc1.DrawGeometryRealization(shape, &self.ink);
+            if let Some(o) = &self.own {
+                self.ink.SetColor(&D2D1_COLOR_F { a: back.a * o.strength, ..back });
+                dc1.DrawGeometryRealization(&o.body, &self.ink);
+            }
             if lit {
                 dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
                 self.glow.SetOpacity(pane.glow * 2.0 * glass);
                 dc1.DrawGeometryRealization(shape, &self.glow);
                 self.edge.draw(dc, at.inset(-2.0, -2.0), pane.rim * glass, 1.0 / self.scale)?;
+                if let (Some(o), Some(e)) = (&self.own, &self.own_edge) {
+                    self.glow.SetOpacity(pane.glow * 2.0 * glass * o.strength);
+                    dc1.DrawGeometryRealization(&o.body, &self.glow);
+                    e.draw(dc, at.inset(-2.0, -2.0), pane.rim * glass * o.strength, 1.0 / self.scale)?;
+                }
             }
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
             Ok(())
@@ -696,11 +732,13 @@ impl Frame {
     /// Is this box so far from the edge that neither shadow nor light reaches it?
     fn clear_of(&self, at: Rect) -> bool {
         let at = at.inset(-REACH, -REACH);
-        let mut before = self.last.last().map_or((0.0, 0.0), |b| b.to);
-        self.last.iter().all(|b| {
-            let (l, t, r, b2) = around(&[before, b.from, b.c1, b.c2, b.to]);
-            before = b.to;
-            r < at.x || l > at.right() || b2 < at.y || t > at.bottom()
+        figures(&self.last).all(|line| {
+            let mut before = line.last().map_or((0.0, 0.0), |b| b.to);
+            line.iter().all(|b| {
+                let (l, t, r, b2) = around(&[before, b.from, b.c1, b.c2, b.to]);
+                before = b.to;
+                r < at.x || l > at.right() || b2 < at.y || t > at.bottom()
+            })
         })
     }
     /// The inside of the body, for a box that touches no edge of it: one colour, and the light that comes in from the edge.
@@ -721,6 +759,11 @@ impl Frame {
             self.ink.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
             paint(dc, &self.small, self.fit, || {
                 dc.DrawGeometryRealization(shape, &self.ink);
+                if let Some(o) = &self.own {
+                    // A piece that is hardly there throws hardly a shadow.
+                    self.ink.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: o.strength });
+                    dc.DrawGeometryRealization(&o.body, &self.ink);
+                }
                 Ok(())
             })?;
             paint(dc, &self.shadow, (1.0, 1.0), || {
@@ -735,22 +778,41 @@ impl Frame {
             let g = dc.GetFactory()?.CreatePathGeometry()?;
             let s = g.Open()?;
             // The screen is walked the other way round than the opening, so that what the opening's line crosses of itself is body:
-            // two panels that run into each other on their way stay one, with no hole between them.
+            // two panels that run into each other on their way stay one, with no hole between them. What floats is walked the
+            // screen's way round, and so is body inside the opening.
             s.SetFillMode(D2D1_FILL_MODE_WINDING);
             let (l, t, r, b) = (-60.0, -60.0, self.size.0 + 60.0, self.size.1 + 60.0);
             s.BeginFigure(pt((l, t)), D2D1_FIGURE_BEGIN_FILLED);
             s.AddLines(&[pt((l, b)), pt((r, b)), pt((r, t))]);
             s.EndFigure(D2D1_FIGURE_END_CLOSED);
-            if let Some(b) = bends.first() {
-                s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_FILLED);
-                for b in bends {
-                    s.AddLines(&[pt(b.from)]);
-                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
-                }
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-            }
+            walk(&s, bends);
             s.Close()?;
             Ok(g)
+        }
+    }
+    /// A piece by itself.
+    unsafe fn piece(&self, dc: &ID2D1DeviceContext, bends: &[Bend]) -> Result<ID2D1PathGeometry> {
+        unsafe {
+            let g = dc.GetFactory()?.CreatePathGeometry()?;
+            let s = g.Open()?;
+            s.SetFillMode(D2D1_FILL_MODE_WINDING);
+            walk(&s, bends);
+            s.Close()?;
+            Ok(g)
+        }
+    }
+}
+/// The closed lines of these bends, as figures.
+unsafe fn walk(s: &ID2D1GeometrySink, bends: &[Bend]) {
+    unsafe {
+        for line in figures(bends) {
+            let Some(first) = line.first() else { continue };
+            s.BeginFigure(pt(first.from), D2D1_FIGURE_BEGIN_FILLED);
+            for b in line {
+                s.AddLines(&[pt(b.from)]);
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
+            }
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
         }
     }
 }
@@ -758,34 +820,43 @@ impl Frame {
 fn around(p: &[(f32, f32)]) -> (f32, f32, f32, f32) {
     p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)))
 }
-/// Is this point in the opening? By how often a line from it to the right goes down across the closed line rather than up, as the
-/// fill of the frame has it; curves are taken as a few straight pieces.
+/// Is this point in the opening, and on nothing that floats? By how often a line from it to the right goes down across the
+/// closed lines rather than up, as the fill of the frame has it.
 fn holds(line: &[Bend], at: (f32, f32)) -> bool {
-    let Some(mut before) = line.last().map(|b| b.to) else { return false };
+    winds(line, at) > 0
+}
+/// How often the lines go around the point; curves are taken as a few straight pieces.
+fn winds(line: &[Bend], at: (f32, f32)) -> i32 {
     let mut turns = 0;
-    let mut to = |p: (f32, f32)| {
-        let q = std::mem::replace(&mut before, p);
-        if (q.1 > at.1) != (p.1 > at.1) && at.0 < q.0 + (at.1 - q.1) / (p.1 - q.1) * (p.0 - q.0) {
-            turns += if p.1 > q.1 { 1 } else { -1 };
-        }
-    };
-    for b in line {
-        to(b.from);
-        for i in 1..=8 {
-            let (t, u) = (i as f32 / 8.0, 1.0 - i as f32 / 8.0);
-            let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
-            to((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
+    for line in figures(line) {
+        let Some(mut before) = line.last().map(|b| b.to) else { continue };
+        let mut to = |p: (f32, f32)| {
+            let q = std::mem::replace(&mut before, p);
+            if (q.1 > at.1) != (p.1 > at.1) && at.0 < q.0 + (at.1 - q.1) / (p.1 - q.1) * (p.0 - q.0) {
+                turns += if p.1 > q.1 { 1 } else { -1 };
+            }
+        };
+        for b in line {
+            to(b.from);
+            for i in 1..=8 {
+                let (t, u) = (i as f32 / 8.0, 1.0 - i as f32 / 8.0);
+                let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                to((f(b.from.0, b.c1.0, b.c2.0, b.to.0), f(b.from.1, b.c1.1, b.c2.1, b.to.1)));
+            }
         }
     }
-    turns > 0
+    turns
 }
 /// Where the picture of the frame changes when the edge goes from `old` to `new`: a box, in pixels, around each stretch that differs,
 /// old and new together, so that everything between the two is in it.
 pub fn reshaped(old: &[Bend], new: &[Bend], scale: f32, mut mark: impl FnMut(Area)) {
     // Each bend with where the straight piece before it begins.
     let pieces = |line: &[Bend]| -> Vec<((f32, f32), Bend)> {
-        let mut before = line.last().map_or((0.0, 0.0), |b| b.to);
-        line.iter().map(|b| (std::mem::replace(&mut before, b.to), *b)).collect()
+        let with = |line: &[Bend]| {
+            let mut before = line.last().map_or((0.0, 0.0), |b| b.to);
+            line.iter().map(|b| (std::mem::replace(&mut before, b.to), *b)).collect::<Vec<_>>()
+        };
+        figures(line).flat_map(with).collect()
     };
     differ(&pieces(old), &pieces(new), |a, b| {
         let all: Vec<_> = a.iter().chain(b).flat_map(|(q, b)| [*q, b.from, b.c1, b.c2, b.to]).collect();
@@ -855,8 +926,8 @@ impl Edge {
         let opening = &inset(opening, width / 2.0)[..];
         let factory: ID2D1Factory = unsafe { dc.GetFactory()? };
         self.pieces.clear();
-        for (i, b) in opening.iter().enumerate() {
-            let before = opening[(i + opening.len() - 1) % opening.len()].to;
+        for (line, (i, b)) in figures(opening).flat_map(|line| line.iter().enumerate().map(move |b| (line, b))) {
+            let before = line[(i + line.len() - 1) % line.len()].to;
             if let Some(n) = way(before, b.from) {
                 self.pieces.push((around(&[before, b.from]), Piece::Straight(before, b.from, lay(before, b.from, n, n))));
             }
@@ -914,7 +985,7 @@ fn inset(opening: &[Bend], d: f32) -> Vec<Bend> {
         .iter()
         .map(|b| {
             let (n, m) = (way(b.from, b.c1), way(b.c2, b.to));
-            Bend { from: by(b.from, n), c1: by(b.c1, n), c2: by(b.c2, m), to: by(b.to, m) }
+            Bend { from: by(b.from, n), c1: by(b.c1, n), c2: by(b.c2, m), to: by(b.to, m), new: b.new }
         })
         .collect()
 }
@@ -931,7 +1002,7 @@ mod tests {
         use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
         use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
         use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-        let corner = |p: (f32, f32)| Bend { from: p, c1: p, c2: p, to: p };
+        let corner = |p: (f32, f32)| Bend { from: p, c1: p, c2: p, to: p, new: false };
         let (r, b) = (opening.right(), opening.bottom());
         let ring = [(opening.x, opening.y), (r, opening.y), (r, b), (opening.x, b)].map(corner).to_vec();
         let pixels = (|| unsafe {
@@ -953,7 +1024,7 @@ mod tests {
             dc.SetTarget(&target);
             dc.BeginDraw();
             dc.Clear(None);
-            frame.ready(&dc, &ring, 0.0)?;
+            frame.ready(&dc, &ring, None, 0.0)?;
             frame.draw(&dc, Rect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 }, Colour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, &Pane::at(1.0), 0.0)?;
             dc.EndDraw(None, None)?;
             back.CopyFromBitmap(None, &target, None)?;

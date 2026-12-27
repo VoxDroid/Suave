@@ -1,8 +1,10 @@
 //! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
+use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
-use crate::prefs::{self, Clock, Dated, Dock, DockPlace, Engine, Marks, Material, Mode, Music, Place};
+use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, Place};
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
+use crate::shell::style::Form;
 use crate::theme::{oklch, Theme};
 
 const FROM: (f32, f32) = (0.0, -6.0);
@@ -35,9 +37,9 @@ impl Shell {
     /// How long a page of the settings is, the list beside it counted.
     pub fn settings_h(&self, page: Page) -> f32 {
         let body = match page {
-            Page::Look => NAME + LOOK_CARD + 10.0 + BUTTON + SAID + NAME + 3.0 * SET + NAME + 6.0 * SET,
+            Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => 2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
-            Page::Dock => 7.0 * SET,
+            Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 7.0 * SET + NAME + self.dock_lines() as f32 * SET,
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
@@ -205,11 +207,12 @@ impl Shell {
     fn set_look(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         self.part(p, 1, FROM);
         y = self.group("Looks", "", x, y, w);
-        let wide = (w - 8.0 * 3.0) / 4.0;
+        let wide = (w - 8.0 * 2.0) / 3.0;
         for n in 0..prefs::PRESETS.len() {
-            self.preset_card(n, rect(x + n as f32 * (wide + 8.0), y, wide, LOOK_CARD));
+            let (column, row) = ((n % 3) as f32, (n / 3) as f32);
+            self.preset_card(n, rect(x + column * (wide + 8.0), y + row * (LOOK_CARD + 8.0), wide, LOOK_CARD));
         }
-        y += LOOK_CARD + 10.0;
+        y += 2.0 * LOOK_CARD + 8.0 + 10.0;
         let c = rect(x, y, w, BUTTON).split(2, 8.0);
         self.action(Id::SaveLook, c[0], i::SAVE, "Save this look", 0.0);
         let saved = self.settings.saved;
@@ -219,6 +222,8 @@ impl Shell {
         y = self.said(said, x, y, w);
 
         self.part(p, 2, FROM);
+        y = self.group("Shape", "", x, y, w);
+        y = self.bar_shapes(x, y, w);
         y = self.group("Colour", if self.prefs.hue.is_none() { "From the wallpaper" } else { "Your own" }, x, y, w);
         self.hue_line(x, y, w);
         y += SET;
@@ -231,7 +236,9 @@ impl Shell {
         y = self.pull_line(Opt::Clear, "Clearness", self.prefs.material == Material::Glass, x, y, w);
         y = self.pull_line(Opt::Round, "Round corners", true, x, y, w);
         y = self.pull_line(Opt::Shadow, "Shadow", true, x, y, w);
-        y = self.pull_line(Opt::Frame, "Frame", true, x, y, w);
+        // With floating pieces it is the air around them; a straight bar has none of it.
+        let shape = self.prefs.bar_shape;
+        y = self.pull_line(Opt::Frame, if shape.floats() { "Gap around" } else { "Frame" }, shape != BarShape::Straight, x, y, w);
         self.pull_line(Opt::Pace, "Speed", true, x, y, w)
     }
     /// A small picture of what a look is like, and its name.
@@ -249,13 +256,30 @@ impl Shell {
         // Its own corners, though all corners are as round as the present look says.
         let round = 11.0 * look.round / self.prefs.round;
         let face = rect(r.x + 6.0, r.y + 6.0, r.w - 12.0, 40.0);
-        self.g.fill(face, round, theirs.body);
-        if look.material == Material::Glass {
-            self.g.ring(face.inset(1.0, 1.0), round, 1.5, theirs.text.faint(0.35));
+        if look.bar_shape == BarShape::Frame {
+            self.g.fill(face, round, theirs.body);
+            if look.material == Material::Glass {
+                self.g.ring(face.inset(1.0, 1.0), round, 1.5, theirs.text.faint(0.35));
+            }
+            self.g.fill(rect(face.x + 9.0, face.y + 10.0, face.w - 18.0, 8.0), 4.0, theirs.higher);
+            self.g.fill(rect(face.x + 9.0, face.y + 23.0, 30.0, 8.0), 4.0, theirs.accent);
+            self.g.fill(rect(face.right() - 17.0, face.y + 23.0, 8.0, 8.0), 4.0, theirs.dim);
+        } else {
+            // One that brings a shape of its own shows it: a strip, or three pieces.
+            self.g.fill(face, round, theirs.higher);
+            if look.bar_shape == BarShape::Straight {
+                self.g.clip(face, round);
+                self.g.fill(rect(face.x, face.y, face.w, 13.0), 0.0, theirs.body);
+                self.g.unclip();
+                self.g.fill(rect(face.cx() - 14.0, face.y + 3.0, 28.0, 7.0), 3.5, theirs.accent);
+            } else {
+                for (a, long) in [(6.0, 22.0), (face.w / 2.0 - 18.0, 36.0), (face.w - 34.0, 28.0)] {
+                    self.g.fill(rect(face.x + a, face.y + 6.0, long, 11.0), 5.5, theirs.body);
+                }
+                self.g.fill(rect(face.cx() - 9.0, face.y + 9.0, 18.0, 5.0), 2.5, theirs.accent);
+            }
+            self.g.fill(rect(face.cx() - 24.0, face.bottom() - 12.0, 48.0, 8.0), 4.0, theirs.body);
         }
-        self.g.fill(rect(face.x + 9.0, face.y + 10.0, face.w - 18.0, 8.0), 4.0, theirs.higher);
-        self.g.fill(rect(face.x + 9.0, face.y + 23.0, 30.0, 8.0), 4.0, theirs.accent);
-        self.g.fill(rect(face.right() - 17.0, face.y + 23.0, 8.0, 8.0), 4.0, theirs.dim);
         self.g.text(prefs::PRESETS[n], rect(r.x, r.y + 49.0, r.w, 18.0), 13.0, 600, t.text.mix(t.on_held, on), Centre);
         self.spot(&id, r);
     }
@@ -336,16 +360,49 @@ impl Shell {
         y = self.choose(Opt::Music, "While it plays", Music::WORDS, x, y, w);
         self.pull_line(Opt::Lively, "Liveliness", true, x, y, w)
     }
+    /// How high the picture of the dock is: an upright side needs more.
+    fn picture_h(&self) -> f32 {
+        if self.dock_at.upright() {
+            PICTURE * 1.6
+        } else {
+            PICTURE
+        }
+    }
+    /// The lines about the dock's shape that mean something for the shape it has.
+    fn dock_lines(&self) -> usize {
+        match self.style.dock {
+            Form::Attached => 4,
+            Form::Straight => 3,
+            Form::Floating => 8,
+        }
+    }
     fn set_dock(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();
         self.part(p, 1, FROM);
+        y = self.dock_shapes(x, y, w);
+        y = self.dock_picture(x, y + 8.0, w);
+        self.part(p, 2, FROM);
+        y = self.group("Its shape", "", x, y, w);
+        let form = self.style.dock;
+        if form != Form::Straight {
+            y = self.pull_line(Opt::DockRound, "Round", true, x, y, w);
+        }
+        y = self.pull_line(Opt::DockAir, "Air around the icons", true, x, y, w);
+        y = self.pull_line(Opt::DockSpace, "Space between icons", true, x, y, w);
+        y = self.choose(Opt::DockSpot, "Stands at the", DockSpot::WORDS, x, y, w);
+        if form == Form::Floating {
+            y = self.choose(Opt::DockLong, "Length", &["As the icons", "Whole side"], x, y, w);
+            y = self.pull_line(Opt::DockGap, "Gap to the edge", true, x, y, w);
+            y = self.pull_line(Opt::DockBody, "Background", true, x, y, w);
+            y = self.switch_line(Opt::DockLine, "Line around it", q.dock_line, x, y, w);
+        }
+        self.part(p, 3, FROM);
+        y = self.group("The dock", "", x, y, w);
         y = self.choose(Opt::DockSide, "Side", DockPlace::WORDS, x, y, w);
         y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);
         y = self.pull_line(Opt::Icons, "Size", true, x, y, w);
-        self.part(p, 2, FROM);
         y = self.switch_line(Opt::Magnify, "Grow under the pointer", q.magnify, x, y, w);
         y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);
-        self.part(p, 3, FROM);
         y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
         self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w)
     }

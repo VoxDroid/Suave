@@ -8,6 +8,7 @@ mod overview;
 mod planner;
 mod quick;
 mod settings;
+mod shapes;
 mod sheet;
 mod start;
 mod whole;
@@ -23,6 +24,7 @@ use crate::glass::Pane;
 use crate::liquid::{outline, soften};
 use crate::motion::{lerp, smooth, Swap};
 use crate::os::stem;
+use crate::shell::style::Form;
 use crate::shell::*;
 
 /// Letters of the icon font that comes with Windows.
@@ -119,18 +121,37 @@ impl Shell {
         self.g.begin(self.quiet);
         self.veil = (1.0, 0.0);
         self.fit = ((0.0, 0.0), 1.0);
-        // Around the opening there is one line; the frame is all beyond it.
-        let edge = outline(&self.shape()).into_iter().next().map(|l| soften(&l.corners)).unwrap_or_default();
+        // Around the opening there is one line, and the frame is all beyond it; what floats follows, each a line of its own.
+        let (mut edge, mut dock) = (vec![], 0..0);
+        for l in outline(&self.shape()) {
+            let mut bends = soften(&l.corners);
+            if let (false, Some(first)) = (edge.is_empty(), bends.first_mut()) {
+                first.new = true;
+            }
+            if l.own {
+                dock = edge.len()..edge.len() + bends.len();
+            }
+            edge.append(&mut bends);
+        }
+        // The dock's piece can have a strength of its own, and a thin line around it.
+        let own = (self.clear_dock() && !dock.is_empty()).then_some((dock.start, self.prefs.dock_body));
+        let ring = (self.prefs.dock_line && self.style.dock == Form::Floating && !dock.is_empty()).then(|| edge[dock].to_vec());
         let pane = self.pane();
         // Around the overview the frame and what is in it are one surface, without a shadow between them.
         let open = self.over.as_ref().map_or(0.0, |o| o.openness(self.g.w) * o.alpha);
         let pane = Pane { shade: pane.shade * smooth(self.bar_in.x) * (1.0 - open), ..pane };
-        self.g.liquid(edge, self.theme.body, &pane, self.glass.x);
+        self.g.liquid(edge, own, self.theme.body, &pane, self.glass.x);
+        if let Some(mut ring) = ring {
+            if let Some(first) = ring.first_mut() {
+                first.new = false;
+            }
+            self.g.shape(ring, self.theme.dim.faint(0.55), Some(1.2));
+        }
         self.draw_overview();
         // What stands in the bar comes in with it, out of its side.
         let flow = smooth(self.bar_in.x) * smooth(self.rise.x);
         self.veil.0 = smooth(flow * 2.5 - 1.5);
-        self.draw_bar((flow - 1.0) * self.bar());
+        self.draw_bar(flow);
         self.veil = (1.0, 0.0);
         self.draw_dock();
         self.draw_bud();
@@ -232,8 +253,8 @@ impl Shell {
         if bar.upright() {
             self.grown(self.anchor(), now, whole, p);
         } else {
-            let out = (self.bar() + self.pill_d.x) / SONG.1;
-            self.grown(bar.point(screen, middle, 0.0), now, whole, out);
+            let out = (self.prefs.bar_height + self.pill_d.x) / SONG.1;
+            self.grown(bar.point(screen, middle, self.lift()), now, whole, out);
         }
     }
     fn whole(&mut self) {

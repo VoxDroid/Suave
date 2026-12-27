@@ -49,7 +49,7 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
 | **Quick settings.** Network, Bluetooth, dark mode, keep awake, volume, brightness (external screens too) and your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for every program. | **Notifications.** They hang from the bar for a moment and wait in a list. Your "do not disturb" and the choices you made for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
-| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, where the bar and the dock stand and what is in them, the search. Four looks are one click away, and yours can be saved. |
+| **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake and knows initials. | **Make it yours.** Behind the gear: any colour, dark or light, clear glass, round or tight corners, what shape the bar and the dock have, where they stand and what is in them, the search. Six looks are one click away, and yours can be saved. |
 
 ![The dock](docs/images/dock.webp)
 
@@ -57,6 +57,11 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
 
 - **Any side**: the bar at the top, the bottom, the left or the right, the dock across from it or at a side of its own. An upright
   bar stands its clock, its icons and its music on top of each other; panels grow out of it sideways. Its height can be chosen.
+- **Shapes of the bar**: one with a frame around the screen, a straight strip, a rounded piece that floats, or three islands that
+  grow only as far as they need. Panels still swell out of whichever it is.
+- **A shape of its own for the dock**: as the bar, attached to the edge, a strip, or floating; how round, how far off the edge, the
+  air around and between the icons, as long as they are or the whole side, at its start, middle or end, solid, glass or nothing
+  behind them, with a thin line around it or not.
 - **Music in the bar**: what your computer plays moves in it, beside the clock or as a liquid along the edge.
 - **To do, timer and stopwatch** beside the calendar. Type to add a task, tick it, pull it into place. A running timer counts in
   the bar, and at its end rings at most three times. The search knows them too: `timer 10`, `10 min`, `todo buy milk`.

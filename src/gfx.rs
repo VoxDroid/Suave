@@ -5,7 +5,7 @@ use crate::base::colour::Colour;
 use crate::base::damage::{add, differ, Area};
 use crate::base::rect::Rect;
 use crate::glass::{reshaped, Backing, Frame, Pane};
-use crate::liquid::Bend;
+use crate::liquid::{figures, Bend};
 use crate::os::picture::Picture;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -85,6 +85,11 @@ enum Op {
         r: Rect,
         c: Colour,
     },
+    Shape {
+        bends: Vec<Bend>,
+        c: Colour,
+        along: Option<f32>,
+    },
     Image {
         b: ID2D1Bitmap1,
         r: Rect,
@@ -146,6 +151,8 @@ struct Open {
 #[derive(PartialEq)]
 struct Ground {
     opening: Vec<Bend>,
+    /// Where the closed line of it begins that has a strength of its own, and how strong.
+    own: Option<(usize, f32)>,
     body: Colour,
     pane: Pane,
     glass: f32,
@@ -234,6 +241,8 @@ pub struct Exact {
     pub far: u32,
     /// `far` as it was before a round that is held to its own limit.
     pub before: u32,
+    /// The most pixels of one picture that are far off, as what is left behind from an earlier picture is.
+    pub gross: u32,
     whole: Option<ID2D1Bitmap1>,
 }
 /// Pictures that take turns.
@@ -525,7 +534,7 @@ impl Gfx {
         let screen = self.screen_area();
         let mut all = vec![];
         let (Some(now), Some(was), true) = (&self.ground, &self.ground_was, self.known) else { return vec![screen] };
-        if (now.body, now.pane, now.glass) != (was.body, was.pane, was.glass) {
+        if (now.body, now.pane, now.glass, now.own.map(|o| o.1)) != (was.body, was.pane, was.glass, was.own.map(|o| o.1)) {
             return vec![screen];
         }
         if now.opening != was.opening {
@@ -567,7 +576,7 @@ impl Gfx {
         let ground = self.ground.take().ok_or_else(Error::empty)?;
         unsafe {
             self.dc.BeginDraw();
-            let painted = self.frame.ready(&self.dc, &ground.opening, ground.glass).map(|_| areas.iter().try_for_each(|a| self.paint_in(&ground, *a)));
+            let painted = self.frame.ready(&self.dc, &ground.opening, ground.own, ground.glass).map(|_| areas.iter().try_for_each(|a| self.paint_in(&ground, *a)));
             let ended = self.dc.EndDraw(None, None);
             painted??;
             ended?;
@@ -613,7 +622,15 @@ impl Gfx {
                         _ => {}
                     }
                 },
-                Op::Clip { .. } | Op::Fill { .. } | Op::Ring { .. } | Op::Line { .. } | Op::Mark { .. } | Op::Image { .. } | Op::Cover { .. } | Op::Text { .. } => {
+                Op::Clip { .. }
+                | Op::Fill { .. }
+                | Op::Ring { .. }
+                | Op::Line { .. }
+                | Op::Mark { .. }
+                | Op::Shape { .. }
+                | Op::Image { .. }
+                | Op::Cover { .. }
+                | Op::Text { .. } => {
                     if skipping > 0 || !i.at.meets(&a) {
                         continue;
                     }
@@ -649,15 +666,17 @@ impl Gfx {
             done?;
             ended?;
             let right = self.read(&whole)?;
-            let (mut far, mut worst) = (0, 0);
+            let (mut far, mut gross, mut worst) = (0, 0, 0);
             for (a, b) in painted.bgra.chunks_exact(4).zip(right.bgra.chunks_exact(4)) {
                 let off = (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap_or(0);
                 far += (off > 3) as u32;
+                gross += (off > 16) as u32;
                 worst = worst.max(off);
             }
             self.exact.compared += 1;
             self.exact.differed += (worst > 0) as u32;
             self.exact.far = self.exact.far.max(far);
+            self.exact.gross = self.exact.gross.max(gross);
             self.exact.worst = self.exact.worst.max(worst);
         }
         Ok(())
@@ -888,6 +907,14 @@ impl Gfx {
                         self.dc.FillGeometry(&g, self.ink(*c), None);
                     }
                 }
+                Op::Shape { bends, c, along } => {
+                    if let Ok(g) = self.trace(bends) {
+                        match along {
+                            Some(w) => self.dc.DrawGeometry(&g, self.ink(*c), *w, None),
+                            None => self.dc.FillGeometry(&g, self.ink(*c), None),
+                        }
+                    }
+                }
                 Op::Image { b, r, a } => {
                     // Up to a third of its size, a few samples are as good to look at as the best there is, for a fraction of the work.
                     let down = b.GetPixelSize().width as f32 / (r.w * by * self.scale).max(1.0);
@@ -930,9 +957,14 @@ impl Gfx {
         unsafe {
             let g = self.factory.CreatePathGeometry()?;
             let s = g.Open()?;
-            if let Some(b) = bends.first() {
-                s.BeginFigure(pt(b.from), D2D1_FIGURE_BEGIN_FILLED);
-                for b in bends {
+            if bends.iter().any(|b| b.new) {
+                // Figures that lie on each other are filled as one.
+                s.SetFillMode(D2D1_FILL_MODE_WINDING);
+            }
+            for line in figures(bends) {
+                let Some(first) = line.first() else { continue };
+                s.BeginFigure(pt(first.from), D2D1_FIGURE_BEGIN_FILLED);
+                for b in line {
                     s.AddLines(&[pt(b.from)]);
                     s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(b.c1), point2: pt(b.c2), point3: pt(b.to) });
                 }
@@ -944,8 +976,19 @@ impl Gfx {
     }
     /// The frame: everything but the opening, and its soft shadow on what is inside. On glass its edge catches the light. It lies
     /// under all else, and is said once in every picture.
-    pub fn liquid(&mut self, opening: Vec<Bend>, body: Colour, pane: &Pane, glass: f32) {
-        self.ground = Some(Ground { opening, body, pane: *pane, glass });
+    pub fn liquid(&mut self, opening: Vec<Bend>, own: Option<(usize, f32)>, body: Colour, pane: &Pane, glass: f32) {
+        self.ground = Some(Ground { opening, own, body, pane: *pane, glass });
+    }
+    /// Closed lines, filled as one, or only drawn along.
+    pub fn shape(&mut self, bends: Vec<Bend>, c: Colour, along: Option<f32>) {
+        let points = bends.iter().flat_map(|b| [b.from, b.c1, b.c2, b.to]);
+        let (x0, y0, x1, y1) = points.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
+        if x1 < x0 {
+            return;
+        }
+        let half = along.unwrap_or(0.0) / 2.0;
+        let within = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }.inset(-half, -half);
+        self.emit(Op::Shape { bends, c: self.faded(c), along }, within);
     }
     /// A line through points, with round ends.
     pub fn line(&mut self, p: &[(f32, f32)], width: f32, c: Colour) {

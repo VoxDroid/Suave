@@ -14,7 +14,10 @@ impl Shell {
         let mid = self.dock_mid();
         // The side of the icons that is towards the edge of the screen, as far out from it. Along the dock and out from its side is
         // how all of it is laid.
-        let base = self.side.x + 13.0 - (self.dock_h() - self.dock_d.x);
+        let base = self.dock_off() + 13.0 + self.dock_air();
+        let space = self.dock_space();
+        // On a body that is seen through, the marks stand on a little of their own.
+        let bare = if self.clear_dock() { 1.0 - self.prefs.dock_body } else { 0.0 };
         let at = |a: f32, long: f32, out: f32, deep: f32| dock.rect(screen, a, long, out, deep);
         let hand = self.mouse.map(|m| dock.of(screen, m).0);
         let clickable = self.dock_d.goal > 0.0 && self.open != Some(Panel::Start);
@@ -25,7 +28,7 @@ impl Shell {
         if let (Some((app, grab)), Some(x)) = (&pulled, hand) {
             if let Some(i) = order.iter().position(|o| o.0.id == *app) {
                 let mut held = order.remove(i);
-                let half = (self.dock_w / 2.0 - 16.0 - held.1 .1 / 2.0).max(0.0);
+                let half = (self.dock_w / 2.0 - 16.0 - self.dock_air() - held.1 .1 / 2.0).max(0.0);
                 held.1 .0 = (x - grab).clamp(mid - half, mid + half);
                 order.push(held);
             }
@@ -67,19 +70,28 @@ impl Shell {
                 // One for each window, up to three.
                 let n = task.windows.len().clamp(1, 3);
                 let d = lerp(4.0, 5.0, on) * open;
+                if bare > 0.0 && open > 0.01 {
+                    let w = (n - 1) as f32 * 8.0 + d + 4.0;
+                    self.g.fill(at(c + off - w / 2.0, w, base - 8.0 - d / 2.0, d + 4.0), 5.0, t.body.faint(bare * open * 0.6));
+                }
                 for k in 0..n {
                     let x = c + off + (k as f32 - (n - 1) as f32 / 2.0) * 8.0;
                     self.g.fill(at(x - d / 2.0, d, base - 6.0 - d / 2.0, d), d / 2.0, ink);
                 }
             } else {
                 let w = lerp(5.0, 16.0, on) * open * (1.0 - busy * 0.4);
+                if bare > 0.0 && open > 0.01 {
+                    self.g.fill(at(c + off - w / 2.0 - 2.0, w + 4.0, base - 6.0 - 4.0 * open, 4.0 * open + 4.0), 4.0, t.body.faint(bare * open * 0.6));
+                }
                 self.g.fill(at(c + off - w / 2.0, w, base - 4.0 - 4.0 * open, 4.0 * open), 2.0, ink);
             }
             if hot > 0.01 && self.prefs.labels {
                 label = Some((self.name(&slot.id), c, base + size, hot));
             }
             if clickable && slot.there.goal > 0.0 {
-                self.spot(&id, at(c - size / 2.0 - GAP / 2.0, size + GAP, base - 16.0, size + 20.0));
+                // Not past the edge of the screen, where there is no frame under the dock.
+                let out = (base - 16.0).max(0.0);
+                self.spot(&id, at(c - size / 2.0 - space / 2.0, size + space, out, base + size + 4.0 - out));
             }
         }
         // Not where something else stands, or an icon is in the hand.
@@ -102,13 +114,13 @@ impl Shell {
         }
         let t = self.theme;
         let (dock, screen) = (self.dock_at, self.screen());
-        let (long, deep) = self.around().tray;
-        let mid = self.dock_mid();
-        self.g.clip(dock.toward(dock.rect(screen, mid - long / 2.0, long, self.side.x, deep), 34.0), 34.0);
+        let around = self.around();
+        let ((long, deep), mid, lift) = (around.tray, around.mid, self.dock_lift());
+        self.g.clip(dock.toward(dock.rect(screen, mid - long / 2.0, long, lift, deep), 34.0), 34.0);
         let spots = self.spots.len();
         let from = (0.0, 6.0);
         let all = self.start_wide();
-        self.grown(dock.point(screen, mid, self.side.x), if dock.upright() { deep } else { long }, all, p);
+        self.grown(dock.point(screen, mid, lift), if dock.upright() { deep } else { long }, all, p);
         let whole = self.dock_box_of(all, self.start_h());
         let x = whole.x + APPS_EDGE;
         let w = all - 2.0 * APPS_EDGE;
@@ -257,12 +269,19 @@ impl Shell {
         let t = self.theme;
         let (side, screen) = (self.level_side(), self.screen());
         // It stands on whatever is on that side; with a whole panel there, there is no room for it.
-        let under = self.around().under_level();
-        if under >= 100.0 {
-            return;
-        }
-        let line = if side == self.bar_at { self.bar() } else { self.side.x };
-        let r = side.rect(screen, side.length(screen) / 2.0 - LEVEL.1 / 2.0, LEVEL.1, line + under, d);
+        let around = self.around();
+        let r = match around.apart.level {
+            // A piece of its own where the bar floats.
+            Some(p) => side.rect(screen, p.from, LEVEL.1, p.out, p.deep),
+            None => {
+                let under = around.under_level();
+                if under >= 100.0 {
+                    return;
+                }
+                let line = if side == self.bar_at { self.bar() } else { self.side.x };
+                side.rect(screen, side.length(screen) / 2.0 - LEVEL.1 / 2.0, LEVEL.1, line + under, d)
+            }
+        };
         self.g.clip(side.toward(r, 30.0), 24.0);
         self.g.alpha = smooth(d / LEVEL.0 * 2.0 - 1.0);
         // It comes out with its inner face first.

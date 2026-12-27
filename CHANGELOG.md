@@ -8,6 +8,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **All desktops at once**: Win + Tab, with live windows that can be pulled from one to another
 - **Make it yours**: many more settings, on pages of their own, and looks that are one click away
 - **The bar and the dock at any side**: top, bottom, left or right, with a bar of its own shape when it stands upright; its height can be chosen
+- **Shapes**: the bar as a frame, a straight strip, a floating piece or three islands; the dock with a shape of its own, down to a bare row of icons; two new looks
 - **The dock shows an app's windows live**, and a right click brings its recent files and more
 - Pins of its own, moved by pulling icons, and marks for apps that ask for attention
 - A to-do list, a timer and a stopwatch beside the calendar

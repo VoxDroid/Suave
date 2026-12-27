@@ -27,6 +27,8 @@ use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod shapes;
+
 enum Do {
     Wait(u64),
     /// However long it takes on a busy computer, but not for ever.
@@ -2886,7 +2888,7 @@ impl Tour {
         ];
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
-        steps.splice(show..show, places());
+        steps.splice(show..show, places().into_iter().chain(shapes::shapes()));
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()

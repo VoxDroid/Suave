@@ -3,7 +3,7 @@
 //! another place, the pins are Suave's own, and an app that asks for attention is marked. Where all of it goes is in `layout`.
 pub mod layout;
 
-use super::{Id, Panel, Shell, GAP};
+use super::{Id, Panel, Shell};
 use crate::base::pins;
 use crate::base::rect::{rect, Rect};
 use crate::desk::peek::Peek;
@@ -126,35 +126,31 @@ impl Shell {
 
     /// The middle of every place in the dock, along it, and the size of its icon, as they are right now.
     pub fn dock_places(&self) -> Vec<(f32, f32)> {
-        let icon = self.icon();
-        let mut x = self.dock_mid() - (self.dock_w - 32.0) / 2.0;
+        let (icon, space) = (self.icon(), self.dock_space());
+        let mut x = self.dock_mid() - (self.dock_w - 32.0 - 2.0 * self.dock_air()) / 2.0;
         self.slots
             .iter()
             .map(|s| {
                 let size = s.size.x * icon * s.there.x;
                 let c = x + size / 2.0 + s.shift.x;
-                x += size + GAP * s.there.x;
+                x += size + space * s.there.x;
                 (c, size)
             })
             .collect()
     }
     /// The middle of every place in the dock when nothing grows and nothing moves.
     pub fn dock_rests(&self) -> Vec<f32> {
-        let icon = self.icon();
-        let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
+        let (icon, space) = (self.icon(), self.dock_space());
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space;
         let mut at = self.dock_mid() - rest / 2.0;
         self.slots
             .iter()
             .map(|s| {
                 let c = at + icon / 2.0;
-                at += s.there.goal * (icon + GAP);
+                at += s.there.goal * (icon + space);
                 c
             })
             .collect()
-    }
-    /// Where the bud stands on: the inner face of the dock, out from its side.
-    pub fn dock_face(&self) -> f32 {
-        self.side.x + self.dock_d.x
     }
     /// How large the bud may be: as wide and as high as this.
     pub fn bud_room(&self) -> (f32, f32) {
@@ -163,7 +159,7 @@ impl Shell {
         let screen = self.screen();
         // What is left of the screen, along the dock and away from it.
         let along = dock.length(screen) - self.thick(first) - self.thick(last) - 2.0 * MARGIN;
-        let out = (if dock.upright() { screen.0 } else { screen.1 }) - self.thick(dock.across()) - self.prefs.frame - self.dock_h() - 16.0;
+        let out = (if dock.upright() { screen.0 } else { screen.1 }) - self.thick(dock.across()) - self.dock_lift_goal() - self.dock_h() - 16.0;
         if dock.upright() {
             (out, along)
         } else {
@@ -178,7 +174,7 @@ impl Shell {
     /// The bud as it is going to be.
     pub fn bud_goal(&self) -> Rect {
         let d = &self.dock;
-        self.dock_at.rect(self.screen(), d.x.goal - d.w.goal / 2.0, d.w.goal, self.side.goal + self.dock_h(), d.h.goal)
+        self.dock_at.rect(self.screen(), d.x.goal - d.w.goal / 2.0, d.w.goal, self.dock_lift() + self.dock_h(), d.h.goal)
     }
     pub fn bud_windows(&self, app: &str) -> Vec<isize> {
         self.tasks.iter().find(|t| t.id == app).map_or_else(Vec::new, |t| t.windows.clone())
@@ -218,7 +214,13 @@ impl Shell {
             let (first, last) = self.dock_at.ends();
             let low = self.thick(first) + MARGIN + long / 2.0;
             let high = self.dock_at.length(self.screen()) - self.thick(last) - MARGIN - long / 2.0;
-            let x = if low < high { at.clamp(low, high) } else { self.dock_mid() };
+            let mut x = if low < high { at.clamp(low, high) } else { self.dock_mid() };
+            // A floating dock widens under what comes out of it: to both sides alike, or its icons would sit to one side.
+            if self.style.dock == super::style::Form::Floating {
+                let (mid, body) = self.dock_body();
+                let room = (body - long) / 2.0 - 46.0;
+                x = if room > 0.0 { x.clamp(mid - room, mid + room) } else { mid };
+            }
             let d = &mut self.dock;
             d.x.go(x.round());
             d.w.go(long);
@@ -380,7 +382,7 @@ impl Shell {
         let (along, out) = self.dock_at.of(screen, mouse);
         let (middle, far) = self.dock_at.of(screen, b.middle());
         let (long, deep) = self.dock_at.turn(b.w, b.h);
-        self.dock.up && (along - middle).abs() < long / 2.0 + 8.0 && out <= far + deep / 2.0 + 8.0 && out > self.side.x + self.dock_h() - 4.0
+        self.dock.up && (along - middle).abs() < long / 2.0 + 8.0 && out <= far + deep / 2.0 + 8.0 && out > self.dock_lift() + self.dock_h() - 4.0
     }
     /// Resting on an icon, or gone from it.
     pub fn bud_hover(&mut self) {

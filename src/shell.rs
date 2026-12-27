@@ -2,6 +2,7 @@
 pub mod dock;
 pub mod overview;
 mod places;
+pub mod style;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
 use crate::base::field::{Field, To};
@@ -15,7 +16,6 @@ use crate::ear;
 use crate::ending::Ending;
 use crate::gfx::{Gfx, Kept};
 use crate::glass::{plain, Look, Pane, CLEAREST, FROSTED};
-use crate::liquid::WAVES;
 use crate::motion::{lerp, Spring, Swap};
 use crate::newer::Newer;
 use crate::os::keys::Key;
@@ -25,7 +25,7 @@ use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, load, media, net, session, sound, taskbar, ways, Screen};
 use crate::planner::{self, Planner};
-use crate::prefs::{Clock, Dock, Material, Mode, Music, Prefs};
+use crate::prefs::{BarShape, Clock, Dock, Material, Mode, Music, Prefs};
 use crate::row::{row, steady, App};
 use crate::settings::{Opt, Settings};
 use crate::sheet::Sheet;
@@ -44,7 +44,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 const PULSE: Duration = Duration::from_secs(2);
 /// How fast the rings go to where a new load puts them, whoever moves them.
 pub const RING: f32 = 8.0;
-pub const GAP: f32 = 10.0;
 pub const HOME_W: f32 = 836.0;
 pub const HOME_H: f32 = 264.0;
 /// The panel that names a new song, with what of it lies over the bar.
@@ -321,6 +320,8 @@ pub struct Shell {
     pub quit: bool,
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
+    /// The shapes of the bar and the dock that are drawn now.
+    pub style: style::Style,
     pub prefs: Prefs,
     pub settings: Settings,
     pub newer: Newer,
@@ -562,7 +563,8 @@ impl Shell {
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
         let bar_at = prefs.bar_side.side();
         let dock_at = prefs.dock_side.side(bar_at);
-        let px_bar = (prefs.bar_height * monitor.scale) as i32;
+        let lift = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
+        let px_bar = ((prefs.bar_height + lift) * monitor.scale) as i32;
         let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
@@ -617,7 +619,8 @@ impl Shell {
             tab: Spring::px(0.0, 30.0),
             level_d: px(0.0),
             level_until: None,
-            side: px(prefs.frame),
+            side: px(if prefs.bar_shape == BarShape::Straight { 0.0 } else { prefs.frame }),
+            style: style::Style::new(&prefs),
             home_in: part(0.0),
             song_in: part(0.0),
             quick_in: part(0.0),
@@ -936,11 +939,12 @@ impl Shell {
         let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
         let screen = self.screen();
         let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| self.dock_at.of(screen, m).0);
-        let rest = self.slots.iter().map(|s| s.there.goal * (icon + GAP)).sum::<f32>() - GAP;
+        let space = self.dock_space();
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space;
         let mut at = self.dock_mid() - rest / 2.0;
         for s in &mut self.slots {
             let c = at + icon / 2.0;
-            at += s.there.goal * (icon + GAP);
+            at += s.there.goal * (icon + space);
             let focus = at_pointer.or(held).filter(|_| s.there.goal > 0.0);
             let most = if self.prefs.magnify { self.prefs.swell } else { 0.0 };
             // With something standing above them they grow less, or they would reach up into it.
@@ -1017,6 +1021,7 @@ impl Shell {
                 .into_iter()
                 .chain(self.dock.springs())
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
+                .chain(self.style.springs())
                 .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
                 .chain([&self.music_in])
                 .chain(self.mark.iter().flatten())
@@ -1118,6 +1123,7 @@ impl Shell {
             .into_iter()
             .chain(self.dock.springs_mut())
             .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
+            .chain(self.style.springs_mut())
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
             .chain(self.mark.iter_mut().flatten())
             .chain(self.anims.values_mut())
@@ -1138,7 +1144,7 @@ impl Shell {
         if toning && self.g.back.look() == Look::Glass {
             let _ = self.g.back.tone(self.night.x, self.theme.accent);
         }
-        if self.glass.goal == 0.0 && !self.glass.moving() && self.g.back.look() == Look::Glass {
+        if self.glass.goal == 0.0 && !self.glass.moving() && self.g.back.look() == Look::Glass && !self.clear_dock() {
             // The last thin body has been shown.
             let _ = self.g.back.set(Look::Solid);
         }
@@ -1199,13 +1205,14 @@ impl Shell {
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
         let room = self.opening_of(self.dock_at).1 - 122.0;
-        wish.min((room / n - GAP).floor()).max(16.0)
+        wish.min((room / n - self.dock_space()).floor()).max(16.0)
     }
     pub fn dock_h(&self) -> f32 {
-        self.icon() + 22.0
+        self.icon() + 22.0 + 2.0 * self.dock_air()
     }
     pub fn dock_room(&self) -> f32 {
-        self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + GAP)).sum::<f32>() - GAP + 32.0
+        let space = self.dock_space();
+        self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + space)).sum::<f32>() - space + 32.0 + 2.0 * self.dock_air()
     }
     /// How long a page of quick settings is.
     pub fn page_h(&self, p: Page) -> f32 {
@@ -1291,6 +1298,9 @@ impl Shell {
             bar.turn(self.session_w(), self.session_h())
         } else if song {
             self.over_bar_size(SONG.0, SONG.1)
+        } else if self.style.bar == BarShape::Islands {
+            // A piece by itself grows all round under the pointer, so that its words stay in the middle.
+            (self.middle_long() + if hover { 10.0 } else { 0.0 }, 0.0)
         } else {
             (self.island_w + 24.0, if hover { 7.0 } else { 0.0 })
         };
@@ -1300,6 +1310,8 @@ impl Shell {
             bar.turn(self.page.wide(), self.quick_h())
         } else if news {
             bar.turn(NEWS.0, NEWS.1)
+        } else if self.style.bar == BarShape::Islands {
+            (self.style.status, 0.0)
         } else {
             (250.0, 0.0)
         };
@@ -1313,21 +1325,25 @@ impl Shell {
             Dock::Free => !self.covered(),
             Dock::Touch => false,
         };
-        // A panel that reaches where the dock stands sends it away, and so does a way to another side.
+        // A panel that reaches where the dock stands sends it away, and so does a way to another side or another shape.
         let (bar_to, dock_to) = self.wanted_sides();
-        self.rise.go((bar_to == self.bar_at) as u8 as f32);
-        let low = self.dock_crowded() || dock_to != self.dock_at;
+        self.rise.go((bar_to == self.bar_at && !self.has_to_leave()) as u8 as f32);
+        self.style.framed.go((self.style.bar == BarShape::Frame && !self.has_to_leave()) as u8 as f32);
+        self.style.long.go(self.prefs.dock_long as u8 as f32);
+        let low = self.dock_crowded() || dock_to != self.dock_at || self.wanted_forms().1 != self.style.dock;
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
         let held = self.dock.up || self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.call_until.is_some();
         let dock = start == 0.0 && !low && !over && !self.tasks.is_empty() && (self.near || wanted || held) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
-        // A maximised window gets the whole width; only the round corners stay.
-        self.side.go(if !over && self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised) { 0.0 } else { self.prefs.frame });
+        // A maximised window gets the whole width; only the round corners stay. What floats stays as it is.
+        let full = self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised);
+        self.side.go(self.side_goal(full));
         // What is shut and stays shut has no width that anybody could see, so it need not glide there. The pill also holds the music
-        // apart.
+        // apart. Three pieces are seen whether or not anything hangs on them.
+        let pieces = self.style.bar == BarShape::Islands;
         let quiet = self.prefs.music != Music::Bars || self.music_in.x == 0.0;
-        for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, false), (&mut self.pill_w, &self.pill_d, !quiet)] {
+        for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, pieces), (&mut self.pill_w, &self.pill_d, !quiet || pieces)] {
             if d.x == 0.0 && d.goal == 0.0 && !seen {
                 w.set(w.goal);
             }
@@ -1337,6 +1353,7 @@ impl Shell {
         if self.page_up.goal > most {
             self.page_up.go(most);
         }
+        self.make_way();
         self.bud_aim();
         self.reach();
     }
@@ -2084,11 +2101,12 @@ impl Shell {
                 self.settle();
             }
         }
-        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.prefs.frame + 24.0 } else { 4.0 };
+        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + 24.0 } else { 4.0 };
         let near = self.open != Some(Panel::Start)
             && at.is_some_and(|p| {
                 let (along, out) = self.dock_at.of(self.screen(), p);
-                out < deep && (along - self.dock_mid()).abs() < self.dock_w.max(200.0) / 2.0 + 45.0
+                let (mid, long) = self.dock_body();
+                out < deep && (along - mid).abs() < long.max(200.0) / 2.0 + 45.0
             });
         if near != self.near {
             self.near = near;
@@ -2535,15 +2553,19 @@ impl Shell {
         p.body = if c > 0.5 { lerp(p.body, CLEAREST, c * 2.0 - 1.0) } else { lerp(FROSTED, p.body, c * 2.0) };
         // On glass a deeper shadow than it was made with would bring out glass where there is only shadow.
         let deep = p.shade * self.prefs.shadow;
-        p.shade = lerp(deep, deep.min(p.shade), self.glass.x);
+        // The same where the glass is only there for a clear dock.
+        let glass = if self.clear_dock() { 1.0 } else { self.glass.x };
+        p.shade = lerp(deep, deep.min(p.shade), glass);
         p
     }
     /// Glass if it was chosen and can be had. It is laid under the picture before the body gets thin, or the bare screen would
     /// flash through.
     pub fn choose_glass(&mut self) {
-        let on = self.prefs.material == Material::Glass && plain().is_none();
+        let material = self.prefs.material == Material::Glass;
+        // A clear dock is seen through, and what is behind it is blurred the same way; all else stays solid over it.
+        let on = (material || self.clear_dock()) && plain().is_none();
         let on = on && self.g.back.tone(self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
-        self.glass.go(on as u8 as f32);
+        self.glass.go((on && material) as u8 as f32);
         self.dirty = true;
     }
     pub fn recolour(&mut self) {
@@ -2593,6 +2615,10 @@ impl Shell {
             self.sys.listen(on);
             if !on {
                 self.levels.iter_mut().for_each(|l| l.go(0.0));
+            }
+            // The middle one of three pieces is longer while it carries the music.
+            if self.style.bar == BarShape::Islands {
+                self.settle();
             }
         }
     }
