@@ -35,7 +35,7 @@
   "applicationCategory": "DesktopEnhancementApplication",
   "operatingSystem": "Windows 11",
   "processorRequirements": "x64",
-  "softwareVersion": "0.3.6",
+  "softwareVersion": "0.3.7",
   "url": "https://voxdroid.github.io/Suave/",
   "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -119,6 +119,7 @@
     <div class="inner" id="quick-inner">
       <p class="group" id="l-wall">Wallpaper</p>
       <div class="walls" role="radiogroup" aria-labelledby="l-wall">
+        <button type="button" role="radio" data-set="wall" data-value="silk" aria-label="Silk"><img src="img/thumb-silk.webp" width="168" height="100" alt="" loading="lazy"></button>
         <button type="button" role="radio" data-set="wall" data-value="dusk" aria-label="Dusk"><img src="img/thumb-dusk.webp" width="168" height="100" alt="" loading="lazy"></button>
         <button type="button" role="radio" data-set="wall" data-value="tide" aria-label="Tide"><img src="img/thumb-tide.webp" width="168" height="100" alt="" loading="lazy"></button>
         <button type="button" role="radio" data-set="wall" data-value="moss" aria-label="Moss"><img src="img/thumb-moss.webp" width="168" height="100" alt="" loading="lazy"></button>
@@ -152,10 +153,11 @@
 <main id="main">
 
 <section class="hero" id="top" data-title="Suave">
-  <img class="wall" id="wall" src="img/wall-dusk.webp" srcset="img/wall-dusk-s.webp 960w, img/wall-dusk.webp 1920w" sizes="100vw" width="1920" height="1080" alt="" fetchpriority="high">
+  <img class="wall" id="wall" src="img/wall-silk.webp" srcset="img/wall-silk-s.webp 960w, img/wall-silk.webp 1920w" sizes="100vw" width="1920" height="1080" alt="" fetchpriority="high">
+  <div class="slabfrost onlyjs" id="slabfrost" aria-hidden="true"></div>
   <svg class="slabshape onlyjs" id="slabshape" aria-hidden="true"><path class="shade s1"/><path class="shade s2"/><path class="shade s3"/><path class="body" fill-rule="evenodd"/></svg>
   <div class="slab" id="slab">
-    <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path class="tile" d="M0 33C0 11.9 11.9 0 33 0H67C88.1 0 100 11.9 100 33V67C100 88.1 88.1 100 67 100H33C11.9 100 0 88.1 0 67Z"/><use href="#i-mark"/></svg>Suave</h1>
+    <h1><img class="logo" src="icon.svg" width="100" height="100" alt="">Suave</h1>
     <p class="lead">A fast, lightweight desktop shell for Windows 11, written in Rust. Bar, dock, launcher, notifications and music visualizer in one 2.4 MB file.</p>
     <div class="install">
       <p class="label" id="l-install">Paste this into PowerShell</p>
@@ -219,7 +221,26 @@
   </div>
   <div class="shots">
     <figure>
-      <img id="look" src="img/look-islands.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Suave with the bar as three islands of glass, and the home panel open">
+      <img id="look" src="img/look-islands.webp" width="1440" height="762" loading="lazy" decoding="async" alt="Suave with the bar as three islands of glass, and the home panel open">
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="glass" data-title="Liquid glass">
+  <div class="split first">
+    <h2>Liquid glass, clear or frosted</h2>
+    <div>
+      <p>One slider goes from frosted, like a shaded window, to clear, with a bright edge and all the colours of what is behind it. What is behind is blurred live, by Windows itself. Or choose solid, and there is no glass at all.</p>
+    </div>
+  </div>
+  <div class="pair glasses">
+    <figure>
+      <img src="img/glass-clear.webp" width="920" height="360" loading="lazy" decoding="async" alt="The home panel as clear glass, the colours of the wallpaper flowing through it">
+      <figcaption><b>Clear.</b></figcaption>
+    </figure>
+    <figure>
+      <img src="img/glass-frosted.webp" width="920" height="360" loading="lazy" decoding="async" alt="The same panel as dark, frosted glass">
+      <figcaption><b>Frosted.</b></figcaption>
     </figure>
   </div>
 </section>

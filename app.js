@@ -857,6 +857,8 @@
     style(wall, 'height', wide ? `${top + 40}px` : '');
     const inner = soften(corners);
     attr(slabBody, 'd', `M${l} -60H${r}V${h + 2}H${l}Z${inner}`);
+    // The glass has the same outline.
+    style($('slabfrost'), 'clipPath', `path(evenodd, "M${l} -60H${r}V${h + 2}H${l}Z${inner}")`);
     slabShades.forEach(s => attr(s, 'd', inner));
   }
 

@@ -1,5 +1,7 @@
 /* Every colour comes from one hue, the one that covers most of the wallpaper (src/theme.rs). */
 :root{color-scheme:dark;--body:#1c1210; --raised:#2f211e; --higher:#42312c; --text:#f4eae8; --dim:#c8b6b1; --accent:#ffb39f; --on-accent:#3e160d; --held:#6a3c31; --on-held:#ffe0d7;}
+:root[data-wall="silk"][data-mode="dark"]{color-scheme:dark;--body:#1d1118; --raised:#31202a; --higher:#45303c; --text:#f4eae8; --dim:#c8b6b1; --accent:#ffb0b4; --on-accent:#3e160d; --held:#6a3c31; --on-held:#ffe0d7;}
+:root[data-wall="silk"][data-mode="light"]{color-scheme:light;--body:#fcf1ee; --raised:#f1ded9; --higher:#e5ccc6; --text:#2a1b18; --dim:#664f49; --accent:#93412e; --on-accent:#fffbf9; --held:#f9c2b4; --on-held:#461d13;}
 :root[data-wall="dusk"][data-mode="dark"]{color-scheme:dark;--body:#1c1210; --raised:#2f211e; --higher:#42312c; --text:#f4eae8; --dim:#c8b6b1; --accent:#ffb39f; --on-accent:#3e160d; --held:#6a3c31; --on-held:#ffe0d7;}
 :root[data-wall="dusk"][data-mode="light"]{color-scheme:light;--body:#fcf1ee; --raised:#f1ded9; --higher:#e5ccc6; --text:#2a1b18; --dim:#664f49; --accent:#93412e; --on-accent:#fffbf9; --held:#f9c2b4; --on-held:#461d13;}
 :root[data-wall="tide"][data-mode="dark"]{color-scheme:dark;--body:#0d161c; --raised:#1b272e; --higher:#283841; --text:#e6eef3; --dim:#aebdc7; --accent:#87d5ff; --on-accent:#00283f; --held:#1f506a; --on-held:#d0edfe;}
@@ -25,7 +27,7 @@
   --barh:44px;
   --font:"Segoe UI Variable","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
-  --pane:.8;
+  --pane:.62;
   --shade:1;
 }
 :root[data-mode="light"]{--pane:.92;--shade:.55}
@@ -100,8 +102,10 @@ figure{margin:0}
 .rim{fill:none;stroke:none;stroke-width:1.2}
 .frost{position:absolute;inset:0;display:none}
 [data-material="glass"] .frame .body,[data-material="glass"] .slabshape .body{fill-opacity:var(--pane)}
-[data-material="glass"] .frame .rim{stroke:#fff;stroke-opacity:.2}
-[data-material="glass"] .frost{display:block;-webkit-backdrop-filter:blur(26px) saturate(1.3);backdrop-filter:blur(26px) saturate(1.3)}
+.slabfrost{position:absolute;inset:0;z-index:-1;display:none}
+.js[data-material="glass"] .slabfrost{display:block;-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6)}
+[data-material="glass"] .frame .rim{stroke:#fff;stroke-opacity:.42}
+[data-material="glass"] .frost{display:block;-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6)}
 
 /* A frame without scripts: the same opening, standing still. */
 :root:not(.js) body::after{content:"";position:fixed;inset:var(--barh) var(--side) var(--side);z-index:20;pointer-events:none;border-radius:26px;box-shadow:0 0 0 100vmax var(--body);clip-path:inset(0 calc(-1 * var(--side)) calc(-1 * var(--side)))}
@@ -145,7 +149,7 @@ figure{margin:0}
 .quick{top:var(--barh);right:var(--side);width:400px}
 .quick .inner{padding:8px 20px 20px 22px;transform-origin:100% 0}
 .group{margin:10px 0 8px;font-size:12.5px;font-weight:600;color:var(--dim)}
-.walls{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.walls{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}
 .walls button{border-radius:17px;padding:2px;border:2px solid transparent}
 .walls img{width:100%;height:50px;object-fit:cover;border-radius:13px}
 .walls button[aria-checked="true"]{border-color:var(--accent)}
@@ -210,8 +214,6 @@ main:focus,main>section:focus{outline:none}
 @media (max-width:340px){:root:not(.js) .dots{gap:9px;font-size:12.5px}:root:not(.js) .bar{padding:6px 10px;gap:8px}}
 .hero h1{display:flex;align-items:center;gap:.22em;font-size:clamp(58px,8.4vw,104px);line-height:1;letter-spacing:-.035em;margin-bottom:14px}
 .logo{width:.82em;height:.82em;flex:none}
-.logo .tile{fill:var(--accent)}
-.logo use{fill:var(--on-accent)}
 .lead{font-size:clamp(18px,1.7vw,21px);line-height:1.45;max-width:26em}
 .label{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--dim)}
 .cmd{display:flex;align-items:center;gap:8px;padding:5px 5px 5px 18px;border-radius:26px;background:var(--raised)}
@@ -417,7 +419,7 @@ main:focus,main>section:focus{outline:none}
   .frame,.dockwrap,.panel,.onlyjs{display:none!important}
 }
 @media (forced-colors:active){
-  .frame,.slabshape{display:none}
+  .frame,.slabshape,.slabfrost{display:none}
   .js .bar,.js .panel{background:Canvas}
   .pill::before{border:1px solid ButtonText}
 }
