@@ -1,0 +1,135 @@
+# Building and working on Suave
+
+[Index](README.md) · Previous: [Performance](performance.md) · Next: [Questions](faq.md)
+
+Read [DESIGN.md](DESIGN.md) first for the parts and the rules, and [CONTRIBUTING.md](../CONTRIBUTING.md) for how to take part.
+
+## Tools
+
+- Windows 11.
+- [Rust](https://rustup.rs) 1.90 or newer, with the MSVC toolchain.
+- The C++ build tools of Visual Studio with the Windows SDK, which that toolchain needs.
+
+## Build
+
+```powershell
+git clone https://github.com/VoxDroid/Suave
+cd Suave
+cargo build --release
+target\release\suave.exe
+```
+
+| Command | Result |
+|---|---|
+| `cargo build --release` | The program as it is published, in `target\release`: small, optimised, slow to build |
+| `cargo build --profile fast` | Nearly as quick and built in seconds, in `target\fast` |
+| `cargo build --release --features tour` | With the [tour](#the-tour) |
+
+The C runtime is linked into the program (`.cargo/config.toml`), so that it starts on a new Windows.
+
+Only one Suave runs at a time. If the installed one is running, a build you start just opens its search. End it first with
+`--quit`, or use the tour, which takes nothing away from a running copy.
+
+## The command line
+
+```text
+suave [what]
+  (nothing)       start; or open the search of the copy that runs already
+  --install       take the place of the taskbar and the Start menu of Windows, for good
+  --uninstall [--keep]
+                  give them back and remove Suave, its settings and the to-do list; --keep leaves those two
+  --update        fetch the newest version from GitHub and put it in the place of the installed one
+  --quit          end the copy that runs
+  --over          start without making room for the bar
+  --whole         take the place of the taskbar for as long as it runs
+  --version
+```
+
+`--install` and `--uninstall` change your computer; see [install](install.md). `--whole` hides your taskbar until `--quit`.
+
+## Tests
+
+```powershell
+cargo fmt --check
+cargo test --features tour
+```
+
+The tests cover what can be decided without looking. Tests that would disturb the person at the computer are marked `ignore`; do not run them without reading what they do, as some press keys or speak to the desktop.
+
+CI runs on pushes to `main` and on pull requests: it parses `install.ps1` and `uninstall.ps1`, then runs `cargo fmt --check` and
+`cargo test --locked --features tour` on Windows.
+
+## The tour
+
+Built with `--features tour`, Suave opens everything once, checks some of it, saves pictures of what it drew and writes down how
+long every picture took.
+
+```powershell
+cargo run --release --features tour -- --tour C:\temp\suave-tour          # everything
+cargo run --release --features tour -- --tour C:\temp\suave-tour dock     # one round
+```
+
+It writes the pictures, and `frames.txt` with each check as `pass` or `FAIL` and the times. It runs on the screen: leave the mouse and keyboard alone, or set `SUAVE_UNSEEN`. It does not hide the taskbar, saves no settings and asks
+nothing of GitHub. It does read your settings and your list of apps, so **pictures of the search show the apps installed on your
+computer**. Look at pictures before you share them.
+
+| Round | What it shows |
+|---|---|
+| `panels` | The bar at rest, search, a sum, the home panel, quick settings |
+| `pages` | The pages of quick settings, each as deep as it says |
+| `music` | A made-up song: bars in the bar, the home panel, the liquid |
+| `whole` | With made-up icons and notifications: the notification area, banners and the list, the switcher |
+| `motion` | Panels changed in the middle of a movement, the dock, painting only what differs |
+| `film` | Pictures a sixtieth of a second apart of panels opening and closing |
+| `hands` | Clicks and keys as a hand would give them: where they land, the session screen asking twice, a change of screen |
+| `exact` | Pictures painted in parts, each compared with the same painted whole |
+| `sheet` | The sheet of shortcuts, searched and scrolled |
+| `overview` | All desktops with made-up windows |
+| `settings` | Every page, the looks, the sliders, saving and loading a look |
+| `update` | The About page through looking, finding, fetching and failing |
+| `dock` | Pictures of windows, the menu, pulling an icon, attention, pinning from search |
+| `home` | Month, to do, timer, stopwatch, the session screen, the loupe |
+| `hum` | Only when asked for: music and nothing else, for what it costs |
+| `idle` | Only when asked for: nothing at all, for what rest costs |
+| `show` | Only when asked for: the pictures for the project page |
+
+`show` takes a folder with the wallpapers `dusk.png`, `tide.png`, `moss.png` and `iris.png`:
+
+```powershell
+cargo run --release --features tour -- --tour C:\temp\suave-show show C:\temp\wallpapers
+```
+
+## Variables
+
+| Variable | What it does |
+|---|---|
+| `SUAVE_HOME` | The folder for everything Suave writes down, in place of `%LOCALAPPDATA%\Suave`. Use an empty one to try things. The tour keeps its to-do list and its saved look only in such a folder |
+| `SUAVE_UNSEEN` | The windows are put far off the screen, for a tour that nobody watches |
+| `SUAVE_EXACT` | Every picture is painted a second time as a whole and the two are compared |
+| `SUAVE_TRACE` | A file: each step of the start is added to it with the milliseconds since the process began |
+
+```powershell
+$env:SUAVE_HOME = 'C:\temp\suave-home'
+$env:SUAVE_TRACE = 'C:\temp\suave-trace.txt'
+```
+
+`SUAVE_DO` belongs to the [install script](install.md#without-questions).
+
+## A release
+
+1. Set the version in `Cargo.toml` and give it a section in [CHANGELOG.md](../CHANGELOG.md). That section becomes the text of the
+   release, and Suave shows its first lines before it updates, so keep the lines short.
+2. Push a tag `v` with the same version, such as `v0.2.0`.
+
+The workflow [release.yml](../.github/workflows/release.yml) then does the rest, in two jobs:
+
+- **build**, which may only read: checks that tag and `Cargo.toml` agree, runs the tests, builds, writes
+  `suave.exe.sha256` and takes the notes from the changelog;
+- **publish**, which may write a release and runs nothing of the project: checks the SHA-256 again, makes a draft with
+  `suave.exe`, `suave.exe.sha256` and `CHANGELOG.md`, and publishes it.
+
+A tag with a hyphen, such as `v0.3.0-beta`, becomes a pre-release, which the updater and the install line do not take.
+
+Nothing is signed.
+
+[Index](README.md) · Previous: [Performance](performance.md) · Next: [Questions](faq.md)

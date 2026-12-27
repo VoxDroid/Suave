@@ -1,0 +1,258 @@
+# Guide
+
+[Index](README.md) · Previous: [Install](install.md) · Next: [Settings](settings.md)
+
+The bar, the dock and every panel are one shape around your screen. A panel is a swelling of that edge: it grows where you clicked
+and flows back when you are done. To close what is open, press <kbd>Esc</kbd>, click beside it, or go to another window.
+
+- [The bar](#the-bar)
+- [Search](#search)
+- [The dock](#the-dock)
+- [The home panel](#the-home-panel)
+- [Quick settings](#quick-settings)
+- [Notifications](#notifications)
+- [All desktops at once](#all-desktops-at-once)
+- [Switching windows](#switching-windows)
+- [The session screen](#the-session-screen)
+- [The colour picker](#the-colour-picker)
+- [Music in the bar](#music-in-the-bar)
+- [Films and games](#films-and-games)
+
+## The bar
+
+![Above, the left end, the middle with a running timer and the right end of the bar. Below, the bars of the music beside the clock](images/bar.webp)
+
+From left to right:
+
+| Part | What it does |
+|---|---|
+| The mark | Opens the search |
+| The dots | Your desktops. Click one to go there, turn the wheel to step through them, click the plus for a new one. A right or middle click shows [all of them](#all-desktops-at-once) |
+| The title | The window in front |
+| Time and date | Opens the [home panel](#the-home-panel). While a timer or the stopwatch runs, its time stands here too |
+| Icons of the notification area | Once Suave is installed. Those you chose in Windows to be always visible, with the clicks and menus of their own programs. The others are behind the small arrow |
+| Two rings | How busy the processor is and how full the memory is. A click opens the Task Manager |
+| Network, Bluetooth, sound | Each opens its page of [quick settings](#quick-settings). The wheel on the speaker changes the volume |
+| Bell | Your [notifications](#notifications), with a dot when something came |
+| Sliders | [Quick settings](#quick-settings) |
+
+Most of these can be turned off in [settings, *Bar*](settings.md#bar). The sliders stay, as the way back to the settings.
+
+While the window in front is maximised, the frame at the sides goes, so that the window has the whole width.
+
+## Search
+
+Press <kbd>Win</kbd>, <kbd>Win</kbd>+<kbd>S</kbd> or <kbd>Alt</kbd>+<kbd>Space</kbd>, or click the mark.
+
+With nothing typed you see your apps, the pinned ones first and the rest by name. Arrows and the wheel move through them,
+<kbd>Enter</kbd> starts one.
+
+Type, and the answers stand above the field, the best one nearest to it.
+
+![Search offering to start a timer of 10 minutes, and below it a search of the web](images/search-timer.webp)
+
+| Type | You get |
+|---|---|
+| `notepad`, `ntpd`, `vsc`, `chrmoe` | Apps. Part of a name, letters with small gaps, first letters of words, or one typing mistake. Accents and capitals do not matter |
+| `invoice` | Files and folders from the index Windows keeps, from two letters on |
+| `(12+3)*8/2.5` | The result, 48. <kbd>Enter</kbd> copies it |
+| `20% of 340`, `340 + 20%` | 68, and 408 |
+| `sqrt(16)`, `sin 30`, `2pi`, `1920x1080` | Sums with functions (angles in degrees), constants and `x` for times |
+| `timer 10`, `10 min`, `timer 1:30`, `1h 30m` | A timer. After the word `timer` a plain number means minutes |
+| `stopwatch` | The stopwatch |
+| `todo buy milk`, `to do: call Ana` | Adds that line to your to-do list |
+| `github.com`, `localhost:3000` | Opens the address in your browser |
+| anything | A search of the web with the engine you chose, as the last answer |
+
+![The answer to a sum, with the word Copy beside it](images/sum.webp)
+
+Sums know `+ - * / ^ %`, brackets, `sqrt`, `sin`, `cos`, `tan`, `ln`, `log`, `log2`, `abs`, `round`, `pi` and `e`. A number that
+could be read two ways, such as `1,000`, gets no answer rather than a wrong one.
+
+Files are not looked for inside Windows, the program folders, `AppData` and a few stores of packages.
+
+A right click on an app in the search turns the field into what can be done with it: *Pin to dock* or *Unpin*, and for a program
+in a file also *As administrator* and *Open folder*.
+
+## The dock
+
+![The dock at the lower edge of the screen](images/dock.webp)
+
+The dock holds your pinned apps and the ones that are open on this desktop. As made, it shows when no window covers its place,
+and when you touch the lower edge of the screen. It does not keep room for itself.
+
+- **Click** an app to start it or bring it forward. A click on the app in front minimises it. With several windows, a click goes
+  through them.
+- **Middle click** opens one more window.
+- **Rest** on an app to see its windows live. Click a picture to go there; the cross or a middle click closes that window. When
+  there are too many for pictures, you get a list of their titles.
+
+  ![Two windows of File Explorer shown above its icon in the dock](images/previews.webp)
+
+- **Right click** for the menu.
+- **<kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd>** work like a click on the first nine.
+- An app that **flashes for attention** is marked on its icon, and a hidden dock comes up for a moment.
+
+![The menu of File Explorer: recent files, windows, new window, run as administrator, open file location, unpin, close all windows](images/menu.webp)
+
+The menu has the files the app had open lately, its windows, *New window*, *Run as administrator*, *Open file location*, *Pin to
+dock* or *Unpin from dock*, and *Close all windows*. Arrows and <kbd>Enter</kbd> work in it. The tasks that some programs add to
+their taskbar list are not there.
+
+### Pins
+
+The pins are Suave's own list; those of the Windows taskbar were copied into it once and are not changed. There are three ways
+to add an app:
+
+- right click it in the search and choose *Pin to dock*;
+- right click an open app in the dock and choose *Pin to dock*;
+- pull an open app in the dock in among the pinned ones.
+
+Pull any icon sideways to move it. Files and shortcuts cannot be dragged into the dock from outside.
+
+## The home panel
+
+Click the time in the bar. Music stands at the left, and beside it one of three pages: month, to do, timer. Choose on the narrow
+rail or with <kbd>Tab</kbd>.
+
+### Music
+
+The cover, the name of the song and the artist, a spectrum, a line that shows where the song is, and the buttons for the song
+before, pause and the next. Pull the line to seek, where the player allows it. It shows what players tell the media controls of
+Windows.
+
+### Month
+
+![The home panel with the month beside the music](images/month.webp)
+
+Arrows or the wheel turn the months, and a click on the calendar returns to this month. The week begins on the day Windows says.
+It shows dates only: no events and no accounts.
+
+### To do
+
+![The to-do list with four lines and the field for a new one](images/todo.webp)
+
+Type and press <kbd>Enter</kbd> to add a line. Click a line to tick it; click again to take the tick away. The cross removes it,
+pulling moves it, and *Clear done* removes the ticked ones. It holds up to 100 lines of 200 characters. The list is the file
+[`todo.txt`](settings.md#todotxt), which you can also edit.
+
+### Timer and stopwatch
+
+![A running timer with the time it ends](images/timer.webp)
+
+**Timer**: choose 1, 5, 10 or 25 minutes, or set it with the plus and minus, the wheel, or by typing a number. <kbd>Enter</kbd>
+or <kbd>Space</kbd> starts and pauses; while it runs, add 1 or 5 minutes. At the end it plays a sound of Windows, three times at
+most, and unless you are looking at it, hangs a note from the bar.
+
+**Stopwatch**: start, pause, lap and set back. The last lap is shown.
+
+A running one counts beside the clock; a click there opens this page. Neither is kept when Suave ends.
+
+## Quick settings
+
+Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</kbd>.
+
+![Quick settings with network, Bluetooth, a row of switches, volume, wallpapers and the buttons to lock, sleep, restart and power](images/quick.webp)
+
+| | |
+|---|---|
+| **Wi-Fi or network** | The round picture switches Wi-Fi; the rest of the tile opens the page |
+| **Bluetooth** | The same for Bluetooth |
+| **Moon** | Dark or light, for Windows and its programs too |
+| **Glass** | Solid or glass |
+| **Cup** | Keep awake: the screen does not go dark while this is on |
+| **Dropper** | [Colour picker](#the-colour-picker) |
+| **Keyboard** | All [shortcuts](shortcuts.md) on one sheet |
+| **Gear** | [Settings](settings.md) |
+| **Volume** | A slider; the arrow beside it opens the sound page |
+| **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
+| **Wallpapers** | Up to four; a click sets it as the wallpaper of Windows |
+| **Lock, sleep, restart** | Sleep and restart ask for a second click |
+| **Power** | The [session screen](#the-session-screen) |
+
+The pages:
+
+- **Wi-Fi**: up to six networks. Click a known or open one to join, the joined one to leave. A network that needs a password is
+  joined in the list of Windows. Windows lists networks only with its location permission.
+- **Bluetooth**: paired devices, with the battery where the device tells it. Connecting is done in the settings of Windows,
+  which the button below opens.
+- **Sound**: outputs, volume and mute, the microphone, and a volume for up to five programs that make a sound.
+- **Running in the background**: the icons of the notification area that are not in the bar. If one does not answer, the page
+  says which program to start again.
+
+The volume keys change the volume in steps of 2 %, and the level shows at the right edge.
+
+## Notifications
+
+![Three notifications in a list under the bell](images/news.webp)
+
+A new one hangs from the bar for a few seconds. Click it to open its app, or the cross to put it away. It stays longer while the
+pointer is on it.
+
+The bell, or <kbd>Win</kbd>+<kbd>N</kbd>, opens the list, which shows the newest six. A cross removes one and *Clear* removes all,
+in Windows too.
+
+Your "do not disturb", the rules of Windows for being quiet and your choice for single apps still count. While Suave shows the
+banners, the settings of Windows say that "do not disturb" is on; that is how Windows' own banners are kept away. It is as you had
+it as soon as Suave ends.
+
+## All desktops at once
+
+![All desktops side by side, each with its windows, shown here as plain boxes, and a button for a new desktop](images/desktops.webp)
+
+<kbd>Win</kbd>+<kbd>Tab</kbd>, or a right or middle click on the dots. In daily use the boxes hold live pictures of your windows;
+the picture above has stand-ins.
+
+- Click a desktop or a window to go there.
+- Pull a window onto another desktop.
+- The cross, a middle click or <kbd>Del</kbd> closes a window. The cross on a desktop removes it.
+- *New desktop* adds one.
+- Arrows or the wheel choose a desktop, <kbd>Tab</kbd> a window on it, <kbd>Enter</kbd> goes there.
+- Start typing to search. <kbd>Esc</kbd> or a right click goes back.
+
+This needs Windows 11 24H2 or later. On an older one Windows shows its own view instead.
+
+## Switching windows
+
+Hold <kbd>Alt</kbd> and press <kbd>Tab</kbd>. The windows of this desktop stand in a row, the one used last first, with the title
+of the chosen one below.
+
+- <kbd>Tab</kbd> steps on, <kbd>Shift</kbd>+<kbd>Tab</kbd> back, as do the right and left arrows.
+- <kbd>Del</kbd> or <kbd>W</kbd> closes the chosen window.
+- <kbd>Esc</kbd> changes nothing.
+- Let go of <kbd>Alt</kbd>, or click an icon, to switch.
+
+A quick press changes to the window before without showing anything.
+
+## The session screen
+
+![Lock, sleep, sign out, hibernate, restart and shut down, with a line saying that two programs may have unsaved work](images/session.webp)
+
+The power button of quick settings opens it: lock, sleep, sign out, hibernate (where the computer can), restart, shut down. It
+opens on *Lock*. Arrows choose, <kbd>Enter</kbd> does. Everything but lock asks for a second press.
+
+The line below names programs that mark unsaved work in their title or ask Windows to wait. It can miss some: save before you
+leave.
+
+## The colour picker
+
+![A loupe on the wallpaper, with the colour under it written as a hex value](images/picker.webp)
+
+Click the dropper in quick settings. A loupe follows the pointer on every screen. A click copies the colour of the pixel as
+`#RRGGBB` and says so. <kbd>Esc</kbd> or another button leaves. It ends by itself after a minute without use.
+
+## Music in the bar
+
+While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as a liquid along the
+edge of the frame instead, or not at all, and set how lively it is: [settings, *Bar*](settings.md#bar). A new song says its name
+in the pill for a moment.
+
+Suave listens to what the computer plays only while a song plays and something of it can be seen. What comes out of the listening
+is the height of 28 bars; no sound is kept.
+
+## Films and games
+
+When a window fills the screen, Suave steps out of the way. The keys still open its panels. See
+[games](troubleshooting.md#a-key-does-nothing) for what a full-screen game keeps.
+
+[Index](README.md) · Previous: [Install](install.md) · Next: [Settings](settings.md)

@@ -1,5 +1,7 @@
 # How Suave works
 
+[Index](README.md). For using it, see the [guide](guide.md).
+
 What the parts are, the rules that hold them together, and the reasons that cannot be read from the code.
 
 ## Rules
@@ -7,7 +9,9 @@ What the parts are, the rules that hold them together, and the reasons that cann
 1. **Windows can always be had back.** The program may die on any line. Whatever it takes from Windows is written down first, and there is
    always somebody else who can return it: the guard, the installer, or Explorer itself.
 2. **Nothing runs while nothing happens.** The thread that draws sleeps until something is reported. The few things that have to be asked for
-   (the load of the processor, a radio) are asked only while they are on screen.
+   are asked seldom: the load of the processor only while its rings are on screen, networks only while their page is, and whether a
+   notification has come by the time of the file Windows keeps them in, once a second while Suave shows the banners and less often
+   otherwise.
 3. **The thread that draws never waits** for Explorer, a disk or another program. Those questions go to threads of their own, which post what
    they find.
 4. **The container leads, the contents follow.** Nothing is shown before there is something for it to stand on.
@@ -22,10 +26,13 @@ gfx       the graphics card, text, and the picture that is shown          glass 
 liquid    the one shape: where the edge runs, and how round it is         motion  springs
 prefs     what can be chosen, and the file it is kept in                 settings what a choice does
 view/     what the bar and each panel look like                           shell   what there is, and what a click does
-whole     what is only needed when there is no other shell                desk    the desktops of Windows, and the two stages
+whole     what is only needed when there is no other shell                desk    the desktops of Windows, and their stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
 setup     installing and removing                                         sys     the threads, and the one line back to the shell
 planner   the list, the timer and the stopwatch of the home panel         ending  the session screen
+win       the windows of our own, and what Windows tells them              theme   every colour, from one hue
+row       which apps stand in the dock, in which order                    sheet   the sheet of all shortcuts
+newer     looking for a newer version, from the About page
 ```
 
 ## The shape
@@ -63,8 +70,8 @@ have the same width, small text uses the cut of the typeface that was drawn for 
 ## Desktops
 
 Windows moves the whole picture when it changes desktops, and everything on it blinks. Suave puts a stage in front, lets Windows change behind
-it, and moves live pictures of the windows itself. The wallpaper and the bar stand still. This uses calls that are not documented; if a new
-Windows changes them, Suave notices and leaves the change to Windows.
+it, and moves live pictures of the windows itself. The wallpaper and the bar stand still. This uses calls that are not documented, as
+Windows 11 24H2 and later have them; if a Windows does not answer to them as expected, Suave notices and leaves the change to Windows.
 
 ## All desktops at once
 
@@ -92,14 +99,15 @@ nobody can see any more, is marked on its app until it has been looked at.
 - **Icons**: programs send them to a window of the class `Shell_TrayWnd`. Suave has one in front of Explorer's, reads what comes by, and hands
   it on, so Explorer knows everything too and has it when Suave ends.
 - **Room for the bar** is asked of Explorer as any program may. When the program dies, Explorer takes it back.
-- **Notifications** are read with the permission Windows asks for. Banners of Windows are switched off only while Suave shows its own.
+- **Notifications** are read only if Windows lets us. Banners of Windows are switched off only while Suave shows its own.
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
 
 ## Settings
 
-`suave.toml` holds them, every line on its own, so that a wrong or unknown one costs nothing else. It is TOML and read by
+`suave.toml` holds them, one on a line, so that a wrong value or an unknown name costs nothing else. A file that is not TOML says nothing
+at all, and everything is as made. It is read by
 `base/flat.rs`, which the tests hold to a full TOML parser; words that meant a speed or a size
 before still mean it. A choice counts at once and is written down a moment later, and only what it touches is made anew. A saved look is
 `look.toml` beside it: only what is seen comes out of that file, never where the web is searched or what is asked of GitHub. An address of
