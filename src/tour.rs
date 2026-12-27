@@ -3,6 +3,7 @@ use crate::base::colour::dominant;
 use crate::base::field::Field;
 use crate::base::rect::{rect, Rect};
 use crate::base::release::Version;
+use crate::base::side::Side;
 use crate::base::todo::List;
 use crate::newer::Step;
 use crate::os::jump::Jump;
@@ -19,12 +20,14 @@ use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
 use crate::shell::dock::layout::{Act, Row};
 use crate::shell::overview::layout::{Win, Zone};
-use crate::shell::{Id, Page, Panel, Shell, What, BAR, SETTINGS_W};
+use crate::shell::{Id, Page, Panel, Shell, What, SETTINGS_W};
 use crate::sys::Msg;
 use crate::theme::Theme;
 use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+mod shapes;
 
 enum Do {
     Wait(u64),
@@ -281,7 +284,7 @@ fn set(s: &mut Shell, o: Opt, n: usize) -> bool {
 /// Every line of the settings can be reached: nothing stands outside the panel.
 fn inside_the_panel(s: &mut Shell) -> bool {
     let left = s.g.w - s.prefs.frame - SETTINGS_W;
-    let deep = BAR + s.quick_h();
+    let deep = s.bar() + s.quick_h();
     let rows = s.spots.iter().filter(|p| matches!(p.0, Id::Set(..) | Id::Slide(_) | Id::Preset(_) | Id::Go(_) | Id::Reset));
     rows.clone().count() > 7 && rows.filter(|p| p.1.h > 0.0 && p.0 != Id::Go(Page::Main)).all(|p| p.1.x >= left && p.1.right() <= s.g.w && p.1.bottom() <= deep + 1.0)
 }
@@ -351,7 +354,7 @@ fn out(s: &Shell, name: &str, menu: bool) -> bool {
 /// Is all of the bud on the screen, and above the dock?
 fn in_sight(s: &mut Shell) -> bool {
     let b = s.bud_box();
-    b.x >= 0.0 && b.right() <= s.g.w && b.y >= BAR - 1.0 && b.bottom() <= s.g.h - s.dock_h()
+    b.x >= 0.0 && b.right() <= s.g.w && b.y >= s.bar() - 1.0 && b.bottom() <= s.g.h - s.dock_h()
 }
 /// The bud is gone and nothing of it is left, and nothing runs.
 fn put_away(s: &mut Shell) -> bool {
@@ -387,11 +390,416 @@ fn told(s: &mut Shell, step: Step) {
     s.message(Msg::Update(step, false));
 }
 
+/// Everything that can be clicked is on the screen, and a click in its middle is taken.
+fn all_reachable(s: &mut Shell) -> bool {
+    let off: Vec<_> = s
+        .spots
+        .iter()
+        .filter(|(_, r)| r.w > 0.0 && r.h > 0.0)
+        .filter(|(_, r)| r.x < -0.5 || r.y < -0.5 || r.right() > s.g.w + 0.5 || r.bottom() > s.g.h + 0.5 || !s.takes(r.cx(), r.cy()))
+        .cloned()
+        .collect();
+    if !off.is_empty() {
+        println!("cannot be clicked at {:?}: {off:?}", s.bar_at);
+    }
+    off.is_empty()
+}
+/// What the open panel offers to click lies in the box it was said to stand in.
+fn contents_inside(s: &mut Shell) -> bool {
+    let Some(b) = s.open.and_then(|p| s.panel_box(p)) else { return false };
+    let its = |id: &Id| {
+        matches!(
+            id,
+            Id::Play | Id::Previous | Id::Next | Id::MonthOn | Id::MonthBack | Id::Rail(_) | Id::Volume | Id::Dark | Id::Awake | Id::Set(..) | Id::Slide(_) | Id::Preset(_)
+        ) || matches!(id, Id::Half(_) | Id::Field | Id::Hit(_) | Id::SignOut | Id::Hibernate)
+    };
+    let of: Vec<_> = s.spots.iter().filter(|p| its(&p.0) && p.1.w > 0.0 && p.1.h > 0.0).collect();
+    let out: Vec<_> = of.iter().filter(|(_, r)| r.x < b.x - 1.0 || r.y < b.y - 1.0 || r.right() > b.right() + 1.0 || r.bottom() > b.bottom() + 1.0).collect();
+    if !out.is_empty() || of.is_empty() {
+        println!("not inside {b:?} at {:?}: {out:?} of {}", s.bar_at, of.len());
+    }
+    out.is_empty() && !of.is_empty()
+}
+/// Has the bar arrived at this side, and everything with it come to stand?
+fn arrived(s: &Shell, side: Side) -> bool {
+    s.bar_at == side && s.dock_at == s.wanted_sides().1 && !s.rise.moving() && s.rise.x == 1.0 && !s.dock_d.moving() && !s.quick_d.moving()
+}
+/// Another song begins, and says its name.
+fn next_song(s: &mut Shell) {
+    if let Some(mut t) = s.track.clone() {
+        t.title = format!("{} again", t.title);
+        s.message(Msg::Track(Some(t)));
+    }
+}
+/// As on a screen of 1280 by 720, which 1920 by 1080 is at 150 %. The picture has it in its corner.
+fn small_screen(s: &mut Shell, on: bool) {
+    let (w, h) = if on { (1280.0, 720.0) } else { (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale) };
+    (s.g.w, s.g.h) = (w, h);
+    s.dock_w = s.dock_room();
+    s.settle();
+    s.touch();
+}
+/// Everything once with the bar at one side. `$n`: the answer of the setting; `$side`: where that is.
+macro_rules! placed {
+    ($name:literal, $n:literal, $side:expr) => {
+        vec![
+            Part($name),
+            Now(|s| s.set(Opt::Side, $n)),
+            Wait(110),
+            Shot(concat!("p-", $name, "-00-on-the-way")),
+            Until(|s| arrived(s, $side)),
+            // No name under a pointer that was left somewhere.
+            Now(|s| s.event(Ev::Leave)),
+            Wait(700),
+            Check(concat!($name, ": the bar is there, and the dock across from it"), |s| arrived(s, $side) && s.dock_at == $side.across()),
+            Shot(concat!("p-", $name, "-01-rest")),
+            Check(concat!($name, ": all of it can be clicked"), all_reachable),
+            Check(concat!($name, ": and the timer counts in the pill"), |s| {
+                s.planner_act(&Id::Counting(false));
+                s.start_timer(299);
+                true
+            }),
+            Wait(900),
+            Shot(concat!("p-", $name, "-02-timer")),
+            Check(concat!($name, ": the timer can be clicked"), |s| all_reachable(s) && s.spots.iter().any(|p| p.0 == Id::Tick)),
+            Now(|s| {
+                s.planner_close();
+                s.planner.timer = None;
+                s.planner.drawn.0 = None;
+                s.touch();
+            }),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(70),
+            Shot(concat!("p-", $name, "-03-home-mid")),
+            Wait(800),
+            Shot(concat!("p-", $name, "-04-home")),
+            Check(concat!($name, ": home stands beside the bar with what is in it"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(70),
+            Shot(concat!("p-", $name, "-05-quick-mid")),
+            Wait(800),
+            Shot(concat!("p-", $name, "-06-quick")),
+            Check(concat!($name, ": quick settings hang at the far end"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.quick(Page::Bar)),
+            Wait(900),
+            Shot(concat!("p-", $name, "-07-settings")),
+            Check(concat!($name, ": and so do the settings"), |s| contents_inside(s) && all_reachable(s) && fits(s)),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(900),
+            Shot(concat!("p-", $name, "-08-sheet")),
+            Check(concat!($name, ": the sheet fits"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.show(Some(Panel::Session))),
+            Wait(800),
+            Shot(concat!("p-", $name, "-09-session")),
+            Check(concat!($name, ": the ways to stop can be clicked"), all_reachable),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(next_song),
+            Wait(700),
+            Shot(concat!("p-", $name, "-10-song")),
+            Wait(3200),
+            Now(|s| {
+                s.message(Msg::Toast(Event::New(note(7, "Lunch on Sunday?", "I can bring the bread, if you bring the rest."))));
+            }),
+            Wait(700),
+            Shot(concat!("p-", $name, "-11-news")),
+            Check(concat!($name, ": a notification takes clicks where it is"), all_reachable),
+            Now(|s| {
+                s.whole.now = None;
+                s.settle();
+            }),
+            Wait(500),
+            Now(|s| s.louder()),
+            Wait(400),
+            Shot(concat!("p-", $name, "-12-volume")),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(700),
+            Shot(concat!("p-", $name, "-13-switcher")),
+            Check(concat!($name, ": the switcher can be clicked"), all_reachable),
+            Now(|s| s.on_key(Key::Cancel)),
+            Wait(600),
+            Now(|s| rest_on(s, "File Explorer")),
+            Until(|s| s.dock.up),
+            Wait(900),
+            Shot(concat!("p-", $name, "-14-previews")),
+            Check(concat!($name, ": the pictures swell out of the dock, beside it"), |s| out(s, "File Explorer", false) && in_sight(s) && all_reachable(s)),
+            Check(concat!($name, ": and the pointer can go up into them"), |s| {
+                let at = mid(s, &Id::Card(NOBODY + 2));
+                s.over_hand(Ev::Move, at);
+                s.hot == Some(Id::Card(NOBODY + 2))
+            }),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(900),
+            Now(|s| {
+                menu_of(s, "File Explorer");
+                recent(s);
+            }),
+            Wait(900),
+            Shot(concat!("p-", $name, "-15-menu")),
+            Check(concat!($name, ": the menu too"), |s| out(s, "File Explorer", true) && in_sight(s) && all_reachable(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| {
+                let at = icon_at(s, "File Explorer");
+                let to = icon_at(s, "Paint");
+                s.over_hand(Ev::Move, at);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+                s.over_hand(Ev::Move, to);
+            }),
+            Wait(300),
+            Shot(concat!("p-", $name, "-16-pull")),
+            Now(|s| {
+                let at = icon_at(s, "Paint");
+                s.over_hand(|x, y| Ev::Release(Button::Left, x, y), at);
+            }),
+            Check(concat!($name, ": an icon is pulled along the dock"), |s| s.tasks.first().is_some_and(|t| t.id != usual(s, "File Explorer"))),
+            Now(|s| {
+                s.event(Ev::Leave);
+                docked(s);
+            }),
+            Wait(600),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(70),
+            Shot(concat!("p-", $name, "-17-search-mid")),
+            Wait(800),
+            Shot(concat!("p-", $name, "-18-search")),
+            Check(concat!($name, ": the search comes out of the dock's side"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.show(None)),
+            Wait(600),
+            Now(|s| many(s, 4)),
+            Wait(1200),
+            Shot(concat!("p-", $name, "-19-desktops")),
+            Check(concat!($name, ": the desktops keep clear of the bar"), |s| {
+                let taken = Side::ALL.map(|x| s.thick(x));
+                s.spots
+                    .iter()
+                    .filter(|p| matches!(p.0, Id::Over(Zone::Desk(_) | Zone::Add)))
+                    .all(|(_, r)| r.y >= taken[0] && r.right() <= s.g.w - taken[1] && r.bottom() <= s.g.h - taken[2] && r.x >= taken[3])
+            }),
+            Now(|s| key(s, ESCAPE)),
+            Wait(700),
+            Now(|s| small_screen(s, true)),
+            Wait(700),
+            Shot(concat!("p-", $name, "-20-small")),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(800),
+            Shot(concat!("p-", $name, "-21-small-home")),
+            Check(concat!($name, ": home fits a small screen"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.quick(Page::Bar)),
+            Wait(900),
+            Shot(concat!("p-", $name, "-22-small-settings")),
+            Check(concat!($name, ": the settings fit it too"), |s| contents_inside(s) && all_reachable(s)),
+            Now(|s| s.show(None)),
+            Wait(500),
+            Now(|s| menu_of(s, "File Explorer")),
+            Wait(900),
+            Shot(concat!("p-", $name, "-23-small-menu")),
+            Check(concat!($name, ": and the menu"), |s| in_sight(s) && all_reachable(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| small_screen(s, false)),
+            Wait(600),
+        ]
+    };
+}
+/// The most pixels of one picture that may differ by more than a shade while the dock stands at a side of the screen. A whole
+/// picture of an upright side now and then comes out of Direct2D a pixel away from the parts painted before, where the foot of the
+/// dock leaves the frame; what is left behind from an earlier picture is hundreds.
+const UPRIGHT_FAR: u32 = 100;
+/// The bar and the dock at every side.
+fn places() -> Vec<Do> {
+    let mut all = vec![
+        Round("place"),
+        Until(|s| !s.apps.apps.is_empty()),
+        Now(|s| {
+            as_made(s);
+            // What the rounds before came to is kept for their own check.
+            s.g.exact.before = std::mem::take(&mut s.g.exact.far);
+            s.staged = true;
+            s.apps.apps.retain(|a| USUAL.contains(&a.name.as_str()));
+            s.sys.measure(false);
+            s.cpu.set(0.24);
+            s.memory.set(0.42);
+            s.wear(true);
+            docked(s);
+        }),
+        Dress("dusk"),
+        Music(true),
+        Wait(1500),
+    ];
+    all.extend(placed!("bottom", 1, Side::Bottom));
+    all.extend(placed!("left", 2, Side::Left));
+    all.extend(placed!("right", 3, Side::Right));
+    all.extend(placed!("top", 0, Side::Top));
+    all.extend(vec![
+        Part("moving"),
+        // Changed with the settings open: they go along.
+        Now(|s| s.quick(Page::Bar)),
+        Wait(900),
+        Check("the side can be chosen on the page of the bar", |s| set(s, Opt::Side, 2)),
+        Wait(60),
+        Shot("p-move-0"),
+        Wait(60),
+        Shot("p-move-1"),
+        Check("while it is on its way the bar has not left the screen's side", |s| s.bar_at == Side::Top && s.rise.x < 1.0),
+        Until(|s| arrived(s, Side::Left) && s.open == Some(Panel::Quick)),
+        Wait(900),
+        Shot("p-move-2"),
+        Check("and there the settings are open again, on the same page", |s| s.open == Some(Panel::Quick) && s.page == Page::Bar && contents_inside(s)),
+        Check("the dock can be given a side of its own", |s| set(s, Opt::Side, 0)),
+        Until(|s| arrived(s, Side::Top) && s.open == Some(Panel::Quick)),
+        Now(|s| s.quick(Page::Dock)),
+        Wait(900),
+        Check("from the page of the dock", |s| set(s, Opt::DockSide, 2)),
+        Until(|s| s.dock_at == Side::Left && !s.dock_d.moving()),
+        Wait(900),
+        Shot("p-move-3-dock-left"),
+        Check("the dock is at the left, with the settings still open", |s| s.open == Some(Panel::Quick) && s.dock_at == Side::Left && all_reachable(s)),
+        Now(|s| s.show(None)),
+        Wait(600),
+        Check("a dock that was told the bar's side goes across", |s| {
+            s.set(Opt::Side, 2);
+            true
+        }),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(700),
+        Check("so it is at the right", |s| s.dock_at == Side::Right),
+        Shot("p-move-4-dock-across"),
+        Now(|s| {
+            s.set(Opt::DockSide, 4);
+            s.set(Opt::Side, 0);
+        }),
+        Until(|s| arrived(s, Side::Top)),
+        Wait(700),
+        Check("with the dock at the top asked for and the bar there, it goes to the bottom", |s| s.dock_at == Side::Bottom),
+        Now(|s| s.set(Opt::Side, 1)),
+        Until(|s| arrived(s, Side::Bottom)),
+        Wait(900),
+        Shot("p-move-5-dock-top"),
+        Check("and to the top when the bar leaves it", |s| s.dock_at == Side::Top && all_reachable(s)),
+        // Light, and a high bar and a low one.
+        Now(|s| {
+            as_made(s);
+            lit(s, false);
+            s.set(Opt::Side, 2);
+        }),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(900),
+        Shot("p-light-left"),
+        Now(|s| s.show(Some(Panel::Home))),
+        Wait(900),
+        Shot("p-light-left-home"),
+        Now(|s| s.show(None)),
+        Wait(500),
+        Now(|s| s.set(Opt::Side, 1)),
+        Until(|s| arrived(s, Side::Bottom)),
+        Wait(900),
+        Shot("p-light-bottom"),
+        Now(|s| {
+            let was = s.prefs.clone();
+            s.prefs.bar_height = 56.0;
+            s.apply(&was);
+        }),
+        Wait(900),
+        Shot("p-high-bottom"),
+        Check("a high bar holds everything in its middle", all_reachable),
+        Now(|s| s.set(Opt::Side, 3)),
+        Until(|s| arrived(s, Side::Right)),
+        Wait(900),
+        Shot("p-high-right"),
+        Check("and upright", all_reachable),
+        Now(|s| {
+            let was = s.prefs.clone();
+            s.prefs.bar_height = 36.0;
+            s.apply(&was);
+        }),
+        Wait(900),
+        Shot("p-low-right"),
+        Now(|s| s.set(Opt::Side, 0)),
+        Until(|s| arrived(s, Side::Top)),
+        Wait(900),
+        Shot("p-low-top"),
+        Check("a low one too", all_reachable),
+        Now(|s| {
+            as_made(s);
+            lit(s, true);
+        }),
+        // The music as a liquid, glass, and everything the pill can hold.
+        Now(|s| {
+            s.set(Opt::Side, 2);
+            s.set(Opt::Music, 2);
+        }),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(900),
+        Shot("p-liquid-left"),
+        Now(|s| s.set(Opt::Side, 1)),
+        Until(|s| arrived(s, Side::Bottom)),
+        Wait(900),
+        Shot("p-liquid-bottom"),
+        Now(|s| {
+            s.set(Opt::Music, 1);
+            s.set(Opt::Material, 1);
+            s.set(Opt::Side, 3);
+        }),
+        Until(|s| arrived(s, Side::Right)),
+        Wait(900),
+        Shot("p-glass-right"),
+        Now(|s| s.show(Some(Panel::Home))),
+        Wait(900),
+        Shot("p-glass-right-home"),
+        Now(|s| s.show(None)),
+        Wait(500),
+        Now(|s| {
+            s.set(Opt::Material, 0);
+            s.set(Opt::Clock, 2);
+            s.set(Opt::Seconds, 0);
+            s.set(Opt::Dated, 2);
+            s.set(Opt::Side, 2);
+            s.start_timer(3723);
+        }),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(1200),
+        Shot("p-pill-full"),
+        Check("an upright pill holds the seconds, the day and a long timer", all_reachable),
+        Now(|s| {
+            s.planner_close();
+            s.planner.timer = None;
+            s.planner.drawn.0 = None;
+            as_made(s);
+        }),
+        Until(|s| arrived(s, Side::Top)),
+        // And at rest nothing goes on, at any side.
+        Music(false),
+        Now(|s| s.set(Opt::Side, 2)),
+        Until(|s| arrived(s, Side::Left)),
+        Wait(2500),
+        Check("standing at the left nothing runs", |s| !s.restless()),
+        Now(|s| s.set(Opt::Side, 1)),
+        Until(|s| arrived(s, Side::Bottom)),
+        Wait(2500),
+        Check("nor at the bottom", |s| !s.restless()),
+        Now(|s| as_made(s)),
+        Until(|s| arrived(s, Side::Top)),
+        Wait(900),
+        Check("at any side, painting in parts is what painting it whole gives, but for a pixel at a foot", |s| {
+            println!("exact at the sides: most pixels of one picture off by more than 3: {}", s.g.exact.far);
+            let ok = s.g.exact.far <= UPRIGHT_FAR;
+            s.g.exact.far = s.g.exact.before;
+            ok
+        }),
+    ]);
+    all
+}
+
 impl Tour {
     /// All of it, or only the round with this name.
     pub fn new(dir: &str, only: Option<&str>, papers: Option<&str>) -> Self {
         let _ = std::fs::create_dir_all(dir);
-        let steps = vec![
+        let mut steps = vec![
             Round("panels"),
             Until(|s| !s.apps.apps.is_empty()),
             Wait(2200),
@@ -508,10 +916,10 @@ impl Tour {
             Shot("22-news-mid"),
             Wait(700),
             Shot("22-news"),
-            Check("a notification hangs from the bar and takes clicks", |s| s.takes(s.g.w - 200.0, BAR + 40.0)),
+            Check("a notification hangs from the bar and takes clicks", |s| s.takes(s.g.w - 200.0, s.bar() + 40.0)),
             Check("its cross puts it away", |s| s.poke(&Id::Hush)),
             Wait(500),
-            Check("and it is gone", |s| !s.takes(s.g.w - 200.0, BAR + 40.0) && s.whole.unseen == 1),
+            Check("and it is gone", |s| !s.takes(s.g.w - 200.0, s.bar() + 40.0) && s.whole.unseen == 1),
             Now(|s| {
                 s.message(Msg::Toast(Event::All(
                     (1..5)
@@ -865,7 +1273,7 @@ impl Tour {
             Wait(900),
             Shot("32-sheet"),
             Check("Suave's half is all there without scrolling", |s| s.sheet.part == 0 && s.sheet_most() == 0.0),
-            Check("it takes clicks, and what is below it does not", |s| s.takes(s.g.w / 2.0, BAR + s.sheet_h() - 20.0) && !s.takes(s.g.w / 2.0, BAR + s.sheet_h() + 40.0)),
+            Check("it takes clicks, and what is below it does not", |s| s.takes(s.g.w / 2.0, s.bar() + s.sheet_h() - 20.0) && !s.takes(s.g.w / 2.0, s.bar() + s.sheet_h() + 40.0)),
             Check("Enter does nothing", |s| {
                 s.event(Ev::Key(0x0D));
                 s.open == Some(Panel::Sheet) && s.sheet.query.is_empty()
@@ -966,7 +1374,7 @@ impl Tour {
             Shot("44-sheet-small-mid"),
             Wait(900),
             Shot("45-sheet-small"),
-            Check("on a small screen it still fits", |s| s.sheet_h() <= s.g.h - BAR && s.sheet_w() <= s.g.w),
+            Check("on a small screen it still fits", |s| s.sheet_h() <= s.g.h - s.bar() && s.sheet_w() <= s.g.w),
             Now(|s| {
                 s.show(None);
                 (s.g.w, s.g.h) = (s.stage.2 as f32 / s.monitor.scale, s.stage.3 as f32 / s.monitor.scale);
@@ -1160,7 +1568,7 @@ impl Tour {
             Shot("61-look"),
             Check("the look is as deep as it says", fits),
             Check("all of it stands in the panel", inside_the_panel),
-            Check("the panel takes clicks over its whole width", |s| s.takes(s.g.w - SETTINGS_W + 4.0, BAR + 200.0) && !s.takes(s.g.w - SETTINGS_W - 40.0, BAR + 200.0)),
+            Check("the panel takes clicks over its whole width", |s| s.takes(s.g.w - SETTINGS_W + 4.0, s.bar() + 200.0) && !s.takes(s.g.w - SETTINGS_W - 40.0, s.bar() + 200.0)),
             Check("the list leads to the bar", |s| s.poke(&Id::Go(Page::Bar))),
             Wait(70),
             Shot("62-turning"),
@@ -1441,7 +1849,7 @@ impl Tour {
                 s.message(Msg::Toast(Event::New(note(7, "Ana", "Are you coming?"))));
             }),
             Wait(600),
-            Check("then none hangs from the bar", |s| s.whole.now.is_none() && !s.takes(s.g.w - 200.0, BAR + 40.0)),
+            Check("then none hangs from the bar", |s| s.whole.now.is_none() && !s.takes(s.g.w - 200.0, s.bar() + 40.0)),
             Now(|s| {
                 s.whole.unseen = 0;
                 as_made(s);
@@ -2276,7 +2684,7 @@ impl Tour {
             Wait(900),
             Shot("86-session"),
             Check("it opens on Lock, and takes clicks only where it is", |s| {
-                s.ending.sel == 0 && s.takes(s.g.w / 2.0, BAR + 60.0) && !s.takes(s.g.w / 2.0, BAR + s.session_h() + 40.0)
+                s.ending.sel == 0 && s.takes(s.g.w / 2.0, s.bar() + 60.0) && !s.takes(s.g.w / 2.0, s.bar() + s.session_h() + 40.0)
             }),
             Check("arrows choose", |s| {
                 (0..3).for_each(|_| key(s, RIGHT));
@@ -2478,6 +2886,9 @@ impl Tour {
             Wait(700),
             Shot("dock"),
         ];
+        // Before the last round, which is for the pictures of the project page.
+        let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
+        steps.splice(show..show, places().into_iter().chain(shapes::shapes()));
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()

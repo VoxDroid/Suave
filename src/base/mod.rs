@@ -10,6 +10,7 @@ pub mod pins;
 pub mod rect;
 pub mod release;
 pub mod shortcuts;
+pub mod side;
 pub mod sum;
 pub mod todo;
 pub mod unsaved;

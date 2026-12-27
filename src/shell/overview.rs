@@ -4,7 +4,7 @@
 //! `layout`. It is there only while it is seen.
 pub mod layout;
 
-use super::{Id, Panel, Shell, BAR};
+use super::{Id, Panel, Shell};
 use crate::base::rect::{rect, Rect};
 use crate::desk::over::{Look, Stage};
 use crate::desk::{self, Seen, View};
@@ -227,15 +227,16 @@ impl Overview {
 }
 
 impl Shell {
-    fn screen(&self) -> (f32, f32) {
-        (self.g.w, self.g.h)
-    }
     fn area(&self) -> RECT {
         let (x, y, w, h) = self.stage;
         RECT { left: x, top: y, right: x + w, bottom: y + h }
     }
     fn over_grid(&self, n: usize) -> Grid {
-        layout::grid(self.screen(), BAR, self.prefs.frame, n)
+        layout::grid(self.screen(), crate::base::side::Side::ALL.map(|s| self.thick(s)), n)
+    }
+    /// Is this place on the strip of the bar?
+    fn on_bar(&self, x: f32, y: f32) -> bool {
+        self.bar_at.of(self.screen(), (x, y)).1 < self.bar()
     }
     /// Is the overview open? Not on its way out.
     pub fn over_up(&self) -> bool {
@@ -844,7 +845,7 @@ impl Shell {
         match *e {
             Ev::Move(x, y) => {
                 let (x, y) = units(x, y);
-                if !up || y < BAR && !busy {
+                if !up || self.on_bar(x, y) && !busy {
                     if let Some(o) = self.over.as_mut().filter(|o| o.on != (None, None)) {
                         o.on = (None, None);
                         self.touch();
@@ -862,7 +863,7 @@ impl Shell {
             }
             Ev::Press(b, x, y) => {
                 let (x, y) = units(x, y);
-                if !up || y < BAR {
+                if !up || self.on_bar(x, y) {
                     return false;
                 }
                 self.mouse = Some((x, y));
@@ -889,7 +890,7 @@ impl Shell {
             }
             Ev::Release(b, x, y) => {
                 let (x, y) = units(x, y);
-                if !up || y < BAR && !busy || matches!(self.down, Some(Id::News | Id::Hush)) {
+                if !up || self.on_bar(x, y) && !busy || matches!(self.down, Some(Id::News | Id::Hush)) {
                     return false;
                 }
                 win::let_go();
@@ -915,8 +916,8 @@ impl Shell {
                 }
                 false
             }
-            Ev::Wheel(d, _, y) => {
-                if !up || (y as f32 / k) < BAR {
+            Ev::Wheel(d, x, y) => {
+                if !up || self.on_bar(x as f32 / k, y as f32 / k) {
                     return false;
                 }
                 if let Some(o) = self.over.as_mut().filter(|o| o.ready) {

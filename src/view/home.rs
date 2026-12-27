@@ -20,12 +20,10 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        let x0 = (self.g.w / 2.0 - HOME_W / 2.0).round();
-        let y0 = BAR + 8.0;
+        let (x0, y0) = self.home_at();
         let from = (0.0, -6.0);
-        let open = self.pill_box();
-        self.g.clip(Rect { y: BAR - 10.0, h: open.h - BAR + 10.0, ..open }, 32.0);
-        self.grown((self.g.w / 2.0, BAR), self.pill_w.x, HOME_W, p);
+        self.g.clip(self.hanging(self.pill_w.x, 10.0), 32.0);
+        self.grown(self.anchor(), self.hung_wide(), HOME_W, p);
         let spots = self.spots.len();
 
         self.part(p, 0, from);
@@ -56,10 +54,15 @@ impl Shell {
             self.spots.truncate(spots);
         }
     }
+    /// Where what is in the panel begins: its left edge, and the top of the picture of the song.
+    fn home_at(&self) -> (f32, f32) {
+        let b = self.pill_box_of(HOME_W, HOME_H);
+        (b.x.round(), b.y + self.pad(8.0, HOME_H - TALL - 8.0))
+    }
     /// What of the panel moves as long as the song plays: its spectrum, its line and the times below. Nothing else is in this box.
     pub(super) fn song_strip(&self) -> Rect {
-        let x = (self.g.w / 2.0 - HOME_W / 2.0).round() + EDGE + TALL + 24.0;
-        rect(x - 2.0, BAR + 8.0 + 62.0, MIDDLE + 4.0, 104.0)
+        let (x, y) = self.home_at();
+        rect(x + EDGE + TALL + 24.0 - 2.0, y + 62.0, MIDDLE + 4.0, 104.0)
     }
     pub(super) fn draw_song_strip(&mut self) {
         let r = self.song_strip();
@@ -165,10 +168,10 @@ impl Shell {
         let Some(track) = self.track.clone().filter(|_| p > 0.01) else { return };
         let t = self.theme;
         self.g.clip(self.pill_box(), 30.0);
-        self.grown((self.g.w / 2.0, 0.0), self.pill_w.x, SONG.0, (BAR + self.pill_d.x) / (BAR + SONG.1));
+        self.grown_over(self.hung_wide(), SONG.0, p);
         self.part(p, 0, (0.0, -10.0));
-        let x = (self.g.w - SONG.0) / 2.0;
-        let art = rect(x + 14.0, 14.0, 50.0, 50.0);
+        let b = self.over_bar_box(SONG.0, SONG.1);
+        let art = rect(b.x + 14.0, b.y + 14.0, 50.0, 50.0);
         self.art(art, 15.0, 20.0);
         self.part(p, 1, (0.0, -10.0));
         let words = rect(art.right() + 16.0, art.y + 3.0, SONG.0 - 14.0 - 50.0 - 16.0 - 24.0, 24.0);

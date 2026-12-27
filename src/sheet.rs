@@ -2,9 +2,10 @@
 //! `base/shortcuts`, how it looks in `view/sheet`.
 use crate::base::field::{Field, To};
 use crate::base::shortcuts::{columns, found, words, Found};
+use crate::base::side::Side;
 use crate::motion::Spring;
 use crate::os::clip;
-use crate::shell::{Panel, Shell, BAR};
+use crate::shell::{Panel, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// As wide as this where there is room for it, and never more than three columns.
@@ -48,7 +49,7 @@ impl Default for Sheet {
 
 impl Shell {
     pub fn sheet_w(&self) -> f32 {
-        (self.g.w - 2.0 * self.prefs.frame - 80.0).clamp(NARROW, WIDE)
+        (self.g.w - self.thick(Side::Left) - self.thick(Side::Right) - 80.0).clamp(NARROW, WIDE)
     }
     pub fn sheet_columns(&self) -> usize {
         (((self.sheet_w() - 2.0 * SIDE + BETWEEN) / (NARROW + BETWEEN)) as usize).clamp(1, 3)
@@ -67,7 +68,7 @@ impl Shell {
     /// As deep as what is shown needs, or as there is room for. Like the search, it follows what is typed.
     pub fn sheet_h(&self) -> f32 {
         let tall = self.sheet_lists(&words(&self.sheet.query.text), self.sheet.part).1;
-        (self.sheet_above() + tall.max(LEAST) + END).min(TALLEST).min(self.g.h - BAR - self.prefs.frame - 30.0)
+        (self.sheet_above() + tall.max(LEAST) + END).min(TALLEST).min(self.g.h - self.thick(Side::Top) - self.thick(Side::Bottom) - 30.0)
     }
     /// How far what is shown can be scrolled.
     pub fn sheet_most(&self) -> f32 {
@@ -77,11 +78,12 @@ impl Shell {
     /// The panel makes way for the one at the right: how wide the middle one is right now.
     pub fn pill_wide(&self) -> f32 {
         let pill = self.pill_w.x;
-        if self.sheet.coming.x <= 0.0 {
+        // Beside an upright bar the two are too long to make way for each other; they become one on their way.
+        if self.sheet.coming.x <= 0.0 || self.bar_at.upright() {
             return pill;
         }
         // On a small screen the sheet and the panel at the right would run into each other while one gives way to the other.
-        let room = self.g.w - 2.0 * (self.side.x + self.quick_w.x + 70.0);
+        let room = self.bar_at.length(self.screen()) - 2.0 * (self.side.x + self.quick_w.x + 70.0);
         pill - (pill - room).max(0.0) * (self.quick_d.x / 40.0).min(1.0)
     }
     pub fn sheet_scroll(&mut self, by: f32) {

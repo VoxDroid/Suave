@@ -17,15 +17,16 @@ impl Shell {
         if p < 0.01 {
             return;
         }
-        let right = self.g.w - self.side.x;
-        let inside = rect(right - self.quick_w.x, BAR - 4.0, self.quick_w.x + 34.0, self.quick_d.x + 4.0);
+        let at = self.page_at(self.page);
+        let right = at.right();
         // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife.
         let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h());
-        self.g.clip_soft(inside, 34.0, (to_go * 1.5).clamp(0.0, 40.0));
+        let soft = if self.bar_at == Side::Top { (to_go * 1.5).clamp(0.0, 40.0) } else { 0.0 };
+        self.g.clip_soft(self.end_hanging(4.0), 34.0, soft);
         // By the narrowest there is: what is wider is uncovered as the panel widens, and is not made small first.
-        self.grown((right, BAR), self.quick_w.x, QUICK_W, p);
+        self.grown_end(QUICK_W, p);
         let spots = self.spots.len();
-        let y = BAR + TOP;
+        let y = at.y + self.pad(TOP, END);
         let t = self.page_in.x;
         let way = (rank(self.page) - rank(self.page_was)).signum() as f32;
         // From one page of the settings to another the list stays, and only what is beside it changes.
@@ -40,7 +41,7 @@ impl Shell {
                 if beside {
                     self.setting(self.page_was, p, right - SETTINGS_W + 18.0, y - 14.0 * way * t, 0.0);
                 } else {
-                    self.leaf(self.page_was, p, right, 0.0);
+                    self.leaf(self.page_was, p, 0.0);
                 }
                 self.spots.truncate(kept);
                 self.tracks.truncate(pulled);
@@ -52,7 +53,7 @@ impl Shell {
             self.setting(self.page, p, right - SETTINGS_W + 18.0, y + 14.0 * way * (1.0 - t), up);
         } else {
             self.veil = (smooth(t * 1.5 - 0.5), 34.0 * way * (1.0 - t));
-            self.leaf(self.page, p, right, up);
+            self.leaf(self.page, p, up);
         }
         self.veil = (1.0, 0.0);
         self.whole();
@@ -61,16 +62,21 @@ impl Shell {
             self.spots.truncate(spots);
         }
         // What has been scrolled out of sight takes no clicks.
-        let seen = rect(inside.x, BAR, inside.w, inside.bottom() - BAR);
+        let seen = self.strip(self.bar_at.length(self.screen()) - self.side.x - self.quick_w.x, self.quick_w.x, self.bar(), self.quick_d.x);
         for s in self.spots.iter_mut().skip(spots) {
             let (top, end) = (s.1.y.max(seen.y), s.1.bottom().min(seen.bottom()));
             (s.1.y, s.1.h) = (top, (end - top).max(0.0));
         }
     }
-    /// `right`: the right end of the panel. `up`: how far the page is scrolled.
-    fn leaf(&mut self, page: Page, p: f32, right: f32, up: f32) {
-        let (x, w) = (right - page.wide() + 18.0, page.wide() - 36.0);
-        let top = BAR + TOP;
+    /// Where a page comes to stand.
+    fn page_at(&self, page: Page) -> Rect {
+        self.end_box(page.wide(), self.page_h(page).min(self.page_most()))
+    }
+    /// `up`: how far the page is scrolled.
+    fn leaf(&mut self, page: Page, p: f32, up: f32) {
+        let at = self.page_at(page);
+        let (x, w) = (at.x + 18.0, page.wide() - 36.0);
+        let top = at.y + self.pad(TOP, END);
         let y = top - up;
         let end = match page {
             Page::Main => self.leaf_main(p, x, y, w),

@@ -19,13 +19,15 @@ impl Shell {
             return;
         }
         let (wide, now) = (self.sheet_w(), self.pill_wide());
-        self.g.clip(rect((self.g.w - now) / 2.0, BAR - 10.0, now, self.pill_d.x + 10.0), 32.0);
-        self.grown((self.g.w / 2.0, BAR), now, wide, p);
+        self.g.clip(self.hanging(now, 10.0), 32.0);
+        let across = if self.bar_at.upright() { self.pill_d.x } else { now };
+        self.grown(self.anchor(), across, wide, p);
         let spots = self.spots.len();
-        let x = (self.g.w / 2.0 - wide / 2.0).round() + SIDE;
+        let goal = self.pill_box_of(wide, self.sheet_h());
+        let x = goal.x.round() + SIDE;
         let w = wide - 2.0 * SIDE;
         let words = words(&self.sheet.query.text);
-        let mut y = BAR + TOP;
+        let mut y = goal.y + self.pad(TOP, END);
         self.part(p, 0, FROM);
         self.sheet_head(rect(x, y, w, 40.0), &words);
         y += HEAD;
@@ -35,7 +37,9 @@ impl Shell {
             y += NOTE;
         }
         // The lists end where the panel ends, also while it is on its way.
-        let view = rect(x - 8.0, y, w + 16.0, (BAR + self.pill_d.x - END - y).max(0.0));
+        let shown = self.hanging(now, 0.0).bottom() - END;
+        let end = if self.bar_at == Side::Top { shown } else { shown.min(goal.bottom() - self.pad(END, TOP)) };
+        let view = rect(x - 8.0, y, w + 16.0, (end - y).max(0.0));
         let (up, most) = (self.sheet.scroll.x, self.sheet_most());
         self.g.clip_soft(view, 8.0, (most - up).clamp(0.0, 36.0));
         let t = self.sheet.turn.x;

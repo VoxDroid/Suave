@@ -1,9 +1,12 @@
-//! The bar: the mark, the desktops, the pill with the time and the music around it, and what is on at the right.
+//! The bar: the mark, the desktops, the pill with the time and the music around it, and what is on at the far end. It is laid out as
+//! so far along it and so far across, and so stands at any side of the screen. An upright one has a pill of its own, with one thing
+//! above the other. Where it is three pieces, the start, the pill and the far end each come and go by themselves.
 use super::*;
-use crate::base::date::{clock, clock_parts};
+use crate::base::date::{clock, clock_parts, DAYS, MONTHS};
+use crate::prefs::BarShape;
 use std::f32::consts::TAU;
 
-/// Room for one picture at the right end.
+/// Room for one picture at the far end.
 const SEAT: f32 = 34.0;
 /// One bar of the music, with the air beside it.
 const BEAT: f32 = 6.0;
@@ -14,9 +17,68 @@ const THICK: f32 = 2.5;
 const LINGER: u32 = 3;
 
 impl Shell {
-    /// `up`: how far it still is above its place.
-    pub(super) fn draw_bar(&mut self, up: f32) {
+    /// So far along the bar and so far across it from the edge of the screen, this long and this thick.
+    pub(super) fn strip(&self, a: f32, long: f32, o: f32, thick: f32) -> Rect {
+        self.bar_at.rect(self.screen(), a, long, o, thick)
+    }
+    /// The same, in the middle of the bar.
+    pub(super) fn seat(&self, a: f32, long: f32, thick: f32) -> Rect {
+        self.strip(a, long, self.lift() + (self.prefs.bar_height - thick) / 2.0, thick)
+    }
+    /// The middle of the bar, this far along it.
+    fn centre(&self, a: f32) -> (f32, f32) {
+        self.bar_at.point(self.screen(), a, self.lift() + self.prefs.bar_height / 2.0)
+    }
+    /// How thick what lies behind a picture is: thinner on a low bar, or it would touch its edges.
+    pub(super) fn lit(&self, most: f32) -> f32 {
+        most.min(self.prefs.bar_height - 6.0)
+    }
+    /// From the end of the bar to what stands first and to what stands last: more on a piece, whose end is round.
+    fn ends_at(&self) -> (f32, f32) {
+        if self.style.bar.floats() {
+            (self.side.x + 6.0, self.side.x + 4.0)
+        } else {
+            (11.0, 9.0)
+        }
+    }
+    /// From here on is drawn on this piece of the bar, which may be on its way. Says what has been written down so far.
+    fn on_piece(&mut self, piece: usize, flow: f32) -> usize {
+        let (up, (dx, dy)) = (self.piece_up(piece, flow), self.bar_at.inward());
+        self.g.shifted((0.0, 0.0), 1.0, (dx * up, dy * up));
+        // While a piece grows or shrinks, its words stay inside it.
+        if self.style.bar == BarShape::Islands && piece != 1 && self.piece_moving(piece) {
+            let (a, b) = self.pieces_along()[piece];
+            let r = self.strip(a, b - a, self.lift(), self.prefs.bar_height);
+            self.g.clip(r, self.prefs.bar_height / 2.0);
+        }
+        self.spots.len()
+    }
+    fn piece_moving(&self, piece: usize) -> bool {
+        match piece {
+            0 => self.style.first.moving(),
+            _ => self.quick_w.moving() && self.quick_d.x == 0.0,
+        }
+    }
+    /// A piece that is on its way out takes no clicks.
+    fn off_piece(&mut self, piece: usize, spots: usize) {
+        if self.style.bar == BarShape::Islands {
+            if piece != 1 && self.piece_moving(piece) {
+                self.g.unclip();
+            }
+            if self.style.there[piece].goal == 0.0 {
+                self.spots.truncate(spots);
+            }
+        }
+    }
+    /// The part of a box in the bar that lies in the middle of the bar, to be painted by itself.
+    pub(super) fn within_bar(&self, r: Rect) -> Rect {
+        let (a, long) = if self.bar_at.upright() { (r.y, r.h) } else { (r.x, r.w) };
+        self.seat(a, long, self.lit(30.0))
+    }
+    /// `flow`: how far the bar has come from its side.
+    pub(super) fn draw_bar(&mut self, flow: f32) {
         let seen = self.veil.0;
+        let up = self.piece_up(1, flow);
         if seen < 0.01 {
             if self.beams() {
                 // Nothing may be left hanging in the air.
@@ -26,27 +88,84 @@ impl Shell {
             return;
         }
         self.g.alpha = seen;
-        self.g.shifted((0.0, 0.0), 1.0, (0.0, up));
-        let c = self.g.w / 2.0;
+        let upright = self.bar_at.upright();
+        let c = self.bar_at.length(self.screen()) / 2.0;
+        let isles = self.style.bar == BarShape::Islands;
+        let (begin, _) = self.ends_at();
+        let high = self.prefs.bar_height;
 
-        // What stands at the left, and where it ends.
-        let mut end = 1.0;
+        // What stands at the start, and where it ends.
+        let spots = self.on_piece(0, flow);
+        let mut end = begin - 10.0;
         if self.prefs.mark {
-            self.logo();
-            end = 45.0;
+            self.logo(begin);
+            end = begin + 34.0;
         }
         if self.prefs.desktops {
-            end = self.dots(if self.prefs.mark { 55.0 } else { 11.0 });
+            end = self.dots(if self.prefs.mark { begin + 44.0 } else { begin });
         }
 
-        // The window in front. It keeps clear of the music.
-        let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
-        self.plate = rect(end + 16.0, 0.0, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), BAR);
-        self.headline();
+        // The window in front. It keeps clear of the music. An upright bar has no room for words like that.
+        self.plate = Rect::default();
+        let mut first = end;
+        if !upright {
+            let from = end + 16.0;
+            if isles {
+                // As long as the words, and no longer than there is room for before the middle one.
+                let title = self.title();
+                let words = if title.is_empty() { 0.0 } else { self.g.width(&title, 13.0, 500).ceil() + 2.0 };
+                let wide = words.min((c - self.island_w / 2.0 - from - 40.0).min(420.0)).max(0.0);
+                self.plate = self.strip(from, wide, self.lift(), high);
+                if wide > 0.0 {
+                    first = from + wide;
+                }
+            } else {
+                let waves = lerp(40.0, crate::ear::BANDS as f32 * BEAT + 36.0, if self.prefs.music == crate::prefs::Music::Bars { self.music_in.x } else { 0.0 });
+                self.plate = self.strip(from, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), self.lift(), high);
+            }
+            self.headline();
+        }
+        self.off_piece(0, spots);
+        if isles {
+            let empty = !self.prefs.mark && !self.prefs.desktops && self.plate.w == 0.0;
+            // The desktops have a pill of their own that ends as the mark begins; words want more air.
+            let air = if self.plate.w > 0.0 { 14.0 } else { 6.0 };
+            let long = if empty { 0.0 } else { (first - self.side.goal + air).round() };
+            if (long - self.style.first.goal).abs() > 0.5 {
+                self.style.first.go(long);
+                self.settle();
+                self.touch();
+            }
+        }
 
+        let spots = self.on_piece(1, flow);
         self.island();
+        self.off_piece(1, spots);
+
+        let spots = self.on_piece(2, flow);
         let status = self.status();
-        self.sea = (end + if self.prefs.title { 76.0 } else { 16.0 }, status - 6.0);
+        self.off_piece(2, spots);
+        if isles {
+            let long = (self.bar_at.length(self.screen()) - self.side.goal - status + 10.0).round();
+            if (long - self.style.status).abs() > 0.5 {
+                self.style.status = long;
+                self.settle();
+                self.touch();
+            }
+        }
+
+        let clear = match (upright, self.prefs.title) {
+            (true, _) => 10.0,
+            (false, true) => 76.0,
+            (false, false) => 16.0,
+        };
+        self.sea = (end + clear, status - 6.0);
+        if isles {
+            // The music stays on the middle piece, which has made itself long enough for it.
+            let [(_, a), (l, r), (b, _)] = self.pieces_along();
+            self.sea = ((a + 8.0).max(l + 8.0), (b - 8.0).min(r - 8.0));
+        }
+        self.on_piece_of_music(flow);
         if self.beams() {
             self.sway(up);
         } else {
@@ -54,16 +173,24 @@ impl Shell {
         }
         self.whole();
     }
+    /// The music rides on the middle piece.
+    fn on_piece_of_music(&mut self, flow: f32) {
+        let (up, (dx, dy)) = (self.piece_up(1, flow), self.bar_at.inward());
+        self.g.shifted((0.0, 0.0), 1.0, (dx * up, dy * up));
+    }
 
     /// The mark opens the search.
-    fn logo(&mut self) {
+    fn logo(&mut self, a: f32) {
         let t = self.theme;
-        let r = rect(11.0, 5.0, 34.0, 34.0);
+        let r = self.seat(a, 34.0, 34.0);
         let (hot, down) = self.feel(&Id::Logo);
         let on = self.start_in.x;
-        self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(17.0, 11.0, on), t.raised.faint(hot).mix(t.accent, on));
+        let s = self.lit(34.0);
+        self.g.fill(r.centred(s, s).inset(down * 1.5, down * 1.5), lerp(s / 2.0, 11.0, on), t.raised.faint(hot).mix(t.accent, on));
         self.g.mark(r.inset(8.5 + down, 8.5 + down), t.accent.mix(t.on_accent, on));
-        self.spot(&Id::Logo, rect(0.0, 0.0, 49.0, BAR));
+        // To the very end of the bar, which on a piece is not the end of the screen.
+        let from = self.lift();
+        self.spot(&Id::Logo, self.strip(from, a + 38.0 - from, 0.0, self.bar()));
     }
     /// Desktops, and one more that does not exist yet. The pill grows for a new one. Says where it ends.
     fn dots(&mut self, x: f32) -> f32 {
@@ -71,23 +198,23 @@ impl Shell {
         const STEP: f32 = 28.0;
         let n = self.desks.0;
         let many = self.anim(&Id::NewDesk, 2, n as f32, false);
-        let pill = rect(x, 8.0, (many + 1.0) * STEP + 4.0, 28.0);
-        self.g.fill(pill, 14.0, t.raised);
-        let at = |i: f32| pill.x + 2.0 + i * STEP + STEP / 2.0;
+        let long = (many + 1.0) * STEP + 4.0;
+        self.g.fill(self.seat(x, long, 28.0), 14.0, t.raised);
+        let at = |i: f32| x + 2.0 + i * STEP + STEP / 2.0;
         let (a, b) = (self.lead.x.min(self.trail.x), self.lead.x.max(self.trail.x));
-        self.g.fill(rect(at(a) - 10.0, 12.0, at(b) - at(a) + 20.0, 20.0), 10.0, t.accent);
+        self.g.fill(self.seat(at(a) - 10.0, at(b) - at(a) + 20.0, 20.0), 10.0, t.accent);
         for i in 0..n {
             let id = Id::Desk(i);
             let (hot, _) = self.feel(&id);
             let near = 1.0 - (at(i as f32) - at((a + b) / 2.0)).abs().min(STEP) / STEP;
             let s = (7.0 + hot * 2.5) * (many - i as f32).clamp(0.0, 1.0);
-            self.g.fill(rect(at(i as f32) - s / 2.0, 22.0 - s / 2.0, s, s), s / 2.0, t.dim.mix(t.on_accent, near));
-            self.spot(&id, rect(at(i as f32) - STEP / 2.0, 0.0, STEP, BAR));
+            self.g.fill(self.seat(at(i as f32) - s / 2.0, s, s), s / 2.0, t.dim.mix(t.on_accent, near));
+            self.spot(&id, self.strip(at(i as f32) - STEP / 2.0, STEP, 0.0, self.bar()));
         }
         let (hot, _) = self.feel(&Id::NewDesk);
-        self.g.icon(i::PLUS, (at(many), 22.0), 10.0 + hot * 2.0, t.dim.mix(t.text, hot));
-        self.spot(&Id::NewDesk, rect(at(many) - STEP / 2.0, 0.0, STEP, BAR));
-        pill.right()
+        self.g.icon(i::PLUS, self.centre(at(many)), 10.0 + hot * 2.0, t.dim.mix(t.text, hot));
+        self.spot(&Id::NewDesk, self.strip(at(many) - STEP / 2.0, STEP, 0.0, self.bar()));
+        x + long
     }
 
     /// Does Windows show the bars? For pictures of the shell they have to be painted.
@@ -99,10 +226,26 @@ impl Shell {
         if self.beams() || self.prefs.music != crate::prefs::Music::Bars || self.music_in.x < 0.01 {
             return vec![];
         }
-        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
-        let (c, wide) = (self.g.w / 2.0, self.levels.len() as f32 * BEAT);
-        let cut = |l: f32, r: f32| rect(l.max(self.sea.0 - 2.0), 7.0, r.min(self.sea.1 + 2.0) - l.max(self.sea.0 - 2.0), 30.0);
-        [cut(c - from - wide, c - from), cut(c + from, c + from + wide)].into_iter().filter(|r| r.w > 0.0).collect()
+        let from = self.pill_half() + 10.0;
+        let (c, wide) = (self.bar_at.length(self.screen()) / 2.0, self.levels.len() as f32 * BEAT);
+        let cut = |l: f32, r: f32| (l.max(self.sea.0 - 2.0), r.min(self.sea.1 + 2.0) - l.max(self.sea.0 - 2.0));
+        [cut(c - from - wide, c - from), cut(c + from, c + from + wide)].into_iter().filter(|s| s.1 > 0.0).map(|(a, long)| self.seat(a, long, self.lit(30.0))).collect()
+    }
+    /// From the middle of the bar to where the music begins. A panel that hangs below a lying bar is as long as the pill there; one
+    /// beside an upright bar takes none of it.
+    fn pill_half(&self) -> f32 {
+        if self.style.bar == BarShape::Islands {
+            // The middle piece is as long as the music; its words are not.
+            self.island_w / 2.0 + 6.0
+        } else if self.bar_at.upright() {
+            self.island_w / 2.0
+        } else {
+            self.pill_w.x.max(self.island_w) / 2.0
+        }
+    }
+    /// How far a bar of the music reaches across at its loudest.
+    fn beat_full(&self) -> f32 {
+        (self.prefs.bar_height - 12.0).min(28.0)
     }
     /// How much of the music is seen: it makes way for whatever comes out of the pill.
     fn tuned(&self) -> f32 {
@@ -117,29 +260,31 @@ impl Shell {
             return;
         }
         let a = self.g.alpha;
+        let upright = self.bar_at.upright();
         for k in 0..self.levels.len() {
             let (h, seen) = self.beam(k, shown);
             self.g.alpha = a * seen;
             for r in self.stands(k, room).into_iter().flatten() {
-                self.g.fill(r.centred(3.0, h), 1.5, self.theme.accent);
+                let r = if upright { r.centred(h, 3.0) } else { r.centred(3.0, h) };
+                self.g.fill(r, 1.5, self.theme.accent);
             }
         }
         self.g.alpha = a;
     }
-    /// How high one bar of the music is, and how visible.
+    /// How long one bar of the music is, and how visible.
     fn beam(&self, k: usize, shown: f32) -> (f32, f32) {
         let far = k as f32 / self.levels.len() as f32;
-        (3.0 + (self.levels[k].x * self.prefs.lively).min(1.0) * 25.0, smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
+        (3.0 + (self.levels[k].x * self.prefs.lively).min(1.0) * (self.beat_full() - 3.0), smooth(shown * 2.0 - far) * (1.0 - far * far * 0.8))
     }
-    /// Its two places at full height, left and right of the pill; none where something else has the room.
+    /// Its two places at full length, before and after the pill; none where something else has the room.
     fn stands(&self, k: usize, room: (f32, f32)) -> [Option<Rect>; 2] {
-        let from = self.pill_w.x.max(self.island_w) / 2.0 + 10.0;
+        let from = self.pill_half() + 10.0;
         [-1.0, 1.0].map(|side| {
-            let x = self.g.w / 2.0 + side * (from + k as f32 * BEAT + 1.5);
-            (x >= room.0 && x <= room.1).then(|| rect(x - 1.5, BAR / 2.0 - 14.0, 3.0, 28.0))
+            let x = self.bar_at.length(self.screen()) / 2.0 + side * (from + k as f32 * BEAT + 1.5);
+            (x >= room.0 && x <= room.1).then(|| self.seat(x - 1.5, 3.0, self.beat_full()))
         })
     }
-    /// Let Windows show the bars as they are now. `up`: how far the whole bar is above its place. Costs next to nothing, and nothing
+    /// Let Windows show the bars as they are now. `up`: how far the whole bar is from its place. Costs next to nothing, and nothing
     /// at all for bars that have not changed.
     pub fn sway(&mut self, up: f32) {
         let shown = if self.prefs.music == crate::prefs::Music::Bars { self.tuned() } else { 0.0 };
@@ -148,8 +293,10 @@ impl Shell {
         }
         let (room, k, accent, veil) = (self.sea, self.g.scale, self.theme.accent, self.veil.0);
         let all: Vec<_> = (0..self.levels.len()).map(|n| (self.beam(n, shown), self.stands(n, room))).collect();
+        let (upright, full, (dx, dy)) = (self.bar_at.upright(), self.beat_full(), self.bar_at.inward());
         // Where they cannot be made, the next picture paints them.
         let Some(bars) = self.g.back.bars() else { return self.touch() };
+        bars.lie(upright);
         if self.swayed.0 != accent {
             self.swayed.0 = accent;
             let _ = bars.colour(accent);
@@ -157,9 +304,10 @@ impl Shell {
         for (n, ((h, seen), at)) in all.into_iter().enumerate() {
             for (side, r) in at.into_iter().enumerate() {
                 let i = n * 2 + side;
-                let r = r.map(|r| rect(((r.x) * k).round(), ((r.y + up) * k).round(), (r.w * k).round(), (r.h * k).round()));
+                let r = r.map(|r| rect(((r.x + dx * up) * k).round(), ((r.y + dy * up) * k).round(), (r.w * k).round(), (r.h * k).round()));
                 // As large as the others where it is not seen: its cut is that of the bar across.
-                let place = r.unwrap_or(rect(-99.0, -99.0, (3.0 * k).round(), (28.0 * k).round()));
+                let (w, h_) = if upright { (full, 3.0) } else { (3.0, full) };
+                let place = r.unwrap_or(rect(-99.0, -99.0, (w * k).round(), (h_ * k).round()));
                 let _ = bars.set(i, place, h * k, if r.is_some() { seen * veil } else { 0.0 });
                 if self.swayed.1.len() <= i {
                     self.swayed.1.push(Rect::default());
@@ -175,6 +323,9 @@ impl Shell {
 
     /// The pill with the time, and the timer in it while one runs.
     pub(super) fn island(&mut self) {
+        if self.bar_at.upright() {
+            return self.island_upright();
+        }
         const SIZES: (f32, f32) = (16.0, 13.5);
         let t = self.theme;
         let c = self.g.w / 2.0;
@@ -209,39 +360,148 @@ impl Shell {
             self.planner.faded = None;
         }
         let wide = art * 32.0 + a + b + room + 32.0;
-        let r = rect(c - wide / 2.0, 5.0, wide, 34.0);
+        let r = self.seat(c - wide / 2.0, wide, self.lit(34.0));
         let (hot, down) = self.feel(&Id::Island);
         self.g.fill(r.inset(down * 2.0, down * 1.5), 17.0, t.raised.faint(hot * (1.0 - self.home_in.x)));
         let x = r.x + 16.0;
+        let (cy, tall) = (r.cy(), self.bar());
+        // The whole height of the bar, for words that are set by their middle.
+        let words = |x: f32, w: f32| rect(x, cy - tall / 2.0, w, tall);
         // Only once there is room for it, or it would lie on the time.
         let seen = (art * 2.0 - 1.0).max(0.0);
         if seen > 0.01 {
             self.g.alpha = shown * seen;
             let s = 24.0 * lerp(0.6, 1.0, seen);
-            self.art(rect(x + 6.0 - s / 2.0, 22.0 - s / 2.0, s, s), 8.0, 13.0);
+            self.art(rect(x + 6.0 - s / 2.0, cy - s / 2.0, s, s), 8.0, 13.0);
             self.g.alpha = shown;
         }
         let x = x + art * 32.0;
-        self.rolling("clock", &now, rect(x, 0.0, main + 2.0, BAR), SIZES.0, 700, t.text);
-        self.g.text(&secs, rect(x + main, 0.0, ticks + 2.0, BAR), SIZES.0, 700, t.text, Left);
-        self.g.text(&noon, rect(x + main + ticks, 0.0, after + 2.0, BAR), SIZES.0, 700, t.text, Left);
+        self.rolling("clock", &now, words(x, main + 2.0), SIZES.0, 700, t.text);
+        self.g.text(&secs, words(x + main, ticks + 2.0), SIZES.0, 700, t.text, Left);
+        self.g.text(&noon, words(x + main + ticks, after + 2.0), SIZES.0, 700, t.text, Left);
         if !date.is_empty() {
             // On the same line as the clock, not in the same middle: they are read as one.
-            self.turning("date", &date, true, rect(x + a + 9.0, (SIZES.0 - SIZES.1) * 0.35, b + 2.0, BAR), SIZES.1, 500, t.dim, Left);
+            self.turning("date", &date, true, words(x + a + 9.0, b + 2.0).moved(0.0, (SIZES.0 - SIZES.1) * 0.35), SIZES.1, 500, t.dim, Left);
         }
         self.clock_box = r;
-        self.spot(&Id::Island, rect(r.x, 0.0, r.w, BAR + if self.song.is_some() { SONG.1 } else { 0.0 }));
+        self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song.is_some() { self.lift() + SONG.1 } else { self.bar() }));
         if let Some(k) = self.planner.faded.clone() {
             let from = x + a + b;
             let wide = self.tick_width(&k);
             self.g.alpha = shown * smooth(room / wide * 2.0 - 1.0);
-            self.draw_tick(&k, from);
+            self.draw_tick(&k, from, cy);
             if tick.is_some() {
-                self.planner.seat = rect(from + 8.0, 7.0, wide - 6.0, 30.0);
-                self.spot(&Id::Tick, rect(from + 8.0, 0.0, wide - 2.0, BAR));
+                self.planner.seat = self.seat(from + 8.0, wide - 6.0, self.lit(30.0));
+                self.spot(&Id::Tick, self.strip(from + 8.0, wide - 2.0, 0.0, self.bar()));
             }
         }
         self.g.alpha = was;
+    }
+
+    /// The same, standing: the song's picture, the hour above the minutes, the seconds and the half of the day below them if they are
+    /// shown, then the day and the month, and the timer in the same way.
+    fn island_upright(&mut self) {
+        /// Air at both ends, a line of the time, of what follows it, and of the timer.
+        const AIR: f32 = 12.0;
+        const LINE: f32 = 19.0;
+        const SMALL: f32 = 15.0;
+        const COUNT: f32 = 16.0;
+        let t = self.theme;
+        let c = self.g.h / 2.0;
+        let today = self.today();
+        let (now, secs, noon) = if self.prefs.seconds { clock_parts(self.now, self.clock24) } else { (clock(self.now, self.clock24), String::new(), String::new()) };
+        // Without seconds the half of the day still comes written after the minutes.
+        let (time, noon) = match now.split_once(' ') {
+            Some((time, half)) => (time.to_string(), half.to_string()),
+            None => (now, noon.trim().to_string()),
+        };
+        let (hour, minute) = time.split_once(':').map_or((time.as_str(), ""), |p| p);
+        let secs = secs.trim_start_matches(':');
+        let date = self.prefs.date.then(|| {
+            let (day, month) = (DAYS[today.weekday()], &MONTHS[today.m as usize - 1][..3]);
+            // The day and the month, or the day of the week and the day, as the date is written when it is lying.
+            if self.prefs.dated == crate::prefs::Dated::Day {
+                (day.to_string(), today.d.to_string())
+            } else {
+                (today.d.to_string(), month.to_string())
+            }
+        });
+        let playing = self.track.as_ref().is_some_and(|t| t.playing);
+        let art = self.anim(&Id::Play, 7, playing as u8 as f32, false) * (1.0 - self.home_in.x);
+        let tick = self.planner.drawn.0.clone();
+        let tall = |k: &crate::planner::Tick| 26.0 + k.text.split(':').count() as f32 * COUNT;
+        let c_tick = tick.as_ref().map_or(0.0, tall);
+        if tick.is_some() {
+            self.planner.faded = tick.clone();
+        }
+        let a = LINE * 2.0 + if secs.is_empty() { 0.0 } else { LINE } + if noon.is_empty() { 0.0 } else { SMALL };
+        let b = if date.is_some() { 8.0 + 17.0 + SMALL } else { 0.0 };
+        let goal = (playing as u8 as f32 * 30.0 + a + b + c_tick + 2.0 * AIR).round();
+        if (goal - self.island_w).abs() > 0.5 {
+            self.island_w = goal;
+            self.settle();
+        }
+        let room = self.anim(&Id::Tick, 2, c_tick / 100.0, false) * 100.0;
+        if room == 0.0 {
+            self.planner.faded = None;
+        }
+        let long = art * 30.0 + a + b + room + 2.0 * AIR;
+        let r = self.seat(c - long / 2.0, long, self.lit(34.0));
+        let (hot, down) = self.feel(&Id::Island);
+        self.g.fill(r.inset(down * 1.5, down * 2.0), 17.0, t.raised.faint(hot * (1.0 - self.home_in.x)));
+        let cx = r.cx();
+        let shown = self.g.alpha;
+        let mut y = r.y + AIR;
+        let seen = (art * 2.0 - 1.0).max(0.0);
+        if seen > 0.01 {
+            self.g.alpha = shown * seen;
+            let s = 24.0 * lerp(0.6, 1.0, seen);
+            self.art(rect(cx - s / 2.0, y + 11.0 - s / 2.0, s, s), 8.0, 13.0);
+            self.g.alpha = shown;
+        }
+        y += art * 30.0;
+        // Digits are all as wide, so what turns over stays in the middle.
+        let line = |y: f32, tall: f32| rect(r.x - 4.0, y, r.w + 8.0, tall);
+        for (key, words) in [("hours", hour), ("clock", minute)] {
+            let w = self.g.width(words, 16.0, 700);
+            self.rolling(key, words, rect(cx - w / 2.0, y, w + 2.0, LINE), 16.0, 700, t.text);
+            y += LINE;
+        }
+        if !secs.is_empty() {
+            self.g.text(secs, line(y, LINE), 16.0, 700, t.dim, Centre);
+            y += LINE;
+        }
+        if !noon.is_empty() {
+            self.g.text(&noon, line(y, SMALL), 11.5, 600, t.dim, Centre);
+            y += SMALL;
+        }
+        if let Some((above, below)) = date {
+            self.turning("date", &above, true, line(y + 8.0, 17.0), 13.5, 600, t.text, Centre);
+            self.g.text(&below, line(y + 25.0, SMALL), 11.5, 500, t.dim, Centre);
+            y += b;
+        }
+        self.clock_box = r;
+        self.spot(&Id::Island, self.strip(r.y, r.h, 0.0, self.bar()));
+        if let Some(k) = self.planner.faded.clone() {
+            let wide = tall(&k);
+            self.g.alpha = shown * smooth(room / wide * 2.0 - 1.0);
+            self.tick_ring(&k, (cx, y + 16.0));
+            let ink = if k.done {
+                t.accent
+            } else if k.paused {
+                t.dim
+            } else {
+                t.text
+            };
+            for (n, part) in k.text.split(':').enumerate() {
+                self.g.text(part, line(y + 26.0 + n as f32 * COUNT, COUNT), 13.0, 600, ink, Centre);
+            }
+            if tick.is_some() {
+                self.planner.seat = self.seat(y + 4.0, wide - 4.0, self.lit(30.0));
+                self.spot(&Id::Tick, self.strip(y + 4.0, wide - 4.0, 0.0, self.bar()));
+            }
+        }
+        self.g.alpha = shown;
     }
 
     pub(super) fn headline(&mut self) {
@@ -275,12 +535,15 @@ impl Shell {
         }
         // This one stays whatever is chosen: it is the way back to the settings.
         seats.push((Page::Main, i::SLIDERS));
-        let left = self.g.w - 9.0 - seats.len() as f32 * SEAT;
-        let seat = |k: usize| rect(left + k as f32 * SEAT, 5.0, SEAT, SEAT);
+        let long = self.bar_at.length(self.screen());
+        let (_, last) = self.ends_at();
+        let left = long - last - seats.len() as f32 * SEAT;
+        // Where each begins along the bar.
+        let start = |k: usize| left + k as f32 * SEAT;
         // The light under them glides to the page that is open.
         let on = self.quick_in.x;
         let here = seats.iter().position(|s| s.0 == self.page).unwrap_or(seats.len() - 1);
-        let goal = seat(here).cx();
+        let goal = start(here) + SEAT / 2.0;
         if on < 0.02 {
             self.tab.set(goal);
         } else if self.tab.goal != goal {
@@ -288,22 +551,24 @@ impl Shell {
             self.touch();
         }
         let tab = self.tab.x;
+        let high = self.lit(SEAT);
         for (k, (page, _)) in seats.iter().enumerate() {
             let (hot, down) = self.feel(&Id::Status(*page));
-            self.g.fill(seat(k).inset(1.0 + down * 1.5, down * 1.5), 17.0, t.raised.faint(hot));
+            let behind = self.seat(start(k) + 1.0 + down * 1.5, SEAT - 2.0 - down * 3.0, high - down * 3.0);
+            self.g.fill(behind, 17.0, t.raised.faint(hot));
         }
         // Above the shade of the pointer, which mostly rests on what was just clicked.
-        self.g.fill(rect(tab - SEAT / 2.0, 5.0, SEAT, SEAT), lerp(17.0, 11.0, on), t.accent.faint(on));
+        self.g.fill(self.seat(tab - SEAT / 2.0, SEAT, high), lerp(17.0, 11.0, on), t.accent.faint(on));
         for (k, (page, glyph)) in seats.into_iter().enumerate() {
-            let near = (1.0 - (seat(k).cx() - tab).abs() / SEAT).clamp(0.0, 1.0) * on;
-            self.g.icon(glyph, seat(k).middle(), 16.0, t.text.mix(t.on_accent, near));
+            let near = (1.0 - (start(k) + SEAT / 2.0 - tab).abs() / SEAT).clamp(0.0, 1.0) * on;
+            let (x, y) = self.centre(start(k) + SEAT / 2.0);
+            self.g.icon(glyph, (x, y), 16.0, t.text.mix(t.on_accent, near));
             if page == Page::News {
                 let some = self.anim(&Id::News, 4, (self.whole.unseen > 0) as u8 as f32, false);
-                let (x, y) = seat(k).middle();
                 self.g.fill(rect(x + 7.0 - 3.5 * some, y - 7.0 - 3.5 * some, 7.0 * some, 7.0 * some), 3.5, t.accent.mix(t.on_accent, near));
             }
-            let end = if page == Page::Main { 9.0 } else { 0.0 };
-            self.spot(&Id::Status(page), Rect { y: 0.0, h: BAR, w: SEAT + end, ..seat(k) });
+            let end = if page == Page::Main { last - self.lift() } else { 0.0 };
+            self.spot(&Id::Status(page), self.strip(start(k), SEAT + end, 0.0, self.bar()));
         }
         let mut left = left;
         let rings = self.rings_shown();
@@ -312,10 +577,11 @@ impl Shell {
             left = x;
             self.rings = x;
             self.meters(x);
-            self.spot(&Id::Load, rect(x, 0.0, self.rings_wide(), BAR));
+            self.spot(&Id::Load, self.strip(x, self.rings_wide(), 0.0, self.bar()));
         }
         // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
-        let free = left - 6.0 - (self.g.w + self.island_w.max(200.0)) / 2.0 - 12.0;
+        let least = if self.bar_at.upright() { 120.0 } else { 200.0 };
+        let free = left - 6.0 - (long + self.island_w.max(least)) / 2.0 - 12.0;
         let room = Some(((free / super::whole::TRAY).max(0.0) as usize).saturating_sub(1));
         if self.whole.room != room {
             self.whole.room = room;
@@ -332,10 +598,10 @@ impl Shell {
     }
     pub(super) fn meters(&mut self, x: f32) {
         let (hot, _) = self.feel(&Id::Load);
-        self.g.fill(rect(x, 5.0, self.rings_wide(), 34.0), 17.0, self.theme.raised.faint(hot));
+        self.g.fill(self.seat(x, self.rings_wide(), self.lit(34.0)), 17.0, self.theme.raised.faint(hot));
         let glyphs = [(self.prefs.meters, self.cpu.x, i::CHIP), (self.prefs.memory, self.memory.x, i::MEMORY)];
         for (k, (_, v, glyph)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
-            self.gauge((x + 17.0 + k as f32 * 30.0, 22.0), v, glyph);
+            self.gauge(self.centre(x + 17.0 + k as f32 * 30.0), v, glyph);
         }
         self.inked = !self.lent;
     }
@@ -351,7 +617,7 @@ impl Shell {
         self.g.icon(glyph, c, 10.0, t.dim);
     }
     /// May Windows draw the arcs? What it draws for us lies on top of the picture, so only while nothing is over that end of
-    /// the bar, and while the arcs stand still in the pictures.
+    /// the bar, while the bar stands where it belongs, and while the arcs stand still in the pictures.
     pub fn lends(&self) -> bool {
         let out = [&self.level_d, &self.home_in, &self.song_in, &self.quick_in, &self.start_in, &self.switch_in, &self.news_in, &self.sheet.coming, &self.ending.coming];
         self.beams()
@@ -360,6 +626,8 @@ impl Shell {
             && self.over.is_none()
             && self.down.is_none()
             && self.bar_in.x == 1.0
+            && self.rise.x == 1.0
+            && self.style.there[2].x == 1.0
             && !self.cpu.moving()
             && !self.memory.moving()
             && out.into_iter().all(|s| s.x == 0.0 && !s.moving())
@@ -373,10 +641,12 @@ impl Shell {
         let speed = if glide && !self.still { RING * self.prefs.pace } else { 0.0 };
         let (x, k, accent) = (self.rings, self.g.scale, self.theme.accent);
         let all = [(self.prefs.meters, self.cpu.goal), (self.prefs.memory, self.memory.goal)];
+        let places = [self.centre(x + 17.0), self.centre(x + 47.0)];
         let Some(arcs) = &self.g.back.arcs else { return };
         let mut seat = 0;
         for (n, (shown, v)) in all.into_iter().enumerate() {
-            let c = ((x + 17.0 + seat as f32 * 30.0) * k, 22.0 * k);
+            let c = places[usize::from(seat > 0)];
+            let c = (c.0 * k, c.1 * k);
             seat += shown as usize;
             let _ = arcs.set(n, c, ARC * k, THICK * k, if shown { v } else { 0.0 }, speed);
         }
