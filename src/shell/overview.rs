@@ -261,6 +261,7 @@ impl Shell {
         if self.leaving.is_some() {
             return;
         }
+        self.drag_off();
         match &mut self.over {
             Some(o) if o.up() => self.over_leave(None, None),
             // Asked again on the way out: turn around.

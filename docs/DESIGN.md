@@ -99,7 +99,12 @@ from others, and may refuse drags from them.
 
 A shortcut is pinned as the app it points to, when that is one of the list of apps, and otherwise as itself. An address from a browser
 is kept as a shortcut of its own in `links` beside the settings. Which apps from the Store open which files is asked on a thread of its
-own; a program takes whatever is handed to it, as when it is dropped on its file.
+own; a program takes what is handed to it, as when it is dropped on its file. Not one that would run it rather than show it, though:
+command prompts, interpreters and script hosts, and the entries of the Start menu that give a program words of their own, such as
+IDLE, are handed nothing.
+
+While one of our own icons is in the hand, Escape and the other button put it back, and so does anything that comes up and would take
+the dock from under it: nothing is unpinned by a key.
 
 `Pin to Suave's dock` in Explorer's menu is a verb of the old kind under the user's own classes (`os/verbs.rs`), written by
 `--install`, checked when the installed copy starts, and taken away by `--uninstall` or its setting. It starts

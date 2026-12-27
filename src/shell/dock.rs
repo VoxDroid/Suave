@@ -521,7 +521,7 @@ impl Shell {
         self.tasks = tasks;
         let after = self.dock_places();
         for (slot, now) in self.slots.iter_mut().zip(after) {
-            if let Some(old) = before.iter().find(|b| b.0 == slot.id) {
+            if let Some(old) = before.iter().find(|b| b.0 == slot.id && !carry::ghost(&b.0)) {
                 slot.shift.set(slot.shift.x + old.1 - now.0);
                 slot.shift.go(0.0);
             }
@@ -562,6 +562,18 @@ impl Shell {
         self.swell();
         self.touch();
         self.settle();
+        true
+    }
+    /// Take back whatever is being dragged by our own pointer, as if it had never been taken up: for Escape and the other button,
+    /// and before anything comes up that would take the dock from under it. Says whether there was such a thing.
+    pub fn drag_off(&mut self) -> bool {
+        if !self.dock.drag.as_ref().is_some_and(|d| d.on) && !self.dock.carry.as_ref().is_some_and(|c| c.inside) {
+            return false;
+        }
+        self.down = None;
+        win::let_go();
+        self.dock_let_go();
+        self.pull_cancel();
         true
     }
     /// Somebody took the pointer away: all as it was.

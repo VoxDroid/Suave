@@ -5,6 +5,8 @@ use super::{apps, home, verbs};
 use crate::base::drops::{self, Thing};
 use crate::base::pins;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -147,7 +149,14 @@ fn take_back(folder: &Path, path: &str) {
 }
 /// Keep the line in Explorer's menu as the setting says.
 pub fn keep_verbs(on: bool) {
-    super::spawn("verbs", move || verbs::keep(on));
+    static WISH: AtomicBool = AtomicBool::new(true);
+    static HAND: Mutex<()> = Mutex::new(());
+    WISH.store(on, Ordering::SeqCst);
+    // One at a time, and each by the last wish: a switch turned twice in a row ends as it stands.
+    super::spawn("verbs", || {
+        let _mine = HAND.lock();
+        verbs::keep(WISH.load(Ordering::SeqCst));
+    });
 }
 
 #[cfg(test)]

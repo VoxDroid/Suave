@@ -344,7 +344,7 @@ impl Shell {
         self.part(p, 3, FROM);
         y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
         y = self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w);
-        self.switch_line(Opt::Explorer, "In the menu of Explorer", q.explorer, x, y, w)
+        self.switch_line(Opt::Explorer, "Pin in Explorer's menu", q.explorer, x, y, w)
     }
     fn set_search(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();

@@ -25,6 +25,47 @@ pub fn openable(all: &[Thing]) -> bool {
     !all.is_empty() && all.iter().all(|t| matches!(t.kind, Kind::File | Kind::Folder))
 }
 
+/// So many at once can be pinned; a dock has no room for more.
+pub const PINS_AT_ONCE: usize = 24;
+
+/// Programs that run what they are handed rather than show it: a file dropped on one would be started, not opened.
+pub fn runs_what_it_gets(program: &str) -> bool {
+    let name = program.rsplit('\\').next().unwrap_or(program).to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    // As in "python3.12", "rundll32" or "AutoHotkey64".
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    const HOSTS: [&str; 27] = [
+        "cmd",
+        "powershell",
+        "pwsh",
+        "python",
+        "pythonw",
+        "py",
+        "pyw",
+        "wscript",
+        "cscript",
+        "mshta",
+        "rundll",
+        "regsvr",
+        "regedit",
+        "reg",
+        "msiexec",
+        "java",
+        "javaw",
+        "node",
+        "ruby",
+        "rubyw",
+        "perl",
+        "php",
+        "lua",
+        "bash",
+        "git-bash",
+        "git-cmd",
+        "wsl",
+    ];
+    HOSTS.contains(&name) || name.starts_with("autohotkey")
+}
+
 /// A folder of the shell that is no folder on a disk, as "This PC" is.
 fn virtual_folder(parsing: &str) -> bool {
     parsing.len() == 40 && parsing.starts_with("::{") && parsing.ends_with('}') && parsing[3..39].chars().all(|c| c.is_ascii_hexdigit() || c == '-')
@@ -95,11 +136,13 @@ pub fn file_name(title: &str, url: &str) -> String {
     let title = clean(title.strip_suffix(".url").unwrap_or(title));
     let server = || url.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or_default();
     let name = if title.is_empty() { clean(server()) } else { title };
-    let reserved = ["con", "prn", "aux", "nul"].iter().any(|r| name.eq_ignore_ascii_case(r))
-        || name.len() == 4 && name.is_char_boundary(3) && ["com", "lpt"].iter().any(|r| name[..3].eq_ignore_ascii_case(r)) && name.ends_with(|c: char| c.is_ascii_digit());
+    // The name of a device is one also with something behind a dot.
+    let first = name.split('.').next().unwrap_or_default().trim_end();
+    let reserved = ["con", "prn", "aux", "nul"].iter().any(|r| first.eq_ignore_ascii_case(r))
+        || first.len() == 4 && first.is_char_boundary(3) && ["com", "lpt"].iter().any(|r| first[..3].eq_ignore_ascii_case(r)) && first.ends_with(|c: char| c.is_ascii_digit());
     match name {
         n if n.is_empty() => "Link".into(),
-        n if reserved => format!("{n} link"),
+        n if reserved => format!("{} link", n.replace('.', " ")),
         n => n,
     }
 }
@@ -260,6 +303,7 @@ mod tests {
         assert_eq!(file_name("..\\..\\evil.", "https://a.example/"), "evil");
         assert_eq!(file_name("", "https://docs.example.org:81/x"), "docs.example.org 81");
         assert_eq!((file_name("CON", ""), file_name("com1", ""), file_name("...", "")), ("CON link".into(), "com1 link".into(), "Link".into()));
+        assert_eq!(file_name("Nul. A story", ""), "Nul  A story link");
         assert!(file_name(&"ü".repeat(300), "").chars().count() <= 60);
         assert_eq!(file_name("äbcd", ""), "äbcd");
     }
@@ -270,6 +314,24 @@ mod tests {
         assert_eq!(arguments(&v(&["a\"b"])), "");
         let many = vec![format!(r"C:\{}", "x".repeat(2000)); 40];
         assert!(arguments(&many).len() <= 30_000);
+    }
+    #[test]
+    fn what_would_run_a_file_is_not_handed_one() {
+        for p in [
+            r"C:\Windows\System32\cmd.exe",
+            r"C:\Windows\SysWOW64\WindowsPowerShell\v1.0\PowerShell.exe",
+            r"C:\Python\pythonw.exe",
+            r"C:\Python\python3.12.exe",
+            r"C:\Ruby33-x64\bin\ruby.exe",
+            r"C:\Program Files\Git\git-bash.exe",
+            r"C:\Program Files\AutoHotkey\AutoHotkey64.exe",
+            r"C:\Windows\regedit.exe",
+        ] {
+            assert!(runs_what_it_gets(p), "{p}");
+        }
+        for p in [r"C:\Windows\notepad.exe", r"C:\Program Files\VideoLAN\VLC\vlc.exe", r"C:\x\code.exe", r"C:\x\Photoshop.exe", r"C:\x\7zFM.exe", ""] {
+            assert!(!runs_what_it_gets(p), "{p}");
+        }
     }
     #[test]
     fn nothing_is_ever_moved() {

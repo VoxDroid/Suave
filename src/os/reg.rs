@@ -56,6 +56,15 @@ pub fn set_text(path: &str, name: &str, v: &str) -> Result<()> {
 pub fn set_bytes(path: &str, name: &str, v: &[u8]) -> Result<()> {
     write(path, name, REG_BINARY, v)
 }
+/// Is there such a key?
+pub fn exists(path: &str) -> bool {
+    let mut key = HKEY::default();
+    let open = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_QUERY_VALUE, &mut key) }.is_ok();
+    if open {
+        let _ = unsafe { RegCloseKey(key) };
+    }
+    open
+}
 /// Take a key away with all that is in it.
 pub fn remove_tree(path: &str) {
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(path)) };

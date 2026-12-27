@@ -12,7 +12,8 @@ impl Shell {
         }
         let t = self.theme;
         let icon = self.icon();
-        self.g.alpha = smooth(shown) * smooth(empty * 1.5 - 0.5);
+        // Only once the box is wide enough for them, and gone before anything grows where they stand.
+        self.g.alpha = smooth(shown) * smooth(empty * 3.0 - 2.0);
         self.g.text("Drag apps here", rect((self.g.w - self.dock_w) / 2.0, base - icon, self.dock_w, icon), 13.5, 500, t.dim, Centre);
         self.g.alpha = 1.0;
     }

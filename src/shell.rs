@@ -1441,6 +1441,8 @@ impl Shell {
         if p.is_some() {
             // The panel gets the pointer now, and with it the end of a pull.
             self.over_let_go();
+            // An icon let go over it would be far from a dock that is not there, and unpinned.
+            self.drag_off();
         }
         // A menu goes with its panel, and the pictures of windows make way for whatever else comes out.
         if was == Some(Panel::Menu) && p != was || p.is_some() && p != Some(Panel::Menu) {
@@ -1932,6 +1934,10 @@ impl Shell {
                 if self.dock.carry.as_ref().is_some_and(|c| !c.inside) {
                     self.carry_out();
                 }
+                // As everywhere in Windows, the other button takes a drag back.
+                if b != Button::Left && self.drag_off() {
+                    return self.pointer(Some(at(x, y)));
+                }
                 self.pointer(Some(at(x, y)));
                 self.down = self.hot.clone();
                 self.dirty = true;
@@ -2261,6 +2267,9 @@ impl Shell {
     fn key(&mut self, k: VIRTUAL_KEY) {
         // AltGr comes as Ctrl and Alt together, and makes letters.
         let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
+        if k == VK_ESCAPE && self.drag_off() {
+            return;
+        }
         if k == VK_ESCAPE && self.dock.deeds.is_some() {
             return self.deeds(None);
         }

@@ -16,8 +16,8 @@ use windows::Win32::System::SystemServices::{MODIFIERKEYS_FLAGS, SFGAO_FOLDER, S
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-/// So many things at once are taken; a dock has no room for more.
-const MOST: u32 = 24;
+/// So many things at once are taken. Of more nothing is, rather than a part of them without a word.
+const MOST: u32 = 100;
 
 thread_local!(static SAID: Cell<Option<Allow>> = const { Cell::new(None) });
 /// What the pointer is over, as far as the shell has seen. It is asked for dozens of times a second, so this is soon right.
@@ -165,7 +165,7 @@ fn link(data: &IDataObject) -> Option<Thing> {
 /// Files, folders and entries of the shell, such as an app out of a Start menu.
 fn items(data: &IDataObject) -> Vec<Thing> {
     let Ok(all) = (unsafe { SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) }) else { return vec![] };
-    let count = unsafe { all.GetCount() }.unwrap_or(0).min(MOST);
+    let count = unsafe { all.GetCount() }.ok().filter(|n| *n <= MOST).unwrap_or(0);
     let apps: Option<IShellItem> = unsafe { SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None) }.ok();
     let one = |n: u32| {
         let item = unsafe { all.GetItemAt(n) }.ok()?;
@@ -299,6 +299,11 @@ mod tests {
         say(Some(Allow::Pin));
         assert_eq!(drop_on(&target, &data), drops::LINK);
         assert!(matches!(heard().last(), Some(Ev::Dropped(30, 40))));
+        // Of more things than are taken nothing is, rather than a part of them without a word.
+        say(None);
+        heard();
+        assert_eq!(enter(&target, &dragged(&vec![note.as_path(); MOST as usize + 1])), drops::NONE);
+        assert!(heard().is_empty());
         // Everything lies where it lay.
         for p in [&note, &program, &short, &zip, &folder] {
             assert!(p.exists(), "{p:?}");

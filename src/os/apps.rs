@@ -306,14 +306,20 @@ fn describe(apps: &[App], id: &str) -> Option<(Loose, Option<String>)> {
     let title = (!is_exe(id)).then(|| label(&item, SIGDN_NORMALDISPLAY)).filter(|t| !t.is_empty());
     Some((loose, title))
 }
-/// Windows' pins: what they are for us, those that are no apps, and by what name each of them stands there, if its list could be
-/// read.
-fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>, Option<Vec<(String, String)>>) {
+/// By what name each of Windows' pins stands there and what it is for us, and whether that could be told of all of them.
+struct Listed {
+    names: Vec<(String, String)>,
+    whole: bool,
+}
+/// Windows' pins: what they are for us, those that are no apps, and how they are listed there, if that list could be read.
+fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>, Option<Listed>) {
     let kept = super::reg::bytes(super::reg::Root::User, TASKBAND, "Favorites");
     let mut now = kept.is_some().then(Vec::new);
     let value = kept.unwrap_or_default();
     let mut items: Vec<IShellItem2> = vec![];
-    for list in favourites(&value) {
+    let lists = favourites(&value);
+    let listed = lists.len();
+    for list in lists {
         // Item ids want to begin at an even address.
         let even: Vec<u32> = list.chunks(4).map(|c| c.iter().rev().fold(0, |n, b| n << 8 | *b as u32)).collect();
         items.extend(unsafe { SHCreateItemFromIDList::<IShellItem2>(even.as_ptr() as *const ITEMIDLIST) }.ok());
@@ -330,8 +336,10 @@ fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>, Option<Vec<(String, String)
         items.extend(links.iter().filter_map(|p| unsafe { SHCreateItemFromParsingName(&HSTRING::from(p.as_path()), None) }.ok()));
     }
     let (mut pins, mut loose): (Vec<String>, Vec<Loose>) = Default::default();
+    let mut whole = items.len() >= listed;
     for item in &items {
         let l = pin(apps, item);
+        whole &= !l.pin.is_empty();
         if let (Some(now), false) = (&mut now, l.pin.is_empty()) {
             now.push((label(item, SIGDN_DESKTOPABSOLUTEPARSING), l.pin.clone()));
         }
@@ -342,7 +350,7 @@ fn pinned(apps: &[App]) -> (Vec<String>, Vec<Loose>, Option<Vec<(String, String)
             }
         }
     }
-    (pins, loose, now)
+    (pins, loose, now.map(|names| Listed { names, whole }))
 }
 fn pin(apps: &[App], item: &IShellItem2) -> Loose {
     let known = |id: &str| apps.iter().find(|a| !id.is_empty() && same(&a.id, id));
@@ -389,11 +397,13 @@ pub fn load() -> Catalogue {
     }
     // What Windows has had pinned to it since it was last looked at, if there is a list of our own to add it to.
     let (mut fresh, mut seen) = (vec![], None);
-    if let (Some(now), Ok(before), false) = (now, patiently(|| saved_pins(&seen_file())), unread) {
-        let names: Vec<String> = now.iter().map(|n| n.0.clone()).collect();
+    // Without the list of apps a pin would be taken for something else than it is.
+    if let (Some(now), Ok(before), false, false) = (now, patiently(|| saved_pins(&seen_file())), unread, apps.is_empty()) {
+        let names: Vec<String> = now.names.iter().map(|n| n.0.clone()).collect();
         if own.is_some() {
-            fresh = pins::newly(before.as_deref(), &names).into_iter().map(|k| now[k].1.clone()).collect();
+            fresh = pins::newly(before.as_deref(), &names).into_iter().map(|k| now.names[k].1.clone()).collect();
         }
+        let names = pins::seen(before.as_deref(), names, now.whole);
         seen = (before.as_ref() != Some(&names)).then_some(names);
     }
     // Some installers leave two shortcuts to one program under one name. The one that is pinned stays.
@@ -948,6 +958,13 @@ pub fn open_with(id: &str, program: Option<&str>, files: &[String]) {
     refresh_variables();
     window::allow();
     if let Some(program) = program {
+        // File Explorer makes a riddle of several folders on its line; each is opened as a folder is.
+        if program.to_ascii_lowercase().ends_with(r"\explorer.exe") {
+            for f in files {
+                super::open(f);
+            }
+            return;
+        }
         // A shortcut hands them on behind what it says itself.
         let run = if id.rsplit_once('.').is_some_and(|(_, e)| same(e, "lnk")) { id } else { program };
         let at = HSTRING::from(folder(program));

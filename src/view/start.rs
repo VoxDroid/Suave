@@ -44,7 +44,8 @@ impl Shell {
             let there = slot.there.x;
             if ghost(&slot.id) {
                 self.g.alpha = smooth(shown) * smooth(there);
-                self.seat(&slot.id, rect(c - size / 2.0, base - size, size, size));
+                // It grows from the middle of its place, not from a dot at the foot of it.
+                self.seat(&slot.id, rect(c - size / 2.0, base - (self.icon() + size) / 2.0, size, size));
                 continue;
             }
             let task = self.tasks.iter().find(|t| t.id == slot.id).cloned().unwrap_or_default();

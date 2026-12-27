@@ -11,6 +11,10 @@ pub const CLASSES: &str = r"Software\Classes";
 const KINDS: [&str; 5] = ["exefile", "lnkfile", "Directory", "InternetShortcut", "Application.Reference"];
 const VERB: &str = "SuavePin";
 const WORDS: &str = "Pin to Suave's dock";
+/// In our verb: which of the keys above it were not there before, and may go with it. The others are somebody else's, empty or not.
+const MADE: &str = "Made";
+const SHELL: u32 = 1;
+const KIND: u32 = 2;
 
 fn command(exe: &Path) -> String {
     format!("\"{}\" --pin \"%1\"", exe.display())
@@ -36,18 +40,30 @@ pub fn add(classes: &str, exe: &Path) -> Result<()> {
     }
     for kind in KINDS {
         let at = verb(classes, kind);
+        // Noted before anything else is written, and only the first time.
+        if !reg::exists(&at) {
+            let missing = |key: String, bit| if reg::exists(&key) { 0 } else { bit };
+            let made = missing(format!(r"{classes}\{kind}\shell"), SHELL) | missing(format!(r"{classes}\{kind}"), KIND);
+            reg::set_number(&at, MADE, made)?;
+        }
         for (below, name, v) in values(exe) {
             reg::set_text(&format!("{at}{below}"), name, &v)?;
         }
     }
     Ok(())
 }
-/// Take our verb away, and the keys that only held it.
+/// Take our verb away, and the keys that were made to hold it.
 pub fn remove(classes: &str) {
     for kind in KINDS {
-        reg::remove_tree(&verb(classes, kind));
-        reg::remove_empty(&format!(r"{classes}\{kind}\shell"));
-        reg::remove_empty(&format!(r"{classes}\{kind}"));
+        let at = verb(classes, kind);
+        let made = reg::number(Root::User, &at, MADE).unwrap_or(0);
+        reg::remove_tree(&at);
+        if made & SHELL != 0 {
+            reg::remove_empty(&format!(r"{classes}\{kind}\shell"));
+        }
+        if made & KIND != 0 {
+            reg::remove_empty(&format!(r"{classes}\{kind}"));
+        }
     }
 }
 /// As the setting says, for the installed program. Not on the thread that draws.
@@ -89,6 +105,9 @@ mod tests {
         // Somebody else has something of their own under one of these.
         reg::set_text(&format!(r"{classes}\Directory\shell\theirs\command"), "", "x.exe").unwrap();
         reg::set_text(&format!(r"{classes}\lnkfile"), "Theirs", "1").unwrap();
+        // And a key with nothing in it at all, as some programs leave them.
+        reg::set_text(&format!(r"{classes}\exefile\shell"), "x", "").unwrap();
+        reg::remove(&format!(r"{classes}\exefile\shell"), "x");
         let exe = Path::new(r"C:\Users\Tom & Ann\Programs\Suave\suave.exe");
         assert!(!there(classes, exe));
         add(classes, exe).unwrap();
@@ -106,9 +125,14 @@ mod tests {
         remove(classes);
         remove(classes);
         assert!(!there(classes, moved));
-        for kind in ["exefile", "InternetShortcut", "Application.Reference"] {
-            assert_eq!(reg::text(Root::User, &format!(r"{classes}\{kind}\shell\SuavePin"), "MUIVerb"), None);
+        // What was made for the verb is gone, key and all.
+        for kind in ["InternetShortcut", "Application.Reference"] {
+            assert!(!reg::exists(&format!(r"{classes}\{kind}")), "{kind}");
         }
+        assert!(!reg::exists(&format!(r"{classes}\lnkfile\shell")));
+        assert!(!reg::exists(&format!(r"{classes}\exefile\shell\SuavePin")));
+        // The empty one that was there stays.
+        assert!(reg::exists(&format!(r"{classes}\exefile\shell")));
         // What was theirs stays.
         assert_eq!(reg::text(Root::User, &format!(r"{classes}\Directory\shell\theirs\command"), "").as_deref(), Some("x.exe"));
         assert_eq!(reg::text(Root::User, &format!(r"{classes}\lnkfile"), "Theirs").as_deref(), Some("1"));

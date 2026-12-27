@@ -67,10 +67,11 @@ about a program it does not know: choose *More info*, then *Run anyway*. Suave t
   close; pull icons to another place. The pins are Suave's own. An app that flashes for attention is marked on its icon.
 - **Put things in the dock.** Drag a program, a shortcut, a folder, a file or a link there from the desktop, Explorer or your browser,
   or pull an app out of the search. Drop a file onto the middle of an app to open it with that app; rest on a running one to bring its
-  window up first. Pull an icon well away to unpin it. Nothing you drop is ever moved or deleted.
+  window up first. Pull an icon well away to unpin it. Nothing you drop is ever moved or deleted, and no file is handed to a command
+  prompt or an interpreter, which would run it.
 - **Pin to Suave's dock** in the menu of Explorer and of the desktop, for programs, shortcuts and folders. On Windows 11 it is under
   *Show more options* (<kbd>Shift</kbd>+<kbd>F10</kbd>): only a signed package may stand on the first level. What you pin to the taskbar
-  of Windows comes to the dock as well. Both pins and the line in the menu can be undone: the line is a setting on the Dock page.
+  of Windows comes to the dock as well; unpinning there leaves the dock as it is. The line in the menu can be turned off on the Dock page.
 - **All icons of the notification area**, the hidden ones too, with the clicks and menus of their own programs.
 - **Alt+Tab** with large icons. A quick press changes the window without showing anything.
 
