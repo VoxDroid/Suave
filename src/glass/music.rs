@@ -157,7 +157,8 @@ impl Canvas {
                     }
                     match &turn {
                         Turn::Flat(t) => IDCompositionVisual::SetTransform(&body, t)?,
-                        Turn::Slant(t) => body.SetEffect(t)?,
+                        // As a transform of its own and not as an effect: that one would be cut only after it is laid at a slant.
+                        Turn::Slant(t) => IDCompositionVisual3::SetTransform(&body, t)?,
                     }
                     body.SetOpacity2(0.0)?;
                     s.body.AddVisual(&body, true, None)?;

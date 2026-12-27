@@ -2,6 +2,13 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.4
+
+- **Silk is whole again**: on the screen it fell into blocks as soon as it moved
+- **Tide flows**: it has its second layer, a soft crest, and swells with the music where it jumped with every beat
+- Beads and aurora move as calmly
+- The button at the end of an island has the same air on every side, however round the corners and however high the bar
+
 ## 0.3.3
 
 - **A calendar one can work with**: choose a day, type "dentist 15:00" or "standup 9:30 every weekday"; change, pull and take back

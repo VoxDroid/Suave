@@ -37,7 +37,7 @@ fn made_up(shape: BarShape, form: Form) -> Around {
         round: 1.0,
         ..Default::default()
     };
-    let piece = |from, to| Piece { from, to, out: air, deep: high, round: 18.0 };
+    let piece = |from, to| Piece { from, to, out: air, deep: high, round: 18.0, ..Default::default() };
     match shape {
         BarShape::Floating => a.apart.bar = Bar::One(piece(air, w - air)),
         BarShape::Islands => a.apart.bar = Bar::Isles([piece(air, 140.0), piece(w / 2.0 - 95.0, w / 2.0 + 95.0), piece(w - 160.0, w - air)]),
@@ -46,7 +46,7 @@ fn made_up(shape: BarShape, form: Form) -> Around {
     match form {
         Form::Attached => {}
         Form::Straight => a.apart.dock = Tray::Strip(deep),
-        Form::Floating => a.apart.dock = Tray::Piece(Piece { from: w / 2.0 - 130.0, to: w / 2.0 + 130.0, out: air, deep, round: 20.0 }),
+        Form::Floating => a.apart.dock = Tray::Piece(Piece { from: w / 2.0 - 130.0, to: w / 2.0 + 130.0, out: air, deep, round: 20.0, ..Default::default() }),
     }
     a
 }

@@ -251,8 +251,7 @@ impl Made {
 
     /// From one stretch of a flowing line to the next: as many however long it is.
     fn stretch(&self) -> f32 {
-        // The veils carry their waves in their picture, so only their outline is made of these: half as many will do.
-        let (least, many) = if self.form == Form::Silk { (12.0, 14.0) } else { (7.0, 24.0) };
+        let (least, many) = (7.0, 24.0);
         (least * self.scale).round().max((self.long as f32 / many).ceil()).max(2.0)
     }
     /// How much of its room a look takes.
@@ -262,6 +261,11 @@ impl Made {
     /// The veils: how long their waves are, for each in whole pixels.
     fn waves(&self) -> [f32; VEILS] {
         [0.95, 0.68, 0.52].map(|w| (self.long as f32 * w).round().max(8.0))
+    }
+    /// Tide: how much air there is above it in its picture, and how high that is with it.
+    fn tide(&self) -> (f32, f32) {
+        let air = (4.0 * self.scale).ceil();
+        (air, air + self.deep as f32)
     }
     /// Beads: how large the picture of one is, with its halo.
     fn bead(&self) -> f32 {
@@ -341,7 +345,7 @@ impl Made {
                         let (top, low) = (one.min(two), one.max(two));
                         for v in 0..self.deep {
                             let y = v as f32 + 0.5 - deep / 2.0;
-                            let body = ((y - top + 0.5).clamp(0.0, 1.0) * (low - y + 0.5).clamp(0.0, 1.0)).max(0.0);
+                            let body = smooth((y - top) / (2.6 * k) + 0.5) * smooth((low - y) / (2.6 * k) + 0.5);
                             // Full at the first thread, and thinner towards the other.
                             let far = ((y - one).abs() / (two - one).abs().max(1.0)).min(1.0);
                             let thread = |at: f32, wide: f32| (1.0 - (y - at).abs() / wide).max(0.0);
@@ -392,17 +396,19 @@ impl Made {
             }
             Form::Tide => {
                 // Two of them: the one behind is only a shade, the one in front has a crest.
-                s.sized(wide, self.deep * 2);
-                for v in 0..self.deep {
-                    let y = v as f32 + 0.5;
-                    let sink = (y / deep).min(1.0);
-                    let soft = (y / (1.4 * k)).min(1.0);
-                    let crest = (1.0 - ((y - 2.0 * k) / (2.2 * k)).abs()).max(0.0);
-                    let front = soft * (0.62 * (1.0 - sink).powf(1.3) + 0.12).max(crest * 0.98);
-                    let behind = soft * (0.34 * (1.0 - sink) + 0.05);
+                // Above the crest there is air, or its edge would be cut in steps.
+                let (air, row) = self.tide();
+                s.sized(wide, row as usize * 2);
+                for v in 0..row as usize {
+                    let y = v as f32 + 0.5 - air;
+                    let sink = (y / deep).clamp(0.0, 1.0);
+                    let soft = smooth((y + 2.0 * k) / (3.4 * k));
+                    let crest = (1.0 - ((y - 2.0 * k) / (3.0 * k)).abs()).max(0.0);
+                    let front = soft * (0.62 * (1.0 - sink).powf(1.3) + 0.12).max(crest * 0.95);
+                    let behind = soft * (0.36 * (1.0 - sink) + 0.06);
                     for u in 0..s.long {
                         s.put(u, v, self.column(u), front);
-                        s.put(u, self.deep + v, self.column(u), behind);
+                        s.put(u, row as usize + v, self.column(u), behind);
                     }
                 }
             }
@@ -579,18 +585,24 @@ impl Made {
                     let even = (flowing(heard.levels, at - 0.09) + flowing(heard.levels, at) + flowing(heard.levels, at + 0.09)) / 3.0;
                     (0.08 + 0.92 * even.powf(0.8) + 0.05 * (u * turn * 0.7 - heard.phase + 1.9).sin()).clamp(0.02, 0.92)
                 };
-                let front = |u: f32| (0.05 + 0.84 * flowing(heard.levels, u / long).powf(0.85) + 0.035 * (u * turn - heard.phase).sin()).clamp(0.02, 0.86);
+                let front = |u: f32| {
+                    let at = u / long;
+                    // Rounder than the bands are: a swell and no teeth.
+                    let even = 0.5 * flowing(heard.levels, at) + 0.25 * (flowing(heard.levels, at - 0.05) + flowing(heard.levels, at + 0.05));
+                    (0.06 + 0.84 * even.powf(0.85) + 0.045 * (u * turn - heard.phase).sin()).clamp(0.02, 0.86)
+                };
                 for (j, high) in [&behind as &dyn Fn(f32) -> f32, &front].into_iter().enumerate() {
-                    let top = if j == 0 { deep } else { 0.0 };
+                    let low = self.tide().1 * if j == 0 { 2.0 } else { 1.0 };
+                    let top = low - self.tide().1;
                     out.extend((0..many).map(|i| {
                         let (a, b) = (i as f32 * step, ((i + 1) as f32 * step).min(long));
                         let h = |u: f32| (high(u) * shore(u) * self.much() * deep).max(0.4);
                         let (from, to) = (h(a), h(b));
                         let far = (a + b) / 2.0 / long;
-                        let map = slant((a, b), (a, b), (top + deep, floor), deep, (from, to));
+                        let map = slant((a, b), (a, b), (low, floor), deep, (from, to));
                         // Turned over where it stands on the upper side.
-                        let map = if up < 0.0 { [map[0], [map[1][0], -map[1][1], map[1][2]], [map[2][0], map[2][1] + 2.0 * map[1][1] * (top + deep), map[2][2]]] } else { map };
-                        piece([a, top, b, top + deep], 0.0, map, smooth(shown * 2.0 - far) * smooth((from + to) / (5.0 * k)))
+                        let map = if up < 0.0 { [map[0], [map[1][0], -map[1][1], map[1][2]], [map[2][0], map[2][1] + 2.0 * map[1][1] * low, map[2][2]]] } else { map };
+                        piece([a, top, b, low], 0.0, map, smooth(shown * 2.0 - far) * smooth((from + to) / (11.0 * k)))
                     }));
                 }
             }
@@ -653,6 +665,31 @@ const VEILS: usize = 3;
 const VEIL_AIR: f32 = 6.0;
 /// How large the picture of a light is.
 const LIGHT: usize = 64;
+
+/// What is heard, for the looks that flow. A beat comes at once, and what flows cannot: it swells quickly and sinks slowly, and it
+/// neither sets off nor stops with a jerk, for it follows something that follows the music.
+#[derive(Clone, Copy, Debug)]
+pub struct Calm {
+    pub now: [f32; crate::ear::BANDS],
+    before: [f32; crate::ear::BANDS],
+}
+impl Default for Calm {
+    fn default() -> Calm {
+        Calm { now: [0.0; crate::ear::BANDS], before: [0.0; crate::ear::BANDS] }
+    }
+}
+impl Calm {
+    pub fn step(&mut self, heard: &[f32; crate::ear::BANDS], dt: f32) {
+        let follow = |at: &mut f32, to: f32| {
+            let pace = if to > *at { 17.0 } else { 7.0 };
+            *at += (to - *at) * (1.0 - (-dt * pace).exp());
+        };
+        for ((now, before), l) in self.now.iter_mut().zip(&mut self.before).zip(heard) {
+            follow(before, *l);
+            follow(now, *before);
+        }
+    }
+}
 
 /// How long the halo of a bead is held, and how fast it comes down then, in heights a second.
 const HELD: f32 = 0.08;
@@ -881,6 +918,26 @@ mod tests {
         let at = |u: usize, v: usize| s.px[v * s.long + u] >> 24;
         assert!(at(0, 22) < 30 && at(30, 22) < 30, "{} {}", at(0, 22), at(30, 22));
         assert!(at(0, 42) > 90 && at(130, 30) > 60, "{} {}", at(0, 42), at(130, 30));
+    }
+    #[test]
+    fn a_hard_beat_moves_what_flows_without_a_jerk() {
+        // Two beats a second, each there at once and gone a tenth of a second later.
+        let (mut calm, mut last, mut speed) = (Calm::default(), 0.0_f32, 0.0_f32);
+        let (mut jerk, mut step, mut most) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for frame in 0..240 {
+            let loud = if frame % 30 < 6 { 1.0 } else { 0.1 };
+            calm.step(&[loud; crate::ear::BANDS], 1.0 / 60.0);
+            let new = calm.now[0] - last;
+            (jerk, step, most) = (jerk.max((new - speed).abs()), step.max(new.abs()), most.max(calm.now[0]));
+            (last, speed) = (calm.now[0], new);
+        }
+        // The bars would go nine tenths of the way in one picture.
+        assert!(step < 0.14 && jerk < 0.075, "{step} {jerk}");
+        // And the beat is still to be seen.
+        assert!(most > 0.5, "{most}");
+        // It comes to rest.
+        (0..180).for_each(|_| calm.step(&[0.0; crate::ear::BANDS], 1.0 / 60.0));
+        assert!(calm.now[0] < 0.004, "{}", calm.now[0]);
     }
     #[test]
     fn peaks_stay_a_moment_and_come_down() {

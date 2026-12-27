@@ -4,6 +4,13 @@ use super::*;
 use crate::prefs::{BarShape, DockShape};
 use crate::shell::style::Form;
 
+/// Islands of this roundness and height.
+fn ended(s: &mut Shell, round: f32, high: f32) {
+    let was = s.prefs.clone();
+    (s.prefs.bar_shape, s.prefs.round, s.prefs.bar_height) = (BarShape::Islands, round, high);
+    s.apply(&was);
+    s.settle();
+}
 /// Has everything come to stand in the shapes that are chosen?
 fn formed(s: &Shell) -> bool {
     let (bar, form) = s.wanted_forms();
@@ -432,6 +439,29 @@ pub(super) fn shapes() -> Vec<Do> {
     all.extend(vec![Music(true), Wait(1200), Shot("s-mix-liquid-floating")]);
     all.extend(with!("s-mix-liquid-islands", |p| p.bar_shape = BarShape::Islands));
     all.extend(vec![Wait(600), Shot("s-mix-liquid-islands-2"), Music(false), Wait(900)]);
+    // However round all is and however high the bar: the button of an open panel stays inside its island, with air all around it.
+    let ends: [(fn(&mut Shell), &'static str); 4] =
+        [(|s| ended(s, 1.25, 39.0), "s-end-1"), (|s| ended(s, 1.5, 56.0), "s-end-2"), (|s| ended(s, 0.6, 44.0), "s-end-3"), (|s| ended(s, 1.5, 36.0), "s-end-4")];
+    for (set, shot) in ends {
+        all.extend(vec![
+            Now(set),
+            Until(formed),
+            Wait(500),
+            Now(|s| s.quick(Page::Main)),
+            Wait(900),
+            Shot(shot),
+            Check("the button at the end of an island has the same air on every side", |s| {
+                let high = (s.prefs.bar_height - 6.0).min(34.0);
+                let air = (s.prefs.bar_height - high) / 2.0;
+                let round = crate::shell::style::near_round(s.prefs.bar_height, s.prefs.round) * s.prefs.round;
+                // From the middle of the corner's round to that of the button, and the button's own.
+                let off = (round - air - high / 2.0).max(0.0);
+                round - (off.hypot(off) + high / 2.0) >= air * 0.6 - 0.01
+            }),
+            Now(|s| s.show(None)),
+            Wait(500),
+        ]);
+    }
     // The presets that bring a shape.
     all.extend(vec![
         Now(|s| {

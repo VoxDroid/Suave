@@ -1034,7 +1034,7 @@ impl Shell {
     }
     /// Is what stands beside the pill on the screen and still moving on its own, though nothing is heard?
     fn settling(&self) -> bool {
-        self.tune.falling && self.music_in.x > 0.0 && matches!(self.prefs.music, Music::Beads | Music::Blocks)
+        self.tune.falling && self.music_in.x > 0.0 && self.prefs.music.form().is_some()
     }
     /// Is the music moving the bars? Then there is news of it as often as it can be shown, and the ear is the clock. In a silent
     /// stretch of a song it is not, and whatever else moves goes at its own pace.

@@ -3,7 +3,7 @@
 //! or for pictures of the shell, they are painted like everything else.
 use super::*;
 use crate::base::colour::dominant;
-use crate::base::music::{compose, count, length, sinking, turned, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
+use crate::base::music::{compose, count, length, sinking, turned, Calm, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
 use crate::ear::BANDS;
 use crate::prefs::{Music, MusicColour};
 use crate::settings::Opt;
@@ -45,6 +45,8 @@ pub struct Tune {
     /// How far the wave has run, and when it was moved on.
     phase: f32,
     drift: f32,
+    /// How loud each band is for what flows: it swells quickly and sinks slowly, and never jumps.
+    calm: Calm,
     moved: Option<Instant>,
     peaks: Peaks,
     home: Peaks,
@@ -235,14 +237,27 @@ impl Shell {
             self.tune.phase = (self.tune.phase + dt * (0.7 + 3.4 * loud)) % TAU;
             self.tune.drift = (self.tune.drift + dt * (0.45 + 0.9 * loud)) % TAU;
         }
+        let now = self.loudness();
+        self.tune.calm.step(&now, dt);
         dt
+    }
+    /// How loud each band is for this look.
+    fn heard_as(&self, form: Form) -> [f32; BANDS] {
+        if matches!(form, Form::Silk | Form::Aurora | Form::Beads | Form::Tide) {
+            self.tune.calm.now
+        } else {
+            self.loudness()
+        }
     }
     /// The pieces as they are now.
     fn cut_pieces(&mut self, made: &Made, shown: f32) {
         let dt = self.moved_on();
-        let levels = self.loudness();
+        let levels = self.heard_as(made.form);
         let sinks = sinking(made.form, made.long as f32, made.size, made.scale);
         self.tune.falling = sinks.is_some_and(|(n, how)| self.tune.peaks.step(&levels, n, dt, how));
+        // What flows is still on its way when the sound has stopped.
+        let now = self.loudness();
+        self.tune.falling |= levels.iter().zip(now).any(|(c, l)| (c - l).abs() > 0.004);
         let heard = Heard { levels: &levels, peaks: &self.tune.peaks.high, phase: self.tune.phase, drift: self.tune.drift, shown };
         made.pieces(&heard, &mut self.tune.pieces);
     }
@@ -318,7 +333,7 @@ impl Shell {
         let dt = self.moved_on();
         let k = self.g.scale;
         let size = self.prefs.music_size.at();
-        let levels = self.loudness();
+        let levels = self.heard_as(form);
         let tones = self.tones_of(form);
         // Quiet in colour until it plays.
         let tones = (self.theme.higher.mix(tones.0, self.music_in.x), self.theme.higher.mix(tones.1, self.music_in.x));
@@ -388,7 +403,7 @@ impl Shell {
         let (levels, phase) = if self.listening {
             // Thirty times a second is as good as sixty for pictures this small, and half the work.
             if self.tune.little.is_none_or(|l| l.0.elapsed().as_millis() >= 30) {
-                self.tune.little = Some((Instant::now(), self.loudness(), self.tune.phase));
+                self.tune.little = Some((Instant::now(), self.tune.calm.now, self.tune.phase));
             }
             self.tune.little.map_or(([0.0; BANDS], 0.0), |l| (l.1, l.2))
         } else {

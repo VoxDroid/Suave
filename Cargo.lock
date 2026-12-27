@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "suave"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "windows",

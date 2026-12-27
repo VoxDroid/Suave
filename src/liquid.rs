@@ -199,7 +199,7 @@ impl Around {
                 }
                 if deep > MENU_AIR + 1.0 && to - from > LEAST {
                     let out = all.iter().map(|p| p.out + p.deep.min(ISLE_MOST)).fold(0.0, f32::max) + MENU_AIR;
-                    let p = pieces::Piece { from, to, out, deep: deep - MENU_AIR, round: 20.0_f32.min((deep - MENU_AIR) / 2.0) };
+                    let p = pieces::Piece { from, to, out, deep: deep - MENU_AIR, round: 20.0_f32.min((deep - MENU_AIR) / 2.0), ..Default::default() };
                     pieces[4] = Floater { p, side: self.bar, rim: Rim { thick: p.out + p.deep, ..Default::default() }, own: false };
                 }
             }

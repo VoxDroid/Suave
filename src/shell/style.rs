@@ -48,6 +48,11 @@ pub struct Style {
     pub shift: Spring,
     pub long: Spring,
 }
+/// How round the corners of a floating bar are at the edge of the screen, before `round` is counted in. Never rounder than half the bar is
+/// high, however round all else is: a circle at its end has the same air all around it then.
+pub fn near_round(high: f32, round: f32) -> f32 {
+    18.0_f32.min(high / 2.0 / round.max(0.01))
+}
 impl Style {
     pub fn new(prefs: &Prefs) -> Style {
         let bar = prefs.bar_shape;
@@ -350,16 +355,17 @@ impl Shell {
         let (bar, screen) = (self.bar_at, self.screen());
         let (len, gap, high) = (bar.length(screen), self.side.x, self.prefs.bar_height);
         let out = gap + self.piece_up(1, flow);
-        let round = |deep: f32| lerp(18.0, 24.0, smooth((deep - high) / 60.0));
+        let round = |deep: f32| lerp(18.0, 30.0, smooth((deep - high) / 60.0));
+        let near = near_round(high, self.prefs.round);
         a.apart.sea = self.island_w / 2.0 + 6.0;
         a.apart.bar = if self.style.bar == BarShape::Floating {
-            Bar::One(Piece { from: gap, to: len - gap, out, deep: high, round: 18.0 })
+            Bar::One(Piece { from: gap, to: len - gap, out, deep: high, round: 18.0, near })
         } else {
             let all = self.pieces_along();
             let deeper = [0.0, self.pill_d.x, self.quick_d.x];
             Bar::Isles(std::array::from_fn(|k| {
                 let deep = high + deeper[k];
-                Piece { from: all[k].0, to: all[k].1, out: gap + self.piece_up(k, flow), deep, round: round(deep) }
+                Piece { from: all[k].0, to: all[k].1, out: gap + self.piece_up(k, flow), deep, round: round(deep), near }
             }))
         };
         let d = self.level_d.x;
@@ -375,7 +381,7 @@ impl Shell {
             };
             let c = side.length(screen) / 2.0;
             let out = lerp(-LEVEL.0, under + gap, (d / LEVEL.0).min(1.0));
-            a.apart.level = Some(Piece { from: c - LEVEL.1 / 2.0, to: c + LEVEL.1 / 2.0, out, deep: LEVEL.0, round: 24.0 });
+            a.apart.level = Some(Piece { from: c - LEVEL.1 / 2.0, to: c + LEVEL.1 / 2.0, out, deep: LEVEL.0, round: 24.0, ..Default::default() });
         }
     }
     /// The floating dock: a piece that slides in from its edge, becomes the search, and reaches under what comes out of it.
@@ -393,7 +399,7 @@ impl Shell {
             to = lerp(to, to.max(a.bud.1 + 46.0), reach);
         }
         let round = lerp(self.dock_round(), 26.0, smooth((deep - h) / 80.0));
-        Piece { from, to, out: self.dock_off(), deep, round }
+        Piece { from, to, out: self.dock_off(), deep, round, ..Default::default() }
     }
     pub fn shape(&self) -> Shape {
         self.around().shape()

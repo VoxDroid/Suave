@@ -15,6 +15,9 @@ pub struct Piece {
     pub out: f32,
     pub deep: f32,
     pub round: f32,
+    /// How round the two corners at the edge of the screen are, where that is another thing: what stands in the bar stands in them.
+    /// Nothing means as the others.
+    pub near: f32,
 }
 
 /// One piece of the shape, with what swells out of its inner face.
@@ -83,11 +86,12 @@ pub fn line(s: &Shape, f: &Floater) -> Option<Loop> {
     };
     // As `along` has it, out from the inner face.
     let outer = p.out - line;
-    let mut q: Vec<At> = vec![spot(p.from, outer, p.round), spot(p.from, 0.0, p.round)];
+    let near = if p.near > 0.0 { p.near } else { p.round };
+    let mut q: Vec<At> = vec![spot(p.from, outer, near), spot(p.from, 0.0, p.round)];
     q.extend(inner);
     // The corner under a panel that is flush with the end is as round as the panel's own.
     let under = p.round + (30.0 - p.round).max(0.0) * (hung / 60.0).min(1.0);
-    q.extend([spot(p.to, hung, under), spot(p.to, outer, p.round)]);
+    q.extend([spot(p.to, hung, under), spot(p.to, outer, near)]);
     let on = |c: At| {
         let (x, y) = f.side.point((s.w, s.h), c.a, line + c.d + c.up);
         at(x, y, c.r * if s.round > 0.0 { s.round } else { 1.0 })
@@ -108,7 +112,7 @@ mod tests {
     fn floating(bar: Side) -> Around {
         let (w, h) = (1920.0, 1080.0);
         let len = bar.length((w, h));
-        let piece = Piece { from: 10.0, to: len - 10.0, out: 10.0, deep: 44.0, round: 18.0 };
+        let piece = Piece { from: 10.0, to: len - 10.0, out: 10.0, deep: 44.0, round: 18.0, ..Default::default() };
         let apart = Apart { bar: Bar::One(piece), ..Default::default() };
         Around { w, h, bar, dock: bar.across(), level: Side::Right, square: 1.0, apart, ..Default::default() }
     }

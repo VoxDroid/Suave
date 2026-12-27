@@ -35,7 +35,9 @@ impl Shell {
     /// From the end of the bar to what stands first and to what stands last: more on a piece, whose end is round.
     fn ends_at(&self) -> (f32, f32) {
         if self.style.bar.floats() {
-            (self.side.x + 6.0, self.side.x + 4.0)
+            // As much air at the end as there is above and below what stands there.
+            let air = self.side.x + (self.prefs.bar_height - self.lit(SEAT)) / 2.0;
+            (air, air)
         } else {
             (11.0, 9.0)
         }
@@ -199,7 +201,7 @@ impl Shell {
         let (hot, down) = self.feel(&Id::Logo);
         let on = self.start_in.x;
         let s = self.lit(34.0);
-        self.g.fill(r.centred(s, s).inset(down * 1.5, down * 1.5), lerp(s / 2.0, 11.0, on), t.raised.faint(hot).mix(t.accent, on));
+        self.g.fill(r.centred(s, s).inset(down * 1.5, down * 1.5), if self.style.bar.floats() { s / 2.0 } else { lerp(s / 2.0, 11.0, on) }, t.raised.faint(hot).mix(t.accent, on));
         self.g.mark(r.inset(8.5 + down, 8.5 + down), t.accent.mix(t.on_accent, on));
         // To the very end of the bar, which on a piece is not the end of the screen.
         let from = self.lift();
@@ -525,8 +527,8 @@ impl Shell {
         }
         // Above the shade of the pointer, which mostly rests on what was just clicked.
         // On a piece that floats it stays a circle: the last one stands in the round corner, and anything square would reach out of it.
-        let square = if self.style.bar.floats() { 17.0 } else { lerp(17.0, 11.0, on) };
-        self.g.fill(self.seat(tab - SEAT / 2.0, SEAT, high), square, t.accent.faint(on));
+        let (square, wide) = if self.style.bar.floats() { (high / 2.0, high) } else { (lerp(17.0, 11.0, on), SEAT) };
+        self.g.fill(self.seat(tab - wide / 2.0, wide, high), square, t.accent.faint(on));
         for (k, (seat, wide)) in seats.into_iter().enumerate() {
             let (x, y) = self.centre(starts[k] + wide / 2.0);
             let mut end = 0.0;
