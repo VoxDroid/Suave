@@ -248,9 +248,10 @@ macro_rules! with {
     };
 }
 
-pub(super) fn shapes() -> Vec<Do> {
-    let mut all = vec![
-        Round("shapes"),
+/// How each of these rounds begins. They are several, so that they can run side by side.
+fn begun(round: &'static str) -> Vec<Do> {
+    vec![
+        Round(round),
         Until(|s| !s.apps.apps.is_empty()),
         Now(|s| {
             as_made(s);
@@ -271,13 +272,39 @@ pub(super) fn shapes() -> Vec<Do> {
         }),
         Dress("dusk"),
         Wait(1200),
-    ];
+    ]
+}
+/// And how it ends: as it began, at rest, and with nothing left behind.
+fn closed() -> Vec<Do> {
+    vec![
+        Now(|s| as_made(s)),
+        Until(formed),
+        Wait(2500),
+        Check("and then nothing runs", |s| !s.restless()),
+        Check("with the shapes, painting in parts leaves nothing behind", |s| {
+            let e = &s.g.exact;
+            println!("exact with the shapes: most pixels of one picture off by more than 3: {}, by more than 16: {}", e.far, e.gross);
+            let ok = e.gross <= LEFT_BEHIND;
+            s.g.exact.far = s.g.exact.before;
+            ok
+        }),
+    ]
+}
+
+pub(super) fn shapes() -> Vec<Do> {
+    let mut all = begun("shapes");
     all.extend(shaped!("straight", 1));
     all.extend(shaped!("floating", 2));
+    all.extend(closed());
+    all.extend(begun("islands"));
     all.extend(shaped!("islands", 3));
-    all.push(Part("mixed"));
-    // Back to the frame, watched on the way: it flows in.
+    all.extend(closed());
+    all.extend(begun("mixed"));
+    // From islands back to the frame, watched on the way: it flows in.
     all.extend(vec![
+        Now(|s| s.set(Opt::Shape, 3)),
+        Until(formed),
+        Wait(900),
         Now(|s| s.set(Opt::Shape, 0)),
         Wait(90),
         Shot("s-back-0"),
@@ -439,6 +466,8 @@ pub(super) fn shapes() -> Vec<Do> {
     all.extend(vec![Music(true), Wait(1200), Shot("s-mix-liquid-floating")]);
     all.extend(with!("s-mix-liquid-islands", |p| p.bar_shape = BarShape::Islands));
     all.extend(vec![Wait(600), Shot("s-mix-liquid-islands-2"), Music(false), Wait(900)]);
+    all.extend(closed());
+    all.extend(begun("ends"));
     // A page of the settings needs the room of the middle island. Its music goes with it, and stays away while nothing else moves.
     for (look, shot) in [((|s| s.set(Opt::Music, 3)) as fn(&mut Shell), "s-away-silk"), (|s| s.set(Opt::Music, 1), "s-away-bars")] {
         all.extend(vec![
@@ -500,18 +529,8 @@ pub(super) fn shapes() -> Vec<Do> {
         Until(formed),
         Wait(900),
         Check("the plain preset goes back to the frame", |s| s.style.bar == BarShape::Frame && s.style.dock == Form::Attached),
-        Now(|s| as_made(s)),
-        Until(formed),
-        Wait(2500),
-        Check("and then nothing runs", |s| !s.restless()),
-        Check("with the shapes, painting in parts leaves nothing behind", |s| {
-            let e = &s.g.exact;
-            println!("exact with the shapes: most pixels of one picture off by more than 3: {}, by more than 16: {}", e.far, e.gross);
-            let ok = e.gross <= LEFT_BEHIND;
-            s.g.exact.far = s.g.exact.before;
-            ok
-        }),
     ]);
+    all.extend(closed());
     all
 }
 fn as_prefs(p: &mut Prefs) {
