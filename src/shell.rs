@@ -19,7 +19,7 @@ use crate::desk::{self, Desks, Slide};
 use crate::ear;
 use crate::ending::Ending;
 use crate::gfx::{Gfx, Kept};
-use crate::glass::{plain, Look, Pane, CLEAREST, FROSTED};
+use crate::glass::{plain, Look, Pane};
 use crate::motion::{lerp, Spring, Swap};
 use crate::newer::Newer;
 use crate::os::keys::Key;
@@ -392,7 +392,9 @@ pub struct Shell {
     /// What Windows says, which is not what is worn when something else was chosen.
     pub windows_dark: bool,
     /// 1 for dark, 0 for light, and how much of the body is glass.
-    night: Spring,
+    pub night: Spring,
+    /// How clear the glass was when Windows was last told its tone.
+    toned: f32,
     pub glass: Spring,
     /// The colour of the wallpaper, and how much of one it is.
     pub hue: f32,
@@ -657,6 +659,7 @@ impl Shell {
             dark,
             windows_dark,
             night: Spring::unit(dark as u8 as f32, 9.0),
+            toned: -1.0,
             glass: Spring::unit(0.0, 9.0),
             hue: 260.0,
             strength: 0.35,
@@ -1277,8 +1280,9 @@ impl Shell {
         let out = &self.dock.out;
         self.slots.retain(|s| s.there.goal > 0.0 || s.there.moving() || out.as_ref() == Some(&s.id));
         self.theme = self.from.mix(&self.to, crate::motion::smooth(self.tint.x)).on_glass(&self.pane(), self.glass.x);
-        if toning && self.g.back.look() == Look::Glass {
-            let _ = self.g.back.tone(self.night.x, self.theme.accent);
+        if (toning || self.toned != self.prefs.clear) && self.g.back.look() == Look::Glass {
+            let _ = self.g.back.tone(&self.pane(), self.night.x, self.theme.accent);
+            self.toned = self.prefs.clear;
         }
         if self.glass.goal == 0.0 && !self.glass.moving() && self.g.back.look() == Look::Glass && !self.clear_dock() {
             // The last thin body has been shown.
@@ -2845,9 +2849,7 @@ impl Shell {
     }
     /// The glass as it is now: as clear and with as deep a shadow as was chosen.
     pub fn pane(&self) -> Pane {
-        let mut p = Pane::at(self.night.x);
-        let c = self.prefs.clear;
-        p.body = if c > 0.5 { lerp(p.body, CLEAREST, c * 2.0 - 1.0) } else { lerp(FROSTED, p.body, c * 2.0) };
+        let mut p = Pane::of(self.night.x, self.prefs.clear);
         // On glass a deeper shadow than it was made with would bring out glass where there is only shadow.
         let deep = p.shade * self.prefs.shadow;
         // The same where the glass is only there for a clear dock.
@@ -2861,7 +2863,7 @@ impl Shell {
         let material = self.prefs.material == Material::Glass;
         // A clear dock is seen through, and what is behind it is blurred the same way; all else stays solid over it.
         let on = (material || self.clear_dock()) && plain().is_none();
-        let on = on && self.g.back.tone(self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
+        let on = on && self.g.back.tone(&self.pane(), self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
         self.glass.go((on && material) as u8 as f32);
         self.dirty = true;
     }

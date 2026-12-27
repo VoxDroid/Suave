@@ -69,6 +69,8 @@ pub struct Tour {
     until: Instant,
     due: Option<(fn(&Shell) -> bool, Instant)>,
     back: Option<Picture>,
+    /// The same as it is seen through glass, before it is toned.
+    soft: Option<Picture>,
     part: &'static str,
     music: Option<Instant>,
     /// Since the one before; then hearing, painting, sending and showing, in milliseconds.
@@ -4715,7 +4717,13 @@ impl Tour {
             Shot("dock"),
             Now(|s| s.event(Ev::Leave)),
             // The other shapes, each at rest and with something open.
-            Now(|s| s.preset(5)),
+            Now(|s| {
+                s.preset(5);
+                // Clear enough to see what is behind it.
+                let was = s.prefs.clone();
+                s.prefs.clear = 1.0;
+                s.apply(&was);
+            }),
             Music(true),
             Now(|s| s.set(Opt::Music, 3)),
             Wait(2500),
@@ -4724,6 +4732,22 @@ impl Tour {
             Wait(900),
             Shot("isles-home"),
             Film("isles-shut", |s| s.show(None), (480, 0, 960, 340)),
+            Wait(600),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(1500),
+            Shot("isles-same-quick"),
+            Now(|s| s.show(None)),
+            Wait(600),
+            // The same as frosted glass.
+            Now(|s| {
+                let was = s.prefs.clone();
+                s.prefs.clear = 0.15;
+                s.apply(&was);
+            }),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(1500),
+            Shot("isles-frosted"),
+            Now(|s| s.show(None)),
             Wait(600),
             Dress("iris"),
             Wait(900),
@@ -4814,6 +4838,7 @@ impl Tour {
             until: Instant::now(),
             due: None,
             back: None,
+            soft: None,
             part: "start",
             music: None,
             checks: vec![],
@@ -4883,6 +4908,7 @@ impl Tour {
                     if let Some(p) = load(&file(name), 1920) {
                         s.message(Msg::Paper(file(name), dominant(&p.bgra)));
                         self.back = Some(p);
+                        self.soft = None;
                     }
                     if s.papers.is_empty() {
                         s.papers_asked = true;
@@ -4962,6 +4988,11 @@ impl Tour {
         let Ok(top) = s.copy() else { return };
         let back = self.back.get_or_insert_with(|| paper::render(top.w, top.h));
         let mut out = back.clone();
+        // Where there is glass, what Windows would show through it lies between the two.
+        if s.glass.x > 0.0 && out.w == top.w {
+            let soft = self.soft.get_or_insert_with(|| crate::glass::behind(back));
+            crate::glass::through(&mut out, soft, &top, &s.pane(), s.theme.accent, s.night.x, s.glass.x);
+        }
         for (o, t) in out.bgra.as_chunks_mut::<4>().0.iter_mut().zip(top.bgra.as_chunks::<4>().0) {
             let keep = 255 - t[3] as u32;
             for i in 0..3 {

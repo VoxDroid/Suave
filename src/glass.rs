@@ -58,7 +58,33 @@ pub struct Pane {
 pub const DARK: Pane = Pane { body: 0.56, range: 0.45, floor: 0.02, bend: 0.8, rim: 0.48, glow: 0.035, shade: 0.20, raised: 0.05, higher: 0.10 };
 pub const LIGHT: Pane = Pane { body: 0.56, range: 0.40, floor: 0.60, bend: 1.3, rim: 0.85, glow: 0.07, shade: 0.15, raised: 0.42, higher: 0.62 };
 
+/// The clearest there is: nearly all of what is behind comes through, and it is the light along the edge that says where the glass is.
+/// White words can still be read on it in front of a white wallpaper, and black ones in front of a black.
+pub const DARK_CLEAR: Pane = Pane { body: CLEAREST, range: 0.73, floor: 0.02, bend: 0.90, rim: 0.90, glow: 0.10, shade: 0.20, raised: 0.09, higher: 0.17 };
+pub const LIGHT_CLEAR: Pane = Pane { body: CLEAREST, range: 0.70, floor: 0.28, bend: 1.0, rim: 1.0, glow: 0.12, shade: 0.15, raised: 0.36, higher: 0.55 };
+/// From here on the glass is not only thinner but clearer, up to these two.
+pub const CLEAR_FROM: f32 = 0.8;
+
 impl Pane {
+    /// As clear as was chosen, 0 to 1.
+    pub fn of(dark: f32, clear: f32) -> Pane {
+        let p = Pane::at(dark);
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let body = if clear > 0.5 { mix(p.body, CLEAREST, clear * 2.0 - 1.0) } else { mix(FROSTED, p.body, clear * 2.0) };
+        let k = ((clear - CLEAR_FROM) / (1.0 - CLEAR_FROM)).clamp(0.0, 1.0);
+        let m = |f: fn(&Pane) -> f32| mix(f(&p), mix(f(&LIGHT_CLEAR), f(&DARK_CLEAR), dark), k);
+        Pane {
+            body,
+            range: m(|p| p.range),
+            floor: m(|p| p.floor),
+            bend: m(|p| p.bend),
+            rim: m(|p| p.rim),
+            glow: m(|p| p.glow),
+            shade: m(|p| p.shade),
+            raised: m(|p| p.raised),
+            higher: m(|p| p.higher),
+        }
+    }
     /// Between the two, for the change from one mode to the other.
     pub fn at(dark: f32) -> Pane {
         let m = |f: fn(&Pane) -> f32| f(&LIGHT) + (f(&DARK) - f(&LIGHT)) * dark;
@@ -368,21 +394,25 @@ impl Backing {
     }
     /// `dark`: 1 for dark, 0 for light, and anything between on the way from one to the other. The glass takes a
     /// little of the colour of the accent, or it would be plain grey in front of a white page.
-    pub fn tone(&self, dark: f32, accent: Colour) -> Result<()> {
+    pub fn tone(&self, p: &Pane, dark: f32, accent: Colour) -> Result<()> {
         if let Some(b) = &self.glass {
-            let (p, set) = (Pane::at(dark), b.Properties()?);
-            // As bright as without the tint.
-            let bright = (0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b).max(0.05);
-            let t = [accent.r, accent.g, accent.b].map(|c| 1.0 + (c / bright - 1.0) * TINT);
-            // In light glass the floor carries most of the light, so that is what is tinted there.
-            let r = t.map(|t| p.range * (1.0 + (t - 1.0) * dark));
-            let f = t.map(|t| p.floor * (1.0 + (t - 1.0) * (1.0 - dark)));
+            let set = b.Properties()?;
+            let (r, f) = tones(p, accent, dark);
             for (n, v) in PROPS.iter().zip([r, [p.bend; 3], f].concat()) {
                 set.InsertScalar(&HSTRING::from(*n), v)?;
             }
         }
         Ok(())
     }
+}
+
+/// The range and the floor of the three colours, with a little of the accent in them.
+fn tones(p: &Pane, accent: Colour, dark: f32) -> ([f32; 3], [f32; 3]) {
+    // As bright as without the tint.
+    let bright = (0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b).max(0.05);
+    let t = [accent.r, accent.g, accent.b].map(|c| 1.0 + (c / bright - 1.0) * TINT);
+    // In light glass the floor carries most of the light, so that is what is tinted there.
+    (t.map(|t| p.range * (1.0 + (t - 1.0) * dark)), t.map(|t| p.floor * (1.0 + (t - 1.0) * (1.0 - dark))))
 }
 
 /// The picture over (what is behind, livelier and toned down, where the picture has a body).
@@ -939,6 +969,59 @@ mod tests {
                 assert!((light(to) - shine(m)).abs() < 0.01, "{i} {turn}");
                 // Never the long way round.
                 assert!((held(to, laid) - held(from, laid)).abs() < 0.46, "{i} {turn}");
+            }
+        }
+    }
+}
+
+/// For the pictures of the tour, which no screen shows: a wallpaper as Windows blurs it behind a window, with its colours given back.
+#[cfg(feature = "tour")]
+pub fn behind(of: &crate::os::picture::Picture) -> crate::os::picture::Picture {
+    // Three times the mean of a stretch is as good as a bell curve.
+    const REACH: usize = 29;
+    let (w, h) = (of.w as usize, of.h as usize);
+    let mut now: Vec<f32> = of.bgra.iter().map(|b| f32::from(*b)).collect();
+    let mut line = vec![0.0; w.max(h)];
+    for _ in 0..3 {
+        for (lines, many, step, next) in [(h, w, 4, w * 4), (w, h, w * 4, 4)] {
+            for n in 0..lines {
+                for c in 0..3 {
+                    let at = |k: usize| n * next + k * step + c;
+                    let get = |now: &[f32], k: isize| now[at(k.clamp(0, many as isize - 1) as usize)];
+                    let reach = REACH as isize;
+                    let mut sum: f32 = (-reach..=reach).map(|k| get(&now, k)).sum();
+                    for k in 0..many as isize {
+                        line[k as usize] = sum / (2 * REACH + 1) as f32;
+                        sum += get(&now, k + reach + 1) - get(&now, k - reach);
+                    }
+                    (0..many).for_each(|k| now[at(k)] = line[k]);
+                }
+            }
+        }
+    }
+    let bgra = now
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            let grey = 0.072 * p[0] + 0.715 * p[1] + 0.213 * p[2];
+            let [b, g, r] = [p[0], p[1], p[2]].map(|c| (grey + (c - grey) * LIVELY).clamp(0.0, 255.0) as u8);
+            [b, g, r, 255]
+        })
+        .collect();
+    crate::os::picture::Picture { w: of.w, h: of.h, bgra }
+}
+/// And that toned and laid under the picture `top` wherever it has a body, as `make` has Windows do it.
+#[cfg(feature = "tour")]
+pub fn through(out: &mut crate::os::picture::Picture, soft: &crate::os::picture::Picture, top: &crate::os::picture::Picture, p: &Pane, accent: Colour, dark: f32, glass: f32) {
+    let (range, floor) = tones(p, accent, dark);
+    let curve = [2, 1, 0].map(|c| std::array::from_fn::<f32, 256, _>(|v| (range[c] * (v as f32 / 255.0).powf(p.bend) + floor[c]).clamp(0.0, 1.0) * 255.0));
+    let all = out.bgra.as_chunks_mut::<4>().0.iter_mut().zip(soft.bgra.as_chunks::<4>().0).zip(top.bgra.as_chunks::<4>().0);
+    for ((o, s), t) in all {
+        let seen = ((f32::from(t[3]) / 255.0 - BARE) / (FULL - BARE)).clamp(0.0, 1.0) * glass;
+        if seen > 0.0 {
+            for c in 0..3 {
+                o[c] = (f32::from(o[c]) * (1.0 - seen) + curve[c][s[c] as usize] * seen) as u8;
             }
         }
     }

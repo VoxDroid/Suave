@@ -126,17 +126,22 @@ mod tests {
     }
     #[test]
     fn the_clearest_glass_can_be_read_over_anything() {
-        use crate::glass::{CLEAREST, DARK, LIGHT};
-        for (dark, pane) in [(true, DARK), (false, LIGHT)] {
+        use crate::glass::{Pane, CLEAREST, CLEAR_FROM, DARK_CLEAR, LIGHT_CLEAR};
+        // As it was made, and at the very end of the slider, where who wants it that clear gets it over a wallpaper that is not all white.
+        let usual = [5.5, 5.0, 3.0];
+        let least = [4.0, 3.0, 2.2];
+        for (dark, pane, [text, field, dim]) in
+            [(true, Pane::of(1.0, CLEAR_FROM), usual), (false, Pane::of(0.0, CLEAR_FROM), usual), (true, DARK_CLEAR, least), (false, LIGHT_CLEAR, least)]
+        {
             for h in (0..360).step_by(15) {
                 for s in [0.2, 1.0, crate::prefs::VIVID.1] {
-                    let t = Theme::new(dark, h as f32, s);
+                    let t = Theme::new(dark, h as f32, s).on_glass(&pane, 1.0);
                     for behind in [Colour::BLACK, Colour::WHITE] {
                         // What the glass makes of it, and the thinnest body on top.
                         let toned = Colour::BLACK.mix(Colour::WHITE, behind.r * pane.range + pane.floor);
                         let ground = toned.mix(t.body, CLEAREST);
                         let raised = ground.mix(Colour::WHITE, pane.raised);
-                        for (a, b, least) in [(t.text, ground, 5.5), (t.text, raised, 5.0), (t.dim, ground, 3.0)] {
+                        for (a, b, least) in [(t.text, ground, text), (t.text, raised, field), (t.dim, ground, dim)] {
                             assert!(a.contrast(b) >= least, "{dark} {h} {s} {behind:?}: {:.2} < {least}", a.contrast(b));
                         }
                     }

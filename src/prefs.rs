@@ -698,7 +698,7 @@ impl Prefs {
             ..self.clone()
         };
         match n {
-            1 => Prefs { material: Material::Glass, clear: 0.8, round: 1.25, vivid: 1.2, shadow: 0.8, frame: 8.0, ..plain },
+            1 => Prefs { material: Material::Glass, clear: 1.0, round: 1.25, vivid: 1.2, shadow: 0.8, frame: 8.0, ..plain },
             2 => Prefs { mode: Mode::Dark, hue: Some(255), vivid: 0.3, round: 0.65, shadow: 1.3, frame: 4.0, pace: 1.6, ..plain },
             3 => Prefs { mode: Mode::Light, hue: Some(350), vivid: 1.5, round: 1.45, frame: 14.0, ..plain },
             4 => Prefs { bar_shape: BarShape::Straight, vivid: 0.55, round: 0.85, shadow: 0.7, ..plain },

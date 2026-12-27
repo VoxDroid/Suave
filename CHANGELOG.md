@@ -2,6 +2,12 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.7
+
+- **Liquid glass**: at the top of *Clearness* the glass is now truly clear, with a bright edge and all the colours of what is behind it.
+  Up to 80 % it is as it was
+- The look *Glass* uses it, one click in Settings > Look
+
 ## 0.3.6
 
 - **Updating from the settings works again** where Suave was started by the install line and the computer was not restarted since. It said

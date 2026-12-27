@@ -16,7 +16,7 @@
 
 <p align="center"><a href="#install"><b>Install</b></a> · <a href="https://voxdroid.github.io/Suave/">See it move</a> · <a href="docs/README.md">Documentation</a> · <a href="https://github.com/VoxDroid/Suave/releases">Releases</a></p>
 
-<p align="center"><img src="docs/images/open.webp" width="100%" alt="The bar grows into the home panel with music and a calendar, and flows back again"></p>
+<p align="center"><img src="docs/images/open.webp" width="100%" alt="A bar of clear glass grows into the home panel with music and a calendar, and flows back again"></p>
 
 ## Why Suave
 
@@ -24,7 +24,7 @@
   painted again.
 - **Fluid.** The bar, the dock and every panel are one shape. A panel does not pop up: the edge of your screen swells until there is room
   for it, and flows back when you are done.
-- **Yours.** Colours from your wallpaper, glass or solid, four shapes on any side of the screen, eight music visualizers.
+- **Yours.** Liquid glass or solid, colours from your wallpaper, four shapes on any side of the screen, eight music visualizers.
 - **Complete.** It replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab, with one look and one set of keys.
 - **Safe to try.** One line installs it, one line removes it. No administrator rights, no system files changed, and if it ever fails, your
   taskbar comes back by itself.
@@ -65,11 +65,15 @@ know: choose *More info*, then *Run anyway*. This line ends it, with the folder 
 
 ## Make it yours
 
-![Suave in four shapes: a frame with the home panel, glass islands with quick settings, a floating bar, and a bar on the left with the dock on the right](docs/images/shapes.webp)
+![Suave in four shapes: glass islands with quick settings, a frame with the home panel, a floating bar, and a bar on the left with the dock on the right](docs/images/shapes.webp)
 
 The bar and the dock stand at the **top, bottom, left or right**. The bar is part of the **frame**, a **straight** strip, a **floating** piece
 or three **islands**, and the dock can have a shape of its own. Take the colour of your wallpaper or any other, dark or light, solid or clear
 glass, round or tight. Six looks are one click away, and you can save your own.
+
+**Liquid glass**, as clear or as frosted as you like it, blurred live over whatever is behind it:
+
+![The home panel as clear glass, and as frosted glass](docs/images/glass.webp)
 
 **Your music moves in the bar**, in eight ways: bars, liquid, silk, aurora, beads, tide, dots and blocks.
 
