@@ -14,7 +14,7 @@ use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::*;
@@ -369,6 +369,11 @@ pub fn install(mut checked: Checked, waits: bool) -> Result<Child, &'static str>
     let start = |flags: u32| {
         let mut how = Command::new(&checked.exe);
         how.arg("--install").creation_flags(flags);
+        if !waits {
+            // Nobody reads along, and there is nothing to hand on: what a console has left behind in us when it was closed is no longer
+            // valid, and Windows would refuse to start anything with it (error 6).
+            how.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        }
         if let Some(home) = std::env::var_os("USERPROFILE") {
             how.current_dir(home);
         }
@@ -762,6 +767,54 @@ mod tests {
             );
             assert_eq!(tries, most);
         }
+    }
+    /// Whoever was started from a console, as the install line does it, and has let go of it. Only a process of its own can be that, so
+    /// this starts itself once more, with a console that is not seen.
+    #[test]
+    fn it_also_starts_from_a_copy_that_has_let_go_of_its_console() {
+        use windows::Win32::System::Console::{AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS};
+        const SAY: &str = "SUAVE_TEST_LET_GO";
+        let harmless = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\where.exe");
+        if let Some(said) = std::env::var_os(SAY).map(PathBuf::from) {
+            let trial = |full: bool| {
+                if full {
+                    crate::os::leave_console();
+                } else {
+                    // As it was: the console goes, and its handles stay behind.
+                    let _ = unsafe { FreeConsole() };
+                }
+                let plain = Command::new(&harmless).creation_flags(CREATE_NO_WINDOW.0).spawn().map(|mut c| c.wait().is_ok()).map_err(|e| e.raw_os_error());
+                let folder = said.with_extension(format!("{full}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                let exe = folder.join("suave.exe");
+                std::fs::copy(&harmless, &exe).unwrap();
+                let ours = install(Checked { exe, held: None, started: false }, false).map(|c| ended(c).is_ok());
+                let _ = std::fs::remove_dir_all(&folder);
+                format!("{plain:?} {ours:?}\n")
+            };
+            // Into the console of the shell that started us, as Suave does it.
+            let joined = unsafe {
+                let _ = FreeConsole();
+                AttachConsole(ATTACH_PARENT_PROCESS).is_ok()
+            };
+            assert!(joined);
+            let all = trial(false) + &trial(true);
+            std::fs::write(&said, all).unwrap();
+            return;
+        }
+        let said = std::env::temp_dir().join(format!("suave-let-go-{}", std::process::id()));
+        std::env::set_var(SAY, &said);
+        let me = std::env::current_exe().unwrap();
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+        let line = format!("/c \"\"{}\" --exact os::update::tests::it_also_starts_from_a_copy_that_has_let_go_of_its_console\"", me.display());
+        let child = crate::os::taskbar::start(&shell, &line).unwrap();
+        std::env::remove_var(SAY);
+        unsafe { windows::Win32::System::Threading::WaitForSingleObject(*child, 60_000) };
+        let how = std::fs::read_to_string(&said).unwrap_or_default();
+        let _ = std::fs::remove_file(&said);
+        // First the trap itself, without which this would prove nothing, and the updater that does not fall into it. Then with nothing
+        // left behind, where anything starts.
+        assert_eq!(how, "Err(Some(6)) Ok(true)\nOk(true) Ok(true)\n");
     }
     #[test]
     #[ignore]

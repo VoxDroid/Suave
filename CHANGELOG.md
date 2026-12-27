@@ -2,6 +2,12 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.6
+
+- **Updating from the settings works again** where Suave was started by the install line and the computer was not restarted since. It said
+  "Windows did not start the new one", since 0.3.3 with "error 6". From an older version, run the install line once more, or restart the
+  computer first and then update from the settings
+
 ## 0.3.5
 
 - **The lit button on islands** has real air around it and stands in the middle of the round end

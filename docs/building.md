@@ -84,6 +84,7 @@ pictures before you share them.
 | `film` | Pictures a sixtieth of a second apart of panels opening and closing |
 | `hands` | Clicks and keys as a hand would give them: where they land, the session screen asking twice, a change of screen |
 | `exact` | Pictures painted in parts, each compared with the same painted whole |
+| `shapes`, `islands`, `mixed`, `ends` | The bar and the dock in every shape, mixed ones, and what stands at the end of an island |
 | `sheet` | The sheet of shortcuts, searched and scrolled |
 | `overview` | All desktops with made-up windows |
 | `settings` | Every page, the looks, the sliders, saving and loading a look |

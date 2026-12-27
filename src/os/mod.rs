@@ -39,6 +39,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::Console::{FreeConsole, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimePreciseAsFileTime};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -57,6 +58,18 @@ pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
         work()
     });
     debug_assert!(begun.is_ok(), "no thread for {name}");
+}
+
+/// Belong to no console any more. Windows closes what it had given us to read and write there, but the numbers of it stay with the process:
+/// a program started later would be handed something that is gone, which Windows refuses, and whatever is opened next may get the same
+/// number and be written into. So they are forgotten as well.
+pub fn leave_console() {
+    unsafe {
+        let _ = FreeConsole();
+        for one in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let _ = SetStdHandle(one, HANDLE::default());
+        }
+    }
 }
 
 /// For finding out where the time goes at the start: with SUAVE_TRACE set to a file, a line for each step with the milliseconds since the

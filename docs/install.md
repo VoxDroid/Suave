@@ -135,6 +135,9 @@ Three ways, and your settings stay.
    & "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --update
    ```
 
+If way 2 says **"Windows did not start the new one"** (versions up to 0.3.5, with *error 6* since 0.3.3): that was a mistake of Suave,
+which had kept something of the window you installed it from. Use the install line, or restart the computer and try way 2 again.
+
 Ways 2 and 3 fetch over https from GitHub only, compare the SHA-256 and the version, and never go to an older version.
 
 When you run `suave.exe` with `--update`, `--install` or `--uninstall` yourself, PowerShell gives the prompt back at once and the
