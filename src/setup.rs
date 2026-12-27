@@ -134,6 +134,10 @@ pub fn answer(args: &[String]) -> Option<i32> {
 fn said() -> PathBuf {
     os::home().join("setup-said")
 }
+/// Before another try: what the last one said is not to be taken for its answer.
+pub fn forget_why() {
+    let _ = std::fs::remove_file(said());
+}
 /// The first line of it, short enough for the About page.
 pub fn why_not() -> Option<String> {
     let all = std::fs::read_to_string(said()).ok()?;
@@ -526,6 +530,7 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     owners(EARS).into_iter().filter_map(taskbar::program).for_each(|e| taskbar::dismiss(&e));
     let pids = copies();
     if pids.is_empty() {
+        os::snap::away(false);
         return Ok(());
     }
     let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
@@ -547,6 +552,8 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     // They do nothing any more, but a busy graphics driver can take its time to let go of them.
     wait(&held, 15);
     if copies().is_empty() {
+        // One that had to be ended by force has put nothing back, and an older one that comes after it knows nothing of this.
+        os::snap::away(false);
         return Ok(());
     }
     Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())
