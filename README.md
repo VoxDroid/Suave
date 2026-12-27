@@ -105,7 +105,7 @@ Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 10
 
 | | |
 |---|---|
-| The program | 1.9 MB, one file |
+| The program | 2.4 MB, one file |
 | Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
 | Processor while nothing happens | about 0.1 % of one core, most of it a thread of the graphics driver |
 | Processor while music plays in the bar | a little over 1 % of one core, with the listening |
