@@ -45,6 +45,7 @@ const HELP: &str = "suave [what]
                   give them back and remove Suave, its settings and the to-do list; --keep leaves those two
   --update        fetch the newest version from GitHub and put it in the place of the installed one
   --quit          end the copy that runs
+  --pin <path>    pin a program, a shortcut, a folder or a file to the dock
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
   --version";
@@ -52,7 +53,7 @@ const HELP: &str = "suave [what]
 const TOUR: &str = "
   --tour <folder> [round]
                   show everything, or one round of it (panels, pages, music, whole, motion, film, hands, sheet, overview,
-                  settings, update, dock, home, place, and when asked for: hum, idle), save pictures, time every frame, and end
+                  settings, update, dock, home, place, drop, and when asked for: hum, idle), save pictures, time every frame, and end
   --tour <folder> show <folder of wallpapers>
                   the pictures for the project page: nothing in them is from this computer";
 
@@ -97,6 +98,8 @@ fn main() {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h" | "/?") => return println!("{HELP}{}", if cfg!(feature = "tour") { TOUR } else { "" }),
         Some("--update") => std::process::exit(os::update::command()),
+        // Before anything that starts a shell: whatever this is given, nothing is started by it.
+        Some("--pin") => std::process::exit(os::asked::command(args.get(1).map(String::as_str), || win::other().is_some_and(win::tell_pin))),
         _ => {}
     }
     if let Some(code) = setup::answer(&std::env::args().collect::<Vec<_>>()) {

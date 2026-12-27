@@ -1,7 +1,8 @@
 //! Our windows, and what happens to them. A window procedure can be called at the most awkward moments, in the middle of
 //! almost any call to Windows, so it decides nothing: it translates what it is told and puts it in line. The program reads the line
 //! when it is ready.
-use crate::os::{earn_focus, hwnd, id, taskbar, toast};
+use crate::base::drops::Thing;
+use crate::os::{drag, earn_focus, hwnd, id, taskbar, toast};
 use crate::setup::LEAVE;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
@@ -11,6 +12,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::*;
@@ -58,12 +60,21 @@ pub enum Ev {
     Quit,
     /// The session ends; there is no time for a farewell.
     End,
+    /// These are dragged over us now; where they are; they have left; they were let go there. Outside of us nothing is heard of
+    /// the pointer meanwhile.
+    Carried(Vec<Thing>),
+    Over(i32, i32),
+    Out,
+    Dropped(i32, i32),
+    /// Another copy has left something to be pinned.
+    Pin,
 }
 
 /// Messages of our own, from other threads and other copies of the program.
 const WAKE: u32 = WM_APP + 0x51;
 const SHOW: u32 = WAKE + 1;
 const QUIT: u32 = WAKE + 2;
+const PIN: u32 = WAKE + 3;
 /// Tells whether the display is on (GUID_CONSOLE_DISPLAY_STATE).
 const DISPLAY: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 /// The class of everything that can be seen, and of the one window that only listens.
@@ -88,7 +99,8 @@ thread_local!(static DESK: RefCell<Desk> = RefCell::default());
 impl Desk {
     fn say(&mut self, e: Ev) {
         // Only the last place of the pointer matters.
-        if let (Ev::Move(..), Some(last @ Ev::Move(..))) = (&e, self.line.back_mut()) {
+        let again = matches!((&e, self.line.back()), (Ev::Move(..), Some(Ev::Move(..))) | (Ev::Over(..), Some(Ev::Over(..))));
+        if let (true, Some(last)) = (again, self.line.back_mut()) {
             *last = e;
         } else {
             self.line.push_back(e);
@@ -138,6 +150,7 @@ impl Desk {
             WM_CLOSE | WAKE => return Some(0),
             SHOW => Ev::Show,
             QUIT => Ev::Quit,
+            PIN if ears => Ev::Pin,
             WM_ENDSESSION if w != 0 => Ev::End,
             // These go to every window we have; one of them is enough.
             WM_SETTINGCHANGE if ears => Ev::Settings,
@@ -163,6 +176,10 @@ impl Desk {
         self.say(e);
         Some(0)
     }
+}
+/// Put into the same line what comes by another way than a message to a window.
+pub fn say(e: Ev) {
+    DESK.with_borrow_mut(|d| d.say(e));
 }
 /// The next thing that has happened.
 pub fn next() -> Option<Ev> {
@@ -217,6 +234,8 @@ fn window(class: PCWSTR, style: WINDOW_EX_STYLE, title: PCWSTR, (x, y, w, h): (i
 pub fn begin() -> Result<isize> {
     // By this Windows knows that everything of ours belongs together, wherever the file lies.
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("VoxDroid.Suave")) };
+    // For dropping things onto our windows. Without it they are only refused.
+    let _ = unsafe { OleInitialize(None) };
     let arrow = unsafe { LoadCursorW(None, IDC_ARROW)? };
     let icon = unsafe { LoadIconW(Some(module()?), PCWSTR(1 as _)) }.unwrap_or_default();
     for name in [FACE, EARS] {
@@ -255,6 +274,7 @@ pub fn pair(at: (i32, i32, i32, i32)) -> Result<(isize, isize)> {
     let made = unsafe { SetLayeredWindowAttributes(face, COLORREF::default(), u8::MAX, LWA_ALPHA) }.and_then(|_| window(FACE, both, w!("Suave"), at));
     let skin = made.inspect_err(|_| destroy(id(face)))?;
     touch_only(id(skin), &[]);
+    drag::accept(id(skin));
     for h in [face, skin] {
         // "Show desktop" and peeking leave the shell where it is.
         let yes = BOOL::from(true);
@@ -292,6 +312,7 @@ pub fn destroy(h: isize) {
             d.say(Ev::Leave);
         }
     });
+    drag::refuse(h);
     let _ = unsafe { DestroyWindow(hwnd(h)) };
 }
 
@@ -359,6 +380,10 @@ pub fn only_one() -> bool {
 /// The copy that is running already, if there is one.
 pub fn other() -> Option<isize> {
     unsafe { FindWindowW(EARS, None) }.ok().map(id)
+}
+/// Tell the running copy to look for what was left to be pinned. False if it takes no word from us.
+pub fn tell_pin(ears: isize) -> bool {
+    unsafe { PostMessageW(Some(hwnd(ears)), PIN, WPARAM(0), LPARAM(0)) }.is_ok()
 }
 pub fn ask_other(ears: isize, to_quit: bool) {
     unsafe {

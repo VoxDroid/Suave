@@ -39,7 +39,7 @@ impl Shell {
         let body = match page {
             Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => 2.0 * SET + NAME + 3.0 * CHIP_PITCH + NAME + 2.0 * SET + AIR + 2.0 * CHIP_PITCH + NAME + 2.0 * SET,
-            Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 7.0 * SET + NAME + self.dock_lines() as f32 * SET,
+            Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 8.0 * SET + NAME + self.dock_lines() as f32 * SET,
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 2.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + SET + FOOT,
@@ -404,7 +404,8 @@ impl Shell {
         y = self.switch_line(Opt::Magnify, "Grow under the pointer", q.magnify, x, y, w);
         y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);
         y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
-        self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w)
+        y = self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w);
+        self.switch_line(Opt::Explorer, "Pin in Explorer's menu", q.explorer, x, y, w)
     }
     fn set_search(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();

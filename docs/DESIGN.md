@@ -20,7 +20,7 @@ What the parts are, the rules that hold them together, and the reasons that cann
 ## The parts
 
 ```
-base/     boxes, colours, dates, search, sums, a text field: no Windows in it, all of it tested
+base/     boxes, colours, dates, search, sums, drops, a text field: no Windows in it, all of it tested
 os/       one file for each thing asked of Windows: windows, apps, sound, network, tray, notifications, keys, taskbar, ...
 gfx       the graphics card, text, and the picture that is shown          glass   what is behind a pane of glass
 liquid    the one shape: where the edge runs, and how round it is         motion  springs
@@ -113,10 +113,37 @@ flows back when it has left. Where it is wider than the dock it reaches down to 
 a right click a menu. The pictures of the windows are live ones on a stage above the shell that lets every click through, there only while
 they are seen. When what is where, and when resting on an icon does what, is in `shell/dock/layout.rs`, which asks Windows for nothing.
 
-The pins are Suave's own list, `dock.txt` beside the settings, taken from Windows' the first time. A pin that leads nowhere for now is left
-out of the dock and kept in the file. The menu lists the files an app had open lately, asked the documented way. The tasks a program writes
+The pins are Suave's own list, `dock.txt` beside the settings, taken from Windows' the first time. A pin is an app id, or the path of a
+program, a shortcut, a folder or a file. A pin that leads nowhere for now is left out of the dock and kept in the file. What Windows has
+pinned to its taskbar is noted in `taskbar-pins.txt`; what appears there later joins the dock at its end, and unpinning there takes
+nothing away here. The menu lists the files an app had open lately, asked the documented way. The tasks a program writes
 into its list on the taskbar cannot be read back by any documented way, so they are not there. A window that flashes its button, which
 nobody can see any more, is marked on its app until it has been looked at.
+
+## Putting things into the dock
+
+The window that feels is an OLE drop target (`os/drag.rs`). It reads what is dragged once, as it comes over, and then only asks the
+shell what the pointer is over. Where that is along the dock is worked out in `base/drops.rs`, without Windows: between two pins a gap
+opens and it would be pinned there; on the middle of an icon a document or a folder would be opened with that app. While the pointer is
+on an icon the gap stays where it was, so that nothing moves under the hand. The answer to whoever drags is a link for pinning and a
+copy for opening, never a move: nothing that is dropped on Suave is moved or deleted. Windows keeps programs of an administrator apart
+from others, and may refuse drags from them.
+
+A shortcut is pinned as the app it points to, when that is one of the list of apps, and otherwise as itself. An address from a browser
+is kept as a shortcut of its own in `links` beside the settings. Which apps from the Store open which files is asked on a thread of its
+own; a program takes what is handed to it, as when it is dropped on its file. Not one that would run it rather than show it, though:
+command prompts, interpreters and script hosts, and the entries of the Start menu that give a program words of their own, such as
+IDLE, are handed nothing.
+
+While one of our own icons is in the hand the other button puts it back, and so does anything that comes up and would take the dock
+from under it, so that no key unpins anything. So does Escape where the keyboard is ours, as in a pull out of the search; a pull in the
+dock leaves the keyboard where it was.
+
+`Pin to Suave's dock` in Explorer's menu is a verb of the old kind under the user's own classes (`os/verbs.rs`), written by
+`--install`, checked when the installed copy starts, and taken away by `--uninstall` or its setting. It starts
+`suave.exe --pin <path>`, which hands the path to the running copy through a file in `pin` beside the settings, a folder only this user
+can write to, and a message that only says to look there. With no copy running it writes the list itself. Nothing is started because of
+a path.
 
 ## Without the taskbar
 

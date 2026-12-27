@@ -56,6 +56,35 @@ pub fn set_text(path: &str, name: &str, v: &str) -> Result<()> {
 pub fn set_bytes(path: &str, name: &str, v: &[u8]) -> Result<()> {
     write(path, name, REG_BINARY, v)
 }
+/// Is there such a key?
+pub fn exists(path: &str) -> bool {
+    let mut key = HKEY::default();
+    let open = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_QUERY_VALUE, &mut key) }.is_ok();
+    if open {
+        let _ = unsafe { RegCloseKey(key) };
+    }
+    open
+}
+/// Take a key away with all that is in it.
+pub fn remove_tree(path: &str) {
+    let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(path)) };
+}
+/// Take a key away if there is nothing in it, neither a value nor another key.
+pub fn remove_empty(path: &str) {
+    let path = HSTRING::from(path);
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &path, None, KEY_QUERY_VALUE, &mut key).is_err() {
+            return;
+        }
+        let (mut keys, mut values) = (0, 0);
+        let told = RegQueryInfoKeyW(key, None, None, None, Some(&mut keys), None, None, Some(&mut values), None, None, None, None);
+        let _ = RegCloseKey(key);
+        if told.is_ok() && keys == 0 && values == 0 {
+            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &path);
+        }
+    }
+}
 /// Take one value away. That there was none is fine as well.
 pub fn remove(path: &str, name: &str) {
     let (path, name) = (HSTRING::from(path), HSTRING::from(name));

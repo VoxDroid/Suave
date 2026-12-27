@@ -11,6 +11,9 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Shapes**: the bar as a frame, a straight strip, a floating piece or three islands; the dock with a shape of its own, down to a bare row of icons; two new looks
 - **The dock shows an app's windows live**, and a right click brings its recent files and more
 - Pins of its own, moved by pulling icons, and marks for apps that ask for attention
+- Drag programs, folders, files and links into the dock; drop a file on an app to open it
+- Pull an app from the search into the dock, or off it to unpin it
+- *Pin to Suave's dock* in Explorer's menu, and pins of Windows' taskbar come along
 - A to-do list, a timer and a stopwatch beside the calendar
 - A session screen behind the power button
 - A colour picker in quick settings

@@ -10,7 +10,7 @@ use crate::base::find::{address, score};
 use crate::base::rect::Rect;
 use crate::base::side::Side;
 use crate::base::sum;
-use crate::base::{clockwork, todo};
+use crate::base::{clockwork, pins, todo};
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
 use crate::ending::Ending;
@@ -40,6 +40,8 @@ use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// How wide the dock is with nothing in it but the words that say what goes there.
+pub const EMPTY: f32 = 184.0;
 /// How often the load is asked about.
 const PULSE: Duration = Duration::from_secs(2);
 /// How fast the rings go to where a new load puts them, whoever moves them.
@@ -743,6 +745,10 @@ impl Shell {
         s.sys.measure(s.prefs.meters || s.prefs.memory);
         s.bar_in.go(1.0);
         s.begin_whole();
+        // The installed copy sees that Explorer's menu leads to it, and only there.
+        if !discreet && crate::setup::installed() {
+            os::asked::keep_verbs(s.prefs.explorer);
+        }
         s.choose_glass();
         s.glass.set(s.glass.goal);
         s.look();
@@ -931,7 +937,7 @@ impl Shell {
     /// The icons of the dock grow towards the pointer.
     pub fn swell(&mut self) {
         // In the hand nothing grows.
-        let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on);
+        let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.carry.is_some();
         let near = self.near && !pulled && self.open != Some(Panel::Start);
         let icon = self.icon();
         // While the pointer is on what stands above an icon, the icons keep still, and with them what stands there.
@@ -1139,7 +1145,9 @@ impl Shell {
             self.wave += clock * 5.0;
         }
         self.wander = if self.starting.is_some() { self.wander + clock } else { 0.0 };
-        self.slots.retain(|s| s.there.goal > 0.0 || s.there.moving());
+        // The place of a pin that is pulled away stays, closed, for it may come back.
+        let out = &self.dock.out;
+        self.slots.retain(|s| s.there.goal > 0.0 || s.there.moving() || out.as_ref() == Some(&s.id));
         self.theme = self.from.mix(&self.to, crate::motion::smooth(self.tint.x)).on_glass(&self.pane(), self.glass.x);
         if toning && self.g.back.look() == Look::Glass {
             let _ = self.g.back.tone(self.night.x, self.theme.accent);
@@ -1212,7 +1220,12 @@ impl Shell {
     }
     pub fn dock_room(&self) -> f32 {
         let space = self.dock_space();
-        self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + space)).sum::<f32>() - space + 32.0 + 2.0 * self.dock_air()
+        let apps = self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + space)).sum::<f32>() - space + 32.0 + 2.0 * self.dock_air();
+        apps.max(EMPTY * self.dock_empty())
+    }
+    /// How much of the dock is empty: 1 with no place in it, and nothing once there is one.
+    pub fn dock_empty(&self) -> f32 {
+        1.0 - self.slots.iter().map(|s| s.there.x).fold(0.0, f32::max).min(1.0)
     }
     /// How long a page of quick settings is.
     pub fn page_h(&self, p: Page) -> f32 {
@@ -1333,8 +1346,11 @@ impl Shell {
         let low = self.dock_crowded() || dock_to != self.dock_at || self.wanted_forms().1 != self.style.dock;
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
-        let held = self.dock.up || self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.call_until.is_some();
-        let dock = start == 0.0 && !low && !over && !self.tasks.is_empty() && (self.near || wanted || held) && self.leaving.is_none();
+        let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.carry.as_ref().is_some_and(|c| c.inside);
+        let held = self.dock.up || pulled || self.dock.call_until.is_some();
+        // With nothing in it it says what goes there, once it is known that there is nothing.
+        let something = !self.tasks.is_empty() || !self.apps.apps.is_empty();
+        let dock = start == 0.0 && !low && !over && something && (self.near || wanted || held) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay. What floats stays as it is.
         let full = self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised);
@@ -1414,6 +1430,8 @@ impl Shell {
         if p.is_some() {
             // The panel gets the pointer now, and with it the end of a pull.
             self.over_let_go();
+            // An icon let go over it would be far from a dock that is not there, and unpinned.
+            self.drag_off();
         }
         // A menu goes with its panel, and the pictures of windows make way for whatever else comes out.
         if was == Some(Panel::Menu) && p != was || p.is_some() && p != Some(Panel::Menu) {
@@ -1599,11 +1617,12 @@ impl Shell {
                     Slot { id: t.id.clone(), there, size, shift: Spring::px(0.0, speed::SHAPE), at: 0 }
                 }
             };
-            s.there.go(1.0);
+            s.there.go((self.dock.out.as_ref() != Some(&s.id)) as u8 as f32);
             self.slots.push(s);
         }
         for mut s in old {
-            s.there.go(0.0);
+            // Where something is about to land stays open while windows come and go.
+            s.there.go((s.id == dock::carry::GAP_ID) as u8 as f32);
             s.size.go(1.0);
             let at = s.at.min(self.slots.len());
             self.slots.insert(at, s);
@@ -1722,7 +1741,10 @@ impl Shell {
         self.wins.iter().find(|w| w.id == self.before && !w.minimised).map(|w| steady(&w.title).to_string()).unwrap_or_default()
     }
     pub fn launch(&mut self, id: &str) {
-        self.starting = Some((id.into(), Instant::now() + Duration::from_secs(6)));
+        // A folder or a document brings up a window of another app, so there is none of its own to wait for.
+        if self.apps.program(id).is_some() || !(crate::base::drops::is_path(id) || id.starts_with("::")) {
+            self.starting = Some((id.into(), Instant::now() + Duration::from_secs(6)));
+        }
         self.dirty = true;
         window::allow();
         let id = id.to_string();
@@ -1872,6 +1894,17 @@ impl Shell {
     pub fn event(&mut self, e: Ev) {
         let k = self.monitor.scale;
         let at = |x: i32, y: i32| (x as f32 / k, y as f32 / k);
+        // What is dragged here by another program, and what was left to be pinned, is for the dock whatever else is up.
+        match e {
+            Ev::Carried(things) => return self.carry_begin(things),
+            Ev::Over(x, y) if !self.over_up() => return self.carry_over(at(x, y)),
+            Ev::Dropped(x, y) if !self.over_up() => return self.carry_drop(at(x, y)),
+            Ev::Over(..) => return crate::os::drag::say(Some(crate::base::drops::Allow::Nothing)),
+            Ev::Out | Ev::Dropped(..) => return self.carry_out(),
+            // Before the apps are known it waits: they are asked for when they come.
+            Ev::Pin if !self.apps.apps.is_empty() => return self.sys.asked(),
+            _ => {}
+        }
         if self.over_event(&e) {
             return;
         }
@@ -1886,9 +1919,18 @@ impl Shell {
                     self.planner.reflow();
                     self.dirty = true;
                     self.dock_let_go();
+                    self.pull_cancel();
                 }
             }
             Ev::Press(b, x, y) => {
+                // While something is dragged nothing is pressed: one that is still carried was lost on the way.
+                if self.dock.carry.as_ref().is_some_and(|c| !c.inside) {
+                    self.carry_out();
+                }
+                // As everywhere in Windows, the other button takes a drag back.
+                if b != Button::Left && self.drag_off() {
+                    return self.pointer(Some(at(x, y)));
+                }
                 self.pointer(Some(at(x, y)));
                 self.down = self.hot.clone();
                 self.dirty = true;
@@ -1900,6 +1942,7 @@ impl Shell {
                 if b == Button::Left {
                     match self.down.clone() {
                         Some(Id::Dock(app)) => self.dock_press(&app),
+                        Some(Id::Hit(k)) => self.pull_press(k),
                         Some(Id::Task(k)) => {
                             if let Some(r) = self.spots.iter().rev().find(|s| s.0 == Id::Task(k)).map(|s| s.1) {
                                 self.planner_press(k, at(x, y).1, r);
@@ -1916,7 +1959,7 @@ impl Shell {
                 let was = self.down.take();
                 win::let_go();
                 self.dirty = true;
-                if self.dock_drop() {
+                if self.pull_release() || self.dock_drop() {
                     // The hand may have left the dock with it, and nobody else says so.
                     return self.pointer(self.mouse);
                 }
@@ -2057,6 +2100,7 @@ impl Shell {
             }
             Ev::Quit => self.leave(),
             Ev::End => self.quit = true,
+            Ev::Carried(_) | Ev::Over(..) | Ev::Out | Ev::Dropped(..) | Ev::Pin => {}
         }
     }
     /// Something has moved under the pointer: see what is there now.
@@ -2082,6 +2126,9 @@ impl Shell {
             if matches!(self.down, Some(Id::Dock(_))) {
                 return self.dock_pull();
             }
+            if self.pulling() {
+                return;
+            }
             return self.drag();
         }
         let hot = self.under();
@@ -2101,13 +2148,7 @@ impl Shell {
                 self.settle();
             }
         }
-        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + 24.0 } else { 4.0 };
-        let near = self.open != Some(Panel::Start)
-            && at.is_some_and(|p| {
-                let (along, out) = self.dock_at.of(self.screen(), p);
-                let (mid, long) = self.dock_body();
-                out < deep && (along - mid).abs() < long.max(200.0) / 2.0 + 45.0
-            });
+        let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
         if near != self.near {
             self.near = near;
             self.swell();
@@ -2205,6 +2246,9 @@ impl Shell {
     fn key(&mut self, k: VIRTUAL_KEY) {
         // AltGr comes as Ctrl and Alt together, and makes letters.
         let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
+        if k == VK_ESCAPE && self.drag_off() {
+            return;
+        }
         if k == VK_ESCAPE && self.dock.deeds.is_some() {
             return self.deeds(None);
         }
@@ -2661,12 +2705,34 @@ impl Shell {
                 // Suave's pins; the first time, those of Windows are taken for them.
                 // While the list cannot be read, Windows' pins are shown and nothing is written.
                 let first = self.dock.pins.is_none() && c.own.is_none() && !c.unread;
+                let (fresh, seen) = (std::mem::take(&mut c.fresh), c.seen.take());
                 let mended = self.apps.unread && !c.unread;
                 self.dock.pins = self.dock.pins.take().filter(|_| !mended).or(c.own.take()).or_else(|| Some(c.pins.clone()).filter(|p| !p.is_empty() && !c.unread));
                 self.apps = c;
+                // A pin added a moment ago may not have been in the file yet when it was read.
+                for id in self.own_pins() {
+                    if !pins::has(&self.apps.gone, &id) {
+                        self.apps.adopt(&id);
+                    }
+                }
                 self.show_pins();
                 if let (true, false, Some(pins)) = (first, self.discreet, &self.dock.pins) {
                     apps::save_pins(pins);
+                }
+                // What has been pinned to the taskbar of Windows since it was last looked at joins ours, at the end. Out of habit
+                // many will still do it there.
+                if !self.discreet && !self.apps.unread {
+                    let own = self.own_pins();
+                    let new = fresh.iter().fold(own.clone(), |all, id| pins::pinned(&all, id, true));
+                    if new != own {
+                        fresh.iter().for_each(|id| self.apps.adopt(id));
+                        self.dock.pins = Some(new);
+                        self.show_pins();
+                        self.keep_pins();
+                    }
+                    if let Some(seen) = seen {
+                        apps::save_seen(&seen);
+                    }
                 }
                 self.look();
                 for id in self.apps.pins.clone() {
@@ -2677,7 +2743,11 @@ impl Shell {
                     self.keeping(Shell::find);
                     self.scroll.go(up.min(self.most_scroll()));
                 }
+                // What was asked for before all was known.
+                self.sys.asked();
             }
+            Msg::Asked(paths) => self.pin_asked(paths),
+            Msg::Openers(endings, found) => self.openers_found(&endings, found),
             Msg::Icon(id, p) => {
                 self.icons.insert(id, p.and_then(Kept::new));
             }

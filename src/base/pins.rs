@@ -38,6 +38,38 @@ pub fn pinned(pins: &[String], id: &str, on: bool) -> Vec<String> {
     all
 }
 
+/// `new` are pinned before the `at`th of the pins that are shown, or behind them all, in their order. One that was pinned moves there.
+pub fn inserted(pins: &[String], shown: &[String], new: &[String], at: usize) -> Vec<String> {
+    // Counted with those that are on their way, as the dock shows them; put before the first from there on that stays.
+    let before = shown.iter().filter(|s| has(pins, s)).skip(at).find(|s| !has(new, s));
+    let mut all: Vec<String> = pins.iter().filter(|p| !has(new, p)).cloned().collect();
+    let mut at = before.and_then(|b| all.iter().position(|a| same(a, b))).unwrap_or(all.len());
+    for n in new {
+        if !has(&all, n) {
+            all.insert(at, n.clone());
+            at += 1;
+        }
+    }
+    all
+}
+
+/// Which of the pins Windows has now it did not have when they were last looked at, by their places. None looked at yet: none are new,
+/// for those were there before Suave had its own list.
+pub fn newly(seen: Option<&[String]>, now: &[String]) -> Vec<usize> {
+    let Some(seen) = seen else { return vec![] };
+    (0..now.len()).filter(|k| !has(seen, &now[*k]) && !has(&now[..*k], &now[*k])).collect()
+}
+
+/// What is written down of Windows' pins: what is there now, and, if not all of it could be told just now, what was there before as
+/// well, or it would pass for new when it can be told again.
+pub fn seen(before: Option<&[String]>, mut now: Vec<String>, whole: bool) -> Vec<String> {
+    if !whole {
+        let kept: Vec<String> = before.into_iter().flatten().filter(|b| !has(&now, b)).cloned().collect();
+        now.extend(kept);
+    }
+    now
+}
+
 /// `moved` is put at place `to` of what is left of the row `shown` without it. Put among the pinned ones, or pinned already, it is
 /// pinned where it was put; behind them it only changes its place for now. Gives the new row and the new pins. Pins that are not in
 /// the row (apps that are gone for now) stay behind the pin they were behind.
@@ -84,6 +116,42 @@ mod tests {
         assert_eq!(pinned(&one, "B", true), one);
         assert_eq!(pinned(&one, "A", false), v(&["b"]));
         assert_eq!(pinned(&one, "c", false), one);
+    }
+    #[test]
+    fn what_is_dropped_is_pinned_where_it_was_dropped() {
+        let pins = v(&["a", "gone", "b", "c"]);
+        // What is shown: the pins that can be, and two that are only open.
+        let shown = v(&["a", "b", "c", "x", "y"]);
+        assert_eq!(inserted(&pins, &shown, &v(&["n"]), 0), v(&["n", "a", "gone", "b", "c"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["n", "m", "N"]), 2), v(&["a", "gone", "b", "n", "m", "c"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["n"]), 9), v(&["a", "gone", "b", "c", "n"]));
+        // One that is only open is pinned, one that is pinned already moves.
+        assert_eq!(inserted(&pins, &shown, &v(&["y"]), 1), v(&["a", "gone", "y", "b", "c"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["C"]), 0), v(&["C", "a", "gone", "b"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["a"]), 0), v(&["gone", "a", "b", "c"]));
+        // One that moves to the right is counted where it still stands.
+        assert_eq!(inserted(&pins, &shown, &v(&["a"]), 2), v(&["gone", "b", "a", "c"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["a"]), 3), v(&["gone", "b", "c", "a"]));
+        assert_eq!(inserted(&pins, &shown, &v(&["b"]), 1), v(&["a", "gone", "b", "c"]));
+        assert_eq!(inserted(&[], &[], &v(&["n"]), 3), v(&["n"]));
+    }
+    #[test]
+    fn only_what_windows_pins_from_now_on_is_new() {
+        let now = v(&["a", "b", "c"]);
+        assert_eq!(newly(None, &now), Vec::<usize>::new());
+        assert_eq!(newly(Some(&v(&["a", "b", "c"])), &now), Vec::<usize>::new());
+        assert_eq!(newly(Some(&v(&["B"])), &now), [0, 2]);
+        assert_eq!(newly(Some(&[]), &v(&["a", "A"])), [0]);
+        // Unpinned there and pinned again, it is new again.
+        assert_eq!(newly(Some(&v(&["a", "c"])), &now), [1]);
+    }
+    #[test]
+    fn what_cannot_be_told_for_a_moment_is_not_forgotten() {
+        let before = v(&["a", "b"]);
+        assert_eq!(seen(Some(&before), v(&["a"]), true), v(&["a"]));
+        assert_eq!(seen(Some(&before), v(&["c", "A"]), false), v(&["c", "A", "b"]));
+        assert_eq!(newly(Some(&seen(Some(&before), v(&["a"]), false)), &before), Vec::<usize>::new());
+        assert_eq!(seen(None, v(&["a"]), false), v(&["a"]));
     }
     #[test]
     fn a_pin_moves_among_the_pins() {

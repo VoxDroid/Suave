@@ -3,7 +3,7 @@ use crate::base::colour::{dominant, Colour};
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
+use crate::os::{apps, asked, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tray, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -42,6 +42,10 @@ pub enum Msg {
     Picked(pick::Picked),
     /// Whether this computer can hibernate.
     Hibernate(bool),
+    /// What `suave --pin` has left to be pinned.
+    Asked(Vec<String>),
+    /// The endings of files that are carried, and the apps from the Store that open all of them.
+    Openers(Vec<String>, Vec<String>),
 }
 
 /// The way back to the thread that draws.
@@ -213,6 +217,19 @@ impl Services {
     pub fn write_list(&self, text: String) {
         let n = WRITING.next();
         self.link.later("notes", move |_| WRITING.put(&list_file(), n, &text));
+    }
+    /// Look for what was left to be pinned. Never on a tour: nothing of it is written down.
+    pub fn asked(&self) {
+        if !self.discreet {
+            self.link.later("asked", |l| l.tell(Msg::Asked(asked::waiting())));
+        }
+    }
+    /// Which apps from the Store open files with these endings.
+    pub fn openers(&self, endings: Vec<String>) {
+        self.link.later("openers", move |l| {
+            let found = apps::openers(&endings);
+            l.tell(Msg::Openers(endings, found));
+        });
     }
     pub fn ask_hibernate(&self) {
         self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));
