@@ -2,6 +2,10 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.9
+
+- The processor no longer says 0 % for two seconds after Suave starts
+
 ## 0.3.8
 
 - **Islands that make way are gone completely**: the rings of the processor and the memory, the clock and the music no longer stay behind on

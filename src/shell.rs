@@ -896,7 +896,9 @@ impl Shell {
         if self.metered() && self.measure_at <= now + Duration::from_millis(20) {
             // After a long while out of sight the processors would be told of as they were all that time: that one only begins anew.
             let stale = now > self.measure_at + PULSE;
-            self.measure_at = now + if stale { PULSE / 4 } else { PULSE };
+            // The first look has nothing to compare with and says that the processor does nothing: the next one comes soon.
+            let first = self.used == [0; 2];
+            self.measure_at = now + if stale || first { PULSE / 4 } else { PULSE };
             let (cpu, memory) = self.meter.sample();
             // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
             let step = |v: f32| (v * 40.0).round() / 40.0;
