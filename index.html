@@ -4,22 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Suave, a liquid shell for Windows 11</title>
-<meta name="description" content="Suave takes the place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab on Windows 11. One program of 1.9 MB, free under the GPL.">
+<title>Suave: your whole Windows 11 desktop, in one fluid shape</title>
+<meta name="description" content="Suave replaces the Windows 11 taskbar, Start menu, quick settings, notifications and Alt+Tab with one fluid shape that takes its colour from your wallpaper. One file of 2.4 MB, free and open source.">
 <link rel="canonical" href="https://voxdroid.github.io/Suave/">
 <meta name="theme-color" content="#1c1210">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Suave">
 <meta property="og:url" content="https://voxdroid.github.io/Suave/">
-<meta property="og:title" content="Suave, a liquid shell for Windows 11">
-<meta property="og:description" content="Taskbar, Start, dock and desktops in one program of 1.9 MB.">
+<meta property="og:title" content="Suave: your whole desktop, in one fluid shape">
+<meta property="og:description" content="A new taskbar, Start and dock for Windows 11. Free and open source, one file of 2.4 MB.">
 <meta property="og:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Suave: the home panel flowing out of the bar over an evening in the dunes">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Suave, a liquid shell for Windows 11">
-<meta name="twitter:description" content="Taskbar, Start, dock and desktops in one program of 1.9 MB.">
+<meta name="twitter:title" content="Suave: your whole desktop, in one fluid shape">
+<meta name="twitter:description" content="A new taskbar, Start and dock for Windows 11. Free and open source, one file of 2.4 MB.">
 <meta name="twitter:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
@@ -35,7 +35,7 @@
   "applicationCategory": "DesktopEnhancementApplication",
   "operatingSystem": "Windows 11",
   "processorRequirements": "x64",
-  "softwareVersion": "0.2.0",
+  "softwareVersion": "0.3.6",
   "url": "https://voxdroid.github.io/Suave/",
   "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -156,7 +156,7 @@
   <svg class="slabshape onlyjs" id="slabshape" aria-hidden="true"><path class="shade s1"/><path class="shade s2"/><path class="shade s3"/><path class="body" fill-rule="evenodd"/></svg>
   <div class="slab" id="slab">
     <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><path class="tile" d="M0 33C0 11.9 11.9 0 33 0H67C88.1 0 100 11.9 100 33V67C100 88.1 88.1 100 67 100H33C11.9 100 0 88.1 0 67Z"/><use href="#i-mark"/></svg>Suave</h1>
-    <p class="lead">A liquid shell for Windows 11. It takes the place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab.</p>
+    <p class="lead">Your whole Windows 11 desktop, in one fluid shape. Suave replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab.</p>
     <div class="install">
       <p class="label" id="l-install">Paste this into PowerShell</p>
       <div class="cmd">
@@ -173,7 +173,7 @@
       </details>
     </div>
     <p class="needs">Windows 11 on x64, no administrator rights. It says what it will do and asks before it changes anything.
-      <strong>Version 0.2.0 is early:</strong> it is not signed, and it has been tested with one screen.</p>
+      Free and open source. <strong>Good to know:</strong> it is not signed yet, and it has been tested with one screen.</p>
     <p class="hint onlyjs">This page is built the same way. Choose the time in the bar, or press <kbd>/</kbd> to search.</p>
   </div>
 </section>
@@ -205,6 +205,37 @@
   </div>
 </section>
 
+<section class="block side" id="yours" data-title="Make it yours">
+  <div class="words">
+    <h2>Any side, any shape</h2>
+    <p>The bar is part of the frame, a straight strip, a floating piece or three islands. It stands at the top, bottom, left or right, and so does the dock.</p>
+    <p>Take the colour of your wallpaper or any other, dark or light, solid or clear glass, round or tight. Six looks are one click away, and yours can be saved.</p>
+    <div class="seg looks onlyjs" role="radiogroup" aria-label="Picture of a shape">
+      <button type="button" role="radio" aria-checked="true" data-look="islands">Islands</button>
+      <button type="button" role="radio" aria-checked="false" data-look="frame">Frame</button>
+      <button type="button" role="radio" aria-checked="false" data-look="floating">Floating</button>
+      <button type="button" role="radio" aria-checked="false" data-look="upright">Upright</button>
+    </div>
+  </div>
+  <div class="shots">
+    <figure>
+      <img id="look" src="img/look-islands.webp" width="1440" height="810" loading="lazy" decoding="async" alt="Suave with the bar as three islands of glass, and the home panel open">
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="music" data-title="Music in the bar">
+  <div class="split first">
+    <h2>Your music moves in the bar</h2>
+    <div>
+      <p>Whatever your computer plays, in eight ways: bars, a liquid along the edge, silk, an aurora, beads, a tide, dots and blocks. In the colour of your wallpaper, or in those of the song.</p>
+    </div>
+  </div>
+  <figure class="big">
+    <picture><source media="(max-width: 640px)" srcset="img/music-s.webp" width="740" height="464"><img src="img/music.webp" width="1490" height="262" loading="lazy" decoding="async" alt="The eight looks of the music beside the clock"></picture>
+  </figure>
+</section>
+
 <section class="block side" id="search" data-title="Search">
   <div class="words">
     <h2>Search from the edge</h2>
@@ -228,12 +259,16 @@
     <img src="img/home.webp" width="900" height="320" loading="lazy" decoding="async" alt="The home panel: cover, spectrum and controls of a song, and a month beside them">
   </figure>
   <div class="split">
-    <h2>Music, a month, a list and a timer</h2>
+    <h2>Your day, behind the clock</h2>
     <div>
-      <p>Choose the time in the bar. What plays is there with its cover and a spectrum, and the month beside it. Two more pages beside the music hold a to-do list you fill by typing, and a timer with a stopwatch.</p>
-      <p>What your computer plays also moves in the bar, beside the clock or as a liquid along the edge. A running timer counts there, and at its end rings at most three times.</p>
+      <p>Choose the time in the bar. What plays is there with its cover, and the month beside it. Choose a day, type <code class="k">dentist 15:00</code>, and you are reminded. Other calendars can be read along.</p>
+      <p>Two more pages hold a to-do list you fill by typing, and a timer with a stopwatch. A running timer counts in the bar, and at its end rings at most three times.</p>
     </div>
   </div>
+  <figure class="big later">
+    <img src="img/calendar.webp" width="900" height="320" loading="lazy" decoding="async" alt="A day with three events, a field to type a new one, and the month with dots under its days">
+    <figcaption>A day, chosen in the month. The song makes itself small below it.</figcaption>
+  </figure>
   <div class="pair">
     <figure>
       <img src="img/todo.webp" width="900" height="320" loading="lazy" decoding="async" alt="The home panel with a to-do list of four tasks">
@@ -249,7 +284,7 @@
 <section class="block side flip" id="docked" data-title="Dock">
   <div class="words">
     <h2>A dock that does what a taskbar does</h2>
-    <p>Rest on an app to see its windows live. Right click for its recent files, a new window, pin or close. Pull icons to another place.</p>
+    <p>Rest on an app to see its windows live. Right click for its recent files, a new window, pin or close. Pull icons to another place, drag programs, folders, files and links in, or drop a file on an app to open it.</p>
     <p>The pins are Suave&#8217;s own, taken from those of Windows the first time. An app that flashes for attention is marked on its icon.</p>
     <p>Once Suave is installed, the icons of the notification area stand in the bar, the others behind a small arrow, with the clicks and menus of their own programs.</p>
   </div>
@@ -275,25 +310,6 @@
       <p><span class="k"><kbd>Win</kbd>+<kbd>Tab</kbd></span>, or a right click on the dots in the bar. Go to one, pull a window to another, close one, add or remove a desktop.</p>
       <p>Between desktops the windows glide while the wallpaper and the bar stand still. This uses calls that Windows does not document; if a new Windows changes them, Suave leaves the change to Windows. All desktops and the gliding both need Windows 11 24H2 or later.</p>
     </div>
-  </div>
-</section>
-
-<section class="block side" id="yours" data-title="Make it yours">
-  <div class="words">
-    <h2>Make it yours</h2>
-    <p>Behind the gear: any colour or the one of your wallpaper, dark or light, solid or clear glass, round or tight corners, what stands in the bar, the dock and the search.</p>
-    <p>Four looks are one click away, and yours can be saved.</p>
-    <div class="seg looks onlyjs" role="radiogroup" aria-label="Picture of a look">
-      <button type="button" role="radio" aria-checked="true" data-look="suave">Suave</button>
-      <button type="button" role="radio" aria-checked="false" data-look="glass">Glass</button>
-      <button type="button" role="radio" aria-checked="false" data-look="ink">Ink</button>
-      <button type="button" role="radio" aria-checked="false" data-look="bloom">Bloom</button>
-    </div>
-  </div>
-  <div class="shots">
-    <figure>
-      <img id="look" src="img/look-suave.webp" width="960" height="800" loading="lazy" decoding="async" alt="The settings of Suave, page Look, in the look called Suave">
-    </figure>
   </div>
 </section>
 
@@ -325,13 +341,13 @@
 <section class="block light" id="light" data-title="Light">
   <div class="head">
     <h2>Light</h2>
-    <p>Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 &#215; 1080 at 180 Hz. One computer and one screen: yours will differ. No browser engine, no service, no account.</p>
+    <p>Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 &#215; 1080 at 180 Hz. One computer and one screen: yours will differ. No browser engine, no service, no account. <a href="https://github.com/VoxDroid/Suave/blob/main/docs/performance.md">What was measured, and with which version</a>.</p>
   </div>
   <dl class="numbers">
-    <div class="n1"><dt>1.9 MB</dt><dd>The program, one file.</dd></div>
+    <div class="n1"><dt>2.4 MB</dt><dd>The program, one file.</dd></div>
     <div class="n2"><dt>4 MB</dt><dd>Memory in use at rest. 10 to 20 MB while music plays, up to 100 MB with everything open.</dd></div>
     <div class="n3"><dt>0.1 %</dt><dd>About this much of one processor core while nothing happens, most of it a thread of the graphics driver.</dd></div>
-    <div class="n4"><dt>1 %</dt><dd>A little over this much of one core while music plays in the bar, with the listening.</dd></div>
+    <div class="n4"><dt>1 %</dt><dd>About this much of one core while music plays in the bar. Silk takes 2.5 %, and the liquid, which is painted, about 13 %.</dd></div>
     <div class="n5"><dt>180</dt><dd>Pictures a second while things move on that screen. The work for one takes 1 to 3 of the 5.6 ms there are.</dd></div>
     <div class="n6"><dt>60 to 80 MB</dt><dd>Memory reserved, most of it by the graphics driver.</dd></div>
     <div class="n7"><dt>1 MB</dt><dd>The guard that watches.</dd></div>
@@ -354,7 +370,7 @@
   <div class="net">
     <h3>What goes over the network</h3>
     <p>By itself Suave sends nothing. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.</p>
-    <p>The to-do list is a small file, <code>todo.txt</code>, beside the settings in <code>%LOCALAPPDATA%\Suave</code>. There is no account.</p>
+    <p>A calendar you add by its address is fetched from there, at most once an hour. The to-do list and your events are small files, <code>todo.txt</code> and <code>agenda.txt</code>, beside the settings in <code>%LOCALAPPDATA%\Suave</code>. There is no account.</p>
     <p>An update is fetched over https from GitHub and compared with the SHA-256 of its release. Suave is not signed, so this trusts whoever can publish a release.</p>
   </div>
 </section>
@@ -400,7 +416,7 @@
 <section class="block next" id="next" data-title="What comes next">
   <h2>What comes next</h2>
   <p class="large">Not there yet: more than one screen, tiling, the tasks that programs put into their taskbar list, and names for screen readers.</p>
-  <p>Coming next: the bar on other sides, other shapes, widgets, a calendar you can work with, and dragging apps into the dock.</p>
+  <p>Coming next: more things for the bar, other languages, and window buttons that match Suave. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
 </section>
 
 </main>

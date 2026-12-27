@@ -274,6 +274,8 @@ main:focus,main>section:focus{outline:none}
 .head{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px 56px;align-items:end;margin-bottom:40px}
 .head p{margin:0;font-size:19px}
 .split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px 56px;margin-top:44px}
+.split.first{margin-top:0;margin-bottom:32px}
+.big.later{margin-top:44px}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 28px;margin-top:44px;align-items:start}
 .pair.uneven{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
 .pair.uneven figure:last-child{margin-top:90px}

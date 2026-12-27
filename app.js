@@ -888,7 +888,7 @@
         o.tabIndex = o === b ? 0 : -1;
       });
       look.src = `img/look-${b.dataset.look}.webp`;
-      look.alt = `The settings of Suave, page Look, in the look called ${b.textContent}`;
+      look.alt = `Suave in the shape called ${b.textContent}`;
     });
   });
 
