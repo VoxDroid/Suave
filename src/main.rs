@@ -85,6 +85,10 @@ fn main() {
     if args.first().is_some_and(|a| a == taskbar::GUARD) {
         return taskbar::guard(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "--relay") {
+        // Before it would belong to a console, for it has to outlive that.
+        return relay::helper(&args[1..], setup::runs);
+    }
     // Started from a console, we want to be heard there. Access is denied to those who have one already.
     let heard = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.map_or_else(|e| e.code() == E_ACCESSDENIED, |_| true);
     let done = |r: std::result::Result<(), String>| {
@@ -102,7 +106,6 @@ fn main() {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h" | "/?") => return println!("{HELP}{}", if cfg!(feature = "tour") { TOUR } else { "" }),
         Some("--update") => std::process::exit(os::update::command()),
-        Some("--relay") => return relay::helper(&args[1..], setup::runs),
         #[cfg(feature = "tour")]
         Some("--relay-look") => return relay::look(&args[1..]),
         #[cfg(feature = "tour")]

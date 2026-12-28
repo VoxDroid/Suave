@@ -421,6 +421,8 @@ pub struct Shell {
     handed: bool,
     /// We are that newer version, since then.
     heir: Option<(crate::relay::Heir, Instant)>,
+    /// Whether the apps and the wallpaper are known.
+    told: (bool, bool),
     pub page: Page,
     pub page_was: Page,
     pub page_in: Spring,
@@ -697,6 +699,7 @@ impl Shell {
             bar_in: Spring::unit(0.0, 13.0),
             handed: false,
             heir,
+            told: (false, false),
             page: Page::Main,
             page_was: Page::Main,
             page_in: Spring::unit(1.0, 20.0),
@@ -847,6 +850,9 @@ impl Shell {
         s.choose_glass();
         s.glass.set(s.glass.goal);
         s.look();
+        if s.heir.is_some() {
+            s.side.set(s.side.goal);
+        }
         s.items_begin();
         win::show(show, true);
         win::show(input, true);
@@ -957,7 +963,9 @@ impl Shell {
         }
         if self.recheck.is_some_and(|t| t <= now) {
             self.recheck = None;
-            if self.whole.on && self.patient > 0 && os::room(self.monitor.id).is_some_and(taskbar::in_the_way) {
+            // What we keep ourselves does not count, for with that every hidden taskbar would look as if it had room.
+            let others = os::room(self.monitor.id).map(|a| [self.strips[0], self.strips_dock[0]].into_iter().fold(a, |a, (side, px)| without(a, (side, -px))));
+            if self.whole.on && self.patient > 0 && others.is_some_and(taskbar::in_the_way) {
                 // Explorer is slow today. Measured now, its old bar would count as somebody else's.
                 self.patient -= 1;
                 self.recheck = Some(now + Duration::from_millis(500));
@@ -2481,7 +2489,7 @@ impl Shell {
     }
     /// Let the frame flow out of the picture, then end.
     fn leave(&mut self) {
-        if self.handed {
+        if self.handed && crate::relay::under_way() {
             // Somebody stands in for us already, and nothing is to move under that.
             self.quit = true;
         } else if self.leaving.is_none() {
@@ -2514,13 +2522,24 @@ impl Shell {
             (long / 2.0 - self.island_w / 2.0 - 8.0, long / 2.0 + self.island_w / 2.0 + 8.0)
         };
         let (mid, wide) = self.dock_body();
-        let dock = self.dock_at.rect(screen, mid - wide / 2.0 - 30.0, wide + 60.0, 0.0, self.dock_lift_goal() + self.dock_h() + 6.0);
+        // On the bar's side it begins where the bar ends.
+        let from_edge = if self.stacked() { self.bar_goal() + 2.0 } else { 0.0 };
+        let dock = self.dock_at.rect(screen, mid - wide / 2.0 - 30.0, wide + 60.0, from_edge, self.dock_lift_goal() + self.dock_h() + 6.0 - from_edge);
+        // The frame at the other sides, with its round corners.
+        let frame = if self.style.bar == crate::prefs::BarShape::Frame { self.side.goal } else { 0.0 };
+        let more = [bar.ends().0, bar.ends().1, bar.across()]
+            .into_iter()
+            .filter(|_| frame > 0.5 && !self.hidden)
+            .filter_map(|side| px(side.rect(screen, 0.0, side.length(screen), 0.0, frame + 34.0 * self.prefs.round)))
+            .collect();
         let room = [self.strips[0], self.strips_dock[0]].into_iter().filter(|s| s.1 > 0).collect();
         let t = self.theme;
         let parts = crate::relay::Parts {
-            bar: px(bar.rect(screen, 0.0, long, 0.0, self.bar_goal() + 2.0)),
+            // Out of the way of a film there is nothing to be seen of us.
+            bar: if self.hidden { None } else { px(bar.rect(screen, 0.0, long, 0.0, self.bar_goal() + 2.0)) },
             pill: px(bar.rect(screen, from, to - from, self.lift(), self.prefs.bar_height)),
-            dock: if self.dock_d.goal > 0.0 { px(dock) } else { None },
+            dock: if self.dock_d.goal > 0.0 && !self.hidden { px(dock) } else { None },
+            more,
             room,
             body: t.body.alpha(1.0),
             text: t.text,
@@ -2533,7 +2552,9 @@ impl Shell {
     pub fn arrive(&mut self) {
         let Some((_, since)) = &self.heir else { return };
         let icons = !self.slots.is_empty() && self.slots.iter().all(|s| self.icons.contains_key(&s.id));
-        if since.elapsed() > Duration::from_millis(1500) || since.elapsed() > Duration::from_millis(300) && icons && !self.dock_d.moving() && !self.dirty {
+        if since.elapsed() > Duration::from_millis(1500)
+            || since.elapsed() > Duration::from_millis(300) && icons && self.told == (true, true) && !self.dock_d.moving() && !self.tint.moving() && !self.dirty
+        {
             if let Some((heir, _)) = self.heir.take() {
                 heir.seen();
             }
@@ -3063,6 +3084,7 @@ impl Shell {
                 return;
             }
             Msg::Apps(mut c) => {
+                self.told.0 = true;
                 // Suave's pins; the first time, those of Windows are taken for them.
                 // While the list cannot be read, Windows' pins are shown and nothing is written.
                 let first = self.dock.pins.is_none() && c.own.is_none() && !c.unread;
@@ -3225,6 +3247,7 @@ impl Shell {
                 self.settle();
             }
             Msg::Paper(name, c) => {
+                self.told.1 = true;
                 self.paper = name;
                 let (h, s) = c.map_or((self.hue, 0.25), |c| (hue(c), 1.0));
                 if (h - self.hue).abs() > 0.5 || s != self.strength {
@@ -3346,7 +3369,8 @@ impl Shell {
         self.diary_close();
         self.sys.listen(false);
         self.items_end();
-        if self.handed {
+        // Not where whoever asked for it has never come: then everything is given back as always.
+        if self.handed && crate::relay::under_way() {
             self.end_handed();
             return;
         }

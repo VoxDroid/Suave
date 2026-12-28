@@ -39,6 +39,8 @@ pub struct Parts {
     /// The middle of the bar, where the time is.
     pub pill: Option<Area>,
     pub dock: Option<Area>,
+    /// The frame along the other sides.
+    pub more: Vec<Area>,
     /// The room it has at the edges: which side, and how many pixels.
     pub room: Vec<(Side, i32)>,
     pub body: Colour,
@@ -53,6 +55,9 @@ impl Parts {
             if let Some((x, y, w, h)) = area {
                 out += &format!("{name} {x} {y} {w} {h}\n");
             }
+        }
+        for (x, y, w, h) in &self.more {
+            out += &format!("edge {x} {y} {w} {h}\n");
         }
         for (side, px) in &self.room {
             out += &format!("room {} {px}\n", Side::ALL.iter().position(|s| s == side).unwrap_or(0));
@@ -76,6 +81,7 @@ impl Parts {
                 "bar" => p.bar = area(),
                 "pill" => p.pill = area(),
                 "dock" => p.dock = area(),
+                "edge" => p.more.extend(area()),
                 "room" => {
                     if let [side @ 0..=3, px @ 1..=2000] = n[..] {
                         p.room.push((Side::ALL[side as usize], px));
@@ -89,6 +95,7 @@ impl Parts {
             }
         }
         p.room.truncate(4);
+        p.more.truncate(4);
         p
     }
 }
@@ -182,13 +189,14 @@ impl Relay {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        parts.bar?;
         let name = format!("Local\\Suave.relay.{}", std::process::id());
         let event = |what: &str| unsafe { CreateEventW(None, true, false, &HSTRING::from(format!("{name}.{what}"))) }.ok();
         let events = Events { room: event("room")?, seen: event("seen")? };
         // Should we fall over from here on, nobody would give anything back.
         let me = std::env::current_exe().ok()?;
-        taskbar::start(&me, &format!("--relay {}", std::process::id()))?;
+        let mut old = 0;
+        unsafe { GetWindowThreadProcessId(ears, Some(&mut old)) };
+        taskbar::start(&me, &format!("--relay {} {old}", std::process::id()))?;
         std::env::set_var(ENV, &name);
         let done = Arc::new(AtomicBool::new(false));
         let (ready, up) = std::sync::mpsc::channel();
@@ -242,7 +250,10 @@ fn stand_in(p: Parts, ears: isize, events: Events, over: &AtomicBool, ready: &st
     unsafe {
         let _ = windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    let mut all: Vec<Picture> = [p.bar, p.dock].into_iter().flatten().filter_map(Picture::of).collect();
+    // The bar last, for it says what is going on and nothing may lie over that.
+    let areas = p.more.iter().copied().chain(p.dock).map(|a| (a, false)).chain(p.bar.map(|a| (a, true)));
+    let mut all: Vec<(Picture, bool)> = areas.filter_map(|(a, words)| Some((Picture::of(a)?, words))).collect();
+    let still = !os::wishes().motion;
     let begun = Instant::now();
     let (mut told, mut room, mut left, mut ending) = (false, vec![], false, None);
     loop {
@@ -265,10 +276,11 @@ fn stand_in(p: Parts, ears: isize, events: Events, over: &AtomicBool, ready: &st
         if ending.is_none() && (is(events.seen) || over.load(SeqCst) || begun.elapsed() > MOST) {
             ending = Some(Instant::now());
         }
-        let away = ending.map_or(0.0, |e: Instant| e.elapsed().as_secs_f32() / 0.28);
+        let away = ending.map_or(0.0, |e: Instant| if still { 1.0 } else { e.elapsed().as_secs_f32() / 0.28 });
+        let t = if still { 1.0 } else { t };
         let seen = 1.0 - smooth(away);
-        for (n, picture) in all.iter_mut().enumerate() {
-            picture.show(n == 0, &p, t, seen);
+        for (picture, words) in &mut all {
+            picture.show(*words, &p, t, seen);
         }
         if !told {
             told = true;
@@ -347,6 +359,8 @@ impl Picture {
                 self.shown = true;
                 let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
             }
+            // The new one opens its windows above all others as well, and is not to be seen before it is whole.
+            let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER);
         }
     }
     /// A capsule in the colour of the bar where the time was, three beads that light up in turn, and one word.
@@ -443,13 +457,20 @@ unsafe extern "system" fn quiet(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
 
 // ---------------------------------------------------------------- the helper
 
-/// `--relay <process>`: wait for the end of an installer. If nobody has taken over by then, Windows gets back what is its own.
+/// `--relay <installer> <old one>`: wait for the end of an installer. If nobody has taken over by then, Windows gets back what is its own.
 pub fn helper(args: &[String], there: impl Fn() -> bool) {
     let Some(pid) = args.first().and_then(|a| a.parse::<u32>().ok()) else { return };
     unsafe {
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            // Held from the start, or its number could be somebody else's by then.
+            let old = args.get(1).and_then(|a| a.parse().ok()).and_then(|o| OpenProcess(PROCESS_SYNCHRONIZE, false, o).ok());
             WaitForSingleObject(p, INFINITE);
             let _ = CloseHandle(p);
+            if let Some(old) = old {
+                // One that is just leaving is not one that takes over.
+                WaitForSingleObject(old, 5000);
+                let _ = CloseHandle(old);
+            }
         }
     }
     let begun = Instant::now();
@@ -495,6 +516,7 @@ mod tests {
             bar: Some((0, 0, 1920, 54)),
             pill: Some((-20, 4, 300, 44)),
             dock: None,
+            more: vec![(0, 54, 44, 1000), (1876, 54, 44, 1000)],
             room: vec![(Side::Top, 54), (Side::Left, 90)],
             body: c(28, 18, 16),
             text: c(244, 234, 232),

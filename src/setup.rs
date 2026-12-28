@@ -523,6 +523,10 @@ pub fn runs() -> bool {
     !owners(EARS).is_empty()
 }
 fn relay() -> Option<Relay> {
+    if with_rights() {
+        // The new one is started by Explorer then, and hears nothing from us.
+        return None;
+    }
     let ears = unsafe { FindWindowExW(None, None, EARS, None) }.ok()?;
     Relay::begin(ears.0 as isize)
 }

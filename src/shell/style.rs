@@ -55,7 +55,8 @@ pub fn aside(prefs: &Prefs) -> f32 {
         return 0.0;
     }
     let air = match dock_form(prefs) {
-        Form::Floating => 2.0 * prefs.dock_gap,
+        // While there is a frame it floats that much further in.
+        Form::Floating => prefs.dock_gap + prefs.dock_gap.max(if prefs.bar_shape == BarShape::Frame { prefs.frame } else { 0.0 }),
         // Out of the frame, which goes where a window fills the screen: then as much air is left as it was thick.
         _ if prefs.bar_shape == BarShape::Straight => 0.0,
         _ => prefs.frame,
