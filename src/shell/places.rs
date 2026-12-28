@@ -1,6 +1,6 @@
 //! Where everything stands: at which side the bar and the dock are, the boxes of what grows out of them, and the way from one side to
 //! another. Views draw in these boxes and clicks are taken there. What is in a panel is upright wherever it is; only its place moves.
-use super::style::Form;
+use super::style::{self, Form};
 use super::*;
 use crate::base::side::{Screen as Size, Side};
 
@@ -248,7 +248,7 @@ impl Shell {
 
     /// Room for the bar at its side, asked for anew: the newest wish counts, so windows move once.
     pub(super) fn take_edge(&mut self) {
-        self.kept = self.dock_keeps();
+        self.kept = style::keeps(&self.prefs);
         if self.room {
             let (x, y, w, h) = self.stage;
             let part = Screen { x, y, w, h, ..self.monitor.clone() };

@@ -33,6 +33,27 @@ pub fn dock_form(prefs: &Prefs) -> Form {
         form_of(prefs.dock_shape, prefs.bar_shape)
     }
 }
+/// How deep a dock with icons of this size is.
+pub(super) fn deep_with(prefs: &Prefs, icon: f32) -> f32 {
+    icon + 22.0 + 2.0 * (prefs.dock_air - DOCK_AIR.1)
+}
+/// What a dock that is always there on the bar's side takes beyond the bar: itself, its gap to the bar, and as much between
+/// it and a window. It is counted with the icons as they were chosen, not as they are: they shrink in a full dock, and
+/// windows are not to move as apps come and go.
+pub fn keeps(prefs: &Prefs) -> f32 {
+    let bar = prefs.bar_side.side();
+    if prefs.dock == Dock::Always && prefs.dock_side.side(bar) == bar {
+        deep_with(prefs, prefs.icons) + 2.0 * prefs.dock_gap
+    } else {
+        0.0
+    }
+}
+/// What windows leave the bar's side: the bar's height, the air under it where it floats, and as much above, so that a window
+/// that fills the screen does not touch what floats. A dock that is kept clear there takes the place of that air.
+pub fn room(prefs: &Prefs, bar: BarShape) -> f32 {
+    let air = if bar.floats() { prefs.frame } else { 0.0 };
+    air + prefs.bar_height + air.max(keeps(prefs))
+}
 
 /// From the middle piece's words to its ends, the air between pieces, and how far one goes past the edge to be gone.
 const PAD: f32 = 10.0;
@@ -108,20 +129,9 @@ impl Shell {
         let air = if self.style.bar.floats() { self.prefs.frame } else { 0.0 };
         air + self.prefs.bar_height
     }
-    /// And with the air below it, as much as above, so that a window that fills the screen does not touch what floats. A dock
-    /// that is always there on the bar's side is kept clear as well.
+    /// And all of that is asked of Windows.
     pub fn room_goal(&self) -> f32 {
-        let air = if self.style.bar.floats() { self.prefs.frame } else { 0.0 };
-        self.bar_goal() + air.max(self.dock_keeps())
-    }
-    /// What such a dock takes beyond the bar: itself, its gap to the bar, and as much between it and a window.
-    pub fn dock_keeps(&self) -> f32 {
-        let (bar, dock) = self.wanted_sides();
-        if bar == dock && self.prefs.dock == Dock::Always {
-            self.dock_h() + 2.0 * self.prefs.dock_gap
-        } else {
-            0.0
-        }
+        room(&self.prefs, self.style.bar)
     }
     /// How thick the frame is at this side of the screen, as far as there is one.
     pub fn edge_of(&self, side: Side) -> f32 {
@@ -242,10 +252,21 @@ impl Shell {
             _ => dd.max(self.dock_h() * (sd / 20.0).min(1.0)),
         }
     }
-    /// What the dock stands on: the frame at its side, or the bar where that is its side too.
+    /// How far in the bar reaches as it is now: less than its height while it comes in or goes out, and while it sinks to go to
+    /// another side or to change its shape.
+    fn bar_now(&self) -> f32 {
+        let (flow, rise) = (smooth(self.bar_in.x), smooth(self.rise.x));
+        if self.style.bar.floats() {
+            (self.bar() - (1.0 - flow * rise) * (self.bar() + PAST)).max(0.0)
+        } else {
+            lerp(self.side.x, self.bar(), rise) * flow
+        }
+    }
+    /// What the dock stands on: the frame at its side, or the bar where that is its side too. It rides on the bar while that
+    /// moves, so that it is never left in the air.
     fn under_dock(&self) -> f32 {
         if self.stacked() {
-            self.bar()
+            self.bar_now()
         } else {
             self.edge_of(self.dock_at)
         }

@@ -624,9 +624,10 @@ impl Shell {
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
         let bar_at = prefs.bar_side.side();
         let dock_at = prefs.dock_side.side(bar_at);
-        let lift = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
-        // With as much air below what floats as above it.
-        let px_bar = ((prefs.bar_height + 2.0 * lift) * monitor.scale) as i32;
+        // With as much air below what floats as above it. A dock that is kept clear on the bar's side is in it from the start,
+        // so that windows move once.
+        let px_bar = (style::room(&prefs, prefs.bar_shape) * monitor.scale) as i32;
+        let kept = style::keeps(&prefs);
         let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
@@ -646,7 +647,7 @@ impl Shell {
             rise: Spring::unit(1.0, speed::SHAPE),
             reopen: None,
             retake: false,
-            kept: 0.0,
+            kept,
             strips: [(bar_at, px_bar); 2],
             sys: Services::start(link, whole, discreet),
             quit: false,
@@ -1355,7 +1356,7 @@ impl Shell {
         wish.min((room / n - self.dock_space()).floor()).max(16.0)
     }
     pub fn dock_h(&self) -> f32 {
-        self.icon() + 22.0 + 2.0 * self.dock_air()
+        style::deep_with(&self.prefs, self.icon())
     }
     pub fn dock_room(&self) -> f32 {
         let space = self.dock_space();
@@ -1494,7 +1495,7 @@ impl Shell {
         // One that stands on the bar, or is going to, is away while either of them moves.
         let low = low || (dock_to == bar_to) != self.stacked() || self.stacked() && self.has_to_leave();
         // The room for windows holds such a dock too. Where the sides are still to change, it is asked for on arrival.
-        if self.dock_keeps() != self.kept && (self.bar_at, self.dock_at) == (bar_to, dock_to) {
+        if style::keeps(&self.prefs) != self.kept && (self.bar_at, self.dock_at) == (bar_to, dock_to) {
             self.retake = true;
         }
         // The overview has the whole opening to itself, inside a whole frame.

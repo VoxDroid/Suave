@@ -98,7 +98,8 @@ lie over it, and comes back after. With *On touch*, rest the pointer for a momen
 stands.
 
 With *Always*, the dock can lie over a window: it keeps no room for itself. At the bar's side it does: maximised windows
-leave both the bar and the dock free.
+leave both the bar and the dock free. The room is that of the dock with icons of the chosen size, so that windows do not move
+as apps come and go.
 
 ## Calendar
 

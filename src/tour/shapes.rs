@@ -2,6 +2,7 @@
 //! small screen and beside a maximised window.
 use super::*;
 use crate::base::drops::Kind;
+use crate::liquid::{Bar, Tray};
 use crate::prefs::{BarShape, DockShape};
 use crate::shell::style::Form;
 
@@ -558,6 +559,24 @@ fn dock_box(s: &Shell) -> Rect {
 fn from_side(s: &Shell, r: Rect) -> f32 {
     s.bar_at.of(s.screen(), r.middle()).1 - s.bar_at.turn(r.w, r.h).1 / 2.0
 }
+/// A dock that stands on the bar is no further from what is drawn of the bar than its gap, also while that moves.
+fn on_its_face(s: &Shell) -> bool {
+    let a = s.around();
+    let Tray::Piece(dock) = a.apart.dock else { return true };
+    if !s.stacked() || dock.deep < 1.0 {
+        return true;
+    }
+    let face = match &a.apart.bar {
+        Bar::One(p) => p.out + p.deep,
+        Bar::Isles(all) => all.iter().map(|p| p.out + p.deep).fold(0.0, f32::max),
+        _ => a.thick,
+    };
+    let air = dock.out - face.max(0.0);
+    if air > s.prefs.dock_gap + 0.5 {
+        println!("the dock hangs {air} from a bar that reaches {face}");
+    }
+    air <= s.prefs.dock_gap + 0.5
+}
 /// Is the dock out, on the bar with its gap between, and on the screen?
 fn on_the_bar(s: &mut Shell) -> bool {
     let b = dock_box(s);
@@ -595,6 +614,7 @@ macro_rules! both {
             Now(|s| chosen(s, $change)),
             Wait(100),
             Shot(concat!("t-", $name, "-0-on-the-way")),
+            Check(concat!($name, ": on the way the dock is not left in the air"), |s| on_its_face(s)),
             Until(formed),
             Now(|s| s.event(Ev::Leave)),
             Wait(1000),
@@ -740,9 +760,17 @@ macro_rules! handled {
                 let gap = s.prefs.dock_gap;
                 (s.room_goal() - s.bar_goal() - s.dock_h() - 2.0 * gap).abs() < 0.5
             }),
+            Check(concat!($name, ": and the room stays while the icons shrink in a full dock"), |s| {
+                let (kept, size, h) = (s.room_goal(), s.icon(), s.g.h);
+                let w = s.g.w;
+                (s.g.w, s.g.h) = (340.0, 340.0);
+                let still = s.icon() < size && s.room_goal() == kept;
+                (s.g.w, s.g.h) = (w, h);
+                still
+            }),
             Now(|s| chosen(s, |p| p.dock = Default::default())),
             Wait(600),
-            Check(concat!($name, ": and no other"), |s| s.dock_keeps() == 0.0),
+            Check(concat!($name, ": and no other"), |s| crate::shell::style::keeps(&s.prefs) == 0.0),
             // A notification and the name of a song come out of the bar where the dock stands.
             Music(true),
             Wait(300),
@@ -868,6 +896,18 @@ fn together() -> Vec<Do> {
     all.extend(both!("top-floating", |p| at_side(p, Place::Top, BarShape::Floating)));
     all.extend(both!("top-islands", |p| at_side(p, Place::Top, BarShape::Islands)));
     all.extend(handled!("handled-bottom", |p| at_side(p, Place::Bottom, BarShape::Frame)));
+    // As at the start and the end: the bar comes in and goes out with the dock on it.
+    all.extend(vec![
+        Now(|s| chosen(s, |p| p.dock = crate::prefs::Dock::Always)),
+        Wait(900),
+        Now(|s| s.bar_in.go(0.0)),
+        Wait(100),
+        Shot("t-going-out"),
+        Check("a bar that goes out takes the dock along", |s| s.bar_in.x < 1.0 && s.dock_d.x > 0.0 && on_its_face(s)),
+        Now(|s| s.bar_in.go(1.0)),
+        Wait(900),
+        Now(|s| chosen(s, |p| p.dock = Default::default())),
+    ]);
     all.extend(closed());
     all
 }
