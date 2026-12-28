@@ -542,7 +542,9 @@ pub fn guard(args: &[String]) {
             if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
                 // Said goodbye. Should a window have been too busy to take its buttons back, there is still somebody to give them.
                 unsafe { WaitForSingleObject(**p, 10_000) };
-                super::dress::sweep(false, Duration::from_secs(60));
+                if !crate::relay::under_way() {
+                    super::dress::sweep(false, Duration::from_secs(60));
+                }
                 return;
             }
             let mut code = 0;

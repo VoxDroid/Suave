@@ -102,6 +102,14 @@ impl Shell {
             self.windows_now();
         }
     }
+    /// Somebody takes over in a moment: only what is in our own hands is let go. What was changed in Windows stays, and the notes of how
+    /// it was as well.
+    pub fn end_handed(&mut self) {
+        if self.whole.on {
+            keys::take(Take::default(), std::sync::Arc::new(|_| {}));
+            tray::stop();
+        }
+    }
     pub fn end_whole(&mut self) {
         if self.whole.on {
             keys::take(Take::default(), std::sync::Arc::new(|_| {}));

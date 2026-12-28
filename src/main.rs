@@ -14,6 +14,7 @@ mod newer;
 mod os;
 mod planner;
 mod prefs;
+mod relay;
 mod row;
 mod settings;
 mod setup;
@@ -101,6 +102,9 @@ fn main() {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h" | "/?") => return println!("{HELP}{}", if cfg!(feature = "tour") { TOUR } else { "" }),
         Some("--update") => std::process::exit(os::update::command()),
+        Some("--relay") => return relay::helper(&args[1..], setup::runs),
+        #[cfg(feature = "tour")]
+        Some("--relay-look") => return relay::look(&args[1..]),
         #[cfg(feature = "tour")]
         Some("--beads") => return beads::trial(&args[1..]),
         // Before anything that starts a shell: whatever this is given, nothing is started by it.
@@ -189,6 +193,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         if let Some(t) = &mut tour {
             t.step(&mut s);
         }
+        s.arrive();
         let heard = woke.elapsed();
         if s.quit {
             break;

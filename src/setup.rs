@@ -9,6 +9,7 @@
 //! Windows does neither in safe mode.
 use crate::os::{self, reg, taskbar, verbs};
 use crate::prefs::Prefs;
+use crate::relay::Relay;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,8 @@ struct Places {
     /// The classes of the user, where the line in Explorer's menu goes, and whether it is wanted.
     classes: String,
     menu: bool,
+    /// Something that stands in for the one that runs, while another takes its place.
+    relay: fn() -> Option<Relay>,
     stop: fn(&Path) -> Result<(), String>,
     start: fn(&Path) -> Result<(), String>,
     /// Gives back everything that Suave took from Windows while it ran.
@@ -70,6 +73,7 @@ impl Places {
             task: Some(NAME.into()),
             classes: verbs::CLASSES.into(),
             menu: Prefs::load().explorer,
+            relay,
             stop,
             start,
             restore: give_back,
@@ -227,7 +231,8 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
             return Err(format!("Suave could not be copied to {}: {e}", p.exe.display()));
         }
     }
-    // Only now, with everything at hand, is there a moment without it.
+    // Only now, with everything at hand, is there a moment without it. Nobody is to see that.
+    let relay = if was_there && moving { (p.relay)() } else { None };
     if let Err(e) = (p.stop)(&p.exe) {
         tidy(p, was_there);
         return Err(e);
@@ -257,6 +262,7 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     if std::fs::remove_file(&old).is_err() && old.exists() {
         move_out(&old, [Some(std::env::temp_dir()), p.exe.parent().and_then(Path::parent).map(Path::to_owned)].into_iter().flatten());
     }
+    relay.map(Relay::finish);
     say("  Suave is ready.");
     Ok(())
 }
@@ -505,6 +511,21 @@ fn running(folder: &Path) -> Vec<u32> {
     }
     all
 }
+/// What one that is gone has left on Windows. Not while another takes over: that one goes on with it.
+fn tidy_windows() {
+    if !crate::relay::under_way() {
+        os::snap::away(false);
+        os::dress::sweep(false, Duration::from_secs(3));
+    }
+}
+/// Is there a Suave that runs?
+pub fn runs() -> bool {
+    !owners(EARS).is_empty()
+}
+fn relay() -> Option<Relay> {
+    let ears = unsafe { FindWindowExW(None, None, EARS, None) }.ok()?;
+    Relay::begin(ears.0 as isize)
+}
 /// End every copy that runs, from there or from wherever somebody tried it out: with a word first, and then without. A new one would
 /// find the other, show that one, and end.
 pub(crate) fn stop(exe: &Path) -> Result<(), String> {
@@ -531,8 +552,7 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     owners(EARS).into_iter().filter_map(taskbar::program).for_each(|e| taskbar::dismiss(&e));
     let pids = copies();
     if pids.is_empty() {
-        os::snap::away(false);
-        os::dress::sweep(false, Duration::from_secs(3));
+        tidy_windows();
         return Ok(());
     }
     let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
@@ -555,8 +575,7 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     wait(&held, 15);
     if copies().is_empty() {
         // One that had to be ended by force has put nothing back, and an older one that comes after it knows nothing of this.
-        os::snap::away(false);
-        os::dress::sweep(false, Duration::from_secs(3));
+        tidy_windows();
         return Ok(());
     }
     Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())
@@ -629,6 +648,7 @@ mod tests {
                 task: None,
                 classes: format!(r"{key}\Classes"),
                 menu: true,
+                relay: || None,
                 stop: |_| {
                     note("stop");
                     Ok(())

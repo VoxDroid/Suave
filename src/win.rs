@@ -62,6 +62,8 @@ pub enum Ev {
     /// Another copy was started and asks us to show ourselves.
     Show,
     Quit,
+    /// A newer version is about to take our place, and asks where everything is.
+    HandOver,
     /// The session ends; there is no time for a farewell.
     End,
     /// These are dragged over us now; where they are; they have left; they were let go there. Outside of us nothing is heard of
@@ -100,6 +102,7 @@ struct Desk {
     reborn: u32,
     /// What the installer sends to have us go.
     leave: u32,
+    hand_over: u32,
 }
 thread_local!(static DESK: RefCell<Desk> = RefCell::default());
 
@@ -185,6 +188,7 @@ impl Desk {
             },
             _ if ears && m == self.reborn && m != 0 => Ev::Explorer,
             _ if ears && m == self.leave && m != 0 => Ev::Quit,
+            _ if ears && m == self.hand_over && m != 0 => Ev::HandOver,
             _ => return None,
         };
         self.say(e);
@@ -267,6 +271,7 @@ pub fn begin() -> Result<isize> {
         d.ears = ears;
         d.reborn = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         d.leave = unsafe { RegisterWindowMessageW(LEAVE) };
+        d.hand_over = unsafe { RegisterWindowMessageW(crate::relay::HAND_OVER) };
     });
     // Not essential: without them we draw for nobody at times.
     unsafe {

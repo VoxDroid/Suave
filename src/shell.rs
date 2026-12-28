@@ -417,6 +417,10 @@ pub struct Shell {
     pub dock_d: Spring,
     /// The frame itself flows in at the start and out at the end.
     pub bar_in: Spring,
+    /// Told to make room for a newer version, which has everything from us as it is.
+    handed: bool,
+    /// We are that newer version, since then.
+    heir: Option<(crate::relay::Heir, Instant)>,
     pub page: Page,
     pub page_was: Page,
     pub page_in: Spring,
@@ -632,6 +636,11 @@ impl Shell {
         // so that windows move once.
         let px_bar = (style::room(&prefs, prefs.bar_shape) * monitor.scale) as i32;
         let kept = style::kept(&prefs);
+        let heir = if whole { crate::relay::Heir::find() } else { None }.map(|h| (h, Instant::now()));
+        if let Some((h, _)) = &heir {
+            h.takes_room();
+            h.later();
+        }
         let part = Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() };
         let edge = room.then(|| edge::Edge::take(&part, px_bar, bar_at, edge::Of::Bar));
         let px_dock = (kept.1 * monitor.scale) as i32;
@@ -686,6 +695,8 @@ impl Shell {
             dock_w: 0.0,
             dock_d: px(0.0),
             bar_in: Spring::unit(0.0, 13.0),
+            handed: false,
+            heir,
             page: Page::Main,
             page_was: Page::Main,
             page_in: Spring::unit(1.0, 20.0),
@@ -819,6 +830,10 @@ impl Shell {
         s.beats = beats(s.monitor.id);
         s.read_clock();
         s.sys.measure(s.prefs.meters || s.prefs.memory);
+        if s.heir.is_some() {
+            // It has never been away, as far as anybody can see.
+            s.bar_in.set(1.0);
+        }
         s.bar_in.go(1.0);
         s.begin_whole();
         // The installed copy sees that Explorer's menu leads to it, and only there.
@@ -2319,6 +2334,7 @@ impl Shell {
                 self.hear();
             }
             Ev::Quit => self.leave(),
+            Ev::HandOver => self.hand_over(),
             Ev::End => self.quit = true,
             Ev::Carried(_) | Ev::Over(..) | Ev::Out | Ev::Dropped(..) | Ev::Pin => {}
         }
@@ -2465,13 +2481,62 @@ impl Shell {
     }
     /// Let the frame flow out of the picture, then end.
     fn leave(&mut self) {
-        if self.leaving.is_none() {
+        if self.handed {
+            // Somebody stands in for us already, and nothing is to move under that.
+            self.quit = true;
+        } else if self.leaving.is_none() {
             self.over_drop();
             self.bud_close();
             self.turn(None, true);
             self.leaving = Some(Instant::now() + Duration::from_millis(600));
             self.bar_in.go(0.0);
             self.settle();
+        }
+    }
+    /// A newer version takes our place in a moment. Panels close, and it is told where bar and dock are.
+    fn hand_over(&mut self) {
+        if !self.whole.on || self.discreet {
+            return;
+        }
+        self.over_drop();
+        self.bud_close();
+        self.turn(None, false);
+        self.settle();
+        let (bar, screen, k) = (self.bar_at, self.screen(), self.monitor.scale);
+        let px = |r: Rect| {
+            let at = |v: f32| (v * k).round() as i32;
+            Some((self.stage.0 + at(r.x), self.stage.1 + at(r.y), at(r.w), at(r.h)))
+        };
+        let long = bar.length(screen);
+        let (from, to) = if self.style.bar == crate::prefs::BarShape::Islands {
+            self.pieces_along()[1]
+        } else {
+            (long / 2.0 - self.island_w / 2.0 - 8.0, long / 2.0 + self.island_w / 2.0 + 8.0)
+        };
+        let (mid, wide) = self.dock_body();
+        let dock = self.dock_at.rect(screen, mid - wide / 2.0 - 30.0, wide + 60.0, 0.0, self.dock_lift_goal() + self.dock_h() + 6.0);
+        let room = [self.strips[0], self.strips_dock[0]].into_iter().filter(|s| s.1 > 0).collect();
+        let t = self.theme;
+        let parts = crate::relay::Parts {
+            bar: px(bar.rect(screen, 0.0, long, 0.0, self.bar_goal() + 2.0)),
+            pill: px(bar.rect(screen, from, to - from, self.lift(), self.prefs.bar_height)),
+            dock: if self.dock_d.goal > 0.0 { px(dock) } else { None },
+            room,
+            body: t.body.alpha(1.0),
+            text: t.text,
+            accent: t.accent,
+            scale: k,
+        };
+        self.handed = crate::relay::hand_over(&parts);
+    }
+    /// The new one, and can everything be seen by now? Then whoever has stood in for us can go.
+    pub fn arrive(&mut self) {
+        let Some((_, since)) = &self.heir else { return };
+        let icons = !self.slots.is_empty() && self.slots.iter().all(|s| self.icons.contains_key(&s.id));
+        if since.elapsed() > Duration::from_millis(1500) || since.elapsed() > Duration::from_millis(300) && icons && !self.dock_d.moving() && !self.dirty {
+            if let Some((heir, _)) = self.heir.take() {
+                heir.seen();
+            }
         }
     }
     /// Show how loud it is, unless that can be seen already.
@@ -3281,6 +3346,10 @@ impl Shell {
         self.diary_close();
         self.sys.listen(false);
         self.items_end();
+        if self.handed {
+            self.end_handed();
+            return;
+        }
         self.end_whole();
         self.edge = None;
         self.edge_dock = None;
