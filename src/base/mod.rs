@@ -1,5 +1,6 @@
 //! What can be worked out without asking Windows. All of it is tested.
 pub mod agenda;
+pub mod beads;
 pub mod clockwork;
 pub mod colour;
 pub mod damage;

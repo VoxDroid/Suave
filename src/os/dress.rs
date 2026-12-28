@@ -1,0 +1,169 @@
+//! What Suave changes on the windows of other programs: whether Windows paints their buttons, how round their corners are, the colours of
+//! their title bar and the line around them. Nothing is loaded into anybody. All of it is asked for from outside, and a window that is
+//! changed gets a mark first, which says whose doing it is and what: so whoever cleans up, now or after a fall, can give all of it back.
+use super::window::{class, every, whose};
+use std::time::{Duration, Instant};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const MARK: PCWSTR = w!("Suave.Dress");
+/// What can be changed on a window.
+pub const BUTTONS: u32 = 1;
+pub const COLOURS: u32 = 2;
+pub const LINE: u32 = 4;
+pub const CORNERS: u32 = 8;
+
+/// Which process has changed it, and what.
+pub fn marked(h: HWND) -> (u32, u32) {
+    let v = unsafe { GetPropW(h, MARK) }.0 as usize as u64;
+    (v as u32, (v >> 32) as u32)
+}
+/// Before anything is changed. False where it may not be: that program runs with more rights than we have.
+fn mark(h: HWND, what: u32) -> bool {
+    let (_, before) = marked(h);
+    let v = std::process::id() as u64 | ((before | what) as u64) << 32;
+    unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.is_ok()
+}
+pub fn lives(process: u32) -> bool {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else { return false };
+        let there = WaitForSingleObject(p, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(p);
+        there
+    }
+}
+/// Does another Suave that is still there look after this window?
+pub fn taken(h: HWND) -> bool {
+    let who = marked(h).0;
+    who != 0 && who != std::process::id() && lives(who)
+}
+pub fn style(h: HWND) -> u32 {
+    unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 }
+}
+/// Have Windows paint the buttons of a window, or not. Says whether it is as wanted afterwards.
+fn buttons(h: HWND, on: bool) -> bool {
+    unsafe {
+        // A window that hangs would hold us up as well.
+        if IsHungAppWindow(h).as_bool() {
+            return false;
+        }
+        let s = GetWindowLongPtrW(h, GWL_STYLE);
+        let to = if on { s | WS_SYSMENU.0 as isize } else { s & !(WS_SYSMENU.0 as isize) };
+        if to != s {
+            // Changing it waits for the window. One that is busy is left for later.
+            if SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None).0 == 0 {
+                return false;
+            }
+            SetWindowLongPtrW(h, GWL_STYLE, to);
+            let how = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            let _ = SetWindowPos(h, None, 0, 0, 0, 0, how);
+        }
+        GetWindowLongPtrW(h, GWL_STYLE) == to
+    }
+}
+fn tell(h: HWND, what: DWMWINDOWATTRIBUTE, v: u32) -> bool {
+    unsafe { DwmSetWindowAttribute(h, what, &v as *const u32 as _, 4) }.is_ok()
+}
+/// A window goes without its buttons from now on. It has to be asked again now and then: Explorer puts them back when it changes its bar.
+pub fn bare(h: HWND) -> bool {
+    mark(h, BUTTONS) && buttons(h, false)
+}
+/// The colours of a title bar that Windows paints: what is behind the words, and they themselves. As red, green and blue in one number.
+pub fn paint(h: HWND, bar: u32, words: u32) {
+    if mark(h, COLOURS) {
+        tell(h, DWMWA_CAPTION_COLOR, bar);
+        tell(h, DWMWA_TEXT_COLOR, words);
+    }
+}
+pub fn line(h: HWND, c: u32) {
+    if mark(h, LINE) {
+        tell(h, DWMWA_BORDER_COLOR, c);
+    }
+}
+/// How round the corners of a window are, of what Windows offers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Round {
+    Small,
+    Square,
+}
+pub fn corners(h: HWND, r: Round) {
+    if mark(h, CORNERS) {
+        tell(h, DWMWA_WINDOW_CORNER_PREFERENCE, if r == Round::Small { DWMWCP_ROUNDSMALL } else { DWMWCP_DONOTROUND }.0 as u32);
+    }
+}
+/// Give a window back these of the things that were changed on it. False if it does not take them now: then the mark stays.
+pub fn back(h: HWND, what: u32) -> bool {
+    let (who, all) = marked(h);
+    let what = all & what;
+    if what & BUTTONS != 0 && !buttons(h, true) {
+        return false;
+    }
+    if what & COLOURS != 0 {
+        tell(h, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT);
+        tell(h, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT);
+    }
+    if what & LINE != 0 {
+        tell(h, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT);
+    }
+    if what & CORNERS != 0 {
+        tell(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT.0 as u32);
+    }
+    let left = all & !what;
+    unsafe {
+        if left == 0 {
+            let _ = RemovePropW(h, MARK);
+        } else {
+            let _ = SetPropW(h, MARK, Some(HANDLE((who as u64 | (left as u64) << 32) as usize as _)));
+        }
+    }
+    true
+}
+/// Give everything back that a Suave which is gone has changed, and with `ours` what this one has. Some windows may hang for a while, so
+/// it goes on as long as `patience` for those. True when nothing is left.
+pub fn sweep(ours: bool, patience: Duration) -> bool {
+    let begun = Instant::now();
+    loop {
+        let mine = |who: u32| who != 0 && if who == std::process::id() { ours } else { !lives(who) };
+        let left = every().into_iter().filter(|h| mine(marked(*h).0)).filter(|h| !back(*h, u32::MAX)).count();
+        if left == 0 || begun.elapsed() >= patience {
+            return left == 0;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+/// A window as a program shows it to people, with a frame: no menu, no tip, no palette, and none of ours.
+pub fn framed(h: HWND) -> bool {
+    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+    let whole = (WS_CAPTION | WS_THICKFRAME).0;
+    style(h) & whole == whole && style(h) & WS_CHILD.0 == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && whose(h).1 != std::process::id() && !class(h).starts_with("Suave")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// On a window of our own, that is never shown.
+    #[test]
+    fn what_was_taken_comes_back() {
+        let how = WS_OVERLAPPEDWINDOW;
+        let h = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, how, 0, 0, 300, 200, None, None, None, None) }.unwrap();
+        let has = |h| style(h) & WS_SYSMENU.0 != 0;
+        assert!(has(h) && marked(h) == (0, 0));
+        assert!(bare(h) && !has(h));
+        corners(h, Round::Square);
+        assert_eq!(marked(h), (std::process::id(), BUTTONS | CORNERS));
+        // One thing alone, and then all that is left.
+        assert!(back(h, CORNERS) && !has(h) && marked(h).1 == BUTTONS);
+        assert!(back(h, u32::MAX) && has(h) && marked(h) == (0, 0));
+        // Nothing was changed: nothing to give back, also twice.
+        assert!(back(h, u32::MAX) && has(h));
+        // Whoever cleans up leaves alone what somebody who lives looks after, and takes what one has left who is gone.
+        assert!(bare(h));
+        assert!(!lives(u32::MAX - 3));
+        unsafe { SetPropW(h, MARK, Some(HANDLE(((u32::MAX - 3) as u64 | (BUTTONS as u64) << 32) as usize as _))) }.unwrap();
+        assert!(back(h, u32::MAX) && has(h) && marked(h) == (0, 0));
+        let _ = unsafe { DestroyWindow(h) };
+    }
+}

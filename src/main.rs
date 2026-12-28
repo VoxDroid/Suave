@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agenda;
 mod base;
+mod beads;
 mod desk;
 mod ear;
 mod ending;
@@ -100,6 +101,8 @@ fn main() {
         Some("--version") => return println!("Suave {}", env!("CARGO_PKG_VERSION")),
         Some("--help" | "-h" | "/?") => return println!("{HELP}{}", if cfg!(feature = "tour") { TOUR } else { "" }),
         Some("--update") => std::process::exit(os::update::command()),
+        #[cfg(feature = "tour")]
+        Some("--beads") => return beads::trial(&args[1..]),
         // Before anything that starts a shell: whatever this is given, nothing is started by it.
         Some("--pin") => std::process::exit(os::asked::command(args.get(1).map(String::as_str), || win::other().is_some_and(win::tell_pin))),
         _ => {}

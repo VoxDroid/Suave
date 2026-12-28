@@ -162,13 +162,13 @@ impl Windows {
 }
 
 /// Thread and process; zeros if it is gone.
-fn whose(h: HWND) -> (u32, u32) {
+pub(crate) fn whose(h: HWND) -> (u32, u32) {
     let mut pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     (thread, pid)
 }
 /// All windows, from top to bottom.
-fn every() -> Vec<HWND> {
+pub(crate) fn every() -> Vec<HWND> {
     unsafe extern "system" fn one(h: HWND, out: LPARAM) -> BOOL {
         unsafe { (*(out.0 as *mut Vec<HWND>)).push(h) };
         TRUE
@@ -177,7 +177,7 @@ fn every() -> Vec<HWND> {
     let _ = unsafe { EnumWindows(Some(one), LPARAM(&mut all as *mut _ as isize)) };
     all
 }
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) };
     text(&b[..n.max(0) as usize])
@@ -198,7 +198,7 @@ fn belongs(h: HWND) -> bool {
     unsafe { (insists || GetWindow(h, GW_OWNER).is_err()) && GetPropW(h, w!("ITaskList_Deleted")).is_invalid() }
 }
 /// On another desktop, or an app that sleeps.
-fn cloaked(h: HWND) -> bool {
+pub(crate) fn cloaked(h: HWND) -> bool {
     let mut v = 0u32;
     let known = unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4) };
     known.is_ok() && v != 0

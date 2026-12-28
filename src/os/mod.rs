@@ -6,6 +6,7 @@ pub mod battery;
 pub mod clip;
 pub mod consent;
 pub mod drag;
+pub mod dress;
 pub mod edge;
 pub mod feeds;
 pub mod files;
