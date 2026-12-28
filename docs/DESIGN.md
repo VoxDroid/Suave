@@ -30,6 +30,7 @@ view/     what the bar and each panel look like                           shell 
 whole     what is only needed when there is no other shell                desk    the desktops of Windows, and their stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
 setup     installing and removing                                         sys     the threads, and the one line back to the shell
+relay     what stands in for bar and dock while a new version takes over
 beads     the buttons of other programs' windows, on a thread of its own   os/dress what is changed on those windows, and giving it back
 planner   the list, the timer and the stopwatch of the home panel         ending  the session screen
 win       the windows of our own, and what Windows tells them              theme   every colour, from one hue
@@ -237,6 +238,19 @@ things come to rest; only the next two weeks are kept for reminders.
 
 Reminders cost one time in the loop: the next moment at which something has to be said, or the turn of the day. `reminded` says
 up to when they have been seen to, so that what was missed while the computer slept or was off is told once, together.
+
+## One version takes over from another
+
+The installer is the new version. While it swaps the two, nothing of that is to be seen (`relay.rs`).
+
+- It asks the one that runs where its bar, its pill and its dock are. That one closes its panels and writes it into `handover`; from then on
+  it leaves without giving anything back: the taskbar stays hidden, windows keep their beads, and the notes of how Windows was stay.
+- The installer lays a copy of the screen over these places, in windows nobody can touch, with three beads and one word where the time was.
+  When the old one is gone it takes the same room at the edges at once: Explorer acts on such a change some 50 ms later, so windows stand still.
+- The new one is told by a name in its environment that it is an heir. It comes without its entrance, says when it takes the room and when
+  it can be seen, and then the picture goes. After nine seconds it goes in any case.
+- **Nobody is left without a taskbar.** A helper waits for the end of the installer. If no Suave runs by then, it gives everything back.
+- A version before 0.4 does not answer. Then only its bar is covered, where Windows says that windows leave room.
 
 ## Newer versions
 

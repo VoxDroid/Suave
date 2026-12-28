@@ -384,7 +384,7 @@ mod tests {
     fn what_has_not_come_back_is_not_called_so() {
         let Some(s) = screens().into_iter().next() else { return };
         let Some(i) = info(s.id) else { return };
-        let wish = Wish { ticket: 0, screen: s.id, side: Side::Top, place: i.rcMonitor };
+        let wish = Wish { ticket: 0, screen: s.id, of: Of::Bar, side: Side::Top, place: i.rcMonitor };
         let now = above(&wish).unwrap_or_default();
         let gone = |wish, taken, since| Gone { bar: Bar { wish, window: HWND::default(), at: Cell::new(0) }, taken, since };
         assert!(!gone(wish, now, Instant::now()).arrived());
