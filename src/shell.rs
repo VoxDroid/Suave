@@ -626,7 +626,7 @@ impl Shell {
         let lift = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
         // With as much air below what floats as above it.
         let px_bar = ((prefs.bar_height + 2.0 * lift) * monitor.scale) as i32;
-        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at));
+        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at, edge::Of::Bar));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
         // What is in a panel keeps step with the depth of the panel, or words would hang in the air before there is

@@ -17,6 +17,12 @@ use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Whom the room is for. Each has a strip of its own on a screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Of {
+    Bar,
+    Dock,
+}
 /// Keeps the room for as long as it lives.
 #[derive(Debug)]
 pub struct Edge {
@@ -26,6 +32,7 @@ pub struct Edge {
 struct Wish {
     ticket: u64,
     screen: isize,
+    of: Of,
     side: Side,
     /// The strip that is wanted, at the very edge.
     place: RECT,
@@ -60,17 +67,17 @@ impl Plan {
 impl Edge {
     /// `px` pixels at this side of this screen, next to nothing else. Must never block the caller: Explorer answers these questions,
     /// and it may be busy or gone for seconds.
-    /// While another one for the same screen still lives the newer one counts, so that windows move once when they are exchanged.
+    /// While another one of the same for the same screen still lives the newer one counts, so that windows move once when they are exchanged.
     /// It is always asked for at the very edge, whatever place `screen` names: Explorer pushes a bar in past those of others, but
     /// never out again, and a place that was measured while an older strip was still there would keep a gap beside it.
     /// Another side for the same screen moves the strip there.
-    pub fn take(screen: &Screen, px: i32, side: Side) -> Edge {
+    pub fn take(screen: &Screen, px: i32, side: Side, of: Of) -> Edge {
         let edge = info(screen.id).map_or(RECT { left: screen.x, top: screen.y, right: screen.x + screen.w, bottom: screen.y + screen.h }, |i| i.rcMonitor);
         let mut p = plan();
         p.last += 1;
         let ticket = p.last;
         let place = strip(edge, side, px);
-        p.wishes.push(Wish { ticket, screen: screen.id, side, place });
+        p.wishes.push(Wish { ticket, screen: screen.id, of, side, place });
         p.changed();
         Edge { ticket }
     }
@@ -307,11 +314,12 @@ fn heard(bars: &[Bar]) -> bool {
     changed
 }
 fn carry_out(wishes: &[Wish], bars: &mut Vec<Bar>, gone: &mut Vec<Gone>) {
-    // The newest wish for a screen is the one that counts.
-    let newest = |screen| wishes.iter().rev().find(|w| w.screen == screen);
+    // The newest wish of each for a screen is the one that counts.
+    let same = |a: &Wish, b: &Wish| (a.screen, a.of) == (b.screen, b.of);
+    let newest = |of: &Wish| wishes.iter().rev().find(|w| same(w, of));
     let mut k = 0;
     while k < bars.len() {
-        match newest(bars[k].wish.screen) {
+        match newest(&bars[k].wish) {
             None => gone.push(bars.swap_remove(k).leave()),
             Some(w) => {
                 if w.ticket != bars[k].wish.ticket {
@@ -324,10 +332,10 @@ fn carry_out(wishes: &[Wish], bars: &mut Vec<Bar>, gone: &mut Vec<Gone>) {
         }
     }
     for w in wishes {
-        if !bars.iter().any(|b| b.wish.screen == w.screen) {
-            let (Some(wish), Some(window)) = (newest(w.screen), window()) else { continue };
+        if !bars.iter().any(|b| same(&b.wish, w)) {
+            let (Some(wish), Some(window)) = (newest(w), window()) else { continue };
             // What is taken again will not come back.
-            gone.retain(|g| g.bar.wish.screen != w.screen);
+            gone.retain(|g| !same(&g.bar.wish, w));
             let bar = Bar { wish: *wish, window, at: Cell::new(0) };
             bar.take();
             bars.push(bar);
@@ -345,12 +353,12 @@ mod tests {
     fn room_comes_and_goes() {
         let Some(s) = screens().into_iter().next() else { return };
         let before = room(s.id);
-        let old = Edge::take(&s, 40, Side::Top);
+        let old = Edge::take(&s, 40, Side::Top, Of::Bar);
         assert!(settle(Duration::from_secs(2)));
         std::thread::sleep(Duration::from_millis(300));
         let taken = room(s.id);
         // The new one is made before the old one goes, by somebody who has measured the screen with the old one still there.
-        let new = Edge::take(&Screen { y: s.y + 40, h: s.h - 40, ..s.clone() }, 44, Side::Top);
+        let new = Edge::take(&Screen { y: s.y + 40, h: s.h - 40, ..s.clone() }, 44, Side::Top, Of::Bar);
         drop(old);
         let mut arrived = settle(Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(300));

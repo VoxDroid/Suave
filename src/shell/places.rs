@@ -228,7 +228,7 @@ impl Shell {
             // As it is going to be: a gap that is still on its way would move windows twice.
             let px = (self.room_goal() * self.monitor.scale) as i32;
             self.strips = [(self.bar_at, px), self.strips[0]];
-            self.edge = Some(edge::Edge::take(&part, px, self.bar_at));
+            self.edge = Some(edge::Edge::take(&part, px, self.bar_at, edge::Of::Bar));
         }
     }
     /// The sides, the shape or the height were chosen anew.
