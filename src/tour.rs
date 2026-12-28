@@ -48,6 +48,8 @@ enum Do {
     Part(&'static str),
     /// Something, and the pictures of what it does, a sixtieth of a second apart, cut to a part of the screen.
     Film(&'static str, fn(&mut Shell), (u32, u32, u32, u32)),
+    /// Four seconds of the home panel coming and going while music plays, thirty pictures for each.
+    Reel(&'static str, (u32, u32, u32, u32)),
     /// Pretend that a song plays, or that it has stopped.
     Music(bool),
     /// The song plays on, but nothing of it is heard.
@@ -4728,6 +4730,8 @@ impl Tour {
             Now(|s| s.set(Opt::Music, 3)),
             Wait(2500),
             Shot("isles"),
+            Reel("reel", (480, 0, 960, 340)),
+            Wait(600),
             Film("isles-open", |s| s.show(Some(Panel::Home)), (480, 0, 960, 340)),
             Wait(900),
             Shot("isles-home"),
@@ -4928,6 +4932,33 @@ impl Tour {
                         s.advance(1.0 / 60.0);
                         let _ = s.draw();
                         let _ = s.g.end();
+                    }
+                }
+                Some(Reel(n, cut)) => {
+                    const LONG: usize = 126;
+                    s.rest();
+                    // The music first gets into its stride. It is the same again after the last picture, so that the reel can go round.
+                    for k in -60..LONG as i32 {
+                        match k {
+                            18 => s.show(Some(Panel::Home)),
+                            92 => s.show(None),
+                            _ => {}
+                        }
+                        for half in 0..2 {
+                            let at = (k as f32 + half as f32 / 2.0) / LONG as f32 * std::f32::consts::TAU;
+                            for (b, l) in s.levels.iter_mut().enumerate() {
+                                let b = b as f32;
+                                let beat = (0.5 + 0.5 * (at * 8.0).cos()).powi(3) * (-b / 7.0).exp();
+                                l.go((0.30 + 0.24 * (b * 0.7 + at * 3.0).sin() + 0.16 * (b * 1.9 - at * 5.0).sin() + 0.5 * beat).clamp(0.0, 1.0));
+                            }
+                            s.restless();
+                            s.advance(1.0 / 60.0);
+                        }
+                        let _ = s.draw();
+                        let _ = s.g.end();
+                        if k >= 0 {
+                            self.still(s, &format!("{n}-{k:03}"), Some(cut));
+                        }
                     }
                 }
                 Some(Shot(n)) => self.shot(s, n),
