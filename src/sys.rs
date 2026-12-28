@@ -243,6 +243,8 @@ pub struct Services {
     link: Link,
     discreet: bool,
 }
+/// How many seconds to wait after each time Windows did not say anything about its desktops: two minutes in all, and then never again.
+const PATIENCE: [u64; 9] = [1, 2, 3, 5, 9, 15, 25, 30, 30];
 impl Services {
     /// `whole`: the notification area is ours as well.
     pub fn start(link: Link, whole: bool, discreet: bool) -> Services {
@@ -253,8 +255,12 @@ impl Services {
             apps::watch(Arc::new(move |()| me.tell(Msg::Apps(apps::load()))));
         });
         link.later("desks", |l| {
-            if let Some(d) = Desks::connect() {
-                l.tell(Msg::Desks(d));
+            // Right after a sign-in Explorer may not answer yet. Asked only once, Win+Tab would be that of Windows until the next start.
+            for pause in PATIENCE {
+                if let Some(d) = Desks::connect() {
+                    return l.tell(Msg::Desks(d));
+                }
+                std::thread::sleep(Duration::from_secs(pause));
             }
         });
         let (icons, wanted) = channel::<(String, i32)>();

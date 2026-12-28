@@ -2,6 +2,10 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.11
+
+- **Win+Tab is Suave's again after signing in**: where Windows was slow to answer, its own task view came instead until Suave was restarted
+
 ## 0.3.10
 
 - **The liquid music also moves on a short island**: beside a long window title it was gone, now it has fewer waves

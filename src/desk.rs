@@ -874,6 +874,13 @@ pub fn noted_now() -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Only looks. Needs a desktop, so not on a build server.
+    #[test]
+    #[ignore]
+    fn this_windows_answers_about_its_desktops() {
+        let d = Desks::connect().expect("Windows did not answer");
+        println!("{} desktops, now on {}", d.count(), d.current());
+    }
     #[test]
     fn a_desktop_keeps_its_name() {
         let b = [0x12, 0x48, 0xB2, 0xA4, 0xF7, 0xE8, 0x7C, 0x44, 0x83, 0x89, 0xB4, 0xD0, 0x91, 0xE3, 0xB6, 0xEC];
