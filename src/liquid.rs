@@ -258,6 +258,8 @@ const STEP: f32 = 52.0;
 const CLEAR: f32 = 22.0;
 /// On an upright side the crests move together where there is less room, down to this.
 const CLOSEST: f32 = 30.0;
+/// Fewer at each side would be a bump and no music.
+const FEWEST: usize = 2;
 
 const LEAST: f32 = 0.05;
 /// Between an island and a menu below it, and how high an island is at most with nothing hanging on it.
@@ -403,16 +405,21 @@ fn waves(rim: &Rim, length: f32, room: f32, fit: bool, line: f32, way: f32) -> (
     let Some((half, waves)) = rim.sea else { return Default::default() };
     let c = length / 2.0;
     let calm = waves.iter().all(|v| *v < LEAST);
-    let step = if fit { STEP.min((room - half - CLEAR) / WAVES as f32) } else { STEP };
+    // Where even the closest have no room there are fewer of them, but never none for want of a little.
+    let air = room - half - CLEAR;
+    let many = if fit { ((air / CLOSEST) as usize).min(WAVES) } else { WAVES };
+    let step = if fit { STEP.min(air / many.max(1) as f32) } else { STEP };
     // A step that was made to fit may be over by the last bit of a number.
     let slack = if fit { 0.01 } else { 0.0 };
-    if calm || step < CLOSEST || half + CLEAR + WAVES as f32 * step > room + slack {
+    if calm || many < FEWEST || half + CLEAR + many as f32 * step > room + slack {
         return Default::default();
     }
-    let sea: Vec<(f32, f32)> = (0..=2 * WAVES)
+    let sea: Vec<(f32, f32)> = (0..=2 * many)
         .map(|i| {
-            let deep = if i % 2 == 1 { waves[i / 2] } else { 0.12 * waves[(i / 2).min(WAVES - 1)] * (i > 0) as u8 as f32 };
-            (half + CLEAR + i as f32 * step / 2.0, if i == 2 * WAVES { 0.0 } else { deep })
+            // All of the music is in them, however few there are.
+            let wave = |k: usize| waves[k.min(many - 1) * WAVES / many];
+            let deep = if i % 2 == 1 { wave(i / 2) } else { 0.12 * wave(i / 2) * (i > 0) as u8 as f32 };
+            (half + CLEAR + i as f32 * step / 2.0, if i == 2 * many { 0.0 } else { deep })
         })
         .collect();
     let before = sea.iter().rev().map(|q| spot(c - q.0, q.1, 60.0)).collect();
@@ -588,6 +595,17 @@ mod tests {
                 let now = area(&soften(&line(&s)));
                 assert!((flat - now).abs() <= 1300.0 * d + 1.0, "{bar:?} {d}: {flat} {now}");
             }
+        }
+    }
+    #[test]
+    fn a_short_island_has_fewer_waves_and_not_none() {
+        let rim = Rim { thick: 54.0, sea: Some((111.0, [14.0; WAVES])), ..Default::default() };
+        let many = |room: f32| waves(&rim, 1920.0, room, true, 0.0, 1.0).0.len() / 2;
+        // As long as it likes to be, a little shorter, with room for two, and with none at all.
+        assert_eq!([560.0, 321.0, 111.0 + CLEAR + 65.0, 150.0].map(many), [7, 6, 2, 0]);
+        // Never beyond its room.
+        for room in (190..600).step_by(7).map(|r| r as f32) {
+            assert!(many(room) as f32 * CLOSEST + 111.0 + CLEAR <= room + 0.01, "{room}");
         }
     }
     #[test]

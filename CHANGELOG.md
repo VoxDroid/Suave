@@ -2,6 +2,10 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.3.10
+
+- **The liquid music also moves on a short island**: beside a long window title it was gone, now it has fewer waves
+
 ## 0.3.9
 
 - The processor no longer says 0 % for two seconds after Suave starts
