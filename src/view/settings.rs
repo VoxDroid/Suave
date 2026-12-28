@@ -542,9 +542,9 @@ impl Shell {
         };
         y = self.said(words, x, y, w);
         let from = y;
-        self.muted(beads, |s| _ = s.switch_line(Opt::Browsers, "Beads in browsers", q.browsers, x, from, w));
+        self.muted(beads, |s| _ = s.switch_line(Opt::Painted, "Also where apps paint their own", q.painted, x, from, w));
         y += SET;
-        y = self.said("Brave, Chrome, Edge and Vivaldi paint their own", x, y, w);
+        y = self.said("Browsers, Settings, VS Code: the beads lie over theirs", x, y, w);
         self.part(p, 2, FROM);
         let from = y + AIR;
         self.muted(whole, |s| _ = s.choose(Opt::Titles, "Title bars", Titles::WORDS, x, from, w));
@@ -555,7 +555,7 @@ impl Shell {
         let from = from + SET;
         self.muted(whole, |s| _ = s.switch_line(Opt::WindowLine, "Line in Suave's colour", q.window_line, x, from, w));
         y = from + SET;
-        self.said("Around every window, lit on the one in front", x, y, w)
+        self.said("Around windows with a title bar, lit on the front one", x, y, w)
     }
     fn set_desks(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         self.part(p, 1, FROM);

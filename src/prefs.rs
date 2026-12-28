@@ -387,9 +387,9 @@ pub struct Prefs {
     pub quiet: bool,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
     pub snap_bar: bool,
-    /// What the windows of other programs look like: their buttons, also those a browser paints, their corners, and the line around them.
+    /// What the windows of other programs look like: their buttons, also those they paint themselves, their corners, and the line around them.
     pub buttons: Buttons,
-    pub browsers: bool,
+    pub painted: bool,
     pub corners: Corners,
     pub titles: Titles,
     pub window_line: bool,
@@ -463,7 +463,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", browsers "beads-in-browsers", corners "window-corners", window_line "window-line", titles "title-bars"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", painted "beads-over-painted", corners "window-corners", window_line "window-line", titles "title-bars"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -528,7 +528,7 @@ impl Default for Prefs {
             quiet: false,
             snap_bar: false,
             buttons: Default::default(),
-            browsers: false,
+            painted: false,
             corners: Default::default(),
             titles: Default::default(),
             window_line: false,
@@ -813,7 +813,7 @@ mod tests {
             quiet: true,
             snap_bar: true,
             buttons: Buttons::Beads,
-            browsers: true,
+            painted: true,
             corners: Corners::Square,
             titles: Titles::Suave,
             window_line: true,

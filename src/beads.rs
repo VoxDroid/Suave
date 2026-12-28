@@ -3,7 +3,7 @@
 //!
 //! A program that leaves its buttons to Windows is asked, from outside, to go without them, and a small window of ours with the beads
 //! stands where they were. It is clear everywhere but on the beads, and what is clear lets the pointer through: so the title bar
-//! around them is still that of the program, to be pulled, pressed twice or right clicked. A browser paints its own and cannot be asked;
+//! around them is still that of the program, to be pulled, or pressed twice. A browser and many others paint their own and cannot be asked;
 //! there the small window covers them, in the colour the strip has beside them.
 use crate::base::beads::{Beads, Sheet, Skin, EDGE, STEP};
 use crate::base::colour::Colour;
@@ -15,15 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows::core::{w, Result, PCWSTR, PWSTR};
+use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -35,9 +34,9 @@ const TALL: f32 = 15.0;
 /// What windows are to look like.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Wish {
-    /// Beads where Windows paints the buttons, and where a browser does.
+    /// Beads where Windows paints the buttons, and where a program does.
     pub beads: bool,
-    pub browsers: bool,
+    pub painted: bool,
     /// How round the corners are; nothing leaves them to Windows.
     pub corners: Option<Round>,
     /// The line around a window in our colours, also where there are no beads.
@@ -59,7 +58,7 @@ pub enum Titles {
 }
 impl Wish {
     fn anything(&self) -> bool {
-        self.beads || self.browsers || self.corners.is_some() || self.line || self.titles != Titles::Windows
+        self.beads || self.painted || self.corners.is_some() || self.line || self.titles != Titles::Windows
     }
 }
 /// The colours of a window in Suave's hue. `strength` as for the theme.
@@ -108,6 +107,9 @@ pub fn wear(w: Wish) {
         worker.take().map(JoinHandle::join);
     }
     if worker.is_none() && !w.anything() {
+        // What an earlier run could not give back, though nobody wants anything any more. Once will do.
+        static TIDY: std::sync::Once = std::sync::Once::new();
+        TIDY.call_once(|| crate::os::spawn("tidy", || _ = dress::sweep(false, Duration::from_secs(5))));
         return;
     }
     *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
@@ -146,27 +148,14 @@ enum Kind {
     Explorer,
     /// Any other program that leaves its buttons to Windows.
     Windows,
-    /// It paints its own.
-    Browser,
+    /// It paints its own, and says where they are: painted, and many others.
+    Painted,
     /// Only its corners, its line and its title bar.
     Bare,
 }
-const BROWSERS: [&str; 4] = ["brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe"];
 
 fn owned(h: HWND) -> bool {
     unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| !o.is_invalid())
-}
-/// The file name of the program a window belongs to.
-fn program(h: HWND) -> Option<String> {
-    let (mut name, mut n) = ([0u16; 520], 520);
-    unsafe {
-        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, whose(h).1).ok()?;
-        let got = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut n);
-        let _ = CloseHandle(p);
-        got.ok()?;
-    }
-    let path = String::from_utf16_lossy(&name[..n as usize]).to_lowercase();
-    path.rsplit('\\').next().map(str::to_owned)
 }
 /// What a window is to us, if anything.
 fn kind(h: HWND, w: &Wish) -> Option<Kind> {
@@ -181,8 +170,9 @@ fn kind(h: HWND, w: &Wish) -> Option<Kind> {
     }
     let what = match class(h).as_str() {
         "CabinetWClass" => w.beads.then_some(Kind::Explorer),
-        "Chrome_WidgetWin_1" if program(h).is_some_and(|p| BROWSERS.contains(&p.as_str())) => w.browsers.then_some(Kind::Browser),
-        _ => (w.beads && by_windows(h)).then_some(Kind::Windows),
+        _ if by_windows(h) => w.beads.then_some(Kind::Windows),
+        // Whoever has none at all does not say that there are some.
+        _ => (w.painted && dress::style(h) & WS_SYSMENU.0 != 0 && !matches!(ask(h, &bounds(h), scale(h)), Some(None))).then_some(Kind::Painted),
     };
     what.or(bare)
 }
@@ -197,7 +187,26 @@ fn by_windows(h: HWND) -> bool {
     if dress::style(h) & WS_SYSMENU.0 == 0 && dress::marked(h).1 & BUTTONS == 0 {
         return false;
     }
-    caption(h).is_some() || unsafe { FindWindowExW(Some(h), None, w!("TITLE_BAR_SCAFFOLDING_WINDOW_CLASS"), None) }.is_ok_and(|c| !c.is_invalid())
+    // Of one that is minimised nobody can say how high its bar is; whoever has gone without its buttons before had some.
+    dress::marked(h).1 & BUTTONS != 0
+        || caption(h).is_some()
+        || unsafe { FindWindowExW(Some(h), None, w!("TITLE_BAR_SCAFFOLDING_WINDOW_CLASS"), None) }.is_ok_and(|c| !c.is_invalid())
+}
+/// Is this window still what it was when it was dressed? One that fills the screen for a film has no frame for a while: it keeps the mark
+/// and gets its beads back when it is over, for its program writes back the style it had, and that is one without buttons.
+fn stays(c: &Cover, w: &Wish) -> bool {
+    let wanted = match c.kind {
+        Kind::Explorer | Kind::Windows => w.beads,
+        Kind::Painted => w.painted,
+        Kind::Bare => false,
+    };
+    wanted && (c.kind == Kind::Painted || !dress::framed(c.of)) || kind(c.of, w) == Some(c.kind)
+}
+/// How large things are on the screen a window is on. The window itself may not know: it can be from before there were such screens.
+fn scale(h: HWND) -> f32 {
+    let (mut x, mut y) = (96, 96);
+    let _ = unsafe { GetDpiForMonitor(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x.max(96) as f32 / 96.0
 }
 /// Where a window is seen: without the wide edge by which it is sized.
 fn bounds(h: HWND) -> RECT {
@@ -208,7 +217,7 @@ fn bounds(h: HWND) -> RECT {
 /// How high the title bar is that Windows paints, in pixels, if it paints one.
 fn caption(h: HWND) -> Option<i32> {
     unsafe {
-        let (r, mut p, dpi) = (bounds(h), POINT::default(), GetDpiForWindow(h) as i32);
+        let (r, mut p, dpi) = (bounds(h), POINT::default(), (scale(h) * 96.0) as i32);
         let _ = ClientToScreen(h, &mut p);
         // A menu below it is not part of it.
         let most = GetSystemMetricsForDpi(SM_CYCAPTION, dpi as u32) + 8 * dpi / 96;
@@ -223,7 +232,7 @@ struct Place {
     top: i32,
     bottom: i32,
 }
-/// A browser is asked what is where, as Windows asks it when the pointer moves. So it is right whatever its size, and wherever it has
+/// Such a program is asked what is where, as Windows asks it when the pointer moves. So it is right whatever its size, and wherever it has
 /// none. The outer None: it does not answer in time.
 fn ask(h: HWND, r: &RECT, k: f32) -> Option<Option<Place>> {
     let at = |x: i32, y: i32| {
@@ -239,7 +248,9 @@ fn ask(h: HWND, r: &RECT, k: f32) -> Option<Option<Place>> {
     }
     let slow = Cell::new(false);
     let at = |x: i32, y: i32| {
-        at(x, y).unwrap_or_else(|| {
+        // Once too slow is enough: the rest of the questions would hold up everybody else.
+        let said = if slow.get() { None } else { at(x, y) };
+        said.unwrap_or_else(|| {
             slow.set(true);
             0
         })
@@ -274,9 +285,9 @@ fn waits(h: HWND) -> bool {
         waits
     }
 }
-/// A bubble or a menu of a browser takes the keyboard, and its window is still painted as the one in front.
+/// A bubble or a menu of such a program takes the keyboard, and its window is still painted as the one in front.
 fn leads(of: HWND, kind: Kind, front: HWND) -> bool {
-    of == front || kind == Kind::Browser && class(front) == "Chrome_WidgetWin_1" && unsafe { GetAncestor(front, GA_ROOTOWNER) } == of
+    of == front || kind == Kind::Painted && class(front) == class(of) && unsafe { GetAncestor(front, GA_ROOTOWNER) } == of
 }
 fn word(c: Colour) -> u32 {
     let of = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -300,13 +311,14 @@ struct Cover {
     at: [(f32, f32); 3],
     inset: (f32, f32),
     down: Option<usize>,
-    /// A press beside the beads, on a browser: when and where.
+    /// A press beside the beads, on a patch: when and where.
     pressed: Option<(Instant, POINT)>,
-    /// Where a browser has its own, whether that was asked of it maximised, and at which scale.
+    /// Where a program has its own, whether that was asked of it maximised, and at which scale.
     place: Option<(Place, bool, f32)>,
     /// The colour of its strip, behind and in front, and how often it is still looked at.
     strip: [Option<Colour>; 2],
     looks: u32,
+    patience: u32,
     last: Option<Instant>,
     /// Whether what the beads stand on is dark, and whether it is glass.
     dark: bool,
@@ -331,6 +343,7 @@ impl Cover {
             place: None,
             strip: [None; 2],
             looks: 0,
+            patience: 0,
             last: None,
             dark: true,
             glass: false,
@@ -350,8 +363,8 @@ impl Cover {
         }
         let words = word(if front { t.ink.mix(t.soft, 0.3) } else { t.soft.mix(t.low, 0.4) });
         let clear = word(if front { t.ink } else { t.ink.mix(t.soft, 0.75) });
-        // A browser paints all of its bar, and nothing of ours would be seen under it.
-        let asked = if self.kind == Kind::Browser { Titles::Windows } else { w.titles };
+        // Who paints the buttons paints all of the bar, and nothing of ours would be seen under it.
+        let asked = if self.kind == Kind::Painted { Titles::Windows } else { w.titles };
         let painted = caption(self.of).is_some();
         (self.dark, self.glass) = (if painted && asked != Titles::Windows { w.dark } else { dress::dark(self.of) }, false);
         match (asked, painted) {
@@ -386,11 +399,11 @@ impl Cover {
             let (of, r) = (self.of, bounds(self.of));
             let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(of, MONITOR_DEFAULTTONEAREST), &mut m);
-            let (full, k) = (IsZoomed(of).as_bool(), GetDpiForWindow(of).max(96) as f32 / 96.0);
+            let (full, k) = (IsZoomed(of).as_bool(), scale(of));
             // A film or a game over the whole screen has no title bar. A maximised window stops at the bar, if there is one.
             let film = r == m.rcMonitor && m.rcMonitor != m.rcWork || dress::style(of) & WS_CAPTION.0 != WS_CAPTION.0;
             let gone = !IsWindowVisible(of).as_bool() || IsIconic(of).as_bool() || cloaked(of) || film;
-            if self.kind == Kind::Browser && !gone && self.place.is_none_or(|p| (p.1, p.2) != (full, k)) {
+            if self.kind == Kind::Painted && !gone && self.place.is_none_or(|p| (p.1, p.2) != (full, k)) {
                 // Too busy to answer: where they were will do, if nothing else has changed.
                 self.place = match ask(of, &r, k) {
                     Some(p) => p.map(|p| (p, full, k)),
@@ -400,11 +413,11 @@ impl Cover {
                     self.look();
                 }
             }
-            // Without its colour the beads would stand on a patch. Until it is known, a browser keeps its own.
-            if gone || self.kind == Kind::Browser && (self.place.is_none() || self.strip().is_none()) {
+            // Without its colour the beads would stand on a patch. Until it is known, it keeps its own.
+            if gone || self.kind == Kind::Painted && (self.place.is_none() || self.strip().is_none()) {
                 return self.hide();
             }
-            if self.kind != Kind::Browser {
+            if self.kind != Kind::Painted {
                 dress::bare(of);
             }
             let px = |v: f32| (v * k).round() as i32;
@@ -451,22 +464,35 @@ impl Cover {
         let f = self.front() as usize;
         self.strip[f].or(self.strip[1 - f])
     }
-    /// Look at the strip of a browser a few times from now on: it takes a moment to show what has changed.
+    /// Look at the strip of a program a few times from now on: it takes a moment to show what has changed.
     fn look(&mut self) {
-        if let (Kind::Browser, Some(h)) = (self.kind, self.window) {
-            self.looks = 6;
+        if let (Kind::Painted, Some(h)) = (self.kind, self.window) {
+            (self.looks, self.patience) = (6, 20);
             unsafe { SetTimer(Some(h), 1, 70, None) };
         }
     }
     fn looked(&mut self) {
         self.looks = self.looks.saturating_sub(1);
         if self.looks == 0 {
-            let _ = unsafe { KillTimer(self.window, 1) };
+            // Its strip may have been arranged anew, with the tabs at the side for example. Asked once, when it has come to rest.
+            let was = self.place.take();
+            let looks = std::mem::replace(&mut self.looks, 0);
+            self.follow_from(was);
+            self.looks = looks;
         }
-        // Its strip may have been arranged anew, with the tabs at the side for example.
-        let was = self.place.take();
-        self.follow_from(was);
-        if let Some(c) = self.beside() {
+        let seen = self.beside();
+        if self.looks == 0 {
+            // Something of ours or of others may lie over it just now: then a while longer, and more slowly.
+            self.patience = if seen.is_some() || !self.shown && self.place.is_none() { 0 } else { self.patience.saturating_sub(1) };
+            unsafe {
+                if self.patience > 0 {
+                    SetTimer(self.window, 1, 1000, None);
+                } else {
+                    let _ = KillTimer(self.window, 1);
+                }
+            }
+        }
+        if let Some(c) = seen {
             let f = self.front() as usize;
             if self.strip[f] != Some(c) {
                 (self.strip[f], self.fresh) = (Some(c), true);
@@ -529,7 +555,7 @@ impl Cover {
             // Whatever is behind it, a bead at rest lets it through as well.
             t.chip = t.ink.alpha(0.30);
         }
-        if let Some(c) = self.strip().filter(|_| self.kind == Kind::Browser) {
+        if let Some(c) = self.strip().filter(|_| self.kind == Kind::Painted) {
             // Its corner is round and has a line around it, and both are left to be seen.
             let (e, q) = if self.b.full.goal > 0.5 { (0.0, 0.0) } else { (1.0, 7.0) };
             let (wide, high) = (size.0 as f32 / k, size.1 as f32 / k);
@@ -610,6 +636,8 @@ struct Room {
     /// What we hear of each process; 0 is for all of them.
     ears: Vec<(u32, Vec<HWINEVENTHOOK>)>,
     paper: Paper,
+    /// Windows that were too busy to take back what is theirs.
+    owed: Vec<HWND>,
 }
 thread_local! {
     static ROOM: RefCell<Option<Room>> = const { RefCell::new(None) };
@@ -679,21 +707,26 @@ fn live() {
 }
 /// Look at what is wanted now. Without a wish everything is given back and the thread ends.
 fn obey() {
-    let w = {
-        let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
-        ENDS.store(!order.as_ref().is_some_and(Wish::anything), SeqCst);
-        order.clone()
-    };
+    let w = { ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone() };
     let there = ROOM.with(|r| r.borrow().is_some());
     match w {
         Some(w) if w.anything() => {
             if !there {
-                ROOM.with(|r| *r.borrow_mut() = Some(Room { wish: w.clone(), covers: vec![], ears: vec![], paper: Paper::new() }));
+                ROOM.with(|r| *r.borrow_mut() = Some(Room { wish: w.clone(), covers: vec![], ears: vec![], paper: Paper::new(), owed: vec![] }));
             }
             with(|r| r.obey(w, there));
         }
         _ => {
-            with(|r| r.leave());
+            if with(|r| r.leave()) == Some(false) {
+                // Somebody is too busy to take back what is theirs. As long as that is so we stay, and ask again.
+                return;
+            }
+            let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            if order.as_ref().is_some_and(Wish::anything) {
+                // Wanted again in the meantime.
+                return post(NEWS);
+            }
+            ENDS.store(true, SeqCst);
             unsafe { PostQuitMessage(0) };
         }
     }
@@ -706,9 +739,9 @@ impl Room {
         }
         let w = self.wish.clone();
         // Those that are something else by now, or nothing any more.
-        let (stay, go) = std::mem::take(&mut self.covers).into_iter().partition(|c: &Cover| kind(c.of, &w) == Some(c.kind));
+        let (stay, go) = std::mem::take(&mut self.covers).into_iter().partition(|c: &Cover| stays(c, &w));
         self.covers = stay;
-        go.into_iter().for_each(take_off);
+        go.into_iter().for_each(|c| self.take_off(c));
         for c in &mut self.covers {
             if was.corners.is_some() && w.corners.is_none() {
                 dress::back(c.of, CORNERS);
@@ -721,16 +754,46 @@ impl Room {
             }
             c.fresh = true;
             c.dye(&w);
+            c.look();
         }
         self.scan(None);
     }
-    fn leave(&mut self) {
+    /// Says whether everybody has taken back what is theirs.
+    fn leave(&mut self) -> bool {
         for e in self.ears.drain(..).flat_map(|e| e.1) {
             let _ = unsafe { UnhookWinEvent(e) };
         }
-        self.covers.drain(..).for_each(take_off);
+        for c in std::mem::take(&mut self.covers) {
+            self.take_off(c);
+        }
         // A window that is hidden just now is none of the covers, but may still have something of ours.
-        dress::sweep(true, Duration::from_millis(600));
+        let done = dress::sweep(true, Duration::from_millis(400));
+        self.owed.clear();
+        again(!done);
+        done
+    }
+    fn take_off(&mut self, c: Cover) {
+        if let Some(w) = c.window {
+            let _ = unsafe { DestroyWindow(w) };
+        }
+        if !dress::back(c.of, u32::MAX) {
+            self.owed.push(c.of);
+            again(true);
+        }
+    }
+    /// Those that were too busy before.
+    fn repay(&mut self) {
+        let covers = &self.covers;
+        self.owed.retain(|h| {
+            let what = match covers.iter().find(|c| c.of == *h) {
+                None => u32::MAX,
+                Some(c) if c.kind == Kind::Bare => BUTTONS,
+                // Dressed again in the meantime.
+                Some(_) => 0,
+            };
+            unsafe { IsWindow(Some(*h)) }.as_bool() && what != 0 && !dress::back(*h, what)
+        });
+        again(!self.owed.is_empty());
     }
     fn listen(&mut self, process: u32, what: &[(u32, u32)]) {
         let how = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -750,12 +813,19 @@ impl Room {
             if self.covers.iter().any(|c| c.of == h) {
                 continue;
             }
+            if unsafe { IsIconic(h) }.as_bool() && dress::marked(h).0 == 0 {
+                // What it is can only be seen when it comes back, and that will be heard.
+                if dress::framed(h) && tested(h) {
+                    hear.push(whose(h).1);
+                }
+                continue;
+            }
             let Some(kind) = self.ours(h).filter(|_| !dress::taken(h)) else { continue };
             hear.push(whose(h).1);
             let Ok(mut c) = Cover::new(h, kind) else { continue };
             // One that runs with more rights than we have cannot be changed, and keeps its own.
             if matches!(kind, Kind::Explorer | Kind::Windows) && !dress::bare(h) {
-                take_off(c);
+                self.take_off(c);
                 continue;
             }
             c.b.front.set(leads(h, kind, unsafe { GetForegroundWindow() }) as u8 as f32);
@@ -777,12 +847,12 @@ impl Room {
                 self.listen(p, &what);
             }
         }
-        self.forget();
+        self.forget(&minimised());
     }
     /// Programs that are gone say nothing any more.
-    fn forget(&mut self) {
+    fn forget(&mut self, down: &[u32]) {
         let shell = whose(unsafe { GetShellWindow() }).1;
-        let there: Vec<u32> = self.covers.iter().map(|c| whose(c.of).1).chain([0, shell]).collect();
+        let there: Vec<u32> = self.covers.iter().map(|c| whose(c.of).1).chain([0, shell]).chain(down.iter().copied()).collect();
         let (stay, go) = std::mem::take(&mut self.ears).into_iter().partition(|e| there.contains(&e.0));
         self.ears = stay;
         for e in go.into_iter().flat_map(|e: (u32, Vec<HWINEVENTHOOK>)| e.1) {
@@ -813,11 +883,16 @@ impl Room {
         self.front(unsafe { GetForegroundWindow() });
     }
 }
-fn take_off(c: Cover) {
-    if let Some(w) = c.window {
-        let _ = unsafe { DestroyWindow(w) };
+/// Look at what is owed once a second, or no longer.
+fn again(on: bool) {
+    let h = HWND(HOME.load(SeqCst) as _);
+    unsafe {
+        if on {
+            SetTimer(Some(h), 1, 1000, None);
+        } else {
+            let _ = KillTimer(Some(h), 1);
+        }
     }
-    dress::back(c.of, u32::MAX);
 }
 /// Tests touch only the windows they have opened themselves.
 #[cfg(feature = "tour")]
@@ -838,6 +913,14 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         LATER => {
             MISSED.store(false, SeqCst);
             with(|r| r.catch_up());
+        }
+        // Somebody still has something of ours.
+        WM_TIMER => {
+            if with(|r| r.covers.is_empty() && !r.wish_stands()) == Some(true) {
+                obey();
+            } else {
+                with(|r| r.repay());
+            }
         }
         _ => return unsafe { DefWindowProcW(h, m, wp, lp) },
     }
@@ -868,13 +951,18 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
                 // Another tab, which may have another strip.
                 EVENT_OBJECT_NAMECHANGE => r.covers[n].look(),
                 // Only now it can be seen how high its bar is.
+                EVENT_SYSTEM_MINIMIZEEND if r.ours(h).is_some_and(|k| k != r.covers[n].kind) => {
+                    let c = r.covers.remove(n);
+                    r.take_off(c);
+                    r.scan(Some(h));
+                }
                 EVENT_SYSTEM_MINIMIZEEND => {
                     r.covers[n].dye(&r.wish);
                     r.covers[n].follow();
                 }
                 _ => r.covers[n].follow(),
             }
-        } else if what == EVENT_OBJECT_SHOW && r.ours(h).is_some() {
+        } else if matches!(what, EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZEEND) && r.ours(h).is_some() {
             r.scan(Some(h));
         }
     });
@@ -919,14 +1007,14 @@ unsafe extern "system" fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         strip = Some((c.of, c.twice()));
                     }
                 });
-                // Beside the beads, on the patch over a browser, it is a title bar like any other: it moves its window, and twice makes it
+                // Beside the beads, on such a patch, it is a title bar like any other: it moves its window, and twice makes it
                 // large.
                 if let Some((of, twice)) = strip {
                     let _ = ReleaseCapture();
                     if !waits(of) {
                         let _ = SetForegroundWindow(of);
                         if twice {
-                            let _ = ShowWindowAsync(of, if IsZoomed(of).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+                            press(of, 1);
                         } else {
                             let _ = PostMessageW(Some(of), WM_SYSCOMMAND, WPARAM(SC_MOVE as usize | HTCAPTION as usize), LPARAM(0));
                         }
@@ -942,11 +1030,7 @@ unsafe extern "system" fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 });
                 let _ = ReleaseCapture();
                 if let Some((of, n)) = act.filter(|a| !waits(a.0)) {
-                    match n {
-                        0 => _ = ShowWindowAsync(of, SW_MINIMIZE),
-                        1 => _ = ShowWindowAsync(of, if IsZoomed(of).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }),
-                        _ => _ = PostMessageW(Some(of), WM_CLOSE, WPARAM(0), LPARAM(0)),
-                    }
+                    press(of, n);
                     mine(&mut |c| _ = c.aim(None));
                 }
             }
@@ -961,6 +1045,26 @@ unsafe extern "system" fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
     }
     LRESULT(0)
+}
+/// What a button of Windows says to its window. Many programs listen to that, to stay beside the clock when they are closed for example.
+fn press(of: HWND, n: usize) {
+    let what = match n {
+        0 => SC_MINIMIZE,
+        1 if unsafe { IsZoomed(of) }.as_bool() => SC_RESTORE,
+        1 => SC_MAXIMIZE,
+        _ => SC_CLOSE,
+    };
+    let _ = unsafe { PostMessageW(Some(of), WM_SYSCOMMAND, WPARAM(what as usize), LPARAM(0)) };
+}
+/// The programs that have a window with a frame that is minimised.
+fn minimised() -> Vec<u32> {
+    every().into_iter().filter(|h| unsafe { IsIconic(*h) }.as_bool() && dress::framed(*h) && tested(*h)).map(|h| whose(h).1).collect()
+}
+impl Room {
+    /// Is anything still wanted of us, as was last said?
+    fn wish_stands(&self) -> bool {
+        ORDER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(Wish::anything)
+    }
 }
 impl Cover {
     /// Was this the second press in the same place?
@@ -989,9 +1093,9 @@ pub fn trial(args: &[String]) {
     let on = |k: &str| std::env::var(k).is_ok();
     let (dark, hue) = (!on("BEADS_LIGHT"), 42.0);
     let corners = on("BEADS_SQUARE").then_some(Round::Square).or(on("BEADS_SMALL").then_some(Round::Small));
-    wear(Wish {
+    let wish = Wish {
         beads: !on("BEADS_BARE"),
-        browsers: on("BEADS_BROWSERS"),
+        painted: on("BEADS_PAINTED"),
         corners,
         line: true,
         titles: match (on("BEADS_GLASS"), on("BEADS_PLAIN")) {
@@ -1003,7 +1107,14 @@ pub fn trial(args: &[String]) {
         other: skin(!dark, hue, 1.0),
         dark,
         still: on("BEADS_STILL"),
-    });
-    std::thread::sleep(Duration::from_secs_f32(long));
+    };
+    let until = Instant::now() + Duration::from_secs_f32(long);
+    wear(wish.clone());
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())));
+        if on("BEADS_AGAIN") {
+            wear(wish.clone());
+        }
+    }
     off();
 }

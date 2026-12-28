@@ -20,6 +20,9 @@ pub const NIGHT: u32 = 32;
 /// Above these the mark keeps what Windows said was there before, four bits for each: the glass, the corners, and whether it was dark.
 const WAS: [(u32, DWMWINDOWATTRIBUTE, u32); 3] = [(GLASS, DWMWA_SYSTEMBACKDROP_TYPE, 8), (CORNERS, DWMWA_WINDOW_CORNER_PREFERENCE, 12), (NIGHT, DWMWA_USE_IMMERSIVE_DARK_MODE, 16)];
 
+/// Beside them: it was as dark or light as Windows said that programs are to be.
+const ALONG: u32 = 1 << 20;
+
 /// Which process has changed it, and what.
 pub fn marked(h: HWND) -> (u32, u32) {
     let v = unsafe { GetPropW(h, MARK) }.0 as usize as u64;
@@ -37,6 +40,10 @@ fn mark(h: HWND, what: u32) -> bool {
     }
     if all == before && marked(h).0 == std::process::id() {
         return true;
+    }
+    if all & NIGHT != 0 && before & NIGHT == 0 {
+        // One that goes along with Windows is to have what Windows is by then, and not what it was.
+        all |= ((all >> 16 & 15 != 0) == super::wishes().dark) as u32 * ALONG;
     }
     let v = std::process::id() as u64 | (all as u64) << 32;
     unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.is_ok()
@@ -138,7 +145,8 @@ pub fn corners(h: HWND, r: Round) {
 pub fn back(h: HWND, what: u32) -> bool {
     let (who, all) = marked(h);
     let what = all & what;
-    if what & BUTTONS != 0 && !buttons(h, true) {
+    // One that has no title bar just now, for a film, has kept the style it had before, and will write that back: later, then.
+    if what & BUTTONS != 0 && (style(h) & WS_CAPTION.0 != WS_CAPTION.0 || !buttons(h, true)) {
         return false;
     }
     if what & COLOURS != 0 {
@@ -150,7 +158,8 @@ pub fn back(h: HWND, what: u32) -> bool {
     }
     let v = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
     for (_, how, at) in WAS.into_iter().filter(|w| what & w.0 != 0) {
-        tell(h, how, v >> at & 15);
+        let was = if how == DWMWA_USE_IMMERSIVE_DARK_MODE && v & ALONG != 0 { super::wishes().dark as u32 } else { v >> at & 15 };
+        tell(h, how, was);
     }
     let left = if all & !what == 0 { 0 } else { v & !what };
     unsafe {
@@ -175,10 +184,10 @@ pub fn sweep(ours: bool, patience: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
-/// A window as a program shows it to people, with a frame: no menu, no tip, no palette, and none of ours.
+/// A window as a program shows it to people, with a title bar: no menu, no tip, no palette, and none of ours.
 pub fn framed(h: HWND) -> bool {
     let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
-    let whole = (WS_CAPTION | WS_THICKFRAME).0;
+    let whole = WS_CAPTION.0;
     style(h) & whole == whole && style(h) & WS_CHILD.0 == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && whose(h).1 != std::process::id() && !class(h).starts_with("Suave")
 }
 

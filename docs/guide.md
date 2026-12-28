@@ -312,7 +312,7 @@ Windows can suit Suave: with three **beads** in the place of their buttons, titl
 Turn them on in [settings, *App windows*](settings.md#app-windows).
 
 The beads are closed while nobody is near. When the pointer comes they open and say what they do: the left one minimises, the middle one
-maximises, and the lit one closes. The title bar around them works as always: pull it, press it twice, right click it.
+maximises, and the lit one closes. The title bar around them works as always: pull it, or press it twice.
 
 ## Films and games
 

@@ -104,14 +104,18 @@ turn it off, and when Suave ends, is removed or falls over.
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
 | Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
-| Beads in browsers | `beads-in-browsers` | Brave, Chrome, Edge and Vivaldi paint their own buttons. The beads are laid over them, in the colour of the strip | on, off | off |
+| Also where apps paint their own | `beads-over-painted` | Browsers, the settings of Windows, VS Code and many others paint their own buttons, and say where these are when Windows asks. There the beads are laid over them, in the colour of the bar beside them | on, off | off |
 | Title bars | `title-bars` | As Suave: of frosted glass while Suave is of glass, or in its colour while it is solid. File Explorer only has the glass, and browsers keep their own | Windows, As Suave | Windows |
-| Corners | `window-corners` | How round the corners of all windows are. Windows offers these three and no others | Windows, Small, Square | Windows |
-| Line in Suave's colour | `window-line` | A thin line around every window, lit on the one in front | on, off | off |
+| Corners | `window-corners` | How round the corners of windows with a title bar are. Windows offers these three and no others | Windows, Small, Square | Windows |
+| Line in Suave's colour | `window-line` | A thin line around windows with a title bar, lit on the one in front | on, off | off |
 
-What stays as it was: programs that paint their own title bar, such as Discord or Spotify, keep their buttons, and so does one that runs as
-administrator. With beads, a click on the icon of a title bar brings no menu, and resting on the middle one shows no snap layouts;
-<kbd>Win</kbd>+<kbd>Z</kbd> does.
+What stays as it was: programs that paint their own buttons and do not say where, such as Windows Terminal, and programs that run as
+administrator. Dialogs and windows that cannot be maximised keep their buttons, too.
+
+What goes with the buttons: where Windows paints them, it also paints the icon at the left and the menu that a right click on the title bar or
+<kbd>Alt</kbd>+<kbd>Space</kbd> brings, and with beads these are gone. Resting on the middle bead shows no snap layouts, but
+<kbd>Win</kbd>+<kbd>Z</kbd> does. Screen readers do not see the beads. <kbd>Alt</kbd>+<kbd>F4</kbd>, the arrows with <kbd>Win</kbd>, pulling
+the bar and pressing it twice work as always.
 
 ## Calendar
 

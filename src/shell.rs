@@ -2130,6 +2130,10 @@ impl Shell {
                 self.mouse = Some(at(x, y));
                 let hit = self.under();
                 let was = self.down.take();
+                if matches!(was, Some(Id::Hue | Id::Slide(_))) {
+                    // Not at every step of the hand.
+                    self.windows_now();
+                }
                 win::let_go();
                 self.dirty = true;
                 if self.pull_release() || self.dock_drop() {

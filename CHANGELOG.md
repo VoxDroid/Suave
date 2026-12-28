@@ -5,7 +5,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 ## 0.4.0
 
 - **Beads for your windows**: three beads in the place of minimise, maximise and close, on File Explorer and every app with buttons by
-  Windows, and if you like in Brave, Chrome, Edge and Vivaldi (Settings > App windows)
+  Windows, and if you like also on browsers, VS Code and others that paint their own (Settings > App windows)
 - **Title bars as Suave**: frosted glass on the windows of other apps too, or Suave's colour
 - **Corners and a line** for all windows: round, small or square, with a thin line in your colour
 

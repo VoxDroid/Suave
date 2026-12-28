@@ -82,7 +82,7 @@ pub enum Opt {
     Quiet,
     SnapBar,
     Buttons,
-    Browsers,
+    Painted,
     Corners,
     WindowLine,
     Titles,
@@ -226,7 +226,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
             }
             p.buttons = Buttons::nth(n);
         }
-        Opt::Browsers => flip(&mut p.browsers),
+        Opt::Painted => flip(&mut p.painted),
         Opt::Corners => p.corners = Corners::nth(n),
         Opt::WindowLine => flip(&mut p.window_line),
         Opt::Titles => p.titles = Titles::nth(n),
@@ -357,7 +357,7 @@ impl Shell {
         if (p.snap_bar, p.bar_side) != (was.snap_bar, was.bar_side) {
             self.snap_now();
         }
-        if (p.buttons, p.browsers, p.corners, p.window_line, p.titles) != (was.buttons, was.browsers, was.corners, was.window_line, was.titles) {
+        if (p.buttons, p.painted, p.corners, p.window_line, p.titles) != (was.buttons, was.painted, was.corners, was.window_line, was.titles) {
             self.windows_now();
         }
         if p.update_daily != was.update_daily {
@@ -630,7 +630,7 @@ mod tests {
             Opt::Listening,
             Opt::Quiet,
             Opt::SnapBar,
-            Opt::Browsers,
+            Opt::Painted,
             Opt::WindowLine,
         ] {
             let mut p = Prefs::default();

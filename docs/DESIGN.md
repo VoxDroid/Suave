@@ -181,12 +181,14 @@ a path.
   own, and the rest are attributes of the compositor (`os/dress.rs`).
 - **A mark comes first.** Before a window is changed it gets a property that says which process has done it, what, and what Windows said was
   there before. So everything can be given back by whoever is left: Suave itself, the guard, the installer, or the next start.
+- **Never on a window without its frame.** A program that fills the screen for a film keeps the style it had and writes it back afterwards:
+  what is given back in between would be lost again, so it waits, and the mark with it.
 - **A thread of its own** (`beads.rs`). Following other windows means waiting for them now and then, and the thread that draws never waits.
   It is started when something is turned on, sleeps until a window moves or the pointer comes, and ends when all is off.
 - **The beads are painted by the processor** (`base/beads.rs`), a few thousand pixels, into a window with its own transparency. There is no
   picture on the graphics card for each window, and what is clear lets the pointer through: so the title bar around the beads is still
   that of the program.
-- **Browsers** paint their own buttons. They are asked where these are, as Windows asks when the pointer moves (`WM_NCHITTEST`), and the
+- **Who paints the buttons**, as browsers do, is asked where these are, as Windows asks when the pointer moves (`WM_NCHITTEST`), and the
   beads are laid over them on a patch in the colour of one pixel beside them.
 - **Windows' own three corners** are all there are. Others would need code inside the compositor, which Suave does not do.
 
