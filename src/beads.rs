@@ -7,7 +7,7 @@
 //! there the small window covers them, in the colour the strip has beside them.
 use crate::base::beads::{Beads, Sheet, Skin, EDGE, STEP};
 use crate::base::colour::Colour;
-use crate::os::dress::{self, Round, BUTTONS, COLOURS, CORNERS, LINE};
+use crate::os::dress::{self, Round, BUTTONS, COLOURS, CORNERS, GLASS, LINE, NIGHT};
 use crate::os::window::{class, cloaked, every, whose};
 use crate::theme::oklch;
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,8 @@ pub struct Wish {
     pub corners: Option<Round>,
     /// The line around a window in our colours, also where there are no beads.
     pub line: bool,
+    /// Title bars as Suave is: of glass, or else in its colour where Windows paints them.
+    pub titles: Titles,
     pub skin: Skin,
     /// The same for a strip that is light while ours is dark, or the other way round.
     pub other: Skin,
@@ -49,9 +51,15 @@ pub struct Wish {
     /// Without animations.
     pub still: bool,
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Titles {
+    Windows,
+    Colour,
+    Glass,
+}
 impl Wish {
     fn anything(&self) -> bool {
-        self.beads || self.browsers || self.corners.is_some() || self.line
+        self.beads || self.browsers || self.corners.is_some() || self.line || self.titles != Titles::Windows
     }
 }
 /// The colours of a window in Suave's hue. `strength` as for the theme.
@@ -140,7 +148,7 @@ enum Kind {
     Windows,
     /// It paints its own.
     Browser,
-    /// Only its corners and its line.
+    /// Only its corners, its line and its title bar.
     Bare,
 }
 const BROWSERS: [&str; 4] = ["brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe"];
@@ -165,7 +173,7 @@ fn kind(h: HWND, w: &Wish) -> Option<Kind> {
     if !dress::framed(h) {
         return None;
     }
-    let bare = (w.corners.is_some() || w.line).then_some(Kind::Bare);
+    let bare = (w.corners.is_some() || w.line || w.titles != Titles::Windows).then_some(Kind::Bare);
     let full = (WS_MAXIMIZEBOX | WS_MINIMIZEBOX).0;
     // Menus, bubbles and dialogs share their class with the windows of a program, but have an owner or fewer buttons.
     if dress::style(h) & full != full || owned(h) {
@@ -300,6 +308,9 @@ struct Cover {
     strip: [Option<Colour>; 2],
     looks: u32,
     last: Option<Instant>,
+    /// Whether what the beads stand on is dark, and whether it is glass.
+    dark: bool,
+    glass: bool,
 }
 impl Cover {
     fn new(of: HWND, kind: Kind) -> Result<Cover> {
@@ -321,23 +332,40 @@ impl Cover {
             strip: [None; 2],
             looks: 0,
             last: None,
+            dark: true,
+            glass: false,
         })
     }
     fn front(&self) -> bool {
         self.b.front.goal > 0.5
     }
     /// What is asked of Windows for this window: the line around it, its corners, and the colours of a title bar that Windows paints.
-    fn dye(&self, w: &Wish) {
-        let (t, front, dressed) = (&w.skin, self.front(), self.window.is_some());
-        if dressed || w.line {
+    fn dye(&mut self, w: &Wish) {
+        let (t, front) = (&w.skin, self.front());
+        if w.line {
             dress::line(self.of, word(if front { t.lit.mix(t.accent, 0.62) } else { t.chip }));
         }
         if let Some(r) = w.corners {
             dress::corners(self.of, r);
         }
-        if self.kind == Kind::Windows && caption(self.of).is_some() {
-            let words = if front { t.ink.mix(t.soft, 0.3) } else { t.soft.mix(t.low, 0.4) };
-            dress::paint(self.of, word(if front { t.lit } else { t.low }), word(words));
+        let words = word(if front { t.ink.mix(t.soft, 0.3) } else { t.soft.mix(t.low, 0.4) });
+        let clear = word(if front { t.ink } else { t.ink.mix(t.soft, 0.75) });
+        // A browser paints all of its bar, and nothing of ours would be seen under it.
+        let asked = if self.kind == Kind::Browser { Titles::Windows } else { w.titles };
+        let painted = caption(self.of).is_some();
+        (self.dark, self.glass) = (if painted && asked != Titles::Windows { w.dark } else { dress::dark(self.of) }, false);
+        match (asked, painted) {
+            (Titles::Glass, true) => {
+                dress::glass(self.of, Some(w.dark));
+                dress::words(self.of, clear);
+                self.glass = true;
+            }
+            (Titles::Glass, false) if class(self.of) == "CabinetWClass" => {
+                dress::glass(self.of, None);
+                self.glass = true;
+            }
+            (Titles::Colour, true) => dress::paint(self.of, word(if front { t.lit } else { t.low }), words),
+            _ => {}
         }
     }
     fn hide(&mut self) {
@@ -496,7 +524,11 @@ impl Cover {
         }
         let (size, k) = (self.size, self.scale);
         paper.sheet.fresh(size.0.max(0) as usize, size.1.max(0) as usize, k);
-        let mut t = w.skin;
+        let mut t = if self.dark == w.dark { w.skin } else { w.other };
+        if self.glass {
+            // Whatever is behind it, a bead at rest lets it through as well.
+            t.chip = t.ink.alpha(0.30);
+        }
         if let Some(c) = self.strip().filter(|_| self.kind == Kind::Browser) {
             // Its corner is round and has a line around it, and both are left to be seen.
             let (e, q) = if self.b.full.goal > 0.5 { (0.0, 0.0) } else { (1.0, 7.0) };
@@ -681,7 +713,10 @@ impl Room {
             if was.corners.is_some() && w.corners.is_none() {
                 dress::back(c.of, CORNERS);
             }
-            if was.line && !w.line && c.window.is_none() {
+            if was.titles != w.titles {
+                dress::back(c.of, COLOURS | GLASS | NIGHT);
+            }
+            if was.line && !w.line {
                 dress::back(c.of, LINE);
             }
             c.fresh = true;
@@ -782,7 +817,7 @@ fn take_off(c: Cover) {
     if let Some(w) = c.window {
         let _ = unsafe { DestroyWindow(w) };
     }
-    dress::back(c.of, BUTTONS | COLOURS | LINE | CORNERS);
+    dress::back(c.of, u32::MAX);
 }
 /// Tests touch only the windows they have opened themselves.
 #[cfg(feature = "tour")]
@@ -832,6 +867,11 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
                 EVENT_OBJECT_DESTROY => r.gone(n),
                 // Another tab, which may have another strip.
                 EVENT_OBJECT_NAMECHANGE => r.covers[n].look(),
+                // Only now it can be seen how high its bar is.
+                EVENT_SYSTEM_MINIMIZEEND => {
+                    r.covers[n].dye(&r.wish);
+                    r.covers[n].follow();
+                }
                 _ => r.covers[n].follow(),
             }
         } else if what == EVENT_OBJECT_SHOW && r.ours(h).is_some() {
@@ -940,6 +980,10 @@ impl Cover {
 /// `--beads <seconds> <window>...`: dress these windows for a while, and nothing else. For trying it out.
 #[cfg(feature = "tour")]
 pub fn trial(args: &[String]) {
+    if args.first().is_some_and(|a| a == "sweep") {
+        // As the guard does it when we have fallen.
+        return println!("all given back: {}", dress::sweep(false, Duration::from_secs(4)));
+    }
     let long = args.first().and_then(|a| a.parse().ok()).unwrap_or(5.0);
     std::env::set_var("SUAVE_BEADS_ONLY", args[1..].join(","));
     let on = |k: &str| std::env::var(k).is_ok();
@@ -950,6 +994,11 @@ pub fn trial(args: &[String]) {
         browsers: on("BEADS_BROWSERS"),
         corners,
         line: true,
+        titles: match (on("BEADS_GLASS"), on("BEADS_PLAIN")) {
+            (true, _) => Titles::Glass,
+            (_, true) => Titles::Windows,
+            _ => Titles::Colour,
+        },
         skin: skin(dark, hue, 1.0),
         other: skin(!dark, hue, 1.0),
         dark,

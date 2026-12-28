@@ -540,6 +540,9 @@ pub fn guard(args: &[String]) {
     loop {
         if let Some(p) = &ours {
             if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+                // Said goodbye. Should a window have been too busy to take its buttons back, there is still somebody to give them.
+                unsafe { WaitForSingleObject(**p, 10_000) };
+                super::dress::sweep(false, Duration::from_secs(60));
                 return;
             }
             let mut code = 0;
@@ -564,6 +567,7 @@ pub fn guard(args: &[String]) {
         if ours.is_none() {
             super::toast::banners(true);
             super::snap::away(false);
+            super::dress::sweep(false, Duration::from_secs(5));
             // An Explorer that is busy for a whole minute has other worries, and so has the person.
             let back = (0..5).any(|_| restore());
             let text = format!(

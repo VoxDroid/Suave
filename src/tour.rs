@@ -2367,6 +2367,27 @@ impl Tour {
             Wait(800),
             Shot("66-notes-page"),
             Check("the notifications page is as deep as it says", fits),
+            Check("to the windows of other programs", |s| s.poke(&Id::Go(Page::Titles))),
+            Wait(800),
+            Shot("67-titles-page"),
+            Check("the page of the windows is as deep as it says", fits),
+            Check("beads bring their line along", |s| {
+                let before = s.prefs.window_line;
+                set(s, Opt::Buttons, 1) && !before && s.prefs.window_line && s.prefs.buttons == crate::prefs::Buttons::Beads
+            }),
+            Wait(300),
+            Check("which can go again", |s| s.poke(&Id::Set(Opt::WindowLine, 0)) && !s.prefs.window_line),
+            Check("and in browsers, too", |s| s.poke(&Id::Set(Opt::Browsers, 0)) && s.prefs.browsers),
+            Check("the corners as Windows has them", |s| set(s, Opt::Corners, 2) && s.prefs.corners == crate::prefs::Corners::Square),
+            Wait(600),
+            Shot("67-titles-page-on"),
+            Check("and off again", |s| set(s, Opt::Buttons, 0)),
+            Wait(300),
+            Check("without beads there are none in browsers either", |s| !s.poke(&Id::Set(Opt::Browsers, 0))),
+            Now(|s| {
+                set(s, Opt::Corners, 0);
+                s.prefs.browsers = false;
+            }),
             Check("to the desktops", |s| s.poke(&Id::Go(Page::Desks))),
             Wait(800),
             Shot("67-desks-page"),

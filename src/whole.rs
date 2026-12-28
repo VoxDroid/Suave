@@ -2,7 +2,9 @@
 //! keys that used to belong to Windows.
 use crate::agenda;
 use crate::base::date::Date;
+use crate::beads::Titles;
 use crate::gfx::Gfx;
+use crate::os::dress::Round;
 use crate::os::keys::{self, Key, Take};
 use crate::os::sound;
 use crate::os::toast::{self, Toast};
@@ -97,6 +99,7 @@ impl Shell {
         if self.whole.on {
             self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks(), tongue: self.tongues_shown() });
             self.snap_now();
+            self.windows_now();
         }
     }
     pub fn end_whole(&mut self) {
@@ -105,6 +108,39 @@ impl Shell {
             tray::stop();
             toast::banners(true);
             crate::os::snap::away(false);
+            crate::beads::off();
+        }
+    }
+    /// The windows of other programs, as they were chosen, in the colours there are now.
+    pub fn windows_now(&self) {
+        if self.whole.on && !self.discreet {
+            use crate::prefs::{Buttons, Corners};
+            let p = &self.prefs;
+            let (h, s) = self.colouring();
+            let skin = |dark| crate::beads::skin(dark, h, s);
+            let corners = match p.corners {
+                Corners::Windows => None,
+                Corners::Small => Some(Round::Small),
+                Corners::Square => Some(Round::Square),
+            };
+            let beads = p.buttons == Buttons::Beads;
+            // Suave is only glass where Windows has its transparency on, and then so are these.
+            let titles = match p.titles {
+                crate::prefs::Titles::Windows => Titles::Windows,
+                _ if self.glass.goal > 0.0 => Titles::Glass,
+                _ => Titles::Colour,
+            };
+            crate::beads::wear(crate::beads::Wish {
+                beads,
+                browsers: beads && p.browsers,
+                corners,
+                line: p.window_line,
+                titles,
+                skin: skin(self.dark),
+                other: skin(!self.dark),
+                dark: self.dark,
+                still: self.still,
+            });
         }
     }
     /// The bar of snap layouts Windows lets down from the upper edge would come out from under ours.

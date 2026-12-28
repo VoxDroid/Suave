@@ -134,10 +134,11 @@ pub enum Page {
     Search,
     Notes,
     Desks,
+    Titles,
 }
 impl Page {
     /// The pages of the settings, in the order they are listed.
-    pub const SETTINGS: [Page; 8] = [Page::Look, Page::Bar, Page::Dock, Page::Calendar, Page::Search, Page::Notes, Page::Desks, Page::About];
+    pub const SETTINGS: [Page; 9] = [Page::Look, Page::Bar, Page::Dock, Page::Titles, Page::Calendar, Page::Search, Page::Notes, Page::Desks, Page::About];
     /// Its place in that list.
     pub fn setting(self) -> Option<usize> {
         Page::SETTINGS.iter().position(|p| *p == self)
@@ -1383,7 +1384,7 @@ impl Shell {
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
-                Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::About => self.settings_h(p),
+                Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
             }
     }
     pub fn quick_h(&self) -> f32 {
@@ -2867,6 +2868,7 @@ impl Shell {
         let on = (material || self.clear_dock()) && plain().is_none();
         let on = on && self.g.back.tone(&self.pane(), self.night.x, self.to.accent).and_then(|_| self.g.back.set(Look::Glass)).is_ok();
         self.glass.go((on && material) as u8 as f32);
+        self.windows_now();
         self.dirty = true;
     }
     pub fn recolour(&mut self) {
@@ -2876,6 +2878,7 @@ impl Shell {
         self.tint.set(0.0);
         self.tint.go(1.0);
         self.night.go(self.dark as u8 as f32);
+        self.windows_now();
         self.dirty = true;
     }
     /// The colour under a hand that pulls at it. A change begun anew at every step would not get anywhere until the hand rests, so
@@ -2889,6 +2892,7 @@ impl Shell {
         if !self.tint.moving() {
             // As good as there. Whatever else goes by the colour, like the glass, hears of it this way.
             self.from = self.to;
+            self.windows_now();
             self.tint.set(0.98);
             self.tint.go(1.0);
         }

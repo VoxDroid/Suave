@@ -83,6 +83,7 @@ impl Places {
 fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
+    os::dress::sweep(false, Duration::from_secs(3));
     if !taskbar::restore() {
         return Err("The taskbar of Windows does not answer. Please sign out and in again, and then repeat this.".into());
     }
@@ -531,6 +532,7 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     let pids = copies();
     if pids.is_empty() {
         os::snap::away(false);
+        os::dress::sweep(false, Duration::from_secs(3));
         return Ok(());
     }
     let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
@@ -554,6 +556,7 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     if copies().is_empty() {
         // One that had to be ended by force has put nothing back, and an older one that comes after it knows nothing of this.
         os::snap::away(false);
+        os::dress::sweep(false, Duration::from_secs(3));
         return Ok(());
     }
     Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())

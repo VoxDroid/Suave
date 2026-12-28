@@ -1,7 +1,9 @@
 //! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
 use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
-use crate::prefs::{self, BarShape, Clock, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place};
+use crate::prefs::{
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Titles,
+};
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
 use crate::shell::style::Form;
@@ -30,10 +32,11 @@ const AIR: f32 = 6.0;
 const PULLED: f32 = 170.0;
 
 /// The icon and the name of each page, in the order of `Page::SETTINGS`.
-const PAGES: [(char, &str); 8] = [
+const PAGES: [(char, &str); 9] = [
     (i::COLOUR, "Look"),
     (i::TOP_BAR, "Bar"),
     (i::DOCK, "Dock"),
+    (i::TITLES, "App windows"),
     (i::CALENDAR, "Calendar"),
     (i::SEARCH, "Search"),
     (i::BELL, "Notifications"),
@@ -63,6 +66,7 @@ impl Shell {
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + 2.0 * SET + FOOT,
+            Page::Titles => 5.0 * SET + AIR + 4.0 * SAID,
             Page::About => self.about_h(),
             _ => 0.0,
         };
@@ -129,6 +133,7 @@ impl Shell {
             Page::Search => self.set_search(p, x, top, w),
             Page::Notes => self.set_notes(p, x, top, w),
             Page::Desks => self.set_desks(p, x, top, w),
+            Page::Titles => self.set_titles(p, x, top, w),
             Page::About => self.leaf_about(p, x, top, w),
             _ => self.set_look(p, x, top, w),
         };
@@ -520,6 +525,37 @@ impl Shell {
         self.said("quiet by itself, is chosen in Windows.", x, y + 21.0, w);
         y += 2.0 * SAID;
         self.foot(p, 3, "Notification settings of Windows", x, y, w)
+    }
+    /// What the windows of other programs look like. All of it only where Suave has taken the place of the taskbar, for only then there is
+    /// a guard that gives everything back.
+    fn set_titles(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
+        let (q, whole) = (self.prefs.clone(), self.whole.on || self.discreet);
+        let beads = whole && q.buttons == Buttons::Beads;
+        self.part(p, 1, FROM);
+        let from = y;
+        self.muted(whole, |s| _ = s.choose(Opt::Buttons, "Buttons", Buttons::WORDS, x, from, w));
+        y += SET;
+        let words = match (whole, beads) {
+            (false, _) => "Windows can be changed once Suave is installed",
+            (_, true) => "On File Explorer and all apps with buttons by Windows",
+            _ => "Beads: three of them, and the lit one closes",
+        };
+        y = self.said(words, x, y, w);
+        let from = y;
+        self.muted(beads, |s| _ = s.switch_line(Opt::Browsers, "Beads in browsers", q.browsers, x, from, w));
+        y += SET;
+        y = self.said("Brave, Chrome, Edge and Vivaldi paint their own", x, y, w);
+        self.part(p, 2, FROM);
+        let from = y + AIR;
+        self.muted(whole, |s| _ = s.choose(Opt::Titles, "Title bars", Titles::WORDS, x, from, w));
+        y = from + SET;
+        y = self.said("As Suave: glass, or its colour while Suave is solid", x, y, w);
+        let from = y;
+        self.muted(whole, |s| _ = s.choose(Opt::Corners, "Corners", Corners::WORDS, x, from, w));
+        let from = from + SET;
+        self.muted(whole, |s| _ = s.switch_line(Opt::WindowLine, "Line in Suave's colour", q.window_line, x, from, w));
+        y = from + SET;
+        self.said("Around every window, lit on the one in front", x, y, w)
     }
     fn set_desks(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         self.part(p, 1, FROM);

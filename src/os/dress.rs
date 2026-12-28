@@ -15,16 +15,30 @@ pub const BUTTONS: u32 = 1;
 pub const COLOURS: u32 = 2;
 pub const LINE: u32 = 4;
 pub const CORNERS: u32 = 8;
+pub const GLASS: u32 = 16;
+pub const NIGHT: u32 = 32;
+/// Above these the mark keeps what Windows said was there before, four bits for each: the glass, the corners, and whether it was dark.
+const WAS: [(u32, DWMWINDOWATTRIBUTE, u32); 3] = [(GLASS, DWMWA_SYSTEMBACKDROP_TYPE, 8), (CORNERS, DWMWA_WINDOW_CORNER_PREFERENCE, 12), (NIGHT, DWMWA_USE_IMMERSIVE_DARK_MODE, 16)];
 
 /// Which process has changed it, and what.
 pub fn marked(h: HWND) -> (u32, u32) {
     let v = unsafe { GetPropW(h, MARK) }.0 as usize as u64;
-    (v as u32, (v >> 32) as u32)
+    (v as u32, (v >> 32) as u32 & 0xFF)
 }
 /// Before anything is changed. False where it may not be: that program runs with more rights than we have.
 fn mark(h: HWND, what: u32) -> bool {
-    let (_, before) = marked(h);
-    let v = std::process::id() as u64 | ((before | what) as u64) << 32;
+    let before = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
+    let mut all = before | what;
+    for (of, how, at) in WAS {
+        // Only the first time: afterwards it is ours that is there.
+        if what & of != 0 && before & of == 0 {
+            all = all & !(15 << at) | (asked(h, how) & 15) << at;
+        }
+    }
+    if all == before && marked(h).0 == std::process::id() {
+        return true;
+    }
+    let v = std::process::id() as u64 | (all as u64) << 32;
     unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.is_ok()
 }
 pub fn lives(process: u32) -> bool {
@@ -64,6 +78,16 @@ fn buttons(h: HWND, on: bool) -> bool {
         GetWindowLongPtrW(h, GWL_STYLE) == to
     }
 }
+/// What Windows says of a window, 0 if nothing.
+fn asked(h: HWND, what: DWMWINDOWATTRIBUTE) -> u32 {
+    let mut v = 0u32;
+    let _ = unsafe { DwmGetWindowAttribute(h, what, &mut v as *mut _ as _, 4) };
+    v
+}
+/// Does a window say that its bar is a dark one?
+pub fn dark(h: HWND) -> bool {
+    asked(h, DWMWA_USE_IMMERSIVE_DARK_MODE) != 0
+}
 fn tell(h: HWND, what: DWMWINDOWATTRIBUTE, v: u32) -> bool {
     unsafe { DwmSetWindowAttribute(h, what, &v as *const u32 as _, 4) }.is_ok()
 }
@@ -76,6 +100,22 @@ pub fn paint(h: HWND, bar: u32, words: u32) {
     if mark(h, COLOURS) {
         tell(h, DWMWA_CAPTION_COLOR, bar);
         tell(h, DWMWA_TEXT_COLOR, words);
+    }
+}
+/// Glass in the title bar, which Windows blurs live. `dark`: whether it is dark glass, for a bar that Windows paints as well. Where the
+/// program paints the bar it has to stay as it is, and so does what Windows paints under it: a colour there would never go again.
+pub fn glass(h: HWND, dark: Option<bool>) {
+    if let Some(dark) = dark.filter(|_| mark(h, NIGHT | COLOURS)) {
+        tell(h, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
+        tell(h, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE);
+    }
+    if mark(h, GLASS) {
+        tell(h, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW.0 as u32);
+    }
+}
+pub fn words(h: HWND, c: u32) {
+    if mark(h, COLOURS) {
+        tell(h, DWMWA_TEXT_COLOR, c);
     }
 }
 pub fn line(h: HWND, c: u32) {
@@ -108,10 +148,11 @@ pub fn back(h: HWND, what: u32) -> bool {
     if what & LINE != 0 {
         tell(h, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT);
     }
-    if what & CORNERS != 0 {
-        tell(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT.0 as u32);
+    let v = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
+    for (_, how, at) in WAS.into_iter().filter(|w| what & w.0 != 0) {
+        tell(h, how, v >> at & 15);
     }
-    let left = all & !what;
+    let left = if all & !what == 0 { 0 } else { v & !what };
     unsafe {
         if left == 0 {
             let _ = RemovePropW(h, MARK);

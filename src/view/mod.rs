@@ -98,6 +98,7 @@ mod i {
         WARNING 0xE7BA
         COLOUR 0xE790
         TOP_BAR 0xE737
+        TITLES 0xE78B
         DOCK 0xE90E
         DESKS 0xE7C4
         ABOUT 0xE946

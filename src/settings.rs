@@ -3,8 +3,8 @@
 use crate::base::field::{Field, To};
 use crate::os::clip;
 use crate::prefs::{
-    self, BarShape, Clock, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach, MusicSize, Place,
-    Prefs, Reminding, OWN_LONGEST,
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach,
+    MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
 };
 use crate::shell::{Id, Page, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -81,6 +81,11 @@ pub enum Opt {
     Listening,
     Quiet,
     SnapBar,
+    Buttons,
+    Browsers,
+    Corners,
+    WindowLine,
+    Titles,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -214,6 +219,17 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
         Opt::SnapBar => flip(&mut p.snap_bar),
+        Opt::Buttons => {
+            // They were made with the line around them and a title bar that suits them; without is a choice as well.
+            if (p.buttons, Buttons::nth(n)) == (Buttons::Windows, Buttons::Beads) {
+                (p.window_line, p.titles) = (true, Titles::Suave);
+            }
+            p.buttons = Buttons::nth(n);
+        }
+        Opt::Browsers => flip(&mut p.browsers),
+        Opt::Corners => p.corners = Corners::nth(n),
+        Opt::WindowLine => flip(&mut p.window_line),
+        Opt::Titles => p.titles = Titles::nth(n),
         Opt::Side => p.bar_side = Place::nth(n),
         Opt::DockSide => p.dock_side = DockPlace::nth(n),
         Opt::Shape => p.bar_shape = BarShape::nth(n),
@@ -259,6 +275,9 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::FirstDay => p.first_day.at(),
         Opt::MonthSize => p.month_size.at(),
         Opt::Reminders => p.reminders.at(),
+        Opt::Buttons => p.buttons.at(),
+        Opt::Corners => p.corners.at(),
+        Opt::Titles => p.titles.at(),
         _ => 0,
     }
 }
@@ -337,6 +356,9 @@ impl Shell {
         }
         if (p.snap_bar, p.bar_side) != (was.snap_bar, was.bar_side) {
             self.snap_now();
+        }
+        if (p.buttons, p.browsers, p.corners, p.window_line, p.titles) != (was.buttons, was.browsers, was.corners, was.window_line, was.titles) {
+            self.windows_now();
         }
         if p.update_daily != was.update_daily {
             self.newer_daily();
@@ -608,6 +630,8 @@ mod tests {
             Opt::Listening,
             Opt::Quiet,
             Opt::SnapBar,
+            Opt::Browsers,
+            Opt::WindowLine,
         ] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
