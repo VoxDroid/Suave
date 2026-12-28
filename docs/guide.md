@@ -143,6 +143,10 @@ options*). What you pin to the taskbar of Windows joins the dock too.
 The dock stands across from the bar, or at a side of its own. It is shaped like the bar, or grows out of the edge, lies along it as a
 strip, or floats, and then its roundness, air, length and background are yours to choose: [settings, *Dock*](settings.md#dock).
 
+Bar and dock can also share a side, both at the bottom for one. The dock then floats on the inner side of the bar, and makes
+way while a panel of the bar is out where it stands. A dock that is hidden comes when the pointer rests at the inner edge of
+the bar near its place, so that going to the bar does not call it.
+
 ## The home panel
 
 Click the time in the bar. Music stands at the left, and beside it one of three pages: month, to do, timer. Choose on the narrow

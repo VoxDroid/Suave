@@ -61,7 +61,10 @@ impl Shell {
                     + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0
                     + 4.0 * SET
             }
-            Page::Dock => SHAPE_CARD + 8.0 + self.picture_h() + NAME + 8.0 * SET + NAME + self.dock_lines() as f32 * SET,
+            Page::Dock => {
+                let said = if self.on_the_bar() { SAID } else { 0.0 };
+                SHAPE_CARD + 8.0 + said + self.picture_h() + NAME + 9.0 * SET + NAME + self.dock_lines() as f32 * SET
+            }
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
@@ -418,6 +421,11 @@ impl Shell {
             PICTURE
         }
     }
+    /// Is the dock chosen for the bar's side? Then it floats, and its shape has no say.
+    fn on_the_bar(&self) -> bool {
+        let (bar, dock) = self.wanted_sides();
+        bar == dock
+    }
     /// The lines about the dock's shape that mean something for the shape it has.
     fn dock_lines(&self) -> usize {
         match self.style.dock {
@@ -429,7 +437,12 @@ impl Shell {
     fn set_dock(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();
         self.part(p, 1, FROM);
-        y = self.dock_shapes(x, y, w);
+        let (on_the_bar, from) = (self.on_the_bar(), y);
+        self.muted(!on_the_bar, |s| _ = s.dock_shapes(x, from, w));
+        y += SHAPE_CARD;
+        if on_the_bar {
+            y = self.said("On the side of the bar it floats", x, y, w);
+        }
         y = self.dock_picture(x, y + 8.0, w);
         self.part(p, 2, FROM);
         y = self.group("Its shape", "", x, y, w);
@@ -442,7 +455,7 @@ impl Shell {
         y = self.choose(Opt::DockSpot, "Stands at the", DockSpot::WORDS, x, y, w);
         if form == Form::Floating {
             y = self.choose(Opt::DockLong, "Length", &["As the icons", "Whole side"], x, y, w);
-            y = self.pull_line(Opt::DockGap, "Gap to the edge", true, x, y, w);
+            y = self.pull_line(Opt::DockGap, if on_the_bar { "Gap to the bar" } else { "Gap to the edge" }, true, x, y, w);
             y = self.pull_line(Opt::DockBody, "Background", true, x, y, w);
             y = self.switch_line(Opt::DockLine, "Line around it", q.dock_line, x, y, w);
         }
@@ -450,6 +463,9 @@ impl Shell {
         y = self.group("The dock", "", x, y, w);
         y = self.choose(Opt::DockSide, "Side", DockPlace::WORDS, x, y, w);
         y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);
+        let from = y;
+        self.muted(q.dock == Dock::Always, |s| _ = s.switch_line(Opt::DockRoom, "Windows end at the dock", q.dock_room, x, from, w));
+        y += SET;
         y = self.pull_line(Opt::Icons, "Size", true, x, y, w);
         y = self.switch_line(Opt::Magnify, "Grow under the pointer", q.magnify, x, y, w);
         y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);

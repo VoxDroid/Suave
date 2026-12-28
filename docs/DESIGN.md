@@ -64,6 +64,11 @@ and throws as much shadow as there is of it; where it is seen through, the glass
 shows where the picture is not solid. A frame and a straight bar flow into each other. To and from a floating shape the bar goes
 out at its edge and the new one comes in, the frame flowing away first or in last.
 
+A dock that is chosen for the bar's side floats on the bar, for it has no edge of its own there. It has nowhere to slide in from
+behind, so it leaves the face of the bar as it grows. It rides on that face while the bar comes in, goes out or sinks into the
+frame, and it has gone before the bar changes sides. Whatever comes out of the bar where the dock stands sends it away. Hidden,
+it is asked for at the face of the bar, and only by a pointer that stays there, for that is also the way to the bar.
+
 A side that is chosen anew is not jumped to. What hangs on the bar goes back into it, the bar sinks into the frame, and only then
 comes out on the other side, where the room for windows is asked for anew, so that they move once. The dock does the same.
 

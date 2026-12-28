@@ -1,6 +1,6 @@
 //! Where everything stands: at which side the bar and the dock are, the boxes of what grows out of them, and the way from one side to
 //! another. Views draw in these boxes and clicks are taken there. What is in a panel is upright wherever it is; only its place moves.
-use super::style::Form;
+use super::style::{self, Form};
 use super::*;
 use crate::base::side::{Screen as Size, Side};
 
@@ -24,6 +24,10 @@ impl Shell {
     /// it where it floats.
     pub fn bar(&self) -> f32 {
         self.lift() + self.prefs.bar_height
+    }
+    /// Does the dock stand at the bar's side? Then it floats on the bar, further in than what it would stand on elsewhere.
+    pub fn stacked(&self) -> bool {
+        self.dock_at == self.bar_at
     }
     /// Where the bar and the dock are meant to be.
     pub fn wanted_sides(&self) -> (Side, Side) {
@@ -130,16 +134,28 @@ impl Shell {
     pub fn pill_box(&self) -> Rect {
         self.hanging(self.pill_w.x, self.bar())
     }
-    /// Where the dock takes its room, from its side of the screen.
+    /// Where the dock takes its room, from its side of the screen; from its own outer face where the bar is between the two.
     fn dock_span(&self) -> Rect {
         let (mid, long) = self.dock_body();
         let long = long.max(200.0);
-        self.dock_at.rect(self.screen(), mid - long / 2.0, long, 0.0, self.dock_lift_goal() + self.dock_h())
+        let from = if self.stacked() { self.dock_lift_goal() } else { 0.0 };
+        self.dock_at.rect(self.screen(), mid - long / 2.0, long, from, self.dock_lift_goal() + self.dock_h() - from)
     }
     /// Is a panel where the dock stands? Then the dock makes way. The sheet wants some air besides.
     pub(super) fn dock_crowded(&self) -> bool {
         let dock = self.dock_span();
         let choosing = self.whole.seen().map(|s| self.over_bar_box(self.switch_w(s.all.len()).0, SWITCH_H));
+        // On the bar's side, whatever comes out of the bar comes out towards the dock.
+        if self.stacked() {
+            let quiet = self.open.is_none() && choosing.is_none();
+            let out = [
+                self.open.filter(|p| *p != Panel::Start).and_then(|p| self.panel_box(p)),
+                choosing,
+                self.song.as_ref().filter(|_| quiet).map(|_| self.over_bar_box(SONG.0, SONG.1)),
+                self.whole.now.as_ref().filter(|_| self.open.is_none()).map(|_| self.end_box(NEWS.0, NEWS.1)),
+            ];
+            return out.into_iter().flatten().any(|b| meet(b, dock.inset(-8.0, -8.0)));
+        }
         match self.open {
             Some(Panel::Sheet) => self.panel_box(Panel::Sheet).is_some_and(|b| meet(b, dock.inset(-8.0, -8.0))),
             Some(p @ (Panel::Home | Panel::Quick | Panel::Session)) => self.panel_box(p).is_some_and(|b| meet(b, dock)),
@@ -167,18 +183,20 @@ impl Shell {
         };
         match self.open {
             Some(p @ (Panel::Home | Panel::Sheet | Panel::Session | Panel::Bar)) => v.extend(self.panel_box(p).map(|b| bar.to_edge(screen, b))),
-            Some(Panel::Start) => v.extend(self.panel_box(Panel::Start).map(|b| dock.to_edge(screen, b))),
+            Some(Panel::Start) => v.extend(self.panel_box(Panel::Start).map(|b| self.search_reach(b))),
             _ => {}
         }
         if self.song.is_some() {
             v.push(bar.to_edge(screen, self.over_bar_box(SONG.0, SONG.1)));
         }
         if self.open != Some(Panel::Start) {
-            // Icons grow out of the dock; a thin line along the edge calls it back.
-            let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + if self.near { 24.0 } else { 0.0 } } else { 2.0 };
+            // Icons grow out of the dock; a thin line along the edge calls it back, or along the inner face of the bar.
+            let face = if self.stacked() { self.bar() } else { 0.0 };
+            let from = (face - 2.0).max(0.0);
+            let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + if self.near { 24.0 } else { 0.0 } } else { face + 2.0 };
             let (mid, long) = self.dock_body();
             let long = long.max(200.0) + if self.near { 90.0 } else { 0.0 };
-            v.push(dock.rect(screen, mid - long / 2.0, long, 0.0, deep));
+            v.push(dock.rect(screen, mid - long / 2.0, long, from, deep - from));
         }
         let end = |w, h| to_far_end(bar, screen, bar.to_edge(screen, self.end_box(w, h)));
         if self.whole.now.is_some() && self.open.is_none() {
@@ -204,6 +222,14 @@ impl Shell {
         }
         v
     }
+    /// The search, stretched to the edge it comes from. Not across the bar, where that is between the two.
+    fn search_reach(&self, b: Rect) -> Rect {
+        if self.stacked() {
+            self.dock_at.toward(b, self.prefs.dock_gap)
+        } else {
+            self.dock_at.to_edge(self.screen(), b)
+        }
+    }
     /// Is the pointer on one of our panels, even if on nothing in particular?
     pub(super) fn inside(&self) -> bool {
         let Some((x, y)) = self.mouse else { return false };
@@ -211,7 +237,7 @@ impl Shell {
         let Some(p) = self.open else { return false };
         let Some(b) = self.panel_box(p) else { return self.on_bud() };
         let b = match p {
-            Panel::Start => self.dock_at.to_edge(screen, b),
+            Panel::Start => self.search_reach(b),
             Panel::Quick => to_far_end(bar, screen, b),
             _ => bar.to_edge(screen, b),
         };
@@ -222,6 +248,7 @@ impl Shell {
 
     /// Room for the bar at its side, asked for anew: the newest wish counts, so windows move once.
     pub(super) fn take_edge(&mut self) {
+        self.kept = style::kept(&self.prefs);
         if self.room {
             let (x, y, w, h) = self.stage;
             let part = Screen { x, y, w, h, ..self.monitor.clone() };
@@ -229,7 +256,15 @@ impl Shell {
             let px = (self.room_goal() * self.monitor.scale) as i32;
             self.strips = [(self.bar_at, px), self.strips[0]];
             self.edge = Some(edge::Edge::take(&part, px, self.bar_at, edge::Of::Bar));
+            let px = (self.kept.1 * self.monitor.scale) as i32;
+            self.strips_dock = [(self.dock_at, px), self.strips_dock[0]];
+            self.edge_dock = (px > 0).then(|| edge::Edge::take(&part, px, self.dock_at, edge::Of::Dock));
         }
+    }
+    /// Is that what is left of the screen beside strips of ours, those there are now or those before them?
+    pub(crate) fn ours(&self, area: (i32, i32, i32, i32)) -> bool {
+        let one = |s: &[(Side, i32); 2]| [None, Some(s[0]), Some(s[1])];
+        one(&self.strips).into_iter().any(|bar| one(&self.strips_dock).into_iter().any(|dock| [bar, dock].into_iter().flatten().fold(self.stage, super::without) == area))
     }
     /// The sides, the shape or the height were chosen anew.
     pub(crate) fn moved_bar(&mut self, was: &Prefs) {
@@ -272,7 +307,9 @@ impl Shell {
         let mut arrived = false;
         // What is one with the frame leaves only once the frame has gone with it, if it is to float.
         let gone = self.rise.x < 0.01 && (self.style.bar.floats() || !shape.floats() || self.style.framed.x < 0.01 && self.side.x < 0.5);
-        if (bar != self.bar_at || shape != self.style.bar) && gone {
+        // A dock that stands on the bar, or whose side the bar is coming to, is away first: it would jump with it.
+        let clear = self.dock_d.x < 1.0 || !(self.stacked() || bar == self.dock_at);
+        if (bar != self.bar_at || shape != self.style.bar) && gone && clear {
             self.bar_at = bar;
             if shape != self.style.bar {
                 self.style.bar = shape;

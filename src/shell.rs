@@ -357,6 +357,8 @@ pub struct Shell {
     /// The part of the screen that is ours, in pixels.
     pub stage: (i32, i32, i32, i32),
     edge: Option<edge::Edge>,
+    /// And for a dock that is always there at another side.
+    edge_dock: Option<edge::Edge>,
     room: bool,
     /// The sides the bar and the dock are at, which is not yet what was chosen while they are on their way there.
     pub bar_at: Side,
@@ -367,8 +369,11 @@ pub struct Shell {
     reopen: Option<Page>,
     /// The height of the bar has changed, and so the room it wants.
     retake: bool,
+    /// What a dock on the bar's side had of the room asked for last.
+    kept: (f32, f32),
     /// The sides and thicknesses of the room asked for last and the time before: Windows may still say the one before.
     strips: [(Side, i32); 2],
+    strips_dock: [(Side, i32); 2],
     pub sys: Services,
     pub quit: bool,
     /// On the way out; gone by then at the latest.
@@ -623,10 +628,14 @@ impl Shell {
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
         let bar_at = prefs.bar_side.side();
         let dock_at = prefs.dock_side.side(bar_at);
-        let lift = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
-        // With as much air below what floats as above it.
-        let px_bar = ((prefs.bar_height + 2.0 * lift) * monitor.scale) as i32;
-        let edge = room.then(|| edge::Edge::take(&Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() }, px_bar, bar_at, edge::Of::Bar));
+        // With as much air below what floats as above it. A dock that is kept clear on the bar's side is in it from the start,
+        // so that windows move once.
+        let px_bar = (style::room(&prefs, prefs.bar_shape) * monitor.scale) as i32;
+        let kept = style::kept(&prefs);
+        let part = Screen { x: stage.0, y: stage.1, w: stage.2, h: stage.3, ..monitor.clone() };
+        let edge = room.then(|| edge::Edge::take(&part, px_bar, bar_at, edge::Of::Bar));
+        let px_dock = (kept.1 * monitor.scale) as i32;
+        let edge_dock = (room && px_dock > 0).then(|| edge::Edge::take(&part, px_dock, dock_at, edge::Of::Dock));
         let desks = desk::noted_now();
         let px = |x: f32| Spring::px(x, speed::SHAPE);
         // What is in a panel keeps step with the depth of the panel, or words would hang in the air before there is
@@ -645,7 +654,10 @@ impl Shell {
             rise: Spring::unit(1.0, speed::SHAPE),
             reopen: None,
             retake: false,
+            kept,
             strips: [(bar_at, px_bar); 2],
+            strips_dock: [(dock_at, px_dock); 2],
+            edge_dock,
             sys: Services::start(link, whole, discreet),
             quit: false,
             leaving: None,
@@ -936,7 +948,7 @@ impl Shell {
                 self.recheck = Some(now + Duration::from_millis(500));
             } else {
                 // Our own strip is no news.
-                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && !self.strips.iter().any(|s| a == without(self.stage, *s))) {
+                if os::room(self.monitor.id).is_some_and(|a| a != self.stage && !self.ours(a)) {
                     self.rebuild_soon(0);
                 }
             }
@@ -1353,7 +1365,7 @@ impl Shell {
         wish.min((room / n - self.dock_space()).floor()).max(16.0)
     }
     pub fn dock_h(&self) -> f32 {
-        self.icon() + 22.0 + 2.0 * self.dock_air()
+        style::deep_with(&self.prefs, self.icon())
     }
     pub fn dock_room(&self) -> f32 {
         let space = self.dock_space();
@@ -1489,6 +1501,12 @@ impl Shell {
         self.style.framed.go((self.style.bar == BarShape::Frame && !self.has_to_leave()) as u8 as f32);
         self.style.long.go(self.prefs.dock_long as u8 as f32);
         let low = self.dock_crowded() || dock_to != self.dock_at || self.wanted_forms().1 != self.style.dock;
+        // One that stands on the bar, or is going to, is away while either of them moves.
+        let low = low || (dock_to == bar_to) != self.stacked() || self.stacked() && self.has_to_leave();
+        // The room for windows holds such a dock too. Where the sides are still to change, it is asked for on arrival.
+        if style::kept(&self.prefs) != self.kept && (self.bar_at, self.dock_at) == (bar_to, dock_to) {
+            self.retake = true;
+        }
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
         let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.carry.as_ref().is_some_and(|c| c.inside);
@@ -2355,7 +2373,14 @@ impl Shell {
                 self.settle();
             }
         }
-        let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
+        let mut near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
+        // A dock on the bar's side waits until the pointer rests there: it is also on the way to the bar.
+        if near && !self.near && self.stacked() && self.dock_d.goal == 0.0 {
+            near = false;
+            self.dock.knock.get_or_insert_with(|| Instant::now() + dock::KNOCK);
+        } else {
+            self.dock.knock = None;
+        }
         if near != self.near {
             self.near = near;
             self.swell();
@@ -3178,6 +3203,7 @@ impl Shell {
     /// The screen has changed, or the graphics card has.
     fn rebuild(&mut self) {
         self.edge = None;
+        self.edge_dock = None;
         if !edge::settle(Duration::from_millis(400)) {
             // Explorer is busy. Measured now, our own strip would count as somebody else's.
             self.renew = Some(Instant::now() + Duration::from_millis(400));
@@ -3257,6 +3283,7 @@ impl Shell {
         self.items_end();
         self.end_whole();
         self.edge = None;
+        self.edge_dock = None;
         edge::settle(Duration::from_secs(2));
         if self.whole.on || !self.discreet && taskbar::hidden() {
             // It says no while Explorer hangs. Whoever ends us in the meantime is the installer, which goes on with it.

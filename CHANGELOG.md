@@ -8,6 +8,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
   Windows, and if you like also on browsers, VS Code and others that paint their own (Settings > App windows)
 - **Title bars as Suave**: frosted glass on the windows of other apps too, or Suave's colour
 - **Corners and a line** for all windows: round, small or square, with a thin line in your colour
+- **Windows end at a dock that is always shown** and no longer go behind it (Settings > Dock)
+- **Bar and dock at the same side**: the dock then stands on the bar
 
 ## 0.3.11
 

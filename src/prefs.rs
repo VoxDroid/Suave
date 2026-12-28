@@ -131,7 +131,7 @@ choice!(
     Place, Top { Top = "Top", Bottom = "Bottom", Left = "Left", Right = "Right" }
 );
 choice!(
-    /// Where the dock stands: across from the bar, or at a side of its own. Where that is the bar's, it goes across.
+    /// Where the dock stands: across from the bar, or at a side of its own. At the bar's side it stands on the bar.
     DockPlace, Across { Across = "Across", Bottom = "Bottom", Left = "Left", Right = "Right", Top = "Top" }
 );
 impl Place {
@@ -146,14 +146,13 @@ impl Place {
 }
 impl DockPlace {
     pub fn side(self, bar: Side) -> Side {
-        let own = match self {
-            DockPlace::Across => None,
-            DockPlace::Bottom => Some(Side::Bottom),
-            DockPlace::Left => Some(Side::Left),
-            DockPlace::Right => Some(Side::Right),
-            DockPlace::Top => Some(Side::Top),
-        };
-        own.filter(|s| *s != bar).unwrap_or(bar.across())
+        match self {
+            DockPlace::Across => bar.across(),
+            DockPlace::Bottom => Side::Bottom,
+            DockPlace::Left => Side::Left,
+            DockPlace::Right => Side::Right,
+            DockPlace::Top => Side::Top,
+        }
     }
 }
 choice!(
@@ -366,6 +365,8 @@ pub struct Prefs {
     pub dock_line: bool,
     pub dock_side: DockPlace,
     pub dock: Dock,
+    /// Where it is always shown, windows end at it.
+    pub dock_room: bool,
     /// The size of its icons.
     pub icons: f32,
     pub magnify: bool,
@@ -463,7 +464,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", painted "beads-over-painted", corners "window-corners", window_line "window-line", titles "title-bars"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", painted "beads-over-painted", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -531,6 +532,7 @@ impl Default for Prefs {
             painted: false,
             corners: Default::default(),
             titles: Default::default(),
+            dock_room: true,
             window_line: false,
             stays: 5.2,
             glide: true,
@@ -816,6 +818,7 @@ mod tests {
             painted: true,
             corners: Corners::Square,
             titles: Titles::Suave,
+            dock_room: false,
             window_line: true,
             ..Default::default()
         }
@@ -858,16 +861,16 @@ mod tests {
         assert_eq!(Prefs::read("bar-side = 'sideways'\nbar-height = nan").bar_height, 44.0);
     }
     #[test]
-    fn the_dock_never_stands_where_the_bar_does() {
+    fn the_dock_stands_where_it_was_told_also_at_the_bars_side() {
         for bar in Place::ALL {
-            for dock in DockPlace::ALL {
-                let side = dock.side(bar.side());
-                assert_ne!(side, bar.side(), "{bar:?} {dock:?}");
-            }
             assert_eq!(DockPlace::Across.side(bar.side()), bar.side().across());
+            for side in Side::ALL {
+                let dock = *DockPlace::ALL.iter().find(|d| **d != DockPlace::Across && d.side(side) == side).unwrap();
+                assert_eq!(dock.side(bar.side()), side, "{bar:?} {dock:?}");
+            }
         }
-        assert_eq!(DockPlace::Left.side(Side::Top), Side::Left);
-        assert_eq!(DockPlace::Left.side(Side::Left), Side::Right);
+        assert_eq!(DockPlace::Left.side(Side::Left), Side::Left);
+        assert_eq!(Prefs::default().dock_side, DockPlace::Across);
     }
     #[test]
     fn the_web_is_asked_where_it_was_chosen() {

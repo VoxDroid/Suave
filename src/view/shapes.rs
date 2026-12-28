@@ -160,6 +160,10 @@ impl Shell {
             self.picture(&s.id, placed(side.rect(screen, c - size / 2.0, size, out, size)));
         }
         self.g.unclip();
+        // On the bar's side the bar is a thick part of the picture, in the colour of the page: a line says where it ends.
+        if self.stacked() {
+            self.g.ring(face, 16.0, 1.0, t.higher);
+        }
         y + high
     }
 }

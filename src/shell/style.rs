@@ -23,6 +23,55 @@ pub fn form_of(dock: DockShape, bar: BarShape) -> Form {
         DockShape::Floating => Form::Floating,
     }
 }
+/// The same with the sides counted in: on the bar's side the dock has no edge of its own to grow out of or to lie along, so it
+/// floats on the bar, whatever its shape.
+pub fn dock_form(prefs: &Prefs) -> Form {
+    let bar = prefs.bar_side.side();
+    if prefs.dock_side.side(bar) == bar {
+        Form::Floating
+    } else {
+        form_of(prefs.dock_shape, prefs.bar_shape)
+    }
+}
+/// How deep a dock with icons of this size is.
+pub(super) fn deep_with(prefs: &Prefs, icon: f32) -> f32 {
+    icon + 22.0 + 2.0 * (prefs.dock_air - DOCK_AIR.1)
+}
+/// What a dock that is always there on the bar's side takes beyond the bar: itself, its gap to the bar, and as much between
+/// it and a window. It is counted with the icons as they were chosen, not as they are: they shrink in a full dock, and
+/// windows are not to move as apps come and go.
+pub fn keeps(prefs: &Prefs) -> f32 {
+    let bar = prefs.bar_side.side();
+    if prefs.dock == Dock::Always && prefs.dock_room && prefs.dock_side.side(bar) == bar {
+        deep_with(prefs, prefs.icons) + 2.0 * prefs.dock_gap
+    } else {
+        0.0
+    }
+}
+/// What a dock that is always there takes of a side of its own: itself, and the air that is around it.
+pub fn aside(prefs: &Prefs) -> f32 {
+    let bar = prefs.bar_side.side();
+    if prefs.dock != Dock::Always || !prefs.dock_room || prefs.dock_side.side(bar) == bar {
+        return 0.0;
+    }
+    let air = match dock_form(prefs) {
+        Form::Floating => 2.0 * prefs.dock_gap,
+        // Out of the frame, which goes where a window fills the screen: then as much air is left as it was thick.
+        _ if prefs.bar_shape == BarShape::Straight => 0.0,
+        _ => prefs.frame,
+    };
+    deep_with(prefs, prefs.icons) + air
+}
+/// Both: on the bar's side, and on its own.
+pub fn kept(prefs: &Prefs) -> (f32, f32) {
+    (keeps(prefs), aside(prefs))
+}
+/// What windows leave the bar's side: the bar's height, the air under it where it floats, and as much above, so that a window
+/// that fills the screen does not touch what floats. A dock that is kept clear there takes the place of that air.
+pub fn room(prefs: &Prefs, bar: BarShape) -> f32 {
+    let air = if bar.floats() { prefs.frame } else { 0.0 };
+    air + prefs.bar_height + air.max(keeps(prefs))
+}
 
 /// From the middle piece's words to its ends, the air between pieces, and how far one goes past the edge to be gone.
 const PAD: f32 = 10.0;
@@ -59,7 +108,7 @@ impl Style {
         let unit = |x| Spring::unit(x, speed::SHAPE);
         Style {
             bar,
-            dock: form_of(prefs.dock_shape, bar),
+            dock: dock_form(prefs),
             framed: unit((bar == BarShape::Frame) as u8 as f32),
             there: [unit(1.0); 3],
             first: Spring::px(0.0, speed::SHAPE),
@@ -83,7 +132,7 @@ impl Shell {
 
     /// The shapes that are meant to be drawn.
     pub fn wanted_forms(&self) -> (BarShape, Form) {
-        (self.prefs.bar_shape, form_of(self.prefs.dock_shape, self.prefs.bar_shape))
+        (self.prefs.bar_shape, dock_form(&self.prefs))
     }
     /// The air between the edge of the screen and a floating bar.
     pub fn lift(&self) -> f32 {
@@ -98,9 +147,9 @@ impl Shell {
         let air = if self.style.bar.floats() { self.prefs.frame } else { 0.0 };
         air + self.prefs.bar_height
     }
-    /// And with the air below it, as much as above, so that a window that fills the screen does not touch what floats.
+    /// And all of that is asked of Windows.
     pub fn room_goal(&self) -> f32 {
-        self.bar_goal() + if self.style.bar.floats() { self.prefs.frame } else { 0.0 }
+        room(&self.prefs, self.style.bar)
     }
     /// How thick the frame is at this side of the screen, as far as there is one.
     pub fn edge_of(&self, side: Side) -> f32 {
@@ -221,33 +270,69 @@ impl Shell {
             _ => dd.max(self.dock_h() * (sd / 20.0).min(1.0)),
         }
     }
+    /// How far in the bar reaches as it is now: less than its height while it comes in or goes out, and while it sinks to go to
+    /// another side or to change its shape.
+    fn bar_now(&self) -> f32 {
+        let (flow, rise) = (smooth(self.bar_in.x), smooth(self.rise.x));
+        if self.style.bar.floats() {
+            (self.bar() - (1.0 - flow * rise) * (self.bar() + PAST)).max(0.0)
+        } else {
+            lerp(self.side.x, self.bar(), rise) * flow
+        }
+    }
+    /// What the dock stands on: the frame at its side, or the bar where that is its side too. It rides on the bar while that
+    /// moves, so that it is never left in the air.
+    fn under_dock(&self) -> f32 {
+        if self.stacked() {
+            self.bar_now()
+        } else {
+            self.edge_of(self.dock_at)
+        }
+    }
     /// The air between the edge of the screen and a dock that has come out, or the frame it comes out of. A floating one
-    /// floats its gap above that.
+    /// floats its gap above that, or above the bar.
     pub fn dock_lift(&self) -> f32 {
         match self.style.dock {
-            Form::Floating => self.edge_of(self.dock_at) + self.prefs.dock_gap,
-            _ => self.edge_of(self.dock_at),
+            Form::Floating => self.under_dock() + self.prefs.dock_gap,
+            _ => self.under_dock(),
         }
     }
     /// The same once everything has come to stand.
     pub fn dock_lift_goal(&self) -> f32 {
-        let edge = if self.style.bar.floats() { 0.0 } else { self.thick(self.dock_at) };
+        let edge = if self.stacked() {
+            self.bar_goal()
+        } else if self.style.bar.floats() {
+            0.0
+        } else {
+            self.thick(self.dock_at)
+        };
         match self.style.dock {
             Form::Floating => edge + self.prefs.dock_gap,
             _ => edge,
         }
     }
-    /// How far out from its side the outer face of the dock is now. It slides in from behind the edge.
+    /// How much of a floating dock has come out.
+    fn dock_grown(&self) -> f32 {
+        (self.dock_depth() / self.dock_h()).min(1.0)
+    }
+    /// The outer face of a dock on the bar's side. There is no edge to slide in from: it leaves the face of the bar as it grows.
+    fn dock_off_bar(&self) -> f32 {
+        self.under_dock() + self.prefs.dock_gap * self.dock_grown()
+    }
+    /// How far out from its side the outer face of the dock is now. It slides in from behind the edge. On the bar's side this is
+    /// where its icons are measured from: they keep to the middle of the piece while that is still thin.
     pub fn dock_off(&self) -> f32 {
         let (h, lift) = (self.dock_h(), self.dock_lift());
         match self.style.dock {
-            Form::Floating => lift - (1.0 - (self.dock_depth() / h).min(1.0)) * (lift + h),
+            Form::Floating if self.stacked() => self.dock_off_bar() - h * (1.0 - self.dock_grown()) / 2.0,
+            Form::Floating => lift - (1.0 - self.dock_grown()) * (lift + h),
             _ => lift - (h - self.dock_d.x),
         }
     }
     /// The inner face of the dock, out from its side.
     pub fn dock_face(&self) -> f32 {
         match self.style.dock {
+            Form::Floating if self.stacked() => self.dock_off_bar() + self.dock_h() * self.dock_grown(),
             Form::Floating => self.dock_off() + self.dock_h(),
             _ => self.dock_lift() + self.dock_d.x,
         }
@@ -320,7 +405,11 @@ impl Shell {
         let mut waves = [0.0; WAVES];
         if self.prefs.music == Music::Liquid {
             // They sink as the pill grows.
-            let calm = (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x) * 2.5).max(0.0);
+            let mut calm = (1.0 - self.home_in.x.max(self.sheet.coming.x).max(self.ending.coming.x) * 2.5).max(0.0);
+            // And stay short of a dock that stands on the bar.
+            if self.stacked() {
+                calm *= lerp(1.0, ((self.prefs.dock_gap - 2.0) / (1.2 * 26.0)).clamp(0.0, 1.0), self.dock_grown());
+            }
             for (i, w) in waves.iter_mut().enumerate() {
                 let far = i as f32 / WAVES as f32;
                 let loud = self.levels[i * 4..i * 4 + 4].iter().map(|l| l.x).fold(0.0, f32::max);
@@ -406,7 +495,9 @@ impl Shell {
         if depth <= 0.05 && self.start_d.x <= 0.05 {
             return Piece::default();
         }
-        let (long, deep) = (a.tray.0, a.tray.1.max(h));
+        // On the bar's side it is only as thick as has come out, so that nothing of it lies over the bar.
+        let (out, thick) = if self.stacked() { (self.dock_off_bar(), a.tray.1) } else { (self.dock_off(), a.tray.1.max(h)) };
+        let (long, deep) = (a.tray.0, thick);
         let (mut from, mut to) = (a.mid - long / 2.0, a.mid + long / 2.0);
         // Under what is wider than itself it grows wider, with shoulders that leave room for round corners.
         let reach = smooth(a.bud.2 / 12.0);
@@ -415,9 +506,29 @@ impl Shell {
             to = lerp(to, to.max(a.bud.1 + 46.0), reach);
         }
         let round = lerp(self.dock_round(), 26.0, smooth((deep - h) / 80.0));
-        Piece { from, to, out: self.dock_off(), deep, round, ..Default::default() }
+        Piece { from, to, out, deep, round, ..Default::default() }
     }
     pub fn shape(&self) -> Shape {
         self.around().shape()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::{DockPlace, Place};
+    #[test]
+    fn on_the_bars_side_the_dock_floats_whatever_its_shape() {
+        for (bar_side, dock_side) in [(Place::Top, DockPlace::Top), (Place::Bottom, DockPlace::Bottom), (Place::Left, DockPlace::Left), (Place::Right, DockPlace::Right)] {
+            for bar_shape in BarShape::ALL {
+                for dock_shape in DockShape::ALL {
+                    let p = Prefs { bar_side, dock_side, bar_shape: *bar_shape, dock_shape: *dock_shape, ..Default::default() };
+                    assert_eq!(dock_form(&p), Form::Floating, "{bar_side:?} {bar_shape:?} {dock_shape:?}");
+                    // Across from the bar it has its shape.
+                    let apart = Prefs { dock_side: DockPlace::Across, ..p };
+                    assert_eq!(dock_form(&apart), form_of(*dock_shape, *bar_shape), "{bar_side:?} {bar_shape:?} {dock_shape:?}");
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,8 @@
 //! The bar and the dock in every shape: at rest, with music, every panel, half way, at other sides, in light and on glass, on a
 //! small screen and beside a maximised window.
 use super::*;
+use crate::base::drops::Kind;
+use crate::liquid::{Bar, Tray};
 use crate::prefs::{BarShape, DockShape};
 use crate::shell::style::Form;
 
@@ -466,6 +468,41 @@ pub(super) fn shapes() -> Vec<Do> {
     all.extend(vec![Music(true), Wait(1200), Shot("s-mix-liquid-floating")]);
     all.extend(with!("s-mix-liquid-islands", |p| p.bar_shape = BarShape::Islands));
     all.extend(vec![Wait(600), Shot("s-mix-liquid-islands-2"), Music(false), Wait(900)]);
+    // Always shown, windows end at the dock, whatever it stands on: not behind it, and not far from it.
+    use crate::prefs::{Dock, DockPlace};
+    let bars: [fn(&mut Shell); 3] = [
+        |s| chosen(s, |p| (p.bar_shape, p.dock) = (BarShape::Frame, Dock::Always)),
+        |s| chosen(s, |p| (p.bar_shape, p.dock) = (BarShape::Straight, Dock::Always)),
+        |s| chosen(s, |p| (p.bar_shape, p.dock) = (BarShape::Islands, Dock::Always)),
+    ];
+    let docks: [fn(&mut Shell); 3] = [
+        |s| chosen(s, |p| (p.dock_shape, p.dock_side) = (DockShape::Attached, DockPlace::Across)),
+        |s| chosen(s, |p| (p.dock_shape, p.dock_side) = (DockShape::Straight, DockPlace::Left)),
+        |s| chosen(s, |p| (p.dock_shape, p.dock_side) = (DockShape::Floating, DockPlace::Right)),
+    ];
+    for bar in bars {
+        for dock in docks {
+            all.extend(vec![
+                Now(bar),
+                Now(dock),
+                Until(formed),
+                Wait(700),
+                Check("windows end at a dock that is always shown", |s| {
+                    let (face, room) = (s.dock_lift_goal() + s.dock_h(), crate::shell::style::aside(&s.prefs));
+                    let ok = room >= face - 0.5 && room <= face + s.prefs.dock_gap.max(s.prefs.frame) + 0.5;
+                    if !ok {
+                        println!("{:?} {:?}: the dock reaches {face}, windows leave {room}", s.prefs.bar_shape, s.prefs.dock_shape);
+                    }
+                    ok
+                }),
+                Check("and go behind it where that is wished", |s| {
+                    let p = Prefs { dock_room: false, ..s.prefs.clone() };
+                    let free = Prefs { dock: Dock::Free, ..s.prefs.clone() };
+                    crate::shell::style::kept(&p) == (0.0, 0.0) && crate::shell::style::kept(&free) == (0.0, 0.0)
+                }),
+            ]);
+        }
+    }
     all.extend(closed());
     all.extend(begun("ends"));
     // A page of the settings needs the room of the middle island. Its music goes with it, and stays away while nothing else moves.
@@ -538,8 +575,424 @@ pub(super) fn shapes() -> Vec<Do> {
         Check("the plain preset goes back to the frame", |s| s.style.bar == BarShape::Frame && s.style.dock == Form::Attached),
     ]);
     all.extend(closed());
+    all.extend(together());
+    all.extend(upright());
     all
 }
 fn as_prefs(p: &mut Prefs) {
     *p = Prefs::default();
+}
+
+// ---- the bar and the dock at one side
+
+/// The dock as it stands when it is all out.
+fn dock_box(s: &Shell) -> Rect {
+    let (mid, long) = s.dock_body();
+    s.dock_at.rect(s.screen(), mid - long / 2.0, long, s.dock_off(), s.dock_h())
+}
+/// How far from the bar's side of the screen a box begins.
+fn from_side(s: &Shell, r: Rect) -> f32 {
+    s.bar_at.of(s.screen(), r.middle()).1 - s.bar_at.turn(r.w, r.h).1 / 2.0
+}
+/// A dock that stands on the bar is no further from what is drawn of the bar than its gap, also while that moves.
+fn on_its_face(s: &Shell) -> bool {
+    let a = s.around();
+    let Tray::Piece(dock) = a.apart.dock else { return true };
+    if !s.stacked() || dock.deep < 1.0 {
+        return true;
+    }
+    let face = match &a.apart.bar {
+        Bar::One(p) => p.out + p.deep,
+        Bar::Isles(all) => all.iter().map(|p| p.out + p.deep).fold(0.0, f32::max),
+        _ => a.thick,
+    };
+    let air = dock.out - face.max(0.0);
+    if air > s.prefs.dock_gap + 0.5 {
+        println!("the dock hangs {air} from a bar that reaches {face}");
+    }
+    air <= s.prefs.dock_gap + 0.5
+}
+/// Is the dock out, on the bar with its gap between, and on the screen?
+fn on_the_bar(s: &mut Shell) -> bool {
+    let b = dock_box(s);
+    let seen = b.x >= 0.0 && b.y >= 0.0 && b.right() <= s.g.w && b.bottom() <= s.g.h;
+    s.stacked() && s.dock_d.x == s.dock_h() && seen && (from_side(s, b) - s.bar() - s.prefs.dock_gap).abs() < 0.5
+}
+/// Nothing of the bar's panel lies over the dock: either the dock has gone, or there is air between them.
+fn apart(s: &mut Shell) -> bool {
+    let Some(b) = s.open.and_then(|p| s.panel_box(p)) else { return false };
+    if s.dock_d.x == 0.0 {
+        return true;
+    }
+    let d = dock_box(s);
+    let clear = b.right() + 4.0 <= d.x || d.right() + 4.0 <= b.x || b.bottom() + 4.0 <= d.y || d.bottom() + 4.0 <= b.y;
+    if !clear {
+        println!("the dock {d:?} lies under {b:?}");
+    }
+    clear && on_the_bar(s)
+}
+/// What has come out of the dock stands further in than the dock, and all of it on the screen.
+fn bud_inward(s: &Shell) -> bool {
+    let b = s.bud_box();
+    b.x >= 0.0 && b.y >= 0.0 && b.right() <= s.g.w && b.bottom() <= s.g.h && from_side(s, b) >= s.bar() + s.prefs.dock_gap + s.dock_h() - 1.0
+}
+/// A place this far out from the bar's side, beside the middle of the dock.
+fn by_the_dock(s: &Shell, out: f32) -> (f32, f32) {
+    s.bar_at.point(s.screen(), s.dock_mid() + 90.0, out)
+}
+
+/// Everything once with the bar and the dock at one side. `$change` chooses the side and the shapes.
+macro_rules! both {
+    ($name:literal, $change:expr) => {
+        vec![
+            Part($name),
+            Now(|s| chosen(s, $change)),
+            Wait(100),
+            Shot(concat!("t-", $name, "-0-on-the-way")),
+            Check(concat!($name, ": on the way the dock is not left in the air"), |s| on_its_face(s)),
+            Until(formed),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(1000),
+            Shot(concat!("t-", $name, "-1-rest")),
+            Check(concat!($name, ": the dock stands on the bar"), |s| formed(s) && on_the_bar(s)),
+            Check(concat!($name, ": and all of it can be clicked"), |s| all_reachable(s) && icons_in_sight(s) && on_their_pieces(s)),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-2-home")),
+            Check(concat!($name, ": home does not lie over it"), |s| contents_inside(s) && all_reachable(s) && apart(s)),
+            Now(shut),
+            Wait(700),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-3-quick")),
+            Check(concat!($name, ": nor do the quick settings"), |s| contents_inside(s) && all_reachable(s) && apart(s)),
+            Now(shut),
+            Wait(900),
+            Check(concat!($name, ": and it comes back"), |s| on_the_bar(s)),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(70),
+            Shot(concat!("t-", $name, "-4-search-mid")),
+            Wait(900),
+            Shot(concat!("t-", $name, "-5-search")),
+            Check(concat!($name, ": the search comes out beyond the bar"), |s| {
+                let b = s.panel_box(Panel::Start).map_or(0.0, |b| from_side(s, b));
+                contents_inside(s) && all_reachable(s) && b >= s.bar() + s.prefs.dock_gap - 0.5
+            }),
+            Now(shut),
+            Wait(900),
+            Now(|s| rest_on(s, "File Explorer")),
+            Until(|s| s.dock.up),
+            Wait(900),
+            Shot(concat!("t-", $name, "-6-previews")),
+            Check(concat!($name, ": the pictures stand on the dock's inner side"), |s| out(s, "File Explorer", false) && bud_inward(s) && all_reachable(s)),
+            Check(concat!($name, ": and the pointer can go up into them"), |s| {
+                let at = mid(s, &Id::Card(NOBODY + 2));
+                s.over_hand(Ev::Move, at);
+                s.hot == Some(Id::Card(NOBODY + 2))
+            }),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(900),
+            Now(|s| menu_of(s, "File Explorer")),
+            Wait(900),
+            Shot(concat!("t-", $name, "-7-menu")),
+            Check(concat!($name, ": the menu too"), |s| out(s, "File Explorer", true) && bud_inward(s) && all_reachable(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(700),
+        ]
+    };
+}
+
+/// What a hand does with a dock that stands on the bar: asking for it, pulling a pin, dropping a folder, a call for attention.
+macro_rules! handled {
+    ($name:literal, $change:expr) => {
+        vec![
+            Part($name),
+            Now(|s| chosen(s, $change)),
+            Until(formed),
+            Now(|s| {
+                docked(s);
+                // A window of this computer that flashes would hold the dock up.
+                (s.dock.calls, s.dock.call_until) = (vec![], None);
+                s.near = false;
+                s.event(Ev::Leave);
+                chosen(s, |p| p.dock = crate::prefs::Dock::Touch);
+            }),
+            Wait(900),
+            Now(|s| {
+                let at = by_the_dock(s, s.bar() / 2.0);
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(700),
+            Shot(concat!("t-", $name, "-1-on-the-bar")),
+            Check(concat!($name, ": on the bar the pointer does not ask for the dock"), |s| !s.near && s.dock_d.x == 0.0),
+            Now(|s| {
+                let at = by_the_dock(s, s.bar() + 1.0);
+                s.over_hand(Ev::Move, at);
+            }),
+            Check(concat!($name, ": nor at once at its face"), |s| s.dock_d.goal == 0.0 && s.takes(by_the_dock(s, s.bar() + 1.0).0, by_the_dock(s, s.bar() + 1.0).1)),
+            Wait(900),
+            Shot(concat!("t-", $name, "-2-asked")),
+            Check(concat!($name, ": resting at the inner face of the bar brings it"), on_the_bar),
+            Now(|s| {
+                let at = icon_at(s, "Terminal");
+                s.over_hand(Ev::Move, at);
+            }),
+            Wait(700),
+            Shot(concat!("t-", $name, "-3-on-it")),
+            Check(concat!($name, ": it stays while the pointer is on it"), on_the_bar),
+            Now(|s| s.event(Ev::Leave)),
+            Wait(900),
+            Check(concat!($name, ": and goes when it has left"), |s| s.dock_d.x == 0.0),
+            Now(|s| s.called(NOBODY + 3)),
+            Wait(900),
+            Shot(concat!("t-", $name, "-4-call")),
+            Check(concat!($name, ": a call for attention brings it up"), on_the_bar),
+            Wait(3600),
+            Now(|s| {
+                s.dock.calls.clear();
+                chosen(s, |p| p.dock = Default::default());
+            }),
+            Wait(900),
+            Now(|s| {
+                let at = icon_at(s, "Calculator");
+                let to = s.bar_at.point(s.screen(), s.bar_at.of(s.screen(), at).0, s.bar() + s.prefs.dock_gap + s.dock_h() * 3.0);
+                s.over_hand(Ev::Move, at);
+                s.over_hand(|x, y| Ev::Press(Button::Left, x, y), at);
+                s.over_hand(Ev::Move, to);
+            }),
+            Wait(900),
+            Shot(concat!("t-", $name, "-5-pulled")),
+            Check(concat!($name, ": a pin pulled well away says so"), |s| s.dock.out.is_some()),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                s.over_hand(|x, y| Ev::Release(Button::Left, x, y), at);
+            }),
+            Wait(900),
+            Check(concat!($name, ": and let go there it is unpinned"), |s| !s.pinned(&usual(s, "Calculator"))),
+            Now(docked),
+            Wait(900),
+            Now(|s| {
+                carried(s, &[(Kind::Folder, FOLDER)]);
+                // Between the two icons, whichever way the dock runs.
+                let (a, b) = (icon_at(s, "File Explorer"), icon_at(s, "Terminal"));
+                over(s, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+            }),
+            Wait(700),
+            Shot(concat!("t-", $name, "-6-carried")),
+            Check(concat!($name, ": what is carried over it finds a place"), |s| gap_at(s) == Some(1)),
+            Now(|s| {
+                let at = s.mouse.unwrap_or_default();
+                s.over_hand(Ev::Dropped, at);
+            }),
+            Wait(900),
+            Check(concat!($name, ": and is pinned there"), |s| s.pinned(FOLDER)),
+            Now(|s| {
+                docked(s);
+                chosen(s, |p| p.dock = crate::prefs::Dock::Always);
+            }),
+            Wait(600),
+            Check(concat!($name, ": a dock that is always shown is kept clear with the bar"), |s| {
+                let gap = s.prefs.dock_gap;
+                (s.room_goal() - s.bar_goal() - s.dock_h() - 2.0 * gap).abs() < 0.5
+            }),
+            Check(concat!($name, ": and the room stays while the icons shrink in a full dock"), |s| {
+                let (kept, size, h) = (s.room_goal(), s.icon(), s.g.h);
+                let w = s.g.w;
+                (s.g.w, s.g.h) = (340.0, 340.0);
+                let still = s.icon() < size && s.room_goal() == kept;
+                (s.g.w, s.g.h) = (w, h);
+                still
+            }),
+            Now(|s| chosen(s, |p| p.dock = Default::default())),
+            Wait(600),
+            Check(concat!($name, ": and no other"), |s| crate::shell::style::keeps(&s.prefs) == 0.0),
+            // A notification and the name of a song come out of the bar where the dock stands.
+            Music(true),
+            Wait(300),
+            Now(next_song),
+            Wait(900),
+            Shot(concat!("t-", $name, "-7-song")),
+            Check(concat!($name, ": the name of a song does not lie over it"), |s| {
+                let song = s.over_bar_box(crate::shell::SONG.0, crate::shell::SONG.1);
+                s.song.is_some() && (s.dock_d.x == 0.0 || !overlap(song, dock_box(s)))
+            }),
+            Music(false),
+            Wait(3600),
+            Now(|s| {
+                s.message(Msg::Toast(Event::New(note(7, "Lunch on Sunday?", "I can bring the bread, if you bring the rest."))));
+            }),
+            Wait(700),
+            Shot(concat!("t-", $name, "-8-news")),
+            Check(concat!($name, ": a notification takes clicks where it is"), all_reachable),
+            Now(|s| {
+                s.whole.now = None;
+                s.settle();
+            }),
+            Wait(500),
+            Now(|s| s.louder()),
+            Wait(400),
+            Shot(concat!("t-", $name, "-9-volume")),
+            Wait(1600),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-10-sheet")),
+            Check(concat!($name, ": the sheet does not lie over it"), |s| all_reachable(s) && apart(s)),
+            Now(|s| s.show(Some(Panel::Session))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-11-session")),
+            Check(concat!($name, ": nor the ways to stop"), |s| all_reachable(s) && apart(s)),
+            Now(shut),
+            Wait(900),
+            Now(|s| {
+                let at = by_the_dock(s, s.bar() / 2.0);
+                let along = s.bar_at.of(s.screen(), at).0 + 30.0;
+                click_at(s, s.bar_at.point(s.screen(), along, s.bar() / 2.0), Button::Right);
+            }),
+            Wait(900),
+            Shot(concat!("t-", $name, "-12-bar-menu")),
+            Check(concat!($name, ": nor the menu of the bar"), |s| s.open == Some(Panel::Bar) && all_reachable(s) && apart(s)),
+            Now(shut),
+            Wait(900),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(900),
+            Shot(concat!("t-", $name, "-13-switcher")),
+            Check(concat!($name, ": the switcher can be clicked"), all_reachable),
+            Now(|s| s.on_key(Key::Cancel)),
+            Wait(1600),
+            Now(|s| chosen(s, |p| p.music = crate::prefs::Music::Liquid)),
+            Music(true),
+            Wait(1600),
+            Shot(concat!("t-", $name, "-14-liquid")),
+            Music(false),
+            Now(|s| chosen(s, |p| p.music = Default::default())),
+            Wait(900),
+            Now(|s| small_screen(s, true)),
+            Wait(900),
+            Shot(concat!("t-", $name, "-15-small")),
+            Check(concat!($name, ": on a small screen it stands on the bar and can be clicked"), |s| on_the_bar(s) && all_reachable(s)),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-16-small-home")),
+            Check(concat!($name, ": and home fits beside or without it"), |s| contents_inside(s) && all_reachable(s) && apart(s)),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(900),
+            Shot(concat!("t-", $name, "-17-small-search")),
+            Check(concat!($name, ": and the search"), |s| contents_inside(s) && all_reachable(s)),
+            Now(shut),
+            Wait(900),
+            Now(|s| menu_of(s, "File Explorer")),
+            Wait(900),
+            Shot(concat!("t-", $name, "-18-small-menu")),
+            Check(concat!($name, ": and the menu"), |s| bud_inward(s) && all_reachable(s)),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Now(|s| small_screen(s, false)),
+            Wait(900),
+            Now(|s| s.show(Some(Panel::Start))),
+            Wait(100),
+            Now(shut),
+            Wait(900),
+            Check(concat!($name, ": and at rest nothing runs"), |s| on_the_bar(s) && !s.restless()),
+        ]
+    };
+}
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+fn at_side(p: &mut Prefs, side: crate::prefs::Place, shape: BarShape) {
+    let dock = match side {
+        crate::prefs::Place::Top => crate::prefs::DockPlace::Top,
+        crate::prefs::Place::Bottom => crate::prefs::DockPlace::Bottom,
+        crate::prefs::Place::Left => crate::prefs::DockPlace::Left,
+        crate::prefs::Place::Right => crate::prefs::DockPlace::Right,
+    };
+    (p.bar_side, p.dock_side, p.bar_shape) = (side, dock, shape);
+}
+
+/// The bar and the dock at one side, lying.
+fn together() -> Vec<Do> {
+    use crate::prefs::Place;
+    let mut all = begun("together");
+    all.extend(both!("bottom-frame", |p| at_side(p, Place::Bottom, BarShape::Frame)));
+    all.extend(both!("bottom-straight", |p| {
+        at_side(p, Place::Bottom, BarShape::Straight);
+        p.dock_shape = DockShape::Straight;
+    }));
+    all.extend(both!("bottom-floating", |p| {
+        at_side(p, Place::Bottom, BarShape::Floating);
+        p.dock_shape = DockShape::Attached;
+    }));
+    all.extend(both!("bottom-islands", |p| {
+        at_side(p, Place::Bottom, BarShape::Islands);
+        p.dock_shape = DockShape::Bar;
+    }));
+    all.extend(both!("top-frame", |p| at_side(p, Place::Top, BarShape::Frame)));
+    all.extend(both!("top-straight", |p| at_side(p, Place::Top, BarShape::Straight)));
+    all.extend(both!("top-floating", |p| at_side(p, Place::Top, BarShape::Floating)));
+    all.extend(both!("top-islands", |p| at_side(p, Place::Top, BarShape::Islands)));
+    all.extend(handled!("handled-bottom", |p| at_side(p, Place::Bottom, BarShape::Frame)));
+    // As at the start and the end: the bar comes in and goes out with the dock on it.
+    all.extend(vec![
+        Now(|s| chosen(s, |p| p.dock = crate::prefs::Dock::Always)),
+        Wait(900),
+        Now(|s| s.bar_in.go(0.0)),
+        Wait(100),
+        Shot("t-going-out"),
+        Check("a bar that goes out takes the dock along", |s| s.bar_in.x < 1.0 && s.dock_d.x > 0.0 && on_its_face(s)),
+        Now(|s| s.bar_in.go(1.0)),
+        Wait(900),
+        Now(|s| chosen(s, |p| p.dock = Default::default())),
+    ]);
+    all.extend(closed());
+    all
+}
+/// And upright.
+fn upright() -> Vec<Do> {
+    use crate::prefs::Place;
+    let mut all = begun("upright");
+    all.extend(both!("left-frame", |p| at_side(p, Place::Left, BarShape::Frame)));
+    all.extend(both!("left-straight", |p| at_side(p, Place::Left, BarShape::Straight)));
+    all.extend(both!("left-floating", |p| at_side(p, Place::Left, BarShape::Floating)));
+    all.extend(both!("left-islands", |p| at_side(p, Place::Left, BarShape::Islands)));
+    all.extend(both!("right-frame", |p| at_side(p, Place::Right, BarShape::Frame)));
+    all.extend(both!("right-islands", |p| at_side(p, Place::Right, BarShape::Islands)));
+    all.extend(handled!("handled-left", |p| at_side(p, Place::Left, BarShape::Floating)));
+    // The page of the dock says why its shapes have no say, and the light theme.
+    all.extend(vec![
+        Now(|s| chosen(s, |p| at_side(p, Place::Bottom, BarShape::Frame))),
+        Until(formed),
+        Now(|s| s.quick(Page::Dock)),
+        Wait(1000),
+        Shot("t-page-dock"),
+        Check("the page of the dock fits with what it says about the side", |s| contents_inside(s) && all_reachable(s) && fits(s)),
+        Now(shut),
+        Wait(600),
+        Now(|s| {
+            lit(s, false);
+            chosen(s, |p| {
+                p.dock_body = 0.55;
+                p.dock_line = true;
+            });
+        }),
+        Wait(1000),
+        Shot("t-light-clear"),
+        Now(|s| lit(s, true)),
+        Now(|s| chosen(s, |p| (p.dock_body, p.dock_gap) = (1.0, 0.0))),
+        Wait(1000),
+        Shot("t-no-gap"),
+        Now(|s| chosen(s, |p| (p.dock_gap, p.dock_long) = (24.0, true))),
+        Wait(1000),
+        Shot("t-long"),
+        Check("a long dock on the bar can be clicked", |s| all_reachable(s) && on_the_bar(s)),
+        // Back apart: the bar leaves, and the dock goes to its own edge again.
+        Now(|s| chosen(s, |p| (p.dock_side, p.dock_long) = (Default::default(), false))),
+        Wait(150),
+        Shot("t-apart-on-the-way"),
+        Until(formed),
+        Wait(900),
+        Shot("t-apart"),
+        Check("across again it grows out of the frame", |s| !s.stacked() && s.style.dock == Form::Attached && all_reachable(s)),
+    ]);
+    all.extend(closed());
+    all
 }

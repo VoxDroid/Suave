@@ -819,26 +819,27 @@ fn places() -> Vec<Do> {
         Check("the dock is at the left, with the settings still open", |s| s.open == Some(Panel::Quick) && s.dock_at == Side::Left && all_reachable(s)),
         Now(|s| s.show(None)),
         Wait(600),
-        Check("a dock that was told the bar's side goes across", |s| {
+        Check("the bar can come to the side the dock was told", |s| {
             s.set(Opt::Side, 2);
             true
         }),
         Until(|s| arrived(s, Side::Left)),
         Wait(700),
-        Check("so it is at the right", |s| s.dock_at == Side::Right),
-        Shot("p-move-4-dock-across"),
+        Check("and the dock stays there, on the bar", |s| s.dock_at == Side::Left && s.stacked() && all_reachable(s)),
+        Shot("p-move-4-on-the-bar"),
         Now(|s| {
             s.set(Opt::DockSide, 4);
             s.set(Opt::Side, 0);
         }),
         Until(|s| arrived(s, Side::Top)),
         Wait(700),
-        Check("with the dock at the top asked for and the bar there, it goes to the bottom", |s| s.dock_at == Side::Bottom),
+        Check("asked for the top with the bar there, it stands on the bar", |s| s.dock_at == Side::Top && s.stacked() && all_reachable(s)),
+        Shot("p-move-5-dock-top"),
         Now(|s| s.set(Opt::Side, 1)),
         Until(|s| arrived(s, Side::Bottom)),
         Wait(900),
-        Shot("p-move-5-dock-top"),
-        Check("and to the top when the bar leaves it", |s| s.dock_at == Side::Top && all_reachable(s)),
+        Shot("p-move-6-left-behind"),
+        Check("and stays at the top when the bar leaves it", |s| s.dock_at == Side::Top && !s.stacked() && all_reachable(s)),
         // Light, and a high bar and a low one.
         Now(|s| {
             as_made(s);

@@ -86,6 +86,7 @@ pub enum Opt {
     Corners,
     WindowLine,
     Titles,
+    DockRoom,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -230,6 +231,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Corners => p.corners = Corners::nth(n),
         Opt::WindowLine => flip(&mut p.window_line),
         Opt::Titles => p.titles = Titles::nth(n),
+        Opt::DockRoom => flip(&mut p.dock_room),
         Opt::Side => p.bar_side = Place::nth(n),
         Opt::DockSide => p.dock_side = DockPlace::nth(n),
         Opt::Shape => p.bar_shape = BarShape::nth(n),
@@ -632,6 +634,7 @@ mod tests {
             Opt::SnapBar,
             Opt::Painted,
             Opt::WindowLine,
+            Opt::DockRoom,
         ] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
