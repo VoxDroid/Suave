@@ -2386,6 +2386,7 @@ impl Tour {
             Check("without beads there are none in browsers either", |s| !s.poke(&Id::Set(Opt::Browsers, 0))),
             Now(|s| {
                 set(s, Opt::Corners, 0);
+                set(s, Opt::Titles, 0);
                 s.prefs.browsers = false;
             }),
             Check("to the desktops", |s| s.poke(&Id::Go(Page::Desks))),
@@ -4832,6 +4833,7 @@ impl Tour {
             ((|s| s.quick(Page::Look)) as fn(&mut Shell), "set-look"),
             (|s| s.quick(Page::Bar), "set-bar"),
             (|s| s.quick(Page::Dock), "set-dock"),
+            (|s| s.quick(Page::Titles), "set-titles"),
             (|s| s.quick(Page::Calendar), "set-calendar"),
             (|s| s.quick(Page::Search), "set-search"),
             (|s| s.quick(Page::Notes), "set-notes"),

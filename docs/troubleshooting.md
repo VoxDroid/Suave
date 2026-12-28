@@ -88,6 +88,18 @@ while nothing is pinned and nothing is open. [Settings, *Dock*](settings.md#dock
 - **The volume keys or <kbd>Win</kbd>+<kbd>Tab</kbd> behave as in Windows**: see
   [which keys Suave takes](shortcuts.md#keys-of-windows-that-suave-takes).
 
+## A window has no buttons
+
+With *Beads* in [settings, *App windows*](settings.md#app-windows), Suave asks windows to go without their own buttons and stands its beads
+there. If a window has neither:
+
+1. Press <kbd>Alt</kbd>+<kbd>F4</kbd> to close it. That always works. A new window of the same program has buttons.
+2. Turn *Buttons* to *Windows* and back to *Beads*.
+3. If Suave is not running any more, start it once and turn the beads off, or run the line that [removes](install.md#remove) it: both give
+   every window what it had.
+
+Please [tell us](https://github.com/VoxDroid/Suave/issues) which program it was.
+
 ## Notifications are missing
 
 - **The list says Windows does not let Suave see them.** Suave does not ask for that access itself. Allow access to

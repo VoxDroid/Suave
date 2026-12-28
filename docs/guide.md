@@ -19,6 +19,7 @@ This is about the installed Suave. [Beside the taskbar](install.md#try-it-withou
 - [The session screen](#the-session-screen)
 - [The colour picker](#the-colour-picker)
 - [Music in the bar](#music-in-the-bar)
+- [The windows of other programs](#the-windows-of-other-programs)
 - [Films and games](#films-and-games)
 
 ## Your first five minutes
@@ -304,6 +305,14 @@ in the pill for a moment.
 
 Suave listens to what the computer plays only while a song plays and something of it can be seen. What comes out of the listening
 is the height of 28 bars; no sound is kept.
+
+## The windows of other programs
+
+Windows can suit Suave: with three **beads** in the place of their buttons, title bars of **glass**, other corners and a line in your colour.
+Turn them on in [settings, *App windows*](settings.md#app-windows).
+
+The beads are closed while nobody is near. When the pointer comes they open and say what they do: the left one minimises, the middle one
+maximises, and the lit one closes. The title bar around them works as always: pull it, press it twice, right click it.
 
 ## Films and games
 

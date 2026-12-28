@@ -2,6 +2,13 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.4.0
+
+- **Beads for your windows**: three beads in the place of minimise, maximise and close, on File Explorer and every app with buttons by
+  Windows, and if you like in Brave, Chrome, Edge and Vivaldi (Settings > App windows)
+- **Title bars as Suave**: frosted glass on the windows of other apps too, or Suave's colour
+- **Corners and a line** for all windows: round, small or square, with a thin line in your colour
+
 ## 0.3.11
 
 - **Win+Tab is Suave's again after signing in**: where Windows was slow to answer, its own task view came instead until Suave was restarted

@@ -30,6 +30,7 @@ view/     what the bar and each panel look like                           shell 
 whole     what is only needed when there is no other shell                desk    the desktops of Windows, and their stages
 ear       what the computer plays, as 28 bars                             tour    shows everything, checks it, times every picture
 setup     installing and removing                                         sys     the threads, and the one line back to the shell
+beads     the buttons of other programs' windows, on a thread of its own   os/dress what is changed on those windows, and giving it back
 planner   the list, the timer and the stopwatch of the home panel         ending  the session screen
 win       the windows of our own, and what Windows tells them              theme   every colour, from one hue
 row       which apps stand in the dock, in which order                    sheet   the sheet of all shortcuts
@@ -173,6 +174,21 @@ a path.
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
 - **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
+
+## The windows of other programs
+
+- **Nothing is loaded into anybody.** Everything is asked of Windows from outside: a window without `WS_SYSMENU` has no buttons of its
+  own, and the rest are attributes of the compositor (`os/dress.rs`).
+- **A mark comes first.** Before a window is changed it gets a property that says which process has done it, what, and what Windows said was
+  there before. So everything can be given back by whoever is left: Suave itself, the guard, the installer, or the next start.
+- **A thread of its own** (`beads.rs`). Following other windows means waiting for them now and then, and the thread that draws never waits.
+  It is started when something is turned on, sleeps until a window moves or the pointer comes, and ends when all is off.
+- **The beads are painted by the processor** (`base/beads.rs`), a few thousand pixels, into a window with its own transparency. There is no
+  picture on the graphics card for each window, and what is clear lets the pointer through: so the title bar around the beads is still
+  that of the program.
+- **Browsers** paint their own buttons. They are asked where these are, as Windows asks when the pointer moves (`WM_NCHITTEST`), and the
+  beads are laid over them on a patch in the colour of one pixel beside them.
+- **Windows' own three corners** are all there are. Others would need code inside the compositor, which Suave does not do.
 
 ## Settings
 

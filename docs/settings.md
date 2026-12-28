@@ -5,7 +5,7 @@
 Open them with the gear in [quick settings](guide.md#quick-settings). A choice counts at once and is written down a moment later.
 Each setting has a line in [`suave.toml`](#suavetoml), given here as *key*.
 
-- [Look](#look), [Bar](#bar), [Dock](#dock), [Calendar](#calendar), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
+- [Look](#look), [Bar](#bar), [Dock](#dock), [App windows](#app-windows), [Calendar](#calendar), [Search](#search), [Notifications](#notifications), [Desktops](#desktops),
   [About](#about)
 - [The files](#the-files): [suave.toml](#suavetoml), [look.toml](#looktoml), [dock.txt](#docktxt), [todo.txt](#todotxt), [agenda.txt](#agendatxt),
   [the rest](#the-rest)
@@ -93,6 +93,25 @@ Names of days and months are in English.
 | Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
 
 With *Always*, the dock can lie over a window: it keeps no room for itself.
+
+## App windows
+
+![The App windows page of the settings](images/set-titles.webp)
+
+What the windows of other programs look like. All of it is off as made, and only there while Suave is installed. It is taken back when you
+turn it off, and when Suave ends, is removed or falls over.
+
+| Setting | Key | What it does | Values | As made |
+|---|---|---|---|---|
+| Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
+| Beads in browsers | `beads-in-browsers` | Brave, Chrome, Edge and Vivaldi paint their own buttons. The beads are laid over them, in the colour of the strip | on, off | off |
+| Title bars | `title-bars` | As Suave: of frosted glass while Suave is of glass, or in its colour while it is solid. File Explorer only has the glass, and browsers keep their own | Windows, As Suave | Windows |
+| Corners | `window-corners` | How round the corners of all windows are. Windows offers these three and no others | Windows, Small, Square | Windows |
+| Line in Suave's colour | `window-line` | A thin line around every window, lit on the one in front | on, off | off |
+
+What stays as it was: programs that paint their own title bar, such as Discord or Spotify, keep their buttons, and so does one that runs as
+administrator. With beads, a click on the icon of a title bar brings no menu, and resting on the middle one shows no snap layouts;
+<kbd>Win</kbd>+<kbd>Z</kbd> does.
 
 ## Calendar
 
