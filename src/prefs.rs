@@ -131,7 +131,7 @@ choice!(
     Place, Top { Top = "Top", Bottom = "Bottom", Left = "Left", Right = "Right" }
 );
 choice!(
-    /// Where the dock stands: across from the bar, or at a side of its own. Where that is the bar's, it goes across.
+    /// Where the dock stands: across from the bar, or at a side of its own. At the bar's side it stands on the bar.
     DockPlace, Across { Across = "Across", Bottom = "Bottom", Left = "Left", Right = "Right", Top = "Top" }
 );
 impl Place {
@@ -146,14 +146,13 @@ impl Place {
 }
 impl DockPlace {
     pub fn side(self, bar: Side) -> Side {
-        let own = match self {
-            DockPlace::Across => None,
-            DockPlace::Bottom => Some(Side::Bottom),
-            DockPlace::Left => Some(Side::Left),
-            DockPlace::Right => Some(Side::Right),
-            DockPlace::Top => Some(Side::Top),
-        };
-        own.filter(|s| *s != bar).unwrap_or(bar.across())
+        match self {
+            DockPlace::Across => bar.across(),
+            DockPlace::Bottom => Side::Bottom,
+            DockPlace::Left => Side::Left,
+            DockPlace::Right => Side::Right,
+            DockPlace::Top => Side::Top,
+        }
     }
 }
 choice!(
@@ -830,16 +829,16 @@ mod tests {
         assert_eq!(Prefs::read("bar-side = 'sideways'\nbar-height = nan").bar_height, 44.0);
     }
     #[test]
-    fn the_dock_never_stands_where_the_bar_does() {
+    fn the_dock_stands_where_it_was_told_also_at_the_bars_side() {
         for bar in Place::ALL {
-            for dock in DockPlace::ALL {
-                let side = dock.side(bar.side());
-                assert_ne!(side, bar.side(), "{bar:?} {dock:?}");
-            }
             assert_eq!(DockPlace::Across.side(bar.side()), bar.side().across());
+            for side in Side::ALL {
+                let dock = *DockPlace::ALL.iter().find(|d| **d != DockPlace::Across && d.side(side) == side).unwrap();
+                assert_eq!(dock.side(bar.side()), side, "{bar:?} {dock:?}");
+            }
         }
-        assert_eq!(DockPlace::Left.side(Side::Top), Side::Left);
-        assert_eq!(DockPlace::Left.side(Side::Left), Side::Right);
+        assert_eq!(DockPlace::Left.side(Side::Left), Side::Left);
+        assert_eq!(Prefs::default().dock_side, DockPlace::Across);
     }
     #[test]
     fn the_web_is_asked_where_it_was_chosen() {

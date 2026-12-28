@@ -366,6 +366,8 @@ pub struct Shell {
     reopen: Option<Page>,
     /// The height of the bar has changed, and so the room it wants.
     retake: bool,
+    /// What a dock on the bar's side had of the room asked for last.
+    kept: f32,
     /// The sides and thicknesses of the room asked for last and the time before: Windows may still say the one before.
     strips: [(Side, i32); 2],
     pub sys: Services,
@@ -644,6 +646,7 @@ impl Shell {
             rise: Spring::unit(1.0, speed::SHAPE),
             reopen: None,
             retake: false,
+            kept: 0.0,
             strips: [(bar_at, px_bar); 2],
             sys: Services::start(link, whole, discreet),
             quit: false,
@@ -1488,6 +1491,12 @@ impl Shell {
         self.style.framed.go((self.style.bar == BarShape::Frame && !self.has_to_leave()) as u8 as f32);
         self.style.long.go(self.prefs.dock_long as u8 as f32);
         let low = self.dock_crowded() || dock_to != self.dock_at || self.wanted_forms().1 != self.style.dock;
+        // One that stands on the bar, or is going to, is away while either of them moves.
+        let low = low || (dock_to == bar_to) != self.stacked() || self.stacked() && self.has_to_leave();
+        // The room for windows holds such a dock too. Where the sides are still to change, it is asked for on arrival.
+        if self.dock_keeps() != self.kept && (self.bar_at, self.dock_at) == (bar_to, dock_to) {
+            self.retake = true;
+        }
         // The overview has the whole opening to itself, inside a whole frame.
         let over = self.over_up();
         let pulled = self.dock.drag.as_ref().is_some_and(|d| d.on) || self.dock.carry.as_ref().is_some_and(|c| c.inside);
@@ -2350,7 +2359,14 @@ impl Shell {
                 self.settle();
             }
         }
-        let near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
+        let mut near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
+        // A dock on the bar's side waits until the pointer rests there: it is also on the way to the bar.
+        if near && !self.near && self.stacked() && self.dock_d.goal == 0.0 {
+            near = false;
+            self.dock.knock.get_or_insert_with(|| Instant::now() + dock::KNOCK);
+        } else {
+            self.dock.knock = None;
+        }
         if near != self.near {
             self.near = near;
             self.swell();

@@ -22,6 +22,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 const SPEED: f32 = 23.0;
 /// Further than this along the dock, a press on an icon is a pull.
 const PULL: f32 = 6.0;
+/// So long the pointer rests at the face of the bar before a dock that stands on it comes.
+pub const KNOCK: Duration = Duration::from_millis(180);
 /// So long a dock that was away comes up for an app that asks for attention.
 const CALLED: Duration = Duration::from_secs(4);
 /// From the bud to the sides at the ends of the dock: enough for a gap that looks meant, with round corners on both of its sides.
@@ -80,6 +82,8 @@ pub struct Docking {
     pub calls: Vec<(isize, String)>,
     pub call_until: Option<Instant>,
     pub drag: Option<Drag>,
+    /// The pointer is at the face of the bar, and until when it has to stay for the dock behind it.
+    pub knock: Option<Instant>,
     /// What is carried over the dock, and what was pressed on in the search and may become it.
     pub carry: Option<carry::Carry>,
     pub press: Option<(Thing, (f32, f32))>,
@@ -118,6 +122,7 @@ impl Default for Docking {
             calls: vec![],
             call_until: None,
             drag: None,
+            knock: None,
             carry: None,
             press: None,
             out: None,
@@ -361,7 +366,7 @@ impl Shell {
             Hover::Waiting(_, t) if !self.discreet && !self.dock.tried && self.dock.stage.is_none() => t.checked_sub(layout::AHEAD),
             _ => None,
         };
-        self.dock.hover.due().into_iter().chain(ahead).chain(self.dock.call_until).chain(self.carry_due())
+        self.dock.hover.due().into_iter().chain(ahead).chain(self.dock.call_until).chain(self.dock.knock).chain(self.carry_due())
     }
     /// Everything of the dock that comes out goes back in without a movement.
     pub fn bud_drop(&mut self) {
@@ -460,6 +465,12 @@ impl Shell {
         // A little early: the stage for the pictures is made ahead of time.
         if self.dock.hover.due().is_some_and(|t| t <= now + layout::AHEAD) {
             self.bud_hover();
+        }
+        if self.dock.knock.is_some_and(|t| t <= now) {
+            self.dock.knock = None;
+            self.near = true;
+            self.swell();
+            self.settle();
         }
         if self.dock.call_until.is_some_and(|t| t <= now) {
             self.dock.call_until = None;

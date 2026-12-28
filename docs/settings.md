@@ -84,7 +84,7 @@ Names of days and months are in English.
 | Round, Air, Space | `dock-round`, `dock-air`, `dock-space` | How round it is, and the room around and between the icons | 0 to 1; 6 to 20; 2 to 22 | 0.6; 11; 10 |
 | Stands at the | `dock-place` | Where along its side a floating dock stands | Start, Middle, End | Middle |
 | Length, Gap, Background, Line | `dock-long`, `dock-gap`, `dock-body`, `dock-line` | More about a floating dock: as long as its side, how far from the edge, how much of a body, a thin line | on, off; 0 to 24; 0 to 1; on, off | off; 10; 1; off |
-| Side | `dock-side` | Across from the bar, or a side of its own | Across, Bottom, Left, Right, Top | Across |
+| Side | `dock-side` | Across from the bar, or a side of its own, which may be the bar's | Across, Bottom, Left, Right, Top | Across |
 | Shown | `dock` | *On touch*: when the pointer asks. *When free*: also while no window covers its place. *Always*: all the time | On touch, When free, Always | When free |
 | Size | `icons` | The size of the icons; they shrink when there is no room for all | 32 to 64 | 44 |
 | Grow under the pointer | `magnify` | | on, off | on |
@@ -92,7 +92,13 @@ Names of days and months are in English.
 | Names under the pointer | `labels` | The name of the app | on, off | on |
 | Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
 
-With *Always*, the dock can lie over a window: it keeps no room for itself.
+At the bar's side the dock stands on the inner side of the bar and floats there, whatever *Its shape* says, with *Gap to the
+bar* of air between the two. The other settings of a floating dock hold for it. It goes away while a panel of the bar would
+lie over it, and comes back after. With *On touch*, rest the pointer for a moment at the inner edge of the bar, where the dock
+stands.
+
+With *Always*, the dock can lie over a window: it keeps no room for itself. At the bar's side it does: maximised windows
+leave both the bar and the dock free.
 
 ## Calendar
 

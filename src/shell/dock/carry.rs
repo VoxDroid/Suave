@@ -59,10 +59,12 @@ impl Carry {
 impl Shell {
     /// Is the pointer where the dock comes up, or is?
     pub fn dock_band(&self, x: f32, y: f32) -> bool {
-        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + 24.0 } else { 4.0 };
+        // Behind the bar it is asked for at the inner face of the bar, not through the bar.
+        let (face, least) = if self.stacked() { (self.bar(), self.bar() - 6.0) } else { (0.0, f32::MIN) };
+        let deep = if self.dock_d.goal > 0.0 { self.dock_h() + self.dock_lift() + 24.0 } else { face + 4.0 };
         let (along, out) = self.dock_at.of(self.screen(), (x, y));
         let (mid, long) = self.dock_body();
-        out < deep && (along - mid).abs() < long.max(200.0) / 2.0 + 45.0
+        out >= least && out < deep && (along - mid).abs() < long.max(200.0) / 2.0 + 45.0
     }
     /// The apps in the dock as they stand with no gap among them: their ids, the middle of each along the dock, and how many of the
     /// first are pinned.

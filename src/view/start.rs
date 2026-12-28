@@ -6,7 +6,12 @@ use crate::shell::dock::carry::ghost;
 
 impl Shell {
     pub(super) fn draw_dock(&mut self) {
-        let shown = self.dock_d.x / self.dock_h() * (1.0 - self.start_in.x * 2.5).max(0.0);
+        let mut grown = self.dock_d.x / self.dock_h();
+        // Out of the bar the piece comes thin, and its icons once there is room for them.
+        if self.stacked() {
+            grown = ((grown - 0.4) / 0.6).max(0.0);
+        }
+        let shown = grown * (1.0 - self.start_in.x * 2.5).max(0.0);
         if shown < 0.01 {
             return;
         }
