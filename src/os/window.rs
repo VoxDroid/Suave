@@ -734,6 +734,7 @@ fn version(exe: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
     #[test]
     fn a_list_is_quick_and_keeps_its_order() {
         let mut w = Windows::default();
@@ -816,5 +817,176 @@ mod tests {
         assert!(path.ends_with(".exe"), "{path}");
         assert!(unsafe { SetCurrentProcessExplicitAppUserModelID(w!("Suave.Test")) }.is_ok());
         assert_eq!(us.map(|p| p.app()).as_deref(), Some("Suave.Test"));
+    }
+
+    /// A window of our own that is never shown.
+    fn quiet(style: WINDOW_STYLE) -> HWND {
+        unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("A title"), style, 10, 20, 300, 200, None, None, None, None) }.unwrap()
+    }
+    /// What this thread knows while it watches, with what it has posted.
+    fn watcher(own: HWND) -> (Watch, Arc<Mutex<Vec<Change>>>) {
+        let said = Arc::new(Mutex::new(vec![]));
+        let into = said.clone();
+        let post: Post<Change> = Arc::new(move |c| into.lock().unwrap().push(c));
+        (Watch { post, own, last: Default::default(), due: Default::default(), place: Default::default(), moves: Default::default(), theirs: Cell::new(0) }, said)
+    }
+    fn heard(said: &Mutex<Vec<Change>>) -> Vec<Change> {
+        std::mem::take(&mut *said.lock().unwrap())
+    }
+    #[test]
+    fn changes_that_come_fast_are_told_once_now_and_once_later() {
+        let own = quiet(WS_POPUP);
+        let (w, said) = watcher(own);
+        let timer = |k: usize| unsafe { KillTimer(Some(own), k) }.is_ok();
+        for (k, c) in [(1, Change::List), (2, Change::Moved), (3, Change::Title)] {
+            // Far apart, so that what follows is within the pace whatever the computer is busy with.
+            w.tell(c);
+            w.last[k].set(Some(Instant::now() + Duration::from_secs(60)));
+            (w.tell(c), w.tell(c));
+            assert_eq!(heard(&said), [c]);
+            assert!(w.due[k].get() && timer(k + 1), "{c:?}");
+            // When the time has come it is told.
+            w.last[k].set(None);
+            w.timer(k + 1);
+            assert_eq!(heard(&said), [c]);
+            assert!(!w.due[k].get());
+        }
+        // The front window is never held back, and nor is what names a window.
+        for c in [Change::Front, Change::Front, Change::Flash(1), Change::Flash(1), Change::Went(2), Change::Tongue] {
+            w.tell(c);
+        }
+        assert_eq!(heard(&said), [Change::Front, Change::Front, Change::Flash(1), Change::Flash(1), Change::Went(2), Change::Tongue]);
+        // After a window has come there is another look.
+        w.last[1].set(None);
+        w.timer(SETTLED);
+        assert_eq!(heard(&said), [Change::List]);
+        let _ = unsafe { DestroyWindow(own) };
+    }
+    #[test]
+    fn a_window_that_has_not_moved_is_not_said_to_have() {
+        let (own, h) = (quiet(WS_POPUP), quiet(WS_POPUP));
+        let (w, said) = watcher(own);
+        let moved = || {
+            w.last[2].set(None);
+            w.moved(h);
+            heard(&said)
+        };
+        assert_eq!((moved(), moved()), (vec![Change::Moved], vec![]));
+        unsafe { SetWindowPos(h, None, 40, 50, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE) }.unwrap();
+        assert_eq!(moved(), [Change::Moved]);
+        let _ = unsafe { DestroyWindow(h) };
+        assert_eq!(moved(), []);
+        let _ = unsafe { DestroyWindow(own) };
+    }
+    #[test]
+    fn each_event_of_windows_is_the_change_it_stands_for() {
+        let (own, h) = (quiet(WS_POPUP), quiet(WS_POPUP));
+        let part = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_CHILD, 0, 0, 10, 10, Some(h), None, None, None) }.unwrap();
+        let tool = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
+        let (w, said) = watcher(own);
+        let event = |what, h| {
+            w.last.iter().for_each(|l| l.set(None));
+            w.event(what, h);
+            (heard(&said), unsafe { KillTimer(Some(own), SETTLED) }.is_ok())
+        };
+        let told = |c| (vec![c], false);
+        let nothing = (vec![], false);
+        assert_eq!(event(EVENT_SYSTEM_MOVESIZEEND, h), told(Change::Moved));
+        assert_eq!(event(EVENT_SYSTEM_MINIMIZESTART, h), told(Change::List));
+        assert_eq!(event(EVENT_SYSTEM_MINIMIZEEND, h), told(Change::List));
+        assert_eq!(event(EVENT_OBJECT_LOCATIONCHANGE, h), told(Change::Moved));
+        // One that has come is looked at again a moment later; one that goes is not.
+        assert_eq!(event(EVENT_OBJECT_SHOW, h), (vec![Change::List], true));
+        assert_eq!(event(EVENT_OBJECT_UNCLOAKED, h), (vec![Change::List], true));
+        assert_eq!(event(EVENT_OBJECT_HIDE, h), told(Change::List));
+        // Parts of a window and what has no place on a taskbar are nobody's business.
+        for what in [EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE] {
+            assert_eq!((event(what, part), event(what, tool)), (nothing.clone(), nothing.clone()), "{what}");
+        }
+        // One that is gone already may have been one.
+        let _ = unsafe { DestroyWindow(tool) };
+        assert_eq!(event(EVENT_OBJECT_HIDE, tool), told(Change::List));
+        assert_eq!(event(EVENT_SYSTEM_FOREGROUND, h), told(Change::Front));
+        assert_eq!(w.theirs.get(), id(h));
+        // Its moves are listened for, those of nobody are not.
+        let ears = w.moves.get();
+        assert_eq!(ears.1, whose(h));
+        w.follow(h);
+        w.follow(HWND::default());
+        assert_eq!((w.moves.get().0, w.moves.get().1), (ears.0, ears.1));
+        let _ = unsafe { UnhookWinEvent(ears.0) };
+        let _ = unsafe { (DestroyWindow(h), DestroyWindow(own)) };
+    }
+    #[test]
+    fn what_the_shell_says_is_told_on() {
+        // On a thread of its own, which is told only once what it is to watch with.
+        std::thread::spawn(|| {
+            let (own, h) = (quiet(WS_POPUP), quiet(WS_OVERLAPPEDWINDOW));
+            let (w, said) = watcher(own);
+            w.theirs.set(id(h));
+            WATCH.with(|c| _ = c.set(w));
+            let shell = unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) };
+            let send = |m: u32, what: usize, about: isize| {
+                watching(|w| w.last.iter().for_each(|l| l.set(None)));
+                unsafe { hear(own, m, WPARAM(what), LPARAM(about)) };
+                heard(&said)
+            };
+            assert_eq!(send(shell, 1, id(h)), [Change::List]);
+            assert_eq!(send(shell, 2, 77), [Change::Went(77)]);
+            // Only the title of the one in front, or of the last one that was and is not ours.
+            assert_eq!(send(shell, 6, id(h)), [Change::Title]);
+            assert_eq!(send(shell, 6, 77), []);
+            assert_eq!((send(shell, 13, 0), send(shell, 14, 0)), (vec![Change::List], vec![Change::List]));
+            assert_eq!(send(shell, 0x8006, 77), [Change::Flash(77)]);
+            assert_eq!(send(shell, 8, 0), [Change::Tongue]);
+            assert_eq!(send(shell, 999, 0), []);
+            assert_eq!(send(WM_TIMER, 4, 0), [Change::Title]);
+            let _ = unsafe { (DestroyWindow(h), DestroyWindow(own)) };
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
+    fn a_window_of_our_own_is_known_by_what_it_says() {
+        let h = quiet(WS_OVERLAPPEDWINDOW);
+        let dialog = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, Some(h), None, None, None) }.unwrap();
+        assert!(exists(id(h)) && own(id(h)) && !own(0));
+        assert_eq!((caption(id(h)).as_str(), class(h).to_ascii_lowercase().as_str()), ("A title", "static"));
+        // A dialog stands for its window.
+        assert_eq!((lead(id(dialog)), lead(id(h))), (id(h), id(h)));
+        let about = Windows::default().about(id(h));
+        assert_eq!((about.id, about.title.as_str(), about.minimised, about.maximised), (id(h), "A title", false, false));
+        assert!(about.exe.ends_with(".exe") && !Windows::default().went(0));
+        assert_eq!(speaker(h), std::process::id());
+        // Never shown, it is not a film and covers nothing.
+        assert_eq!(fullscreen(id(h)), None);
+        assert!(!worked_in(id(h)));
+        let screen = super::super::screens().into_iter().next();
+        assert!(screen.is_none_or(|s| !covers(id(h), &s, (-30_000, -30_000, 30_000, 30_000))));
+        let _ = unsafe { (DestroyWindow(dialog), DestroyWindow(h)) };
+        assert!(!exists(id(h)) && whose(h) == (0, 0));
+    }
+    #[test]
+    fn a_window_is_asked_to_minimise_and_close_as_its_buttons_would() {
+        let h = quiet(WS_OVERLAPPEDWINDOW);
+        let asked = || {
+            let mut m = MSG::default();
+            let mut all = vec![];
+            while unsafe { PeekMessageW(&mut m, Some(h), WM_SYSCOMMAND, WM_SYSCOMMAND, PM_REMOVE) }.as_bool() {
+                all.push(m.wParam.0 as u32);
+            }
+            all
+        };
+        minimise(id(h));
+        assert_eq!(asked(), [SC_MINIMIZE]);
+        close(id(h));
+        assert_eq!(asked(), [SC_CLOSE]);
+        // One that takes no input now is not clicked.
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(h, false);
+        }
+        assert!(!press(h, SC_CLOSE));
+        assert_eq!(asked(), []);
+        let _ = unsafe { DestroyWindow(h) };
     }
 }

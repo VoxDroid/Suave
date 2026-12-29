@@ -92,10 +92,15 @@ fn how(d: Option<&IDesktopWallpaper>) -> How {
             _ => How::Fill,
         };
     }
-    if reg::text(Root::User, DESKTOP, "TileWallpaper").as_deref() == Some("1") {
+    let said = |name| reg::text(Root::User, DESKTOP, name);
+    written(said("TileWallpaper"), said("WallpaperStyle"))
+}
+/// The same as the control panel has written it down.
+fn written(tile: Option<String>, style: Option<String>) -> How {
+    if tile.as_deref() == Some("1") {
         return How::Tile;
     }
-    match reg::text(Root::User, DESKTOP, "WallpaperStyle").as_deref() {
+    match style.as_deref() {
         Some("0") => How::Centre,
         Some("2") => How::Stretch,
         Some("6") => How::Fit,
@@ -430,6 +435,17 @@ mod tests {
         assert_eq!(list.first().cloned(), file().or_else(|| list.first().cloned()));
         assert!(choices(0).is_empty());
         assert!(!set(r"C:\no\such\picture.jpg") && !set(""));
+    }
+    #[test]
+    fn the_control_panel_says_how_a_picture_lies() {
+        let how = |tile: &str, style: &str| written(Some(tile.into()), Some(style.into()));
+        let all = [("0", How::Centre), ("2", How::Stretch), ("6", How::Fit), ("10", How::Fill), ("22", How::Span), ("", How::Fill)];
+        for (style, want) in all {
+            assert_eq!(how("0", style), want, "{style}");
+            // Tiled, the style says nothing.
+            assert_eq!(how("1", style), How::Tile);
+        }
+        assert_eq!(written(None, None), How::Fill);
     }
     /// Changes nothing: only where one picture that was chosen as such is on every screen already.
     #[test]
