@@ -203,7 +203,7 @@ fn zoomed(i: Id) -> bool {
     unsafe { IsZoomed(hwnd(i)) }.as_bool()
 }
 fn screen_of(h: HWND) -> isize {
-    unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize
+    os::screen_of(id(h))
 }
 fn pointer() -> POINT {
     let mut p = POINT::default();

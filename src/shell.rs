@@ -390,6 +390,8 @@ pub struct Shell {
     /// For pictures: which windows there really are is nobody's business.
     pub staged: bool,
     hidden: bool,
+    /// What fills the screen, while something does. It still does so when somebody works on another screen.
+    film: Option<isize>,
 
     pub theme: Theme,
     from: Theme,
@@ -585,6 +587,8 @@ pub struct Shell {
     wheel: i32,
     /// The screen or the graphics card changed; start over then. Until then there is nothing to draw on.
     renew: Option<Instant>,
+    /// And that only because Windows has said something about the screens.
+    elsewhere: bool,
     /// When to see whether the room for windows is still what we think it is.
     recheck: Option<Instant>,
     /// How many times more to wait for the old taskbar with that.
@@ -682,6 +686,7 @@ impl Shell {
             discreet,
             staged: false,
             hidden: false,
+            film: None,
             theme,
             from: theme,
             to: theme,
@@ -816,6 +821,7 @@ impl Shell {
             dirty: true,
             still: !os::wishes().motion,
             renew: None,
+            elsewhere: false,
             // By then the taskbar has gone, and whatever else takes room is where it stays.
             recheck: whole.then(|| Instant::now() + Duration::from_millis(900)),
             patient: 12,
@@ -1792,12 +1798,7 @@ impl Shell {
         self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).unwrap_or(now)));
         self.over_refresh();
         let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
-        let full = !gliding
-            && !self.discreet
-            && self.over.is_none()
-            && self.open.is_none()
-            && self.whole.switch.is_none()
-            && window::fullscreen(self.front).is_some_and(|m| m == self.monitor.id);
+        let full = !gliding && !self.discreet && self.over.is_none() && self.open.is_none() && self.whole.switch.is_none() && self.filled();
         if full != self.hidden {
             self.hidden = full;
             self.dirty = true;
@@ -1816,6 +1817,13 @@ impl Shell {
         }
         self.dock_w = self.dock_room();
         self.settle();
+    }
+    /// Does something fill our screen: the window in front, or the one that did before somebody went on on another screen?
+    fn filled(&mut self) -> bool {
+        let fills = |h: isize| window::fullscreen(h) == Some(self.monitor.id);
+        let film = if fills(self.front) { Some(self.front) } else { self.film.filter(|f| fills(*f) && os::screen_of(self.front) != self.monitor.id) };
+        self.film = film;
+        film.is_some()
     }
     /// Which apps stand in the dock, from the windows there are and the pins.
     pub fn relay(&mut self) {
@@ -2365,8 +2373,11 @@ impl Shell {
             }
             // They come in threes, and the taskbar needs a moment to find its place.
             Ev::Display | Ev::Explorer => {
+                // Another screen may have come or gone, which is nothing to us.
+                let only = matches!(e, Ev::Display) && (self.renew.is_none() || self.elsewhere);
                 crate::tiles::again();
-                self.rebuild_soon(400)
+                self.rebuild_soon(400);
+                self.elsewhere = only;
             }
             Ev::Power => self.choose_glass(),
             Ev::Battery => self.power_changed(),
@@ -3341,10 +3352,22 @@ impl Shell {
     /// Start over a moment from now; asked again in the meantime, it is still once.
     pub fn rebuild_soon(&mut self, ms: u64) {
         self.lost |= self.g.lost();
+        self.elsewhere = false;
         self.renew = Some(Instant::now() + Duration::from_millis(ms));
     }
     /// The screen has changed, or the graphics card has.
     fn rebuild(&mut self) {
+        if std::mem::take(&mut self.elsewhere) && !self.lost && !self.g.lost() {
+            let whole = |m: &Screen| self.whole.on && self.stage == (m.x, m.y, m.w, m.h) && (m.scale, &m.main) == (self.monitor.scale, &self.monitor.main);
+            if let Some(m) = os::screens().into_iter().next().filter(whole) {
+                // Ours is as it was. The room is looked at once more, for Windows has just handed it out anew.
+                self.beats = beats(m.id);
+                self.monitor = m;
+                self.shifts.clear();
+                self.recheck = Some(Instant::now() + Duration::from_millis(400));
+                return self.look();
+            }
+        }
         self.edge = None;
         self.edge_dock = None;
         if !edge::settle(Duration::from_millis(400)) {

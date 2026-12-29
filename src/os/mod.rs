@@ -193,6 +193,10 @@ fn pretend(all: &mut [Screen]) {
         (s.w, s.h, s.scale) = (*w as i32, *h as i32, fitting(*w as i32, *h as i32, *scale));
     }
 }
+/// The screen a window is on, or most of it.
+pub fn screen_of(window: isize) -> isize {
+    unsafe { MonitorFromWindow(hwnd(window), MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
 /// The number Windows has for a screen, as in DISPLAY2. It is the same again when the screen has been off.
 pub fn screen_number(screen: isize) -> u32 {
     let mut i = MONITORINFOEXW::default();
