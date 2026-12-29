@@ -136,6 +136,55 @@ impl Default for Planner {
         }
     }
 }
+// ---------------------------------------------------------------- when the file is read and written
+// These decide whether todo.txt is written over, so they are apart from the doing and tried one by one.
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Want {
+    Nothing,
+    /// Written first, and read another time.
+    Later,
+    Read,
+}
+/// Somebody is about to look at the list, or to add to it. `waiting`: something is to be written. `settled`: the file says what was
+/// written last.
+fn wanted(kept: bool, asking: bool, loaded: bool, waiting: bool, settled: impl FnOnce() -> bool) -> Want {
+    // What waits to be written is newer than the file.
+    if !kept || asking || loaded && waiting {
+        Want::Nothing
+    } else if loaded && !settled() {
+        // The last writing did not work, or is just under way.
+        Want::Later
+    } else {
+        Want::Read
+    }
+}
+/// Only a file that has been read is written over.
+fn may_write(kept: bool, loaded: bool) -> bool {
+    kept && loaded
+}
+/// Before the end: is the file to be written at once?
+fn write_at_close(kept: bool, loaded: bool, unread: bool, waiting: bool, settled: impl FnOnce() -> bool) -> bool {
+    may_write(kept, loaded) && !unread && (waiting || !settled())
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Read {
+    /// It could not be read. `say`: something here is not written down, which the person should hear.
+    Failed { say: bool },
+    /// It says what it did. `write_back`: here there is more by now.
+    Known { write_back: bool },
+    /// It says something else, or it is the first time: what it says is taken over.
+    New,
+}
+/// `text`: what the file says, if it could be read. `here`: the list as it would be written.
+fn what_was_read(text: Option<&str>, loaded: bool, known: &str, here: impl Fn() -> String) -> Read {
+    match text {
+        None => Read::Failed { say: here() != known },
+        Some(t) if loaded && t == known => Read::Known { write_back: here() != t },
+        Some(_) => Read::New,
+    }
+}
+
 impl Planner {
     pub fn new(kept: bool) -> Planner {
         Planner { kept, ..Default::default() }
@@ -363,16 +412,14 @@ impl Shell {
     /// The list is read when it is looked at or added to, and not before. Each time, because it can be edited by hand as well.
     pub fn want_list(&mut self) {
         let p = &mut self.planner;
-        // What waits to be written is newer than the file.
-        if !p.kept || p.asking || p.loaded && p.save_at.is_some() {
-            return;
+        match wanted(p.kept, p.asking, p.loaded, p.save_at.is_some(), crate::sys::list_settled) {
+            Want::Nothing => {}
+            Want::Later => self.save_list_soon(),
+            Want::Read => {
+                p.asking = true;
+                self.sys.read_list();
+            }
         }
-        if p.loaded && !crate::sys::list_settled() {
-            // The last writing did not work, or is just under way.
-            return self.save_list_soon();
-        }
-        p.asking = true;
-        self.sys.read_list();
     }
     pub fn add_task(&mut self, text: &str) -> bool {
         self.want_list();
@@ -406,30 +453,32 @@ impl Shell {
             // goes after it.
             return self.want_list();
         }
-        if self.planner.kept && self.planner.loaded {
+        if may_write(self.planner.kept, self.planner.loaded) {
             self.planner.known = self.planner.list.written();
             self.sys.write_list(self.planner.known.clone());
         }
     }
     /// Before the end, at once, if something waits to be written: a thread that is still writing would be ended half way.
     pub fn planner_close(&mut self) {
-        if self.planner.kept && self.planner.loaded && !self.planner.unread && (self.planner.save_at.is_some() || !crate::sys::list_settled()) {
+        let p = &self.planner;
+        if write_at_close(p.kept, p.loaded, p.unread, p.save_at.is_some(), crate::sys::list_settled) {
             crate::sys::write_list_now(&self.planner.list.written());
         }
     }
     pub fn list_read(&mut self, text: Option<String>) {
         self.planner.asking = false;
+        let now = what_was_read(text.as_deref(), self.planner.loaded, &self.planner.known, || self.planner.list.written());
         let Some(text) = text else {
             // Asked again the next time somebody looks or changes something. Until it has been read, nothing is written over it.
             self.planner.unread = true;
-            if self.planner.list.written() != self.planner.known && self.open.is_none() {
+            if now == (Read::Failed { say: true }) && self.open.is_none() {
                 self.say("To do", LISTED, "Not written down", "The file todo.txt cannot be read", 6);
             }
             return;
         };
-        self.planner.unread = false;
-        if std::mem::replace(&mut self.planner.loaded, true) && text == self.planner.known {
-            if self.planner.list.written() != text {
+        (self.planner.unread, self.planner.loaded) = (false, true);
+        if let Read::Known { write_back } = now {
+            if write_back {
                 // Kept back while the file could not be read.
                 self.save_list_soon();
             }
@@ -670,5 +719,58 @@ impl Shell {
             self.touch();
         }
         pulled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn when_the_file_is_asked_for() {
+        // kept, asking, loaded, waiting, settled
+        let table = [
+            (false, false, false, false, true, Want::Nothing),
+            (true, false, false, false, true, Want::Read),
+            // Added before it was first read: read first all the same.
+            (true, false, false, true, true, Want::Read),
+            (true, false, false, true, false, Want::Read),
+            (true, true, false, false, true, Want::Nothing),
+            (true, false, true, false, true, Want::Read),
+            (true, false, true, true, true, Want::Nothing),
+            (true, false, true, false, false, Want::Later),
+        ];
+        for (kept, asking, loaded, waiting, settled, want) in table {
+            assert_eq!(wanted(kept, asking, loaded, waiting, || settled), want, "{kept} {asking} {loaded} {waiting} {settled}");
+        }
+    }
+    #[test]
+    fn a_file_that_has_not_been_read_is_never_written_over() {
+        // kept, loaded, unread, waiting, settled
+        let table = [
+            (true, false, false, true, true, false),
+            (true, false, true, true, false, false),
+            (true, true, true, true, false, false),
+            (false, true, false, true, false, false),
+            (true, true, false, false, true, false),
+            (true, true, false, true, true, true),
+            (true, true, false, false, false, true),
+        ];
+        for (kept, loaded, unread, waiting, settled, want) in table {
+            assert_eq!(write_at_close(kept, loaded, unread, waiting, || settled), want, "{kept} {loaded} {unread} {waiting} {settled}");
+        }
+        assert!(may_write(true, true) && !may_write(true, false) && !may_write(false, true));
+    }
+    #[test]
+    fn after_a_reading_that_failed_what_is_new_here_goes_to_the_file() {
+        let here = |s: &'static str| move || s.to_string();
+        // Nothing read yet and nothing here: nothing to say. With a new task there is.
+        assert_eq!(what_was_read(None, false, "", here("")), Read::Failed { say: false });
+        assert_eq!(what_was_read(None, false, "", here("new")), Read::Failed { say: true });
+        assert_eq!(what_was_read(None, true, "a", here("a new")), Read::Failed { say: true });
+        // Then it can be read again: unchanged, edited, or for the first time.
+        assert_eq!(what_was_read(Some("a"), true, "a", here("a new")), Read::Known { write_back: true });
+        assert_eq!(what_was_read(Some("a"), true, "a", here("a")), Read::Known { write_back: false });
+        assert_eq!(what_was_read(Some("by hand"), true, "a", here("a new")), Read::New);
+        assert_eq!(what_was_read(Some(""), false, "", here("new")), Read::New);
     }
 }
