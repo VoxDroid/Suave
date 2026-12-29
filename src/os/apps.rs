@@ -1334,6 +1334,164 @@ mod tests {
             assert_eq!(qualities(other), None, "{other}");
         }
     }
+    /// A folder of its own, gone with it.
+    struct Trial(PathBuf);
+    impl Trial {
+        fn new(name: &str) -> Trial {
+            let at = std::env::temp_dir().join(format!("suave-test-apps-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&at).unwrap();
+            Trial(at)
+        }
+        /// A square of one colour, saved as a PNG.
+        fn png(&self, name: &str, side: u32) -> Vec<u8> {
+            let file = self.0.join(name);
+            picture::save(&file, &Picture { w: side, h: side, bgra: [10u8, 20, 200, 255].repeat((side * side) as usize) }).unwrap();
+            std::fs::read(file).unwrap()
+        }
+        /// An icon file that holds these sizes.
+        fn ico(&self, name: &str, sides: &[u32]) -> String {
+            let all: Vec<Vec<u8>> = sides.iter().map(|s| self.png(&format!("{name}-{s}.png"), *s)).collect();
+            let mut b = vec![0, 0, 1, 0, sides.len() as u8, 0];
+            let mut at = 6 + 16 * sides.len();
+            for (side, data) in sides.iter().zip(&all) {
+                b.extend([*side as u8, *side as u8, 0, 0, 1, 0, 32, 0]);
+                b.extend((data.len() as u32).to_le_bytes());
+                b.extend((at as u32).to_le_bytes());
+                at += data.len();
+            }
+            all.iter().for_each(|d| b.extend(d));
+            let file = self.0.join(name);
+            std::fs::write(&file, b).unwrap();
+            file.to_string_lossy().into_owned()
+        }
+        fn file(&self, name: &str, what: &[u8]) -> String {
+            let file = self.0.join(name);
+            std::fs::write(&file, what).unwrap();
+            file.to_string_lossy().into_owned()
+        }
+    }
+    impl Drop for Trial {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn the_next_larger_picture_of_an_icon_file_is_taken() {
+        let t = Trial::new("ico");
+        let file = t.ico("a.ico", &[16, 48, 128]);
+        let side = |px| in_file(&file, 0, px).map(|p| p.w);
+        // A larger one is made smaller; none is ever blown up.
+        assert_eq!((side(16), side(20), side(48), side(96), side(500)), (Some(16), Some(20), Some(48), Some(96), Some(128)));
+        // The same rule when Windows' own decoder reads it.
+        let b = std::fs::read(&file).unwrap();
+        let decoded = |most| picture::decode(&b, most).map(|p| p.w);
+        assert_eq!((decoded(16), decoded(20), decoded(100)), (Some(16), Some(20), Some(100)));
+    }
+    #[test]
+    fn a_file_of_icons_that_lies_gives_none_and_does_no_harm() {
+        let t = Trial::new("bad");
+        let good = std::fs::read(t.ico("a.ico", &[32])).unwrap();
+        let cut = t.file("cut.ico", &good[..good.len() - 40]);
+        assert!(in_file(&cut, 0, 32).is_none());
+        let mut far = good.clone();
+        far[18..22].copy_from_slice(&u32::MAX.to_le_bytes());
+        for (name, what) in [("far.ico", &far[..]), ("none.ico", &[0, 0, 1, 0, 0, 0]), ("short.ico", &[0, 0]), ("text.ico", b"nothing"), ("mz.exe", b"MZ but no program")] {
+            assert!(in_file(&t.file(name, what), 0, 32).is_none(), "{name}");
+        }
+        assert!(in_file(r"C:\no\such\file.ico", 0, 32).is_none());
+        // Not a kind of file at all without an ending.
+        assert!(for_kind(r"C:\nothing", 32).is_none());
+    }
+    #[test]
+    fn a_program_and_a_file_have_their_icon_at_about_that_size() {
+        let t = Trial::new("icons");
+        for id in [crate::os::tool("cmd.exe"), t.file("a note.txt", b"x"), t.ico("own.ico", &[16, 256])] {
+            let p = icon(&id, 48).unwrap_or_else(|| panic!("{id}"));
+            assert!(p.w <= 48 && p.h <= 48 && p.w >= 16 && p.bgra.len() == (p.w * p.h * 4) as usize, "{id}: {} {}", p.w, p.h);
+        }
+        assert!(icon("", 48).is_none() && icon(r"C:\no\such\file.exe", 48).is_none());
+        // A size out of all reason is brought within it.
+        assert!(icon(&crate::os::tool("cmd.exe"), -5).is_some_and(|p| p.w <= 8));
+        assert!(plain(32).is_some());
+    }
+    #[test]
+    fn a_logo_of_the_store_is_taken_without_its_plate_in_the_right_size() {
+        let t = Trial::new("logo");
+        for (name, side) in [
+            ("Logo.scale-100.png", 44),
+            ("Logo.targetsize-24_altform-unplated.png", 24),
+            ("Logo.targetsize-64_altform-unplated.png", 64),
+            ("Other.png", 99),
+            ("Logo.contrast-white.png", 50),
+        ] {
+            t.png(name, side);
+        }
+        let named = t.0.join("Logo.png");
+        assert_eq!([16, 32, 200].map(|px| logo_of(&named, px).map(|p| p.w)), [Some(16), Some(32), Some(64)]);
+        // Only those with a plate: one of those will do.
+        let only = Trial::new("plated");
+        only.png("Tile.scale-200.png", 88);
+        assert_eq!(logo_of(&only.0.join("Tile.png"), 200).map(|p| p.w), Some(88));
+        assert!(logo_of(&only.0.join("Missing.png"), 32).is_none() && logo_of(Path::new(r"C:\no\such\Logo.png"), 32).is_none());
+    }
+    #[test]
+    fn variables_in_a_place_are_told_however_long_it_gets() {
+        let windows = std::env::var("SystemRoot").unwrap();
+        assert!(expand(r"%SystemRoot%\x").eq_ignore_ascii_case(&format!(r"{windows}\x")));
+        let long = format!(r"%SystemRoot%\{}", "a".repeat(3000));
+        assert_eq!(expand(&long).len(), windows.len() + 3001);
+        assert_eq!((expand(""), expand("%no such variable%")), (String::new(), "%no such variable%".to_owned()));
+    }
+    #[test]
+    fn what_is_dropped_is_pinned_as_the_app_it_is_or_else_as_itself() {
+        let c = some();
+        let pinned = |id: &str, kind| c.pin_id(&Thing { id: id.into(), kind, name: String::new() });
+        assert_eq!(pinned("brave", Kind::App), "Brave");
+        assert_eq!(pinned("Unknown.App", Kind::App), "Unknown.App");
+        // One app of this program, not counting what Windows has made up.
+        assert_eq!(pinned(r"C:\program files (x86)\steam\STEAM.exe", Kind::Program), r"{7C5A}\Steam\Steam.exe");
+        assert_eq!(pinned(r"C:\WINDOWS\system32\cmd.exe", Kind::Program), r"{1AC1}\cmd.exe");
+        // Two of them: which one is meant cannot be told.
+        assert_eq!(pinned(r"C:\Gravity\Gravity.exe", Kind::Program), r"C:\Gravity\Gravity.exe");
+        assert_eq!(pinned(r"C:\none.exe", Kind::Program), r"C:\none.exe");
+        // A shortcut on a server is not looked into, a file stays a file.
+        assert_eq!(pinned(r"\\192.0.2.1\s\x.lnk", Kind::Shortcut), r"\\192.0.2.1\s\x.lnk");
+        assert_eq!(pinned(r"C:\a.txt", Kind::File), r"C:\a.txt");
+    }
+    #[test]
+    fn a_new_pin_is_known_at_once_and_only_once() {
+        let t = Trial::new("adopt");
+        let (note, away) = (t.file("A note.txt", b"x"), r"\\192.0.2.1\tools\far.exe");
+        let mut c = some();
+        c.gone = vec![note.to_uppercase(), "other".into()];
+        for id in [note.as_str(), away, "Brave", r"C:\no\such\file.txt", note.as_str()] {
+            c.adopt(id);
+        }
+        assert_eq!(c.gone, ["other"]);
+        assert_eq!(c.loose.iter().map(|l| l.pin.as_str()).collect::<Vec<_>>(), [note.as_str(), away]);
+        // A program on a server is taken for one without asking the server; a file has no program.
+        assert_eq!((c.program(away), c.program(&note)), (Some(away), None));
+        // Explorer says how it is called, with or without the ending, as it is set.
+        assert!(c.name(&note).is_some_and(|n| n.starts_with("A note")));
+        assert_eq!((c.name("brave"), c.name("none")), (Some("Brave"), None));
+    }
+    #[test]
+    fn a_file_that_is_held_for_a_moment_is_asked_again() {
+        let tries = std::cell::Cell::new(0);
+        let at = |most: u32| {
+            tries.set(0);
+            patiently(|| {
+                tries.set(tries.get() + 1);
+                if tries.get() >= most {
+                    Ok(tries.get())
+                } else {
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                }
+            })
+        };
+        assert_eq!(at(1).ok(), Some(1));
+        assert_eq!(at(3).ok(), Some(3));
+    }
     #[test]
     fn a_table_of_icons_may_lie() {
         let mut b = vec![0, 0, 1, 0, 9, 0];
