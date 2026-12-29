@@ -2382,17 +2382,13 @@ impl Tour {
             }),
             Wait(300),
             Check("which can go again", |s| s.poke(&Id::Set(Opt::WindowLine, 0)) && !s.prefs.window_line),
-            Check("and over those that programs paint, too", |s| s.poke(&Id::Set(Opt::Painted, 0)) && s.prefs.painted),
             Check("the corners as Windows has them", |s| set(s, Opt::Corners, 2) && s.prefs.corners == crate::prefs::Corners::Square),
             Wait(600),
             Shot("67-titles-page-on"),
             Check("and off again", |s| set(s, Opt::Buttons, 0)),
-            Wait(300),
-            Check("without beads there are none over those either", |s| !s.poke(&Id::Set(Opt::Painted, 0))),
             Now(|s| {
                 set(s, Opt::Corners, 0);
                 set(s, Opt::Titles, 0);
-                s.prefs.painted = false;
             }),
             Check("to the desktops", |s| s.poke(&Id::Go(Page::Desks))),
             Wait(800),

@@ -48,6 +48,11 @@ fn mark(h: HWND, what: u32) -> bool {
     let v = std::process::id() as u64 | (all as u64) << 32;
     unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.is_ok()
 }
+/// Tried out beside a Suave that runs: this window is ours, before that one has seen it.
+#[cfg(feature = "tour")]
+pub fn claim(h: HWND) -> bool {
+    marked(h).0 == 0 && mark(h, 0)
+}
 pub fn lives(process: u32) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else { return false };
@@ -71,18 +76,20 @@ fn buttons(h: HWND, on: bool) -> bool {
         if IsHungAppWindow(h).as_bool() {
             return false;
         }
+        let wanted = |s: isize| if on { s | WS_SYSMENU.0 as isize } else { s & !(WS_SYSMENU.0 as isize) };
         let s = GetWindowLongPtrW(h, GWL_STYLE);
-        let to = if on { s | WS_SYSMENU.0 as isize } else { s & !(WS_SYSMENU.0 as isize) };
-        if to != s {
+        if wanted(s) != s {
             // Changing it waits for the window. One that is busy is left for later.
             if SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None).0 == 0 {
                 return false;
             }
-            SetWindowLongPtrW(h, GWL_STYLE, to);
+            // All of it is written at once, so what the program has changed in the meantime has to be in it: that it is seen, above all.
+            SetWindowLongPtrW(h, GWL_STYLE, wanted(GetWindowLongPtrW(h, GWL_STYLE)));
             let how = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
             let _ = SetWindowPos(h, None, 0, 0, 0, 0, how);
         }
-        GetWindowLongPtrW(h, GWL_STYLE) == to
+        let s = GetWindowLongPtrW(h, GWL_STYLE);
+        wanted(s) == s
     }
 }
 /// What Windows says of a window, 0 if nothing.

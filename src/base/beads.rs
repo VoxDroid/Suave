@@ -22,13 +22,6 @@ pub struct Skin {
     pub on_accent: Colour,
     pub shut: Colour,
 }
-impl Skin {
-    /// Beads that suit a strip of this colour, which is not ours.
-    pub fn on(self, strip: Colour) -> Skin {
-        Skin { chip: strip.mix(self.ink, 0.17), ..self }
-    }
-}
-
 /// How the three stand at the moment.
 #[derive(Debug)]
 pub struct Beads {
@@ -39,11 +32,13 @@ pub struct Beads {
     pub hot: [Spring; 3],
     pub push: [Spring; 3],
     pub seen: Spring,
+    /// Which of them there are: a small window can only be closed.
+    pub has: [bool; 3],
 }
 impl Beads {
     pub fn new(front: f32) -> Beads {
         let u = Spring::unit;
-        Beads { front: u(front, 18.0), near: u(0.0, 20.0), full: u(0.0, 22.0), hot: [u(0.0, 24.0); 3], push: [u(0.0, 34.0); 3], seen: u(0.0, 20.0) }
+        Beads { front: u(front, 18.0), near: u(0.0, 20.0), full: u(0.0, 22.0), hot: [u(0.0, 24.0); 3], push: [u(0.0, 34.0); 3], seen: u(0.0, 20.0), has: [true; 3] }
     }
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
         [&mut self.front, &mut self.near, &mut self.full, &mut self.seen].into_iter().chain(self.hot.iter_mut()).chain(self.push.iter_mut())
@@ -70,7 +65,7 @@ impl Beads {
     /// `at`: the middle of each. `room`: how high the strip is they stand on; one that is low has smaller ones.
     pub fn paint(&self, s: &mut Sheet, t: &Skin, at: &[(f32, f32); 3], room: f32) {
         let (whole, all, n) = (smooth(self.full.x), smooth(self.seen.x), smooth(self.near.x));
-        for (i, (x, y)) in at.iter().copied().enumerate() {
+        for (i, (x, y)) in at.iter().copied().enumerate().filter(|(i, _)| self.has[*i]) {
             let (g, p) = (smooth(self.hot[i].x), self.push[i].x);
             let size = (lerp(14.0, 24.0, n) + 2.0 * g).min(room) - 3.0 * p;
             let calm = t.chip.mix(if i == 2 { t.accent } else { t.chip.mix(t.accent, 0.42) }, self.front.x.max(n));

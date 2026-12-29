@@ -390,7 +390,6 @@ pub struct Prefs {
     pub snap_bar: bool,
     /// What the windows of other programs look like: their buttons, also those they paint themselves, their corners, and the line around them.
     pub buttons: Buttons,
-    pub painted: bool,
     pub corners: Corners,
     pub titles: Titles,
     pub window_line: bool,
@@ -464,7 +463,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", painted "beads-over-painted", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -529,7 +528,6 @@ impl Default for Prefs {
             quiet: false,
             snap_bar: false,
             buttons: Default::default(),
-            painted: false,
             corners: Default::default(),
             titles: Default::default(),
             dock_room: true,
@@ -831,7 +829,6 @@ mod tests {
             quiet: true,
             snap_bar: true,
             buttons: Buttons::Beads,
-            painted: true,
             corners: Corners::Square,
             titles: Titles::Suave,
             dock_room: false,

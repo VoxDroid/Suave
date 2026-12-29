@@ -140,7 +140,6 @@ impl Shell {
             };
             crate::beads::wear(crate::beads::Wish {
                 beads,
-                painted: beads && p.painted,
                 corners,
                 line: p.window_line,
                 titles,
