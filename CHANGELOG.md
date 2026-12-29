@@ -2,6 +2,16 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.5.0
+
+- **Windows tile**: they share the screen without gaps you did not ask for, evenly, and uneven only where an app cannot be that small. On
+  every screen and every desktop, with <kbd>Win</kbd>+<kbd>T</kbd> (Settings > App windows)
+- **Keys for the tiles**: <kbd>Win</kbd> and an arrow goes to the next window, with <kbd>Shift</kbd> it moves there, also to the next
+  screen, and with <kbd>Alt</kbd> it grows
+- **Windows fly into the dock** when you put them away with a click there or on their bead
+- **Everything fits on small screens**: what is in the bar makes way in good time, so islands no longer touch, and panels no longer
+  reach over the edge
+
 ## 0.4.1
 
 - **Beads stay on old console windows**: those of `cmd` and others in the old console stood still when the window was moved

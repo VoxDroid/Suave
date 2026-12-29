@@ -32,6 +32,19 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The desktop beside this one |
 | <kbd>Win</kbd>+<kbd>Tab</kbd> | All desktops at once |
 
+## Windows as tiles
+
+<kbd>Win</kbd>+<kbd>T</kbd> lets windows tile, or stand as they like again. While they do, these are about the window in front:
+
+| Keys | What they do |
+|---|---|
+| <kbd>Win</kbd>+arrow | Go to the window on that side, also on the next screen |
+| <kbd>Win</kbd>+<kbd>Shift</kbd>+arrow | Change places with it, or go on to the next screen |
+| <kbd>Win</kbd>+<kbd>Alt</kbd>+arrow | Make it larger or smaller |
+| <kbd>Win</kbd>+<kbd>F</kbd> | Let it float, or give it a tile again |
+| <kbd>Win</kbd>+<kbd>M</kbd> | Fill the screen, or go back to its tile |
+| <kbd>Win</kbd>+<kbd>W</kbd> | Close it |
+
 ## In all desktops
 
 | Keys | What they do |
@@ -141,6 +154,9 @@ While it is installed, or runs with `--whole`, Suave answers these in place of W
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Not when changing desktops is left to *Windows* in the settings |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | And the keys while choosing |
 | Volume up, down, mute | |
+| <kbd>Win</kbd>+<kbd>T</kbd> | Windows tile, or stand as they like again |
+| <kbd>Win</kbd>+<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>, also with <kbd>Shift</kbd> or <kbd>Alt</kbd> | Only while windows tile, and only while the one in front does. For any other window they snap as always |
+| <kbd>Win</kbd>+<kbd>F</kbd>, <kbd>M</kbd>, <kbd>W</kbd> | Only while windows tile: let the one in front float, fill the screen, close |
 | <kbd>Alt</kbd>+<kbd>Space</kbd> | As any program registers a key. It no longer opens the window menu |
 
 While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kbd>+<kbd>Tab</kbd> are taken.
@@ -149,11 +165,11 @@ While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kb
 ## Keys that stay with Windows
 
 Every other shortcut with the Windows key works as before: <kbd>Win</kbd>+<kbd>E</kbd>, <kbd>I</kbd>, <kbd>R</kbd>,
-<kbd>D</kbd>, <kbd>L</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>.</kbd>, the arrows for snapping, <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
+<kbd>D</kbd>, <kbd>L</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>.</kbd>, the arrows for snapping (while windows do not tile), <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
 <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> and <kbd>F4</kbd> for desktops, and the rest. So do <kbd>Alt</kbd>+<kbd>F4</kbd>,
 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>.
 
 Some keys of Windows work on its taskbar, which is hidden, so they are of little use while Suave is installed:
-<kbd>Win</kbd>+<kbd>B</kbd>, <kbd>Win</kbd>+<kbd>T</kbd> and <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>number</kbd>.
+<kbd>Win</kbd>+<kbd>B</kbd> and <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>number</kbd>.
 
 [Index](README.md) · Previous: [Settings](settings.md) · Next: [Troubleshooting](troubleshooting.md)

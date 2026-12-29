@@ -110,6 +110,8 @@ turn it off, and when Suave ends, is removed or falls over.
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
+| Tile windows | `tile` | Windows share the screen instead of lying over each other, each screen and each desktop for itself. A new one takes half of the one in front; where an app cannot be that small, the others make room. Those that are turned off again go back to where they were. Also <kbd>Win</kbd>+<kbd>T</kbd>; the keys for the tiles are under [Shortcuts](shortcuts.md#windows-as-tiles) | on, off | off |
+| Air between them | `tile-gap` | Between two tiles and around them | 0 to 40 | 10 |
 | Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. A small window that can only be closed has one. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
 | Title bars | `title-bars` | As Suave: of frosted glass while Suave is of glass, or in its colour while it is solid. File Explorer only has the glass, and browsers keep their own | Windows, As Suave | Windows |
 | Corners | `window-corners` | How round the corners of windows with a title bar are. Windows offers these three and no others | Windows, Small, Square | Windows |

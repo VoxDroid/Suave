@@ -54,7 +54,7 @@ While a game fills the screen, Suave is out of sight and draws nothing. In a ful
 <kbd>Alt</kbd>+<kbd>Tab</kbd> are still Suave's. How it fares with anti-cheat programs has not been tested.
 
 **Tiling window managers?**
-Suave does not tile windows, and it has not been tested together with a program that does.
+Suave tiles windows itself, with <kbd>Win</kbd>+<kbd>T</kbd>. It has not been tested together with another program that does.
 
 **Screen readers?**
 Not yet: Suave does not give its parts names for them. The high-contrast themes of Windows are not followed either. The animation
