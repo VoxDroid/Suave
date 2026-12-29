@@ -387,6 +387,8 @@ pub struct Shell {
     switching: Option<u32>,
     /// When to see which screens want one.
     heads_at: Option<Instant>,
+    /// How often the main screen was still that of another head.
+    waited: u8,
     /// The desktop that is seen in a moment, before the registry says so.
     desk_soon: Option<(usize, Instant)>,
     /// Until then the volume is shown elsewhere.
@@ -726,6 +728,7 @@ impl Shell {
             stills_at: None,
             level_quiet: None,
             desk_soon: None,
+            waited: 0,
             number: 0,
             heads_hold: None,
             failed: 0,
@@ -3733,11 +3736,14 @@ impl Shell {
             self.quit = true;
             return;
         }
-        if self.leads() && heads::own_screen(None).map(|s| os::screen_number(s.id)).is_some_and(|n| self.sys.heads().there().contains(&n)) {
-            // Another one has it still. Measured now, the room it keeps would be missing for good.
+        let taken = || heads::own_screen(None).is_some_and(|s| self.sys.heads().there().contains(&os::screen_number(s.id)));
+        if self.leads() && self.waited < 40 && taken() {
+            // Another one has it still. Measured now, the room it keeps would be missing for good. One that hangs is not waited for.
+            self.waited += 1;
             self.renew = Some(Instant::now() + Duration::from_millis(50));
             return;
         }
+        self.waited = 0;
         let Some((m, stage, show, input, g)) = made() else {
             self.lost = true;
             self.renew = Some(Instant::now() + Duration::from_secs(2));
