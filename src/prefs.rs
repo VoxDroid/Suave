@@ -773,7 +773,7 @@ impl Prefs {
         }
     }
     /// The file as it is written.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         self.lines().into_iter().map(|(k, v)| format!("{k} = {v}\n")).collect()
     }
     /// A file with only the look in it.
@@ -792,18 +792,32 @@ impl Prefs {
         LOOK.iter().for_each(|k| base.copy(k, &usual));
         Some(base.onto(s, Some(&LOOK)))
     }
-    fn file() -> PathBuf {
+    pub fn file() -> PathBuf {
         crate::os::home().join("suave.toml")
     }
     pub fn look_file() -> PathBuf {
         crate::os::home().join("look.toml")
     }
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::file()).map(|s| Self::read(&s)).unwrap_or_default()
+        Self::load_from(&Self::file())
     }
-    /// The old file stays until the new one is complete.
-    pub fn save(&self) {
-        write(Self::file(), &self.text());
+    fn load_from(file: &std::path::Path) -> Self {
+        // Somebody may just be looking at it: a virus scanner, or what keeps folders alike on several computers.
+        for _ in 0..10 {
+            match std::fs::read(file) {
+                Ok(all) => {
+                    let text = String::from_utf8_lossy(&all);
+                    if flat::read(&text).is_none() {
+                        // One slip of whoever wrote it by hand, and the next change here would write over all of it.
+                        let _ = std::fs::write(file.with_extension("toml.bad"), &all);
+                    }
+                    return Self::read(&text);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(30)),
+            }
+        }
+        Self::default()
     }
     pub fn save_look(&self) -> bool {
         write(Self::look_file(), &self.look_text())
@@ -811,7 +825,16 @@ impl Prefs {
 }
 fn write(f: PathBuf, s: &str) -> bool {
     let new = f.with_extension("new");
-    f.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, s).is_ok() && std::fs::rename(&new, &f).is_ok()
+    // On the disk before it takes the name, or a power cut could leave an empty one.
+    let written = || {
+        std::fs::create_dir_all(f.parent().unwrap_or(&f))?;
+        let mut to = std::fs::File::create(&new)?;
+        std::io::Write::write_all(&mut to, s.as_bytes())?;
+        to.sync_all()?;
+        drop(to);
+        std::fs::rename(&new, &f)
+    };
+    written().is_ok()
 }
 
 #[cfg(test)]
@@ -951,6 +974,30 @@ mod tests {
             assert!(Prefs { engine: Engine::Own, own: bad.into(), ..Default::default() }.web_for("x").unwrap().starts_with("https://www.google.com/"));
         }
         assert!(own_fits("http://localhost:8080/?q=%s"));
+    }
+    #[test]
+    fn a_file_with_a_slip_in_it_is_kept_beside() {
+        let dir = std::env::temp_dir().join(format!("suave-test-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, bad) = (dir.join("suave.toml"), dir.join("suave.toml.bad"));
+        assert!(Prefs::load_from(&file) == Prefs::default() && !bad.exists());
+        assert!(write(file.clone(), "icons = 52\n"));
+        assert!(Prefs::load_from(&file).icons == 52.0 && !bad.exists());
+        for slip in [&b"icons = 48,\nown = \"x"[..], b"icons = 48\nsecond-zone-name = \"M\xfcnchen\nx"] {
+            std::fs::write(&file, slip).unwrap();
+            assert!(Prefs::load_from(&file) == Prefs::default());
+            assert_eq!(std::fs::read(&bad).unwrap(), slip);
+        }
+        // Held for a moment by somebody who shares it with nobody.
+        std::fs::write(&file, "icons = 52\n").unwrap();
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(&file).unwrap();
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(held);
+        });
+        assert_eq!(Prefs::load_from(&file).icons, 52.0);
+        free.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn a_look_is_only_the_look() {

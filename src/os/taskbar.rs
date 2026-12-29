@@ -510,7 +510,9 @@ fn start_apart(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
     let mut new = 0;
     unsafe {
         let done = WaitForSingleObject(*between, 10_000) == WAIT_OBJECT_0 && GetExitCodeProcess(*between, &mut new).is_ok();
-        (done && new != 0).then(|| Owned::new(HANDLE(new as usize as _)))
+        // One that has fallen itself ends with a number as well, which is no hold on anything.
+        let hold = HANDLE(new as usize as _);
+        (done && new != 0 && GetProcessId(hold) != 0).then(|| Owned::new(hold))
     }
 }
 /// What the copy in between does. Says with what to end: the hold on the new one, as whoever asked for it has it. These numbers are small.
@@ -694,7 +696,13 @@ pub fn guard(args: &[String]) {
         // One that is gone before we could look has fallen.
         let mut code = u32::MAX - 1;
         if let Some(p) = &ours {
-            if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+            let who = unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) };
+            if who != WAIT_OBJECT_0 && who != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+                // Nobody can be watched like this. It has fallen, as far as we know.
+                ours = None;
+                continue;
+            }
+            if who == WAIT_OBJECT_0 {
                 // Said goodbye. Should a window have been too busy to take its buttons back, there is still somebody to give them.
                 unsafe { WaitForSingleObject(**p, 10_000) };
                 if !crate::relay::under_way() {

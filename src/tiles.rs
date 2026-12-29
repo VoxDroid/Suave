@@ -304,7 +304,12 @@ impl Hall {
                 .get(&id(h))
                 .filter(|a| a.last.elapsed() < Duration::from_millis(400) && d.or(now).is_none_or(|d| d == a.on.0) && self.desks.get(&a.on).is_some_and(|s| s.has(id(h))));
             // And one that waits on a ribbon is where that is, however far it may reach.
-            let waits = || self.beyond.iter().find(|(k, b)| b.contains_key(&id(h)) && d.or(now) == Some(k.0) && self.desks.get(k).is_some_and(|s| s.has(id(h)))).map(|b| *b.0);
+            let waits = || {
+                self.beyond
+                    .iter()
+                    .find(|(k, b)| floors.iter().any(|f| f.number == k.1) && b.contains_key(&id(h)) && d.or(now) == Some(k.0) && self.desks.get(k).is_some_and(|s| s.has(id(h))))
+                    .map(|b| *b.0)
+            };
             Some((h, sent.map(|a| a.on).or_else(waits).or(Some((d.or(now)?, number(h)?)))?))
         };
         (all.into_iter().zip(on).filter_map(at).collect(), now)
@@ -404,7 +409,11 @@ impl Hall {
             if zoomed(i) && place::fresh(*h) {
                 grown.push((i, *k, f.room));
             }
-            self.fronts.insert(*k, i);
+            // One that opens behind the one that is used takes nothing away from it.
+            let used = self.fronts.get(k).is_some_and(|f| self.desks.get(k).is_some_and(|s| s.has(*f)));
+            if !used || whose(in_front()) == i {
+                self.fronts.insert(*k, i);
+            }
         }
         for (i, k, room) in grown {
             if let Some(p) = self.places(k, room).into_iter().find(|p| p.0 == i) {
@@ -659,6 +668,10 @@ impl Hall {
         let Some(s) = self.desks.get_mut(&k) else { return };
         let Laid { places, seams, .. } = s.lay(f.room, &need);
         let Some(was) = places.iter().find(|p| p.0 == i).map(|p| p.1) else {
+            if !self.desks.values().any(|s| s.has(i)) {
+                // It floats, or is a question of a program: it has no place, and takes none.
+                return;
+            }
             // It comes from another screen, and gets its place beside the one it was dropped on.
             if let Some((on, _)) = places.iter().find(|t| t.0 != i && t.1.has(p.x, p.y)) {
                 self.fronts.insert(k, *on);

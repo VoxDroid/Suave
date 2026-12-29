@@ -145,11 +145,23 @@ pub fn is_installed_one(ears: isize) -> bool {
     unsafe { GetWindowThreadProcessId(HWND(ears as _), Some(&mut pid)) };
     taskbar::program(pid).is_some_and(|p| same(&p, &place()))
 }
+/// Are the settings to stay? None if something else was said than is known.
+fn kept(more: &[String]) -> Option<bool> {
+    match more {
+        [] => Some(false),
+        [one] if one.eq_ignore_ascii_case("--keep") => Some(true),
+        _ => None,
+    }
+}
 /// `--install`, `--uninstall` and `--uninstall --keep`: does it and says with what code to end. None for all other arguments.
 pub fn answer(args: &[String]) -> Option<i32> {
     let done = match args.get(1)?.as_str() {
         "--install" => install(),
-        "--uninstall" => uninstall(args.iter().any(|a| a == "--keep")),
+        "--uninstall" => match kept(&args[2..]) {
+            Some(keep) => uninstall(keep),
+            // Whatever was meant, it was not to lose everything.
+            None => Err("Nothing was removed. It is  --uninstall --keep  to keep the settings, the to-do list and the calendar, or  --uninstall  to delete them too.".into()),
+        },
         _ => return None,
     };
     // Started by the updater there is no console, so whoever waits for us reads there why it did not work.
@@ -253,7 +265,9 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     let moving = !same(from, &p.exe);
     if moving {
         say("  Copying Suave to its place ...");
-        let copied = p.exe.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::copy(from, &new));
+        // On the disk before the old one goes: after a power cut there has to be one that starts.
+        let sync = |_| std::fs::OpenOptions::new().write(true).open(&new).and_then(|f| f.sync_all());
+        let copied = p.exe.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::copy(from, &new)).and_then(sync);
         if let Err(e) = copied {
             tidy(p, was_there);
             return Err(format!("Suave could not be copied to {}: {e}", p.exe.display()));
@@ -383,7 +397,9 @@ fn move_out(exe: &Path, mut folders: impl Iterator<Item = PathBuf>) -> bool {
 
 fn at_sign_in(p: &Places) -> Result<(), String> {
     if let Some(name) = &p.task {
-        if tasks().is_ok_and(|t| make_task(&t, name, &p.exe).is_ok() || is_there(&t, name, &p.exe)) {
+        // The name is one for the whole computer. A task that starts the Suave of somebody else is left to them, also where we could change it.
+        let free = |t: &ITaskFolder| unsafe { t.GetTask(&BSTR::from(name)).and_then(|t| t.Xml()) }.map_or(true, |x| starts(&x.to_string(), &p.exe));
+        if tasks().is_ok_and(|t| free(&t) && make_task(&t, name, &p.exe).is_ok() || is_there(&t, name, &p.exe)) {
             reg::remove(&p.run, NAME);
             return Ok(());
         }
@@ -879,6 +895,14 @@ mod tests {
         assert!(seen && spared && done.is_ok(), "{seen} {spared} {done:?}");
         assert_eq!(t.there().as_deref(), Some("two"));
         t.clean();
+    }
+    #[test]
+    fn only_what_is_known_is_done_when_removing() {
+        let kept = |s: &str| super::kept(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!([kept(""), kept("--keep"), kept("--Keep")], [Some(false), Some(true), Some(true)]);
+        for s in ["-keep", "--keep-settings", "--help", "--keep --now", "keep"] {
+            assert_eq!(kept(s), None, "{s}");
+        }
     }
     #[test]
     fn a_task_that_stays_does_not_keep_the_rest() {

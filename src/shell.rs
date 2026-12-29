@@ -925,7 +925,7 @@ impl Shell {
             next_due: Instant::now(),
             beats: 1,
             asleep: false,
-            locked: false,
+            locked: !discreet && os::session::locked(),
             wheel: 0,
             newer: Default::default(),
             settings: Default::default(),
@@ -1174,7 +1174,7 @@ impl Shell {
     /// A tour changes what it likes, and nothing of it is written down.
     fn save(&self) {
         if !self.discreet && self.leads() {
-            self.real.as_ref().unwrap_or(&self.prefs).save();
+            self.sys.write_settings(self.real.as_ref().unwrap_or(&self.prefs).text());
         }
     }
     /// The line of the song waves while it can be seen.
@@ -1961,6 +1961,11 @@ impl Shell {
                 // Nobody would move it any more, and it lies above everything.
                 self.shifts.clear();
                 self.shifting.clear();
+                self.along.clear();
+                for (h, _) in std::mem::take(&mut self.falling) {
+                    window::minimise(h);
+                }
+                self.fly = None;
             }
             self.hear();
             win::show(self.show, !full);
@@ -2655,7 +2660,10 @@ impl Shell {
             Ev::Quit => self.leave(),
             Ev::Restart => {
                 // As it stands, without a word to anybody: in a moment we are there again.
-                taskbar::stay(taskbar::AGAIN);
+                if self.whole.on {
+                    taskbar::stay(taskbar::AGAIN);
+                }
+                // Without a guard it is whoever has asked who starts it again, and what is Windows' own is given back first.
                 self.quit = true;
             }
             Ev::HandOver => self.hand_over(),
@@ -3636,9 +3644,13 @@ impl Shell {
                 self.begin_whole();
             }
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
-            Msg::Notes(text) => self.list_read(text),
+            Msg::Notes(text) => {
+                text.iter().for_each(|t| crate::sys::list_is(t));
+                self.list_read(text);
+            }
             Msg::Diary(found) => self.diary_read(*found),
             Msg::Unwritten => self.diary_unwritten(),
+            Msg::NotesUnwritten => self.list_unwritten(),
             Msg::Fetched(got) => self.diary_fetched(*got),
             Msg::Zones(all) => {
                 self.diary.choices = all;
@@ -3753,7 +3765,8 @@ impl Shell {
         self.many = os::screens().len() > 1;
         // A screen may have come or gone.
         self.heads_at = self.leads().then(|| self.heads_hold.map_or_else(Instant::now, |h| h.max(Instant::now())));
-        if std::mem::take(&mut self.elsewhere) && !self.lost && !self.g.lost() {
+        // One that the processor draws, because there was no graphics card for a moment, is made anew: it may be back.
+        if std::mem::take(&mut self.elsewhere) && !self.lost && !self.g.lost() && !self.g.software {
             let whole = |m: &Screen| {
                 self.whole.on && self.stage == (m.x, m.y, m.w, m.h) && (m.scale, &m.main) == (self.monitor.scale, &self.monitor.main) && os::screen_number(m.id) == self.number
             };
@@ -3859,8 +3872,9 @@ impl Shell {
     pub fn close(&mut self) {
         self.over = None;
         self.bud_dark();
-        if self.save_at.take().is_some() {
-            self.save();
+        // Now, for a thread that is still at it would be ended half way.
+        if (self.save_at.take().is_some() || !crate::sys::settings_settled()) && !self.discreet && self.leads() {
+            crate::sys::write_settings_now(&self.real.as_ref().unwrap_or(&self.prefs).text());
         }
         apps::finish_pins();
         self.planner_close();

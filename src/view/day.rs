@@ -76,7 +76,7 @@ impl Shell {
         if self.diary.scroll.goal > most {
             self.diary.scroll.go(most);
         }
-        let up = self.diary.scroll.x.clamp(0.0, most);
+        let up = self.diary.scroll.x.clamp(0.0, most.max(0.0));
         let view = rect(r.x, r.y, r.w, shown * ROW);
         // What can be turned has its mark inside the box, beside the lines.
         let narrow = if most > 0.0 { 8.0 } else { 0.0 };

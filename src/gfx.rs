@@ -174,6 +174,8 @@ pub fn gone(e: &Error) -> bool {
 }
 
 pub struct Gfx {
+    /// The processor draws, for there was no graphics card when this was made.
+    pub software: bool,
     d3d: ID3D11Device,
     factory: ID2D1Factory1,
     dc: ID2D1DeviceContext,
@@ -315,7 +317,9 @@ impl Gfx {
             let dxgi: IDXGIDevice = d3d.cast()?;
             // The same on the graphics card, where it is allowed.
             let _ = dxgi.SetGPUThreadPriority(5);
-            let maker: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let card = dxgi.GetAdapter()?;
+            let software = card.cast::<IDXGIAdapter1>().and_then(|c| c.GetDesc1()).is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0);
+            let maker: IDXGIFactory2 = card.GetParent()?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: w as u32,
                 Height: h as u32,
@@ -385,6 +389,7 @@ impl Gfx {
             // Last, because it has to be closed by hand and nothing may fail after it.
             let ready = swap.GetFrameLatencyWaitableObject();
             Ok(Gfx {
+                software,
                 d3d,
                 factory,
                 dc,

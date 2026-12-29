@@ -51,6 +51,12 @@ fn made_up(shape: BarShape, form: Form) -> Around {
     a
 }
 
+/// Where a screen of this length, made `by` as large, begins so that `mid` of it is in the middle of a picture, which shows nothing beside it. Where
+/// it is exactly as long as the picture the two ends are the same, and as sums they may still cross by a hair.
+fn whole_way(begin: f32, along: f32, mid: f32, length: f32, by: f32) -> f32 {
+    (begin + along / 2.0 - mid * by).clamp((begin + along - length * by).min(begin), begin)
+}
+
 impl Shell {
     /// The body of `a`, as large as `by` makes it, with the screen's corner at `at`: the frame around the opening and the
     /// pieces, as one.
@@ -118,7 +124,7 @@ impl Shell {
         let along = if side.upright() { face.h } else { face.w };
         let by = (along * 0.7 / long.max(1.0)).min((if side.upright() { face.w } else { face.h }) * 0.8 / (h + lift)).max(along / length).min(0.9);
         let begin = if side.upright() { face.y } else { face.x };
-        let from = (begin + along / 2.0 - mid * by).clamp(begin + along - length * by, begin);
+        let from = whole_way(begin, along, mid, length, by);
         let at = match side {
             Side::Top => (from, face.y),
             Side::Bottom => (from, face.bottom() - screen.1 * by),
@@ -165,5 +171,22 @@ impl Shell {
             self.g.ring(face, 16.0, 1.0, t.higher);
         }
         y + high
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_dock_as_long_as_its_side_can_be_shown_wherever_the_page_stands() {
+        for length in [720.0, 864.0, 1080.0, 1440.0f32] {
+            for along in [104.0 * 1.6, 380.0f32] {
+                for begin in (60..900).map(|b| b as f32 * 0.5) {
+                    let by = along / length;
+                    let from = whole_way(begin, along, length / 2.0, length, by);
+                    assert!((from - begin).abs() < 0.01, "{length} {along} {begin}");
+                }
+            }
+        }
     }
 }

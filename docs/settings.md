@@ -231,7 +231,7 @@ its settings while you edit, and start it anew right after:
 - A number outside its limits is brought to the nearest limit. `hue` goes round the circle, so 725 is 5.
 - A whole number that does not fit at all, such as `columns = -1` or `columns = 900`, is skipped.
 - A file that is not TOML, because a quote is not closed or a name stands twice, says nothing at all: **everything is
-  as made**, and the next change in the settings writes over it. Keep a copy of a file you care about.
+  as made**, and the next change in the settings writes over it. What was in it is kept beside it, as `suave.toml.bad`.
 - Lines below a `[table]` heading are not read.
 
 | Key | Type | Values or limits | As made |

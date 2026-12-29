@@ -130,6 +130,8 @@ pub struct Planner {
     pub unread: bool,
     /// What the file said when it was read or written last. If it says something else, somebody has edited it.
     known: String,
+    /// So often it could not be written since the last change.
+    tries: u32,
     /// What was said between the heads about the list.
     pub words: Words,
     /// What the other heads have been told of the timer and the stopwatch.
@@ -166,6 +168,7 @@ impl Default for Planner {
             loaded: false,
             unread: false,
             known: String::new(),
+            tries: 0,
             words: Words::default(),
             shared: (None, Stopwatch::default()),
         }
@@ -508,6 +511,7 @@ impl Shell {
         true
     }
     pub(crate) fn list_changed(&mut self) {
+        self.planner.tries = 0;
         self.diary.stale();
         self.planner.reflow();
         let most = self.planner.most_scroll();
@@ -570,7 +574,29 @@ impl Shell {
         }
         let p = &self.planner;
         if write_at_close(p.kept, p.loaded, p.unread, p.save_at.is_some(), crate::sys::list_settled) {
+            // What somebody else has put into it meanwhile is not lost for that.
+            if let (Some(text), base) = crate::sys::read_list_now() {
+                if text != base {
+                    self.planner.list.take_over(&base, &text);
+                    crate::sys::list_is(&text);
+                }
+            }
             crate::sys::write_list_now(&self.planner.list.written());
+        }
+    }
+    /// The file is held by another program, or says something else than it did. It is read, what is new in it is taken over, and it is written
+    /// again; after a few times that is said, and it waits for the next change.
+    pub fn list_unwritten(&mut self) {
+        const TRIES: u32 = 6;
+        self.planner.tries += 1;
+        if self.planner.tries >= TRIES {
+            self.planner.tries = 0;
+            return self.say("To do", LISTED, "Not written down", "Another program holds the file todo.txt", 6);
+        }
+        // What stands here was never written: the file goes back to what it said last.
+        self.planner.known = crate::sys::list_disk();
+        if !std::mem::replace(&mut self.planner.asking, true) {
+            self.sys.read_list();
         }
     }
     pub fn list_read(&mut self, text: Option<String>) {
@@ -815,7 +841,7 @@ impl Shell {
             self.planner.scroll.go(to);
         }
         // It stays in sight, however far the hand goes.
-        let at = (y - hold - top).clamp(0.0, self.planner.view - ROW) + self.planner.scroll.x;
+        let at = (y - hold - top).clamp(0.0, (self.planner.view - ROW).max(0.0)) + self.planner.scroll.x;
         let at = at.min((self.planner.list.tasks.len() as f32 - 1.0) * ROW).max(0.0);
         if self.planner.list.move_to(key, (at / ROW).round() as usize) {
             self.save_list_soon();

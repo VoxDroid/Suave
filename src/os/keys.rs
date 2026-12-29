@@ -179,7 +179,10 @@ impl Machine {
     fn press(&mut self, vk: u16, at: u32, held: &dyn Fn(u16) -> bool, game: &dyn Fn() -> bool) -> Answer {
         let lost = self.look(held);
         let again = self.last.is_some_and(|(k, t)| k == vk && at.wrapping_sub(t) < REPEAT);
-        self.last = Some((vk, at));
+        if vk != BLANK {
+            // Our own way to earn the keyboard comes between a key that is held and its repeats, and is none of the person's.
+            self.last = Some((vk, at));
+        }
         let pass = Answer { post: [lost, None], ..Default::default() };
         if held(vk) {
             // Windows has it already: a repeat of something that was let through.
@@ -632,6 +635,15 @@ pub(crate) mod tests {
         assert_eq!(d.keys(&[W, 83, -83, 78, -78, -W]), [Key::Search, Key::News]);
         assert_eq!(d.keys(&[W, C, LEFT, -LEFT, RIGHT, -RIGHT, -C, -W]), [Key::Desk(-1), Key::Desk(1)]);
         assert_eq!(d.opened, []);
+    }
+    /// A panel that opens earns the keyboard with a stroke of its own, and the S is still held.
+    #[test]
+    fn a_key_that_is_held_opens_a_panel_once() {
+        const B: i32 = BLANK as i32;
+        for (vk, key) in [(83, Key::Search), (65, Key::Quick), (78, Key::News)] {
+            let mut d = Desk::new(ALL);
+            assert_eq!(d.keys(&[W, vk, B, -B, vk, vk, vk, -vk, -W]), [key]);
+        }
     }
     #[test]
     fn arrows_are_for_windows_that_tile_and_only_then() {

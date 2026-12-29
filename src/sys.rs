@@ -51,6 +51,8 @@ pub enum Msg {
     Diary(Box<crate::agenda::Found>),
     /// agenda.txt could not be written, or somebody else has changed it.
     Unwritten,
+    /// The same of the to-do list.
+    NotesUnwritten,
     /// What an address gave for its calendar.
     Fetched(Box<crate::agenda::Fetched>),
     /// The time zones to choose from.
@@ -314,12 +316,25 @@ pub fn agenda_disk() -> String {
 }
 /// What was read is taken over: from here on the file is known to say this.
 pub fn agenda_is(text: &str) {
-    if let Ok(mut d) = AGENDA.disk.lock() {
-        text.clone_into(&mut d);
-    }
+    AGENDA.says(text);
 }
 pub fn write_calendars_now(text: &str) {
-    CALENDARS.put(&crate::os::home().join("calendars.txt"), CALENDARS.next(), text);
+    CALENDARS.put_lines(&calendars_file(), CALENDARS.next(), text);
+}
+fn calendars_file() -> std::path::PathBuf {
+    crate::os::home().join("calendars.txt")
+}
+/// What was read is taken over: from here on the file is known to say this.
+pub fn calendars_are(text: &str) {
+    CALENDARS.says(text);
+}
+/// Settings are written by a thread, for the one that draws never waits for a disk. The newest wins.
+static SETTINGS: Writings = Writings::new();
+pub fn write_settings_now(text: &str) {
+    SETTINGS.put(&crate::prefs::Prefs::file(), SETTINGS.next(), text);
+}
+pub fn settings_settled() -> bool {
+    SETTINGS.settled()
 }
 pub fn calendars_settled() -> bool {
     CALENDARS.settled()
@@ -379,6 +394,31 @@ impl Writings {
         }
         there
     }
+    fn says(&self, text: &str) {
+        if let Ok(mut d) = self.disk.lock() {
+            text.clone_into(&mut d);
+        }
+    }
+    /// For a list of which each line stands for itself: what somebody else has put into the file since then stays in it.
+    fn put_lines(&self, file: &std::path::Path, n: u32, text: &str) {
+        let mut text = text.to_owned();
+        for _ in 0..3 {
+            if self.put_over(file, n, &text) {
+                return;
+            }
+            let (Some(now), base) = self.look(file, AGENDA_MOST) else { return };
+            for l in now.lines().filter(|l| !l.trim().is_empty() && !base.lines().any(|b| b == *l)) {
+                if !text.lines().any(|t| t == l) {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    text += l;
+                    text.push('\n');
+                }
+            }
+            self.says(&now);
+        }
+    }
     /// Read it while nothing is being written.
     fn look(&self, file: &std::path::Path, most: u64) -> (Option<String>, String) {
         let _no_other = self.begun.lock();
@@ -389,7 +429,17 @@ impl Writings {
     }
 }
 pub fn write_list_now(text: &str) {
-    WRITING.put(&list_file(), WRITING.next(), text);
+    WRITING.put_over(&list_file(), WRITING.next(), text);
+}
+/// As with the events: what todo.txt says now and what it said last, and that this is known.
+pub fn read_list_now() -> (Option<String>, String) {
+    WRITING.look(&list_file(), LIST_MOST)
+}
+pub fn list_is(text: &str) {
+    WRITING.says(text);
+}
+pub fn list_disk() -> String {
+    WRITING.disk.lock().map(|d| d.clone()).unwrap_or_default()
 }
 /// Does the file say what was written last? Not while a writing is under way, nor after one that failed.
 pub fn list_settled() -> bool {
@@ -564,7 +614,15 @@ impl Services {
     }
     pub fn write_list(&self, text: String) {
         let n = WRITING.next();
-        self.link.later("notes", move |_| WRITING.put(&list_file(), n, &text));
+        self.link.later("notes", move |l| {
+            if !WRITING.put_over(&list_file(), n, &text) {
+                l.tell(Msg::NotesUnwritten);
+            }
+        });
+    }
+    pub fn write_settings(&self, text: String) {
+        let n = SETTINGS.next();
+        self.link.later("settings", move |_| SETTINGS.put(&crate::prefs::Prefs::file(), n, &text));
     }
     /// Look for what was left to be pinned. Never on a tour: nothing of it is written down.
     pub fn asked(&self) {
@@ -589,7 +647,7 @@ impl Services {
     }
     pub fn write_calendars(&self, text: String) {
         let n = CALENDARS.next();
-        self.link.later("calendar", move |_| CALENDARS.put(&crate::os::home().join("calendars.txt"), n, &text));
+        self.link.later("calendar", move |_| CALENDARS.put_lines(&calendars_file(), n, &text));
     }
     /// Something slow of the calendar's, that answers with a message.
     pub fn later_message(&self, name: &str, work: impl FnOnce() -> Msg + Send + 'static) {
@@ -719,6 +777,29 @@ mod tests {
         // Its line stays open for what is still on the way to it, and says nothing.
         two.tell(Msg::Leave);
         assert!(a.try_recv().is_err());
+    }
+    /// As with calendars.txt, where every line is a calendar.
+    #[test]
+    fn lines_somebody_else_has_added_stay() {
+        let dir = std::env::temp_dir().join(format!("suave-test-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, w) = (dir.join("calendars.txt"), Writings::new());
+        let says = || std::fs::read_to_string(&file).unwrap();
+        w.put_lines(&file, w.next(), "a\nb\n");
+        assert!(w.settled() && says() == "a\nb\n");
+        // By hand: one more. Here: one taken away and another one added.
+        std::fs::write(&file, "a\nb\nby hand\n").unwrap();
+        w.put_lines(&file, w.next(), "a\nc");
+        assert!(w.settled());
+        assert_eq!(says(), "a\nc\nby hand\n");
+        // While somebody holds it nothing is lost, and nothing is said to be written that is not.
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 1).open(&file).unwrap();
+        w.put_lines(&file, w.next(), "d\n");
+        assert!(!w.settled() && says() == "a\nc\nby hand\n");
+        drop(held);
+        w.put_lines(&file, w.next(), "d\n");
+        assert!(w.settled());
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn a_file_somebody_else_has_changed_is_not_written_over() {

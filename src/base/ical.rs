@@ -275,8 +275,14 @@ fn rule(value: &str, zones: &mut Vec<String>) -> Option<(Rule, Option<Stamp>)> {
     let mut freq = None;
     let mut r = Rule::new(Freq::Daily);
     let mut until = None;
+    let mut named: Vec<String> = vec![];
     for part in value.split(';').filter(|p| !p.is_empty()) {
         let (key, v) = part.split_once('=')?;
+        // Twice is not allowed, and could make a list as long as somebody likes.
+        if named.iter().any(|n| n.eq_ignore_ascii_case(key)) || named.len() > 32 {
+            return None;
+        }
+        named.push(key.into());
         let v = v.to_ascii_uppercase();
         let list = || v.split(',').take(64);
         let signed = |s: &str| s.trim().parse::<i32>().ok();
@@ -328,6 +334,15 @@ fn rule(value: &str, zones: &mut Vec<String>) -> Option<(Rule, Option<Stamp>)> {
         }
     }
     r.freq = freq?;
+    // Each once, or every one of them would be worked out for all the others.
+    r.byday.sort_unstable_by_key(|d| (d.0, d.1 as u8));
+    r.byday.dedup();
+    r.bymonthday.sort_unstable();
+    r.bymonthday.dedup();
+    r.bymonth.sort_unstable();
+    r.bymonth.dedup();
+    r.bysetpos.sort_unstable();
+    r.bysetpos.dedup();
     Some((r, until))
 }
 
@@ -676,6 +691,20 @@ pub mod tests {
         Some((a.0 * 60 + a.1, b.0 * 60 + b.1))
     }
 
+    /// A calendar of somebody who means harm: every number a thousand times, or a part named again and again. It is worked out in no time.
+    #[test]
+    fn a_rule_as_long_as_a_book_costs_nothing() {
+        let many = |s: &str, n: usize| vec![s; n].join(",");
+        let twice = format!("FREQ=YEARLY;{}", vec!["BYMONTH=1,2,3;BYMONTHDAY=1,2,3"; 900].join(";"));
+        assert!(rule(&twice, &mut vec![]).is_none());
+        let long = format!("FREQ=YEARLY;BYMONTH={};BYMONTHDAY={};BYDAY={}", many("1", 9000), many("7", 9000), many("MO", 9000));
+        let r = rule(&long, &mut vec![]).unwrap().0;
+        assert_eq!((r.bymonth, r.bymonthday, r.byday.len()), (vec![1], vec![7], 1));
+        let begun = std::time::Instant::now();
+        let all = format!("BEGIN:VCALENDAR\n{}END:VCALENDAR\n", format!("BEGIN:VEVENT\nDTSTART:20270101T100000\nRRULE:{long}\nSUMMARY:x\nEND:VEVENT\n").repeat(100));
+        let _ = parse(all.as_bytes());
+        assert!(begun.elapsed().as_secs() < 20);
+    }
     #[test]
     fn times_added_and_left_out_are_merged_and_counted() {
         let event = |lines: &str| format!("BEGIN:VEVENT\n{lines}END:VEVENT\n");

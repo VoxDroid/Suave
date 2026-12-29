@@ -487,9 +487,11 @@ pub fn tell_pin(ears: isize) -> bool {
 /// False if it cannot be reached.
 pub fn restart_other(ears: isize) -> bool {
     let installed = crate::setup::is_installed_one(ears);
+    let mut exe = None;
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(ears), Some(&mut pid));
+        exe = exe.or(taskbar::program(pid));
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return false };
         let p = Owned::new(p);
         let _ = PostMessageW(Some(hwnd(ears)), RESTART, WPARAM(0), LPARAM(0));
@@ -501,7 +503,8 @@ pub fn restart_other(ears: isize) -> bool {
         std::thread::sleep(Duration::from_millis(50));
         other().is_some_and(|new| new != ears)
     });
-    there || !installed || crate::setup::start_installed()
+    // One that was only tried out has no guard.
+    there || if installed { crate::setup::start_installed() } else { exe.is_some_and(|e| taskbar::start(&e, "").is_some()) }
 }
 /// Windows ends those with a lower number later. So another program that holds up the end of the session has done so before we are gone.
 pub fn end_late() {

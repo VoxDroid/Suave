@@ -487,9 +487,16 @@ pub fn finish_pins() {
 /// The old file stays until the new one is complete.
 fn keep_pins(file: &Path, all: &[String]) {
     let new = file.with_extension("new");
-    if file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, pins::write(all)).is_ok() {
-        let _ = std::fs::rename(&new, file);
-    }
+    // On the disk before it takes the name, or a power cut could leave an empty dock.
+    let written = || {
+        std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+        let mut to = std::fs::File::create(&new)?;
+        std::io::Write::write_all(&mut to, pins::write(all).as_bytes())?;
+        to.sync_all()?;
+        drop(to);
+        std::fs::rename(&new, file)
+    };
+    let _ = written();
 }
 
 const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";

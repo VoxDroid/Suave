@@ -43,6 +43,10 @@ const LATER: i64 = 600;
 const MISSED: i64 = 7 * 86_400;
 /// A calendar at an address is asked for at most this often, in seconds.
 pub const FETCH_EVERY: i64 = 3600;
+/// Has it been fetched not long ago? One that lies ahead is from a clock that was wrong, and says nothing.
+fn lately(now: i64, last: i64) -> bool {
+    (0..FETCH_EVERY).contains(&(now - last))
+}
 pub const MOST_FEEDS: usize = 8;
 /// How many colours there are for calendars of others.
 pub const COLOURS: u8 = 5;
@@ -520,6 +524,7 @@ impl Shell {
         let current = found.stamp.is_some() && found.stamp == sys::calendars_stamp();
         if let Some(text) = found.feeds.as_ref().filter(|_| current) {
             d.list_loaded = true;
+            sys::calendars_are(text);
             let (mut feeds, others) = read_feeds(text);
             d.others_listed = others;
             for f in &mut feeds {
@@ -765,7 +770,7 @@ impl Shell {
         let now = epoch();
         for k in 0..self.diary.feeds.len() {
             let f = &mut self.diary.feeds[k];
-            if f.hidden || f.fetching || !matches!(f.source, Source::Web(_)) || now - f.fetched.max(f.tried) < FETCH_EVERY {
+            if f.hidden || f.fetching || !matches!(f.source, Source::Web(_)) || lately(now, f.fetched.max(f.tried)) {
                 continue;
             }
             (f.fetching, f.tried) = (true, now);
@@ -903,7 +908,7 @@ impl Shell {
         if (usual.is_some() || self.prefs.next_event) && !self.discreet {
             let now = epoch();
             for f in d.feeds.iter().filter(|f| !f.hidden && !f.fetching && matches!(f.source, Source::Web(_))) {
-                next = next.min(self.now + (FETCH_EVERY - (now - f.fetched.max(f.tried))).max(60));
+                next = next.min(self.now + if lately(now, f.fetched.max(f.tried)) { (FETCH_EVERY - (now - f.fetched.max(f.tried))).max(60) } else { 60 });
             }
         }
         d.next_due = Some(next);

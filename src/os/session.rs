@@ -21,6 +21,21 @@ fn permit() {
         let _ = CloseHandle(token);
     }
 }
+/// Is the session locked just now? Windows tells of every change, but not how it is when somebody begins to listen.
+pub fn locked() -> bool {
+    use windows::Win32::System::RemoteDesktop::*;
+    let (mut found, mut bytes) = (windows::core::PWSTR::null(), 0);
+    unsafe {
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut found, &mut bytes).is_err() || found.is_null() {
+            return false;
+        }
+        let whole = bytes as usize >= size_of::<WTSINFOEXW>();
+        let info = found.0 as *const WTSINFOEXW;
+        let locked = whole && (*info).Level == 1 && (*info).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+        WTSFreeMemory(found.0 as _);
+        locked
+    }
+}
 pub fn lock() {
     let _ = unsafe { LockWorkStation() };
 }
