@@ -33,6 +33,14 @@ fn event(s: &mut Shell, title: &str) {
 fn file(name: &str, all: &[String]) -> bool {
     std::fs::read_to_string(crate::os::home().join(name)).is_ok_and(|t| all.iter().all(|k| t.contains(k.as_str())))
 }
+/// As if somebody had pulled the cable, or put it back.
+fn unplug(s: &mut Shell, out: bool) {
+    crate::os::ALONE.store(out, std::sync::atomic::Ordering::SeqCst);
+    if let Some(n) = s.sys.heads().there().get(1) {
+        s.sys.heads().one(*n, Msg::Do(Box::new(|b| b.event(crate::win::Ev::Display))));
+    }
+    s.event(crate::win::Ev::Display);
+}
 /// Is this the same on both?
 macro_rules! alike {
     ($s:ident, |$b:ident| $what:expr) => {{
@@ -124,6 +132,28 @@ pub(super) fn heads() -> Vec<Do> {
         Until(two),
         Wait(2000),
         Check("and it comes back as if it had never been away", |s| alike!(s, |b| (b.apps.apps.len(), b.own_pins(), b.prefs.clone(), b.bar_in.x > 0.9))),
+        // The other screen is unplugged. Both hear of it from Windows, in any order.
+        Now(|s| {
+            there(|b| _ = b.add_task("five, unplugged"))(s);
+            unplug(s, true);
+        }),
+        Wait(1800),
+        Check("without its screen it goes", |s| s.sys.heads().there() == [0] && !s.many),
+        Check("and what was said there last is here", |s| tasks(s).iter().any(|t| t == "five, unplugged")),
+        Check("the bar of the main screen has not moved", |s| s.bar_in.x == 1.0 && !s.bar_in.moving()),
+        Now(|s| unplug(s, false)),
+        Until(two),
+        Wait(1800),
+        Check("plugged in again, it is back", |s| alike!(s, |b| (b.own_pins(), b.prefs.clone()))),
+        Check("ten times in a row", |s| {
+            for _ in 0..10 {
+                unplug(s, true);
+                unplug(s, false);
+            }
+            true
+        }),
+        Wait(3000),
+        Check("and there is one head for each screen", |s| two(s) && beside(s, |b| b.bar_in.x > 0.9) == Some(true)),
         Shot("heads-main"),
         Now(|s| there(|b| b.show(Some(Panel::Home)))(s)),
         Wait(1200),

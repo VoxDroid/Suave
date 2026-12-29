@@ -182,9 +182,17 @@ pub fn screens() -> Vec<Screen> {
     }
     all.sort_by_key(|s| !s.main);
     #[cfg(feature = "tour")]
-    pretend(&mut all);
+    {
+        pretend(&mut all);
+        if ALONE.load(std::sync::atomic::Ordering::SeqCst) {
+            all.truncate(1);
+        }
+    }
     all
 }
+/// For a tour: as if all other screens had been unplugged.
+#[cfg(feature = "tour")]
+pub static ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// For a tour the main screen can be another one: `SUAVE_AS=1280x720x1.5` is as wide, as high and as large as that.
 #[cfg(feature = "tour")]
 fn pretend(all: &mut [Screen]) {
