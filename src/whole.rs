@@ -97,9 +97,18 @@ impl Shell {
     /// Take over the keys. Without the taskbar gone they stay with Windows.
     pub fn begin_whole(&mut self) {
         if self.whole.on {
-            self.sys.take_keys(Take { win: true, desks: self.prefs.glide, tab: true, volume: true, overview: self.has_desks(), tongue: self.tongues_shown() });
+            self.sys.take_keys(Take {
+                win: true,
+                desks: self.prefs.glide,
+                tab: true,
+                volume: true,
+                overview: self.has_desks(),
+                tongue: self.tongues_shown(),
+                tile: self.prefs.tile,
+            });
             self.snap_now();
             self.windows_now();
+            self.tiles_now();
         }
     }
     /// Somebody takes over in a moment: only what is in our own hands is let go. What was changed in Windows stays, and the notes of how
@@ -116,7 +125,15 @@ impl Shell {
             tray::stop();
             toast::banners(true);
             crate::os::snap::away(false);
+            crate::tiles::off();
             crate::beads::off();
+        }
+    }
+    /// Windows tile, or stand as they like.
+    pub fn tiles_now(&self) {
+        if self.whole.on && !self.discreet {
+            let post = self.sys.shift();
+            crate::tiles::wear(self.prefs.tile.then_some(crate::tiles::Wish { gap: self.prefs.tile_gap }), move |moves, up| post((moves, up)));
         }
     }
     /// The windows of other programs, as they were chosen, in the colours there are now.
@@ -371,6 +388,7 @@ impl Shell {
                 let (n, now) = self.desks;
                 self.go_to_desk((now as i32 + by).clamp(0, n as i32 - 1) as usize);
             }
+            Key::Tile(what) => crate::tiles::tell(what),
             Key::Next => self.switch(1),
             Key::Back => self.switch(-1),
             Key::Step(x, _) => self.switch(x),

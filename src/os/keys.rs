@@ -1,6 +1,8 @@
 //! The keys Suave answers instead of Windows, by a low level hook on a thread of its own: typing has to stay immediate whatever
 //! the rest of the program does.
 use super::Post;
+use crate::tile::Way;
+use crate::tiles::Do;
 use std::cell::RefCell;
 use std::sync::{Mutex, PoisonError};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -50,6 +52,8 @@ pub enum Key {
     Louder,
     Quieter,
     Mute,
+    /// Only while windows tile.
+    Tile(Do),
 }
 /// Which of them to take; the others go to Windows untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,6 +67,8 @@ pub struct Take {
     pub overview: bool,
     /// Say when the keyboard layout may have changed. Nothing is kept from Windows for it.
     pub tongue: bool,
+    /// Win+arrows, alone, with Shift and with Alt, and Win+F, M and W: for windows that tile.
+    pub tile: bool,
 }
 
 const LWIN: u16 = VK_LWIN.0;
@@ -248,9 +254,30 @@ impl Machine {
             VK_VOLUME_UP if take.volume => return Some(Key::Louder),
             VK_VOLUME_DOWN if take.volume => return Some(Key::Quieter),
             VK_VOLUME_MUTE if take.volume => return Some(Key::Mute),
-            VK_LEFT | VK_RIGHT if take.desks => {
+            VK_LEFT | VK_RIGHT if take.desks && (held(CTRL) || !take.tile) => {
                 let ours = win() && held(CTRL) && !held(SHIFT) && !held(ALT);
                 return ours.then_some(Key::Desk(if vk == VK_LEFT.0 { -1 } else { 1 }));
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if take.tile && win() && !held(CTRL) => {
+                let way = match VIRTUAL_KEY(vk) {
+                    VK_LEFT => Way::Left,
+                    VK_RIGHT => Way::Right,
+                    VK_UP => Way::Up,
+                    _ => Way::Down,
+                };
+                return match (held(SHIFT), held(ALT)) {
+                    (false, false) => Some(Key::Tile(Do::Go(way))),
+                    (true, false) => Some(Key::Tile(Do::Move(way))),
+                    (false, true) => Some(Key::Tile(Do::Grow(way))),
+                    _ => None,
+                };
+            }
+            VK_F | VK_M | VK_W if take.tile && win() && !held(SHIFT) && !held(CTRL) && !held(ALT) => {
+                return Some(Key::Tile(match VIRTUAL_KEY(vk) {
+                    VK_F => Do::Float,
+                    VK_M => Do::Fill,
+                    _ => Do::Close,
+                }));
             }
             VK_S | VK_Q => Key::Search,
             VK_A => Key::Quick,
@@ -282,7 +309,7 @@ struct Wish {
     thread: u32,
 }
 static WISH: Mutex<Wish> =
-    Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false, overview: false, tongue: false }, post: None, alive: false, thread: 0 });
+    Mutex::new(Wish { take: Take { win: false, desks: false, tab: false, volume: false, overview: false, tongue: false, tile: false }, post: None, alive: false, thread: 0 });
 
 struct Live {
     machine: Machine,
@@ -497,7 +524,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    pub const ALL: Take = Take { win: true, desks: true, tab: true, volume: true, overview: false, tongue: false };
+    pub const ALL: Take = Take { win: true, desks: true, tab: true, volume: true, overview: false, tongue: false, tile: false };
     const LSHIFT: u16 = VK_LSHIFT.0;
     const LCTRL: u16 = VK_LCONTROL.0;
     const TAB: u16 = VK_TAB.0;

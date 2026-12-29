@@ -388,6 +388,9 @@ pub struct Prefs {
     pub quiet: bool,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
     pub snap_bar: bool,
+    /// Windows stand beside each other and share the room, with so much air between two.
+    pub tile: bool,
+    pub tile_gap: f32,
     /// What the windows of other programs look like: their buttons, their corners, and the line around them.
     pub buttons: Buttons,
     pub corners: Corners,
@@ -463,7 +466,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", tile "tile", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -527,6 +530,8 @@ impl Default for Prefs {
             banners: true,
             quiet: false,
             snap_bar: false,
+            tile: false,
+            tile_gap: 10.0,
             buttons: Default::default(),
             corners: Default::default(),
             titles: Default::default(),
@@ -563,6 +568,8 @@ pub const SWELL: (f32, f32) = (0.1, 0.8);
 /// As round as the dock was made.
 pub const DOCK_ROUND: f32 = 0.6;
 pub const DOCK_GAP: (f32, f32) = (0.0, 24.0);
+/// Between windows that tile.
+pub const TILE_GAP: (f32, f32) = (0.0, 30.0);
 /// The least and the most air around the icons of the dock, with what it was made with between them.
 pub const DOCK_AIR: (f32, f32, f32) = (6.0, 11.0, 20.0);
 pub const DOCK_SPACE: (f32, f32) = (2.0, 22.0);
@@ -677,6 +684,7 @@ impl Prefs {
         keep(&mut self.bar_height, (BAR_HEIGHT.0, BAR_HEIGHT.2), BAR_HEIGHT.1);
         keep(&mut self.dock_round, (0.0, 1.0), DOCK_ROUND);
         keep(&mut self.dock_gap, DOCK_GAP, 10.0);
+        keep(&mut self.tile_gap, TILE_GAP, 10.0);
         keep(&mut self.dock_air, (DOCK_AIR.0, DOCK_AIR.2), DOCK_AIR.1);
         keep(&mut self.dock_space, DOCK_SPACE, 10.0);
         keep(&mut self.dock_body, (0.0, 1.0), 1.0);
@@ -819,6 +827,8 @@ mod tests {
             load_percent: true,
             quiet: true,
             snap_bar: true,
+            tile: true,
+            tile_gap: 4.0,
             buttons: Buttons::Beads,
             corners: Corners::Square,
             titles: Titles::Suave,

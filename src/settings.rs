@@ -85,6 +85,8 @@ pub enum Opt {
     Corners,
     WindowLine,
     Titles,
+    Tile,
+    TileGap,
     DockRoom,
 }
 
@@ -147,6 +149,7 @@ pub fn slid(p: &mut Prefs, o: Opt, v: f32) {
         Opt::Height => p.bar_height = along((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), v).round(),
         Opt::DockRound => p.dock_round = step(v.clamp(0.0, 1.0), 0.05),
         Opt::DockGap => p.dock_gap = along(prefs::DOCK_GAP, v).round(),
+        Opt::TileGap => p.tile_gap = along(prefs::TILE_GAP, v).round(),
         Opt::DockAir => p.dock_air = along((prefs::DOCK_AIR.0, prefs::DOCK_AIR.2), v).round(),
         Opt::DockSpace => p.dock_space = along(prefs::DOCK_SPACE, v).round(),
         Opt::DockBody => p.dock_body = step(v.clamp(0.0, 1.0), 0.05),
@@ -170,6 +173,7 @@ pub fn stands(p: &Prefs, o: Opt) -> (f32, String) {
         Opt::Height => (part((prefs::BAR_HEIGHT.0, prefs::BAR_HEIGHT.2), p.bar_height), format!("{}", p.bar_height.round())),
         Opt::DockRound => (p.dock_round, percent(p.dock_round)),
         Opt::DockGap => (part(prefs::DOCK_GAP, p.dock_gap), format!("{}", p.dock_gap.round())),
+        Opt::TileGap => (part(prefs::TILE_GAP, p.tile_gap), format!("{}", p.tile_gap.round())),
         Opt::DockAir => (part((prefs::DOCK_AIR.0, prefs::DOCK_AIR.2), p.dock_air), format!("{}", p.dock_air.round())),
         Opt::DockSpace => (part(prefs::DOCK_SPACE, p.dock_space), format!("{}", p.dock_space.round())),
         Opt::DockBody => (p.dock_body, percent(p.dock_body)),
@@ -219,6 +223,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
         Opt::SnapBar => flip(&mut p.snap_bar),
+        Opt::Tile => flip(&mut p.tile),
         Opt::Buttons => {
             // They were made with the line around them and a title bar that suits them; without is a choice as well.
             if (p.buttons, Buttons::nth(n)) == (Buttons::Windows, Buttons::Beads) {
@@ -349,6 +354,9 @@ impl Shell {
         }
         if (p.meters, p.memory) != (was.meters, was.memory) {
             self.sys.measure(p.meters || p.memory);
+        }
+        if (p.tile, p.tile_gap) != (was.tile, was.tile_gap) {
+            self.begin_whole();
         }
         if p.glide != was.glide {
             // The keys for it are ours or not.
@@ -524,6 +532,7 @@ mod tests {
         Opt::Height,
         Opt::DockRound,
         Opt::DockGap,
+        Opt::TileGap,
         Opt::DockAir,
         Opt::DockSpace,
         Opt::DockBody,
@@ -630,6 +639,7 @@ mod tests {
             Opt::Listening,
             Opt::Quiet,
             Opt::SnapBar,
+            Opt::Tile,
             Opt::WindowLine,
             Opt::DockRoom,
         ] {

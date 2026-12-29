@@ -543,6 +543,7 @@ pub fn guard(args: &[String]) {
                 // Said goodbye. Should a window have been too busy to take its buttons back, there is still somebody to give them.
                 unsafe { WaitForSingleObject(**p, 10_000) };
                 if !crate::relay::under_way() {
+                    super::place::sweep(false);
                     super::dress::sweep(false, Duration::from_secs(60));
                 }
                 return;
@@ -569,6 +570,7 @@ pub fn guard(args: &[String]) {
         if ours.is_none() {
             super::toast::banners(true);
             super::snap::away(false);
+            super::place::sweep(false);
             super::dress::sweep(false, Duration::from_secs(5));
             // An Explorer that is busy for a whole minute has other worries, and so has the person.
             let back = (0..5).any(|_| restore());

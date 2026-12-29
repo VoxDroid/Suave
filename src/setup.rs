@@ -87,6 +87,7 @@ impl Places {
 fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
+    os::place::sweep(false);
     let dressed = !os::dress::sweep(false, Duration::from_secs(3));
     if !taskbar::restore() {
         return Err("The taskbar of Windows does not answer. Please sign out and in again, and then repeat this.".into());
@@ -518,6 +519,7 @@ fn running(folder: &Path) -> Vec<u32> {
 fn tidy_windows() {
     if !crate::relay::under_way() {
         os::snap::away(false);
+        os::place::sweep(false);
         os::dress::sweep(false, Duration::from_secs(3));
     }
 }

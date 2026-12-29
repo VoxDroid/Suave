@@ -127,6 +127,16 @@ pub fn back(h: HWND) {
         }
     }
 }
+/// What a Suave that is gone has moved is ours from now on, with the note of where it was.
+pub fn adopt() {
+    for h in every() {
+        let (who, how) = marked(h);
+        if who != 0 && who != std::process::id() && !dress::lives(who) {
+            let v = std::process::id() as u64 | (how as u64) << 32;
+            let _ = unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) };
+        }
+    }
+}
 /// Put back whatever a Suave that is gone has moved, and with `ours` what this one has.
 pub fn sweep(ours: bool) {
     let mine = |who: u32| who != 0 && if who == std::process::id() { ours } else { !dress::lives(who) };

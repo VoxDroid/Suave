@@ -1,5 +1,6 @@
 //! Everything that is asked on other threads, and the one line on which the answers come back.
 use crate::base::colour::{dominant, Colour};
+use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
@@ -34,6 +35,8 @@ pub enum Msg {
     /// The recent files of an app, for the menu of the dock.
     Jumps(String, Vec<jump::Jump>),
     Key(keys::Key),
+    /// Windows go to their tiles, and whoever moves them waits to hear that their pictures are up.
+    Shift(Vec<Move>, std::sync::mpsc::Sender<bool>),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
     /// The to-do list as it stands in its file; nothing if it could not be read just now.
@@ -380,6 +383,10 @@ impl Services {
     }
     pub fn find(&self, n: u64, q: &str) {
         let _ = self.questions.send((n, q.to_owned()));
+    }
+    /// How those who tile say that windows go somewhere, and hear that it can be seen.
+    pub fn shift(&self) -> crate::os::Post<(Vec<Move>, std::sync::mpsc::Sender<bool>)> {
+        self.link.post(|(moves, up)| Msg::Shift(moves, up))
     }
     pub fn take_keys(&self, what: keys::Take) {
         keys::take(what, self.link.post(Msg::Key));

@@ -69,7 +69,7 @@ impl Shell {
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + 2.0 * SET + FOOT,
-            Page::Titles => 4.0 * SET + AIR + 4.0 * SAID,
+            Page::Titles => 6.0 * SET + 2.0 * AIR + 5.0 * SAID,
             Page::About => self.about_h(),
             _ => 0.0,
         };
@@ -547,6 +547,12 @@ impl Shell {
     fn set_titles(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let (q, whole) = (self.prefs.clone(), self.whole.on || self.discreet);
         self.part(p, 1, FROM);
+        let from = y;
+        self.muted(whole, |s| _ = s.switch_line(Opt::Tile, "Tile windows", q.tile, x, from, w));
+        y = self.said("They share the screen; the newest takes half of the front one", x, y + SET, w);
+        let from = y;
+        self.muted(whole && q.tile, |s| _ = s.pull_line(Opt::TileGap, "Air between them", q.tile, x, from, w));
+        y = from + SET + AIR;
         let from = y;
         self.muted(whole, |s| _ = s.choose(Opt::Buttons, "Buttons", Buttons::WORDS, x, from, w));
         y += SET;

@@ -3,16 +3,23 @@
 //!
 //! Windows tells of every window that comes, goes or is moved. After each of these all of them are looked at once, so nothing depends on
 //! having heard everything, or in the right order.
-use crate::desk::shift::{Move, Shift};
+use crate::desk::shift::Move;
+#[cfg(feature = "tour")]
+use crate::desk::shift::Shift;
 use crate::os::place::{self, back, least, put, seen, there};
-use crate::os::window::every;
+use crate::os::window::{self, every};
 use crate::os::{self, hwnd, id};
-use crate::tile::{Id, Place, Room, Spiral};
+use crate::tile::{beside, Id, Place, Room, Spiral, Way};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+#[cfg(feature = "tour")]
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_ALL};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -25,6 +32,67 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub struct Wish {
     /// The air between two windows and around them, in units.
     pub gap: f32,
+}
+
+/// What the keys ask for, of the window in front.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Do {
+    Go(Way),
+    Move(Way),
+    Grow(Way),
+    Float,
+    Fill,
+    Close,
+}
+/// Says that windows are about to go somewhere, and wants to hear when their pictures stand in their place. False: they jump.
+type Show = Arc<dyn Fn(Vec<Move>, Sender<bool>) + Send + Sync>;
+
+static ORDER: Mutex<(Option<Wish>, Vec<Do>)> = Mutex::new((None, vec![]));
+static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// The window of the thread that takes our messages; 0 while there is none.
+static HOME: AtomicIsize = AtomicIsize::new(0);
+const NEWS: u32 = WM_APP + 1;
+
+/// Windows tile like this from now on, or stand as they like again.
+pub fn wear(wish: Option<Wish>, show: impl Fn(Vec<Move>, Sender<bool>) + Send + Sync + 'static) {
+    let Some(wish) = wish else {
+        // What an earlier run has left, though nobody wants it any more. Once will do.
+        static TIDY: std::sync::Once = std::sync::Once::new();
+        TIDY.call_once(|| crate::os::spawn("tidy", || place::sweep(false)));
+        return off();
+    };
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(wish);
+    let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+    if worker.as_ref().is_none_or(|w| w.is_finished()) {
+        let show: Show = Arc::new(show);
+        *worker = std::thread::Builder::new()
+            .name("tiles".into())
+            .stack_size(512 << 10)
+            .spawn(move || live(wish, Some(show), || ORDER.lock().unwrap_or_else(|e| e.into_inner()).0.is_none()))
+            .ok();
+    } else {
+        news();
+    }
+}
+/// Everybody back to where they were. Waits for that, but not for ever.
+pub fn off() {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
+    let Some(worker) = WORKER.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let begun = Instant::now();
+    while !worker.is_finished() && begun.elapsed() < Duration::from_millis(1500) {
+        news();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+pub fn tell(what: Do) {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).1.push(what);
+    news();
+}
+fn news() {
+    let h = HOME.load(SeqCst);
+    if h != 0 {
+        let _ = unsafe { PostMessageW(Some(HWND(h as _)), NEWS, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 /// So many milliseconds after the last word of Windows everything is looked at: a program that opens says a lot at once.
@@ -46,7 +114,7 @@ struct Hall {
     held: Option<Id>,
     front: Option<Id>,
     /// What is seen while they go from one place to another. None: they just jump.
-    stage: Option<Shift>,
+    show: Option<Show>,
     /// So often it has been tried to have them stand as they should.
     tries: u32,
     window: HWND,
@@ -126,15 +194,12 @@ impl Hall {
                 moves.push((i, p));
             }
         }
-        if let Some(stage) = self.stage.as_mut().filter(|_| !moves.is_empty()) {
+        if let Some(show) = self.show.as_ref().filter(|_| !moves.is_empty()) {
             let to = |p: &Place| RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
-            let all: Vec<Move> = moves.iter().map(|(i, p)| Move { h: *i, to: to(p) }).collect();
-            if stage.go(&all, 0) {
-                // It has to be on the screen before what is behind it changes.
-                for _ in 0..2 {
-                    let _ = unsafe { DwmFlush() };
-                }
-            }
+            let (tx, rx) = channel();
+            show(moves.iter().map(|(i, p)| Move { h: *i, to: to(p) }).collect(), tx);
+            // It has to be on the screen before what is behind it changes. Whoever is too busy for it lets them jump.
+            let _ = rx.recv_timeout(Duration::from_millis(90));
         }
         let mut moved = false;
         for (i, p) in moves {
@@ -142,6 +207,95 @@ impl Hall {
         }
         if moved {
             unsafe { SetTimer(Some(self.window), CHECK, AFTER, None) };
+        }
+    }
+    fn need(&self) -> HashMap<Id, (i32, i32)> {
+        self.least.clone()
+    }
+    /// The desktop that is seen, going by what stands on it.
+    fn now(&self) -> Option<u128> {
+        every().into_iter().find(|h| tested(*h) && there(*h) && place::tiles(*h)).and_then(|h| self.desk(h))
+    }
+    fn obey(&mut self, what: Do) {
+        let front = id(unsafe { GetForegroundWindow() });
+        let (Some(room), Some(now)) = (self.room(), self.now()) else { return };
+        let all = self.need();
+        let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
+        let step = room.gap.max(8) * 4;
+        let Some(s) = self.desks.get_mut(&now) else { return };
+        let places = s.lay(room, &need).0;
+        // With nothing of ours in front, an arrow goes to the one that was there last.
+        let from = if s.has(front) { front } else { self.front.filter(|f| s.has(*f)).or(s.ids().first().copied()).unwrap_or(0) };
+        match what {
+            Do::Go(way) => {
+                let to = if s.has(front) { beside(&places, front, way) } else { Some(from) };
+                if let Some(to) = to.filter(|t| *t != 0) {
+                    window::focus(to);
+                }
+            }
+            Do::Move(way) => {
+                if beside(&places, front, way).is_some_and(|to| s.swap(front, to, room, &need)) {
+                    self.settle(now, room);
+                }
+            }
+            Do::Grow(way) if s.has(front) => {
+                s.grow(front, way, step, room, &need);
+                self.settle(now, room);
+            }
+            Do::Grow(_) => {}
+            Do::Float if s.has(front) => {
+                s.close(front);
+                self.float.insert(front);
+                // In the middle and of a size that shows that it floats.
+                let r = room.at;
+                let (w, h) = ((r.w * 11 / 20).max(need(front).0).min(r.w), (r.h * 13 / 20).max(need(front).1).min(r.h));
+                put(hwnd(front), Place { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h });
+                self.settle(now, room);
+            }
+            Do::Float => {
+                if self.float.remove(&front) {
+                    self.look();
+                }
+            }
+            Do::Fill if front != 0 => {
+                let _ = unsafe { ShowWindowAsync(hwnd(front), if IsZoomed(hwnd(front)).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }) };
+                unsafe { SetTimer(Some(self.window), LOOK, AFTER, None) };
+            }
+            Do::Fill => {}
+            Do::Close => window::close(front),
+        }
+    }
+    /// Somebody has let go of a window: it was pulled by its title onto another, or by its edge.
+    fn dropped(&mut self, h: HWND) {
+        let i = id(h);
+        let (Some(room), Some(now)) = (self.room(), self.now()) else { return };
+        let all = self.need();
+        let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
+        let Some(s) = self.desks.get_mut(&now).filter(|s| s.has(i)) else { return };
+        let (places, seams) = s.lay(room, &need);
+        let Some(was) = places.iter().find(|p| p.0 == i).map(|p| p.1) else { return };
+        let is = seen(h);
+        if (is.w, is.h) == (was.w, was.h) {
+            let mut p = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut p) };
+            let Some((on, at)) = places.into_iter().find(|t| t.0 != i && t.1.has(p.x, p.y)) else { return };
+            // Near an edge it goes beside; in the middle the two change places.
+            let (u, v) = ((p.x - at.x) as f32 / at.w as f32, (p.y - at.y) as f32 / at.h as f32);
+            let near = [(u, Way::Left), (1.0 - u, Way::Right), (v, Way::Up), (1.0 - v, Way::Down)].into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+            let beside = near.is_some_and(|(far, way)| far < 0.27 && s.put(i, on, way, room, &need));
+            if !beside {
+                s.swap(i, on, room, &need);
+            }
+        } else {
+            // Each edge that has moved takes its gap along.
+            let edges = [(true, was.x, is.x, -room.gap), (true, was.x + was.w, is.x + is.w, 0), (false, was.y, is.y, -room.gap), (false, was.y + was.h, is.y + is.h, 0)];
+            for (level, old, new, off) in edges.into_iter().filter(|e| e.1 != e.2) {
+                let along = |p: &Place| if level { p.y < was.y + was.h && was.y < p.y + p.h } else { p.x < was.x + was.w && was.x < p.x + p.w };
+                let seam = seams.iter().find(|s| s.level == level && (if level { s.at.x } else { s.at.y }) == old + off && along(&s.at));
+                if let Some(seam) = seam {
+                    s.pull(seam, new + off);
+                }
+            }
         }
     }
     /// Does everybody stand where it was put? One that is larger could not be smaller, whatever it has said, and that is known from now on.
@@ -184,6 +338,20 @@ impl Hall {
 unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match m {
+            NEWS => {
+                let what = {
+                    let mut o = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+                    (o.0, std::mem::take(&mut o.1))
+                };
+                with(|a| {
+                    if let Some(w) = what.0.filter(|w| *w != a.wish) {
+                        a.wish = w;
+                        a.look();
+                    }
+                    what.1.into_iter().for_each(|d| a.obey(d));
+                });
+                LRESULT(0)
+            }
             WM_TIMER => {
                 let _ = KillTimer(Some(h), wp.0);
                 with(|a| match wp.0 {
@@ -209,7 +377,10 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
                 }
             }
             EVENT_SYSTEM_MOVESIZESTART => a.held = Some(id(h)),
-            EVENT_SYSTEM_MOVESIZEEND => a.held = None,
+            EVENT_SYSTEM_MOVESIZEEND => {
+                a.held = None;
+                a.dropped(h);
+            }
             _ => {}
         }
         unsafe { SetTimer(Some(a.window), LOOK, LULL, None) };
@@ -218,7 +389,7 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
 
 /// Tried out, only those are touched that were named.
 #[cfg(feature = "tour")]
-static NAMED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(vec![]);
+static NAMED: Mutex<Vec<isize>> = Mutex::new(vec![]);
 #[cfg(feature = "tour")]
 fn tested(h: HWND) -> bool {
     NAMED.lock().unwrap().contains(&id(h))
@@ -229,16 +400,18 @@ fn tested(_: HWND) -> bool {
 }
 
 /// The life of the thread, until `over` says so.
-fn live(wish: Wish, stage: Option<Shift>, over: impl Fn() -> bool) {
+fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let Ok(me) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else { return };
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: me.into(), lpszClassName: w!("Suave.Tiles"), ..Default::default() });
         let Ok(window) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Suave.Tiles"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(me.into()), None) else { return };
-        place::sweep(false);
+        // What one before us has moved goes on from where it is; it is ours to give back now.
+        place::adopt();
+        HOME.store(window.0 as isize, SeqCst);
         let _ = CoIncrementMTAUsage();
         let manager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok();
-        let hall = Hall { wish, desks: HashMap::new(), manager, least: HashMap::new(), float: HashSet::new(), held: None, front: None, stage, tries: 0, window };
+        let hall = Hall { wish, desks: HashMap::new(), manager, least: HashMap::new(), float: HashSet::new(), held: None, front: None, show, tries: 0, window };
         HALL.with(|h| *h.borrow_mut() = Some(hall));
         let how = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         let ears = [
@@ -250,22 +423,11 @@ fn live(wish: Wish, stage: Option<Shift>, over: impl Fn() -> bool) {
         ]
         .map(|(a, b)| SetWinEventHook(a, b, None, Some(told), 0, 0, how));
         with(|a| a.look());
-        SetTimer(Some(window), 3, 100, None);
-        let (mut m, mut last) = (MSG::default(), Instant::now());
-        while !over() {
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                DispatchMessageW(&m);
-                SetTimer(Some(window), 3, 100, None);
-            }
-            let dt = last.elapsed().as_secs_f32().min(0.034);
-            last = Instant::now();
-            if with(|a| a.stage.as_mut().is_some_and(|s| s.step(dt))) == Some(true) {
-                let _ = DwmFlush();
-            } else {
-                let _ = WaitMessage();
-                last = Instant::now();
-            }
+        let mut m = MSG::default();
+        while !over() && GetMessageW(&mut m, None, 0, 0).as_bool() {
+            DispatchMessageW(&m);
         }
+        HOME.store(0, SeqCst);
         ears.into_iter().for_each(|e| _ = UnhookWinEvent(e));
         HALL.with(|h| h.borrow_mut().take());
         place::sweep(true);
@@ -281,15 +443,59 @@ pub fn trial(args: &[String]) {
     }
     let long = args.first().and_then(|a| a.parse().ok()).unwrap_or(5.0);
     std::thread::spawn(|| {
-        for i in std::io::stdin().lines().map_while(|l| l.ok()).filter_map(|l| l.trim().parse().ok()) {
+        for l in std::io::stdin().lines().map_while(|l| l.ok()) {
+            let way = |w: &str| [("left", Way::Left), ("right", Way::Right), ("up", Way::Up), ("down", Way::Down)].into_iter().find(|n| n.0 == w).map(|n| n.1);
+            let order = match l.trim().split_once(' ') {
+                Some(("go", w)) => way(w).map(Do::Go),
+                Some(("move", w)) => way(w).map(Do::Move),
+                Some(("grow", w)) => way(w).map(Do::Grow),
+                Some(("do", "float")) => Some(Do::Float),
+                Some(("do", "fill")) => Some(Do::Fill),
+                Some(("do", "close")) => Some(Do::Close),
+                _ => None,
+            };
+            if let Some(o) = order {
+                tell(o);
+            }
+            let Ok(i) = l.trim().parse() else { continue };
             NAMED.lock().unwrap().push(i);
             let _ = unsafe { PostMessageW(FindWindowExW(Some(HWND_MESSAGE), None, w!("Suave.Tiles"), None).ok(), WM_TIMER, WPARAM(LOOK), LPARAM(0)) };
         }
     });
     let until = Instant::now() + Duration::from_secs_f32(long);
     println!("ready");
-    let stage = if std::env::var_os("TILE_JUMP").is_some() { None } else { stage() };
-    live(Wish { gap: 10.0 }, stage, move || Instant::now() >= until);
+    let show: Option<Show> = (std::env::var_os("TILE_JUMP").is_none()).then(|| {
+        let (tx, rx) = channel::<(Vec<Move>, Sender<bool>)>();
+        std::thread::spawn(move || {
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+            let Some(mut stage) = stage() else { return };
+            let mut last = Instant::now();
+            loop {
+                let new = if stage.up() { rx.try_recv().ok() } else { rx.recv().ok() };
+                if let Some((moves, up)) = new {
+                    let done = stage.go(&moves, 0);
+                    for _ in 0..2 {
+                        let _ = unsafe { DwmFlush() };
+                    }
+                    let _ = up.send(done);
+                    last = Instant::now();
+                }
+                let dt = last.elapsed().as_secs_f32().min(0.034);
+                last = Instant::now();
+                stage.step(dt);
+                let _ = unsafe { DwmFlush() };
+            }
+        });
+        let tx = Mutex::new(tx);
+        Arc::new(move |moves, up| _ = tx.lock().unwrap().send((moves, up))) as Show
+    });
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(50));
+        if Instant::now() >= until {
+            news();
+        }
+    });
+    live(Wish { gap: 10.0 }, show, move || Instant::now() >= until);
 }
 #[cfg(feature = "tour")]
 fn stage() -> Option<Shift> {

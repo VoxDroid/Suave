@@ -15,6 +15,7 @@ use crate::base::rect::Rect;
 use crate::base::side::Side;
 use crate::base::sum;
 use crate::base::{clockwork, pins, todo};
+use crate::desk::shift::{Move, Shift};
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
 use crate::ending::Ending;
@@ -480,6 +481,9 @@ pub struct Shell {
     pub desks: (usize, usize),
     links: Option<Desks>,
     slide: Option<Slide>,
+    /// Windows on their way to their tiles, and who waits to hear that this can be seen: after so many pictures more.
+    shift: Option<Shift>,
+    shifting: Option<(std::sync::mpsc::Sender<bool>, u8)>,
     pub over: Option<overview::Overview>,
     pub lead: Spring,
     pub trail: Spring,
@@ -750,6 +754,8 @@ impl Shell {
             desks,
             links: None,
             slide: None,
+            shift: None,
+            shifting: None,
             over: None,
             lead: Spring::unit(desks.1 as f32, 30.0),
             trail: Spring::unit(desks.1 as f32, 17.0),
@@ -1151,6 +1157,7 @@ impl Shell {
         ];
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
+            || self.shift.as_ref().is_some_and(|s| s.up())
             || self.over_moving()
             || !self.still && self.starting.is_some()
             || own
@@ -1244,6 +1251,16 @@ impl Shell {
         self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
+        if let Some(s) = &mut self.shift {
+            s.step(dt);
+        }
+        if let Some((up, left)) = self.shifting.take() {
+            if left == 0 {
+                let _ = up.send(true);
+            } else {
+                self.shifting = Some((up, left - 1));
+            }
+        }
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
         if landed {
             // Only now may we step aside for a film over there.
@@ -1856,6 +1873,21 @@ impl Shell {
     /// Can Windows be asked about its desktops?
     pub fn has_desks(&self) -> bool {
         self.links.is_some()
+    }
+    /// Windows are about to go to their tiles. They wait until live pictures of them stand in their place.
+    fn shift(&mut self, moves: &[Move], up: std::sync::mpsc::Sender<bool>) {
+        let busy = self.still || self.hidden || self.over.is_some() || self.slide.as_ref().is_some_and(|s| s.heading().is_some());
+        if self.shift.is_none() && !busy {
+            self.shift = Shift::new(self.stage, self.monitor.scale, 19.0 * self.prefs.pace, self.g.device()).ok();
+        }
+        let gone = !busy && self.shift.as_mut().is_some_and(|s| s.go(moves, self.show));
+        if gone {
+            win::raise(self.input);
+            self.shifting = Some((up, 2));
+        } else {
+            // Then they just jump.
+            let _ = up.send(false);
+        }
     }
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
@@ -3213,6 +3245,7 @@ impl Shell {
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
+            Msg::Shift(moves, up) => self.shift(&moves, up),
             Msg::Track(t) => {
                 let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());
                 let same = match (&t, &self.track) {
@@ -3331,6 +3364,7 @@ impl Shell {
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;
+        self.shift = None;
         self.over = None;
         self.bud_drop();
         self.barmenu_drop();
