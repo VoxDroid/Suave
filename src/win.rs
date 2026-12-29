@@ -227,7 +227,9 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.leads && d.ears == me) => {
             // Also with the taskbar in its place: being quiet puts the banners away as well.
             toast::banners(true);
-            crate::os::snap::away(false);
+            // Somebody may only want us to close, to put a newer file in our place.
+            let over = l.0 as u32 & ENDSESSION_CLOSEAPP == 0;
+            crate::os::snap::session_ends(over && crate::setup::installed());
             if taskbar::hidden() {
                 taskbar::restore();
                 taskbar::goodbye();

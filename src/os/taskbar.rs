@@ -80,23 +80,6 @@ fn explorers(h: HWND) -> bool {
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     program(pid).is_some_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")))
 }
-/// All of its windows that stand by themselves.
-pub fn windows_of_explorer() -> Vec<HWND> {
-    unsafe extern "system" fn one(h: HWND, all: LPARAM) -> windows::core::BOOL {
-        unsafe { (*(all.0 as *mut Vec<HWND>)).push(h) };
-        true.into()
-    }
-    let mut all: Vec<HWND> = vec![];
-    let _ = unsafe { EnumWindows(Some(one), LPARAM(&raw mut all as isize)) };
-    // Most windows are of a few programs: each is looked up once.
-    let mut known: std::collections::HashMap<u32, bool> = Default::default();
-    all.retain(|h| {
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
-        *known.entry(pid).or_insert_with(|| explorers(*h))
-    });
-    all
-}
 /// The file a process was started from.
 pub(crate) fn program(pid: u32) -> Option<PathBuf> {
     let mut path = [0u16; 1024];
@@ -577,7 +560,7 @@ pub fn guard(args: &[String]) {
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
             // It did not get to it itself. The note stays: should Explorer write its state once more, we still know the one before.
             super::toast::banners(true);
-            super::snap::away(false);
+            super::snap::session_ends(crate::setup::installed());
             if let Some(n) = Note::read() {
                 leave_word(n.state);
             }
