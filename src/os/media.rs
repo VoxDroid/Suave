@@ -631,6 +631,14 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Once for the whole run: test threads come and go, and Windows lets go of COM with the last of them.
+    fn com() {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(|| {
+            unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.expect("COM");
+        });
+    }
     use windows::core::Interface;
 
     fn track(position: f64, playing: bool, at: Instant) -> Option<Track> {
@@ -842,7 +850,7 @@ mod tests {
     #[test]
     fn a_picture_is_read_whole_and_one_too_heavy_is_not() {
         use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let got = |bytes: &[u8], size: Option<u64>| {
             let stream = InMemoryRandomAccessStream::new().expect("stream");
             if !bytes.is_empty() {
@@ -890,7 +898,7 @@ mod tests {
     /// Reads who is there, and nothing more.
     #[test]
     fn the_media_controls_of_this_computer_can_be_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let Ok(manager) = Manager::RequestAsync().and_then(|op| op.join()) else { return };
         for s in manager.GetSessions().expect("sessions") {
             assert!(!s.SourceAppUserModelId().expect("app").is_empty());
