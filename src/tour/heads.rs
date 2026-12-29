@@ -63,7 +63,12 @@ pub(super) fn heads() -> Vec<Do> {
         Check("the other screen has a head", |s| two(s)),
         Check("it is as large as its screen, and stands on it", |s| {
             let other = crate::os::screens().into_iter().nth(1);
-            other.is_some_and(|o| beside(s, |b| (b.g.w, b.g.h, b.monitor.id)).is_some_and(|b| b == (o.w as f32 / o.scale, o.h as f32 / o.scale, o.id)))
+            // Less what a Suave that is installed here has taken for its own bar.
+            let room = other.as_ref().and_then(|o| crate::os::room(o.id));
+            other.zip(room).is_some_and(|(o, r)| {
+                beside(s, |b| (b.g.w, b.g.h, b.monitor.id))
+                    .is_some_and(|b| b == (r.2 as f32 / o.scale, r.3 as f32 / o.scale, o.id) || b == (o.w as f32 / o.scale, o.h as f32 / o.scale, o.id))
+            })
         }),
         Check("only one of us leads", |s| s.leads() && beside(s, |b| b.leads()) == Some(false)),
         Check("it knows the apps and the pins", |s| alike!(s, |b| (b.apps.apps.len(), b.own_pins()))),

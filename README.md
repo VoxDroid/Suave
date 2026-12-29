@@ -98,6 +98,8 @@ line that is lit on the window in front. Off until you [turn it on](docs/setting
 **Windows can tile**, on every screen and every desktop: as a spiral, with one large beside the others, or on a ribbon that glides along.
 <kbd>Win</kbd>+<kbd>T</kbd> turns it on, and off again.
 
+![Three ways to tile: Spiral, Main and Ribbon](docs/images/layouts.webp)
+
 **And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
 microphone or camera · processor and memory as rings, with figures if you like · a session screen that warns of unsaved work · a colour
 picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.

@@ -55,6 +55,8 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>M</kbd> | Fill the screen, or go back to its tile |
 | <kbd>Win</kbd>+<kbd>W</kbd> | Close it |
 
+![Three ways to tile: Spiral halves the window in front, Main has one large window, Ribbon lines them up side by side](images/layouts.webp)
+
 How they share the screen is chosen in the settings, under *App windows*: [Spiral, Main or Ribbon](settings.md). On the ribbon the arrows also go to
 windows that wait beside the screen, and bring them in.
 
