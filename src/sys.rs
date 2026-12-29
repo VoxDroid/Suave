@@ -891,7 +891,14 @@ mod tests {
         let t = lines(true);
         let s = &t.services;
         s.listen(true);
-        assert_eq!(*s.wanted.0[EAR].lock().unwrap(), 0);
+        assert!(s.wanted.0[EAR].lock().unwrap().is_empty());
+        // Screens whose numbers are 32 apart are two all the same.
+        let (w, told) = (Wanted::default(), std::cell::RefCell::new(vec![]));
+        let say = |head, on| w.say(VITALS, head, on, |on| told.borrow_mut().push(on));
+        [(1, true), (33, true), (1, true), (1, false), (1, false)].into_iter().for_each(|(h, on)| say(h, on));
+        assert_eq!(*told.borrow(), [true]);
+        say(33, false);
+        assert_eq!(*told.borrow(), [true, false]);
         s.asked();
         s.jumps("an app");
         s.update(|link| link.tell(Msg::Above));
