@@ -3,6 +3,7 @@
 //! The overview of all desktops has a stage of its own, in `desk/over.rs`, made of the same things.
 pub mod over;
 pub mod peek;
+pub mod shift;
 use crate::motion::Spring;
 use crate::os::reg::{self, Root};
 use crate::os::{earn_focus, hwnd, id, spawn};
@@ -18,7 +19,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -430,7 +431,7 @@ fn ask<T>(shell: &mut Option<Shell>, f: impl Fn(&Shell) -> Result<T>) -> Option<
 type Shared = unsafe extern "system" fn(on: HWND, of: HWND, flags: u32, how: *const DWM_THUMBNAIL_PROPERTIES, tree: Raw, picture: *mut Raw, handle: *mut isize) -> HRESULT;
 const SHARED: usize = 147;
 fn shared() -> Option<Shared> {
-    let found = unsafe { GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(SHARED as *const u8)) };
+    let found = unsafe { GetProcAddress(LoadLibraryExW(w!("dwmapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, PCSTR(SHARED as *const u8)) };
     found.map(|f| unsafe { std::mem::transmute(f) })
 }
 

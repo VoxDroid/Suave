@@ -3,15 +3,17 @@
 //!
 //! Windows tells of every window that comes, goes or is moved. After each of these all of them are looked at once, so nothing depends on
 //! having heard everything, or in the right order.
+use crate::desk::shift::{Move, Shift};
 use crate::os::place::{self, back, least, put, seen, there};
 use crate::os::window::every;
 use crate::os::{self, hwnd, id};
 use crate::tile::{Id, Place, Room, Spiral};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_ALL};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -43,6 +45,8 @@ struct Hall {
     /// Somebody is pulling this one just now.
     held: Option<Id>,
     front: Option<Id>,
+    /// What is seen while they go from one place to another. None: they just jump.
+    stage: Option<Shift>,
     /// So often it has been tried to have them stand as they should.
     tries: u32,
     window: HWND,
@@ -114,13 +118,27 @@ impl Hall {
     fn settle(&mut self, desk: u128, room: Room) {
         let all = &self.least;
         let Some(s) = self.desks.get(&desk) else { return };
-        let mut moved = false;
+        let mut moves = vec![];
         for (i, p) in s.lay(room, &|i| all.get(&i).copied().unwrap_or((120, 120))).0 {
             let h = hwnd(i);
             // One that fills the screen does so because somebody wants it.
             if self.held != Some(i) && !unsafe { IsZoomed(h) }.as_bool() && seen(h) != p {
-                moved |= put(h, p);
+                moves.push((i, p));
             }
+        }
+        if let Some(stage) = self.stage.as_mut().filter(|_| !moves.is_empty()) {
+            let to = |p: &Place| RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
+            let all: Vec<Move> = moves.iter().map(|(i, p)| Move { h: *i, to: to(p) }).collect();
+            if stage.go(&all, 0) {
+                // It has to be on the screen before what is behind it changes.
+                for _ in 0..2 {
+                    let _ = unsafe { DwmFlush() };
+                }
+            }
+        }
+        let mut moved = false;
+        for (i, p) in moves {
+            moved |= put(hwnd(i), p);
         }
         if moved {
             unsafe { SetTimer(Some(self.window), CHECK, AFTER, None) };
@@ -211,7 +229,7 @@ fn tested(_: HWND) -> bool {
 }
 
 /// The life of the thread, until `over` says so.
-fn live(wish: Wish, over: impl Fn() -> bool) {
+fn live(wish: Wish, stage: Option<Shift>, over: impl Fn() -> bool) {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let Ok(me) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else { return };
@@ -220,7 +238,7 @@ fn live(wish: Wish, over: impl Fn() -> bool) {
         place::sweep(false);
         let _ = CoIncrementMTAUsage();
         let manager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok();
-        let hall = Hall { wish, desks: HashMap::new(), manager, least: HashMap::new(), float: HashSet::new(), held: None, front: None, tries: 0, window };
+        let hall = Hall { wish, desks: HashMap::new(), manager, least: HashMap::new(), float: HashSet::new(), held: None, front: None, stage, tries: 0, window };
         HALL.with(|h| *h.borrow_mut() = Some(hall));
         let how = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         let ears = [
@@ -233,10 +251,20 @@ fn live(wish: Wish, over: impl Fn() -> bool) {
         .map(|(a, b)| SetWinEventHook(a, b, None, Some(told), 0, 0, how));
         with(|a| a.look());
         SetTimer(Some(window), 3, 100, None);
-        let mut m = MSG::default();
-        while !over() && GetMessageW(&mut m, None, 0, 0).as_bool() {
-            DispatchMessageW(&m);
-            SetTimer(Some(window), 3, 100, None);
+        let (mut m, mut last) = (MSG::default(), Instant::now());
+        while !over() {
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+                SetTimer(Some(window), 3, 100, None);
+            }
+            let dt = last.elapsed().as_secs_f32().min(0.034);
+            last = Instant::now();
+            if with(|a| a.stage.as_mut().is_some_and(|s| s.step(dt))) == Some(true) {
+                let _ = DwmFlush();
+            } else {
+                let _ = WaitMessage();
+                last = Instant::now();
+            }
         }
         ears.into_iter().for_each(|e| _ = UnhookWinEvent(e));
         HALL.with(|h| h.borrow_mut().take());
@@ -258,7 +286,16 @@ pub fn trial(args: &[String]) {
             let _ = unsafe { PostMessageW(FindWindowExW(Some(HWND_MESSAGE), None, w!("Suave.Tiles"), None).ok(), WM_TIMER, WPARAM(LOOK), LPARAM(0)) };
         }
     });
-    let until = std::time::Instant::now() + Duration::from_secs_f32(long);
+    let until = Instant::now() + Duration::from_secs_f32(long);
     println!("ready");
-    live(Wish { gap: 10.0 }, move || std::time::Instant::now() >= until);
+    let stage = if std::env::var_os("TILE_JUMP").is_some() { None } else { stage() };
+    live(Wish { gap: 10.0 }, stage, move || Instant::now() >= until);
+}
+#[cfg(feature = "tour")]
+fn stage() -> Option<Shift> {
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+    use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
+    let (s, mut gpu) = (os::screens().into_iter().next()?, None);
+    unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }.ok()?;
+    Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu?).inspect_err(|e| println!("no stage: {e}")).ok()
 }

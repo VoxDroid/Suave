@@ -1,0 +1,255 @@
+//! Windows on their way from one place to another, for the tiling. A program may take three pictures' time to change its size once, so its
+//! window does that a single time, behind a stage: what is seen are live pictures that glide, and grow or shrink as they go.
+use super::*;
+
+/// One window that goes somewhere, in pixels of the screen: what is seen of it, and what is to be.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Move {
+    pub h: isize,
+    pub to: RECT,
+}
+struct Card {
+    h: isize,
+    root: IDCompositionVisual2,
+    clip: IDCompositionRectangleClip,
+    picture: IDCompositionVisual2,
+    live: Live,
+    shade: Vec<(IDCompositionVisual2, usize, usize)>,
+    round: f32,
+    /// Left, top, width, height.
+    at: [Spring; 4],
+    /// How large its window was when it was looked at last, with the edge that is not seen.
+    size: (i32, i32),
+}
+pub struct Shift {
+    area: RECT,
+    cards: Vec<Card>,
+    paper: Vec<Live>,
+    alpha: f32,
+    up: bool,
+    /// Since when nothing moves any more on it; the windows below may need a little longer.
+    rests: Option<Instant>,
+    speed: f32,
+    /// Last, so that the pictures are gone before the window is.
+    kit: Kit,
+}
+
+fn outer(h: isize) -> RECT {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd(h), &mut r) };
+    r
+}
+fn frame(h: isize) -> Option<RECT> {
+    attribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS)
+}
+fn how(w: i32, h: i32) -> DWM_THUMBNAIL_PROPERTIES {
+    const ENABLE_3D: u32 = 0x400_0000;
+    let all = RECT { right: w, bottom: h, ..Default::default() };
+    let dw = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;
+    DWM_THUMBNAIL_PROPERTIES { dwFlags: dw, fVisible: TRUE, opacity: u8::MAX, rcSource: all, rcDestination: all, ..Default::default() }
+}
+
+impl Shift {
+    /// `area` in pixels: left, top, width, height. `speed` as for a spring; 0 is at once.
+    pub fn new(area: (i32, i32, i32, i32), scale: f32, speed: f32, gpu: &ID3D11Device) -> Result<Shift> {
+        let (x, y, w, h) = area;
+        let area_ = RECT { left: x, top: y, right: x + w, bottom: y + h };
+        Ok(Shift { area: area_, cards: vec![], paper: vec![], alpha: 1.0, up: false, rests: None, speed, kit: Kit::new(area, scale, gpu, true)? })
+    }
+    pub fn up(&self) -> bool {
+        self.up
+    }
+    /// Show everything as it is, and begin to move these. Only when this has come back, and one more picture has been shown, may the windows
+    /// themselves be moved. `below`: the window that stays in front of it, 0 for none. False if there is no stage to be had.
+    pub fn go(&mut self, moves: &[Move], below: isize) -> bool {
+        if !self.up && self.raise(below).is_err() {
+            self.lower();
+            return false;
+        }
+        (self.alpha, self.rests) = (1.0, None);
+        for m in moves {
+            // One that has come since then is no reason to begin again: it is seen where it goes, when the stage is gone.
+            if let Some(c) = self.cards.iter_mut().find(|c| c.h == m.h) {
+                for (s, v) in c.at.iter_mut().zip(self::parts(&m.to, &self.area)) {
+                    s.go(v);
+                }
+            }
+        }
+        self.put().is_ok()
+    }
+    fn raise(&mut self, below: isize) -> Result<()> {
+        unsafe {
+            let paper = FindWindowW(w!("Progman"), None)?;
+            let from = (self.area.left, self.area.top);
+            let back = self.kit.card(&Seen { h: id(paper), desk: None, at: outer(id(paper)), round: 0.0, shade: false, active: false }, from, &mut self.paper)?;
+            self.kit.root.AddVisual(&back, false, None)?;
+        }
+        let front = id(unsafe { GetForegroundWindow() });
+        let all: Vec<HWND> = all_windows().into_iter().skip_while(|h| below != 0 && id(*h) != below).collect();
+        for h in all.into_iter().rev() {
+            if let Some(c) = self.shown(h).and_then(|(at, round)| self.card(id(h), at, round, id(h) == front).ok()) {
+                unsafe { self.kit.root.AddVisual(&c.root, false, None)? };
+                self.cards.push(c);
+            }
+        }
+        self.up = true;
+        self.put()?;
+        if below != 0 {
+            self.kit.show(below);
+        } else {
+            unsafe {
+                let _ = SetWindowPos(self.kit.win, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+            }
+        }
+        Ok(())
+    }
+    /// Is something of it on this screen, and where? With how round its corners are.
+    fn shown(&self, h: HWND) -> Option<(RECT, f32)> {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || is_backdrop(h) || attribute::<u32>(h, DWMWA_CLOAKED).unwrap_or(0) != 0 {
+                return None;
+            }
+            let (at, a) = (frame(id(h))?, &self.area);
+            let speck = at.right - at.left < 20 || at.bottom - at.top < 20;
+            if speck || at.left >= a.right || at.right <= a.left || at.top >= a.bottom || at.bottom <= a.top {
+                return None;
+            }
+            let framed = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32).contains(WS_CAPTION | WS_THICKFRAME);
+            if !framed && owner(h) == GetCurrentProcessId() {
+                return None;
+            }
+            let k = GetDpiForWindow(h) as f32 / 96.0;
+            // As it was asked for: none, small, or as Windows has them.
+            let round = match attribute::<u32>(h, DWMWA_WINDOW_CORNER_PREFERENCE) {
+                _ if !framed || IsZoomed(h).as_bool() => 0.0,
+                Some(1) => 0.0,
+                Some(3) => 4.0 * k,
+                _ => 8.0 * k,
+            };
+            Some((at, round))
+        }
+    }
+    fn card(&self, h: isize, at: RECT, round: f32, active: bool) -> Result<Card> {
+        let (all, kit) = (outer(h), &self.kit);
+        let size = (all.right - all.left, all.bottom - all.top);
+        unsafe {
+            let (mut v, mut thumb) = (std::ptr::null_mut(), 0isize);
+            (kit.shared)(kit.win, hwnd(h), 2, &how(size.0, size.1), kit.dev.as_raw(), &mut v, &mut thumb).ok()?;
+            let live = Live(thumb);
+            if v.is_null() {
+                return Err(E_POINTER.into());
+            }
+            let picture: IDCompositionVisual2 = IUnknown::from_raw(v).cast()?;
+            let (root, cut) = (kit.dev.CreateVisual()?, kit.dev.CreateVisual()?);
+            let mut shade = vec![];
+            if let (true, Some(shades)) = (round > 0.0 || size.0 > 200, &kit.shades) {
+                let r = kit.reach;
+                let third = |n: usize| [(0.0, 2.0 * r), (2.0 * r, 1.0), (2.0 * r + 1.0, 2.0 * r)][n];
+                for i in 0..3 {
+                    for j in (0..3).filter(|j| (i, *j) != (1, 1)) {
+                        let ((x, w), (y, h)) = (third(i), third(j));
+                        let v = kit.dev.CreateVisual()?;
+                        v.SetContent(&shades[active as usize])?;
+                        v.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD)?;
+                        v.SetClip2(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h })?;
+                        root.AddVisual(&v, false, None)?;
+                        shade.push((v, i, j));
+                    }
+                }
+            }
+            let clip = kit.rounded((at.right - at.left) as f32, (at.bottom - at.top) as f32, round)?;
+            cut.SetClip(&clip)?;
+            cut.AddVisual(&picture, false, None)?;
+            root.AddVisual(&cut, false, None)?;
+            let at = parts(&at, &self.area).map(|v| Spring::px(v, if self.speed > 0.0 { self.speed } else { 1000.0 }));
+            Ok(Card { h, root, clip, picture, live, shade, round, at, size })
+        }
+    }
+    /// One picture. False when it is over and the stage is gone.
+    pub fn step(&mut self, dt: f32) -> bool {
+        if !self.up {
+            return false;
+        }
+        let mut moving = false;
+        for s in self.cards.iter_mut().flat_map(|c| c.at.iter_mut()) {
+            if self.speed > 0.0 {
+                s.step(dt);
+            } else {
+                s.set(s.goal);
+            }
+            moving |= s.moving();
+        }
+        if moving {
+            self.rests = None;
+        } else {
+            let since = self.rests.get_or_insert_with(Instant::now).elapsed();
+            // Not before the windows are where their pictures are.
+            let there = |c: &Card| frame(c.h).is_none_or(|r| parts(&r, &self.area).iter().zip(&c.at).all(|(a, b)| (a - b.goal).abs() < 2.0));
+            if since > Duration::from_millis(250) || self.cards.iter().all(there) {
+                self.alpha -= dt / FADE;
+            }
+        }
+        if self.alpha <= 0.0 {
+            self.lower();
+            return false;
+        }
+        let _ = self.put();
+        true
+    }
+    fn put(&mut self) -> Result<()> {
+        let reach = self.kit.reach;
+        for c in &mut self.cards {
+            let [x, y, w, h] = c.at.map(|s| s.x);
+            let (w, h) = (w.max(1.0), h.max(1.0));
+            let (all, seen) = (outer(c.h), frame(c.h));
+            let size = (all.right - all.left, all.bottom - all.top);
+            unsafe {
+                if size != c.size && size.0 > 0 && size.1 > 0 {
+                    c.size = size;
+                    let _ = DwmUpdateThumbnailProperties(c.live.0, &how(size.0, size.1));
+                }
+                c.root.SetOffsetX2(x)?;
+                c.root.SetOffsetY2(y)?;
+                round_off(&c.clip, w, h, c.round)?;
+                if let Some(s) = seen.filter(|s| s.right > s.left && s.bottom > s.top) {
+                    let (kx, ky) = (w / (s.right - s.left) as f32, h / (s.bottom - s.top) as f32);
+                    let (dx, dy) = ((all.left - s.left) as f32 * kx, (all.top - s.top) as f32 * ky);
+                    c.picture.SetTransform2(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: dx, M32: dy })?;
+                }
+                // The corners of the shadow stay as they are, and what is between them is stretched.
+                let third = |n: usize, long: f32| match n {
+                    0 => (1.0, -reach),
+                    1 => ((long - 2.0 * reach).max(0.0), reach - 2.0 * reach * (long - 2.0 * reach).max(0.0)),
+                    _ => (1.0, long - 3.0 * reach - 1.0),
+                };
+                for (v, i, j) in &c.shade {
+                    let ((kx, dx), (ky, dy)) = (third(*i, w), third(*j, h));
+                    v.SetTransform2(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: dx, M32: dy })?;
+                }
+            }
+        }
+        unsafe {
+            self.kit.root.SetOpacity2(self.alpha.clamp(0.0, 1.0))?;
+            self.kit.dev.Commit()
+        }
+    }
+    fn lower(&mut self) {
+        unsafe {
+            let _ = ShowWindow(self.kit.win, SW_HIDE);
+            let _ = self.kit.root.RemoveAllVisuals();
+            self.cards.clear();
+            self.paper.clear();
+            let _ = self.kit.dev.Commit();
+        }
+        self.up = false;
+    }
+}
+impl Drop for Shift {
+    fn drop(&mut self) {
+        self.lower();
+    }
+}
+/// As places on the stage: left, top, width, height.
+fn parts(r: &RECT, area: &RECT) -> [f32; 4] {
+    [r.left - area.left, r.top - area.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32)
+}
