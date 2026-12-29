@@ -2,6 +2,10 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.4.1
+
+- **Beads stay on old console windows**: those of `cmd` and others in the old console stood still when the window was moved
+
 ## 0.4.0
 
 - **Beads for your windows**: three beads in the place of minimise, maximise and close, on File Explorer and every app that leaves its

@@ -10,7 +10,7 @@
 use crate::base::beads::{Beads, Sheet, Skin, EDGE, STEP};
 use crate::base::colour::Colour;
 use crate::os::dress::{self, Round, BUTTONS, COLOURS, CORNERS, GLASS, LINE, NIGHT};
-use crate::os::window::{class, cloaked, every, whose};
+use crate::os::window::{class, cloaked, every, speaker, whose};
 use crate::theme::oklch;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
@@ -721,12 +721,12 @@ impl Room {
             if unsafe { IsIconic(h) }.as_bool() && dress::marked(h).0 == 0 {
                 // What it is can only be seen when it comes back, and that will be heard.
                 if dress::framed(h) && tested(h) {
-                    hear.push(whose(h).1);
+                    hear.push(speaker(h));
                 }
                 continue;
             }
             let Some(kind) = self.ours(h).filter(|_| !dress::taken(h)) else { continue };
-            hear.push(whose(h).1);
+            hear.push(speaker(h));
             let Ok(mut c) = Cover::new(h, kind) else { continue };
             // One that runs with more rights than we have cannot be changed, and keeps its own.
             if matches!(kind, Kind::Explorer | Kind::Windows) && !dress::bare(h) {
@@ -757,7 +757,7 @@ impl Room {
     /// Programs that are gone say nothing any more.
     fn forget(&mut self, down: &[u32]) {
         let shell = whose(unsafe { GetShellWindow() }).1;
-        let there: Vec<u32> = self.covers.iter().map(|c| whose(c.of).1).chain([0, shell]).chain(down.iter().copied()).collect();
+        let there: Vec<u32> = self.covers.iter().map(|c| speaker(c.of)).chain([0, shell]).chain(down.iter().copied()).collect();
         let (stay, go) = std::mem::take(&mut self.ears).into_iter().partition(|e| there.contains(&e.0));
         self.ears = stay;
         for e in go.into_iter().flat_map(|e: (u32, Vec<HWINEVENTHOOK>)| e.1) {
@@ -993,7 +993,7 @@ fn press(of: HWND, n: usize) {
 }
 /// The programs that have a window with a frame that is minimised.
 fn minimised() -> Vec<u32> {
-    every().into_iter().filter(|h| unsafe { IsIconic(*h) }.as_bool() && dress::framed(*h) && tested(*h)).map(|h| whose(h).1).collect()
+    every().into_iter().filter(|h| unsafe { IsIconic(*h) }.as_bool() && dress::framed(*h) && tested(*h)).map(speaker).collect()
 }
 impl Room {
     /// Is anything still wanted of us, as was last said?
