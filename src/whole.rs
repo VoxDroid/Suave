@@ -141,7 +141,7 @@ impl Shell {
                 crate::prefs::Layout::Main => crate::tile::Kind::Main,
                 crate::prefs::Layout::Ribbon => crate::tile::Kind::Ribbon,
             };
-            let (c, part) = (self.theme.accent, |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
+            let (c, part) = (self.to.accent, |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
             let ink = part(c.r) | part(c.g) << 8 | part(c.b) << 16;
             let wish = crate::tiles::Wish { gap: self.prefs.tile_gap, kind, ink, speed: if self.still { 0.0 } else { 19.0 * self.prefs.pace } };
             crate::tiles::wear(self.prefs.tile.then_some(wish), move |on, moves, up| post((on, moves, up)));

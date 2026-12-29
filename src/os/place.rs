@@ -140,6 +140,11 @@ pub fn under(h: HWND, that: HWND) {
     let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
     let _ = unsafe { SetWindowPos(h, Some(that), 0, 0, 0, 0, how) };
 }
+/// Before all others, without the keyboard.
+pub fn over(h: HWND) {
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, how) };
+}
 /// So that it can be seen on some screen: that one may be gone on which it stood.
 fn on_a_screen(p: Place) -> Place {
     let r = corners(p);

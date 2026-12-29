@@ -8,7 +8,7 @@ use crate::desk::shift::Shift;
 use crate::desk::{self, shift::Move};
 mod hint;
 use crate::os::dress;
-use crate::os::place::{self, answers, back, least, put, seen, there, under};
+use crate::os::place::{self, answers, back, least, over, put, seen, there, under};
 use crate::os::window::{self, every};
 use crate::os::{self, hwnd, id};
 use crate::tile::{beside, Id, Kind, Laid, Place, Plan, Room, Way};
@@ -238,6 +238,35 @@ fn pointer() -> POINT {
     p
 }
 
+/// What is seen of it when windows go to their places: `moves` are those that are told to go. On a ribbon the others stand where they would be if
+/// the screen went on, and `was` says where that has been until now. One that waited already stands where it is to be seen, and yet it has to come
+/// from there. Nothing, if nobody would see any of it.
+fn glides(laid: &Laid, was: &HashMap<Id, Place>, moves: &[(Id, Place)], stands: impl Fn(Id, Place) -> Option<Place>) -> Vec<Move> {
+    let rect = |p: Place| RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
+    let from = |i: Id| was.get(&i).copied().map(rect);
+    let told = |i: Id| moves.iter().any(|m| m.0 == i);
+    let turns = laid.hidden.len() != was.len() || laid.hidden.iter().any(|h| !was.contains_key(&h.0));
+    if !turns && !laid.places.iter().any(|p| told(p.0)) {
+        return vec![];
+    }
+    // All of a ribbon that turns: some may still be on their way to where they were to go before.
+    let seen = laid.places.iter().filter(|p| turns || told(p.0));
+    let seen = seen.filter_map(|(i, p)| Some(Move { h: *i, to: rect(if told(*i) { *p } else { stands(*i, *p)? }), from: from(*i), leaves: false }));
+    seen.chain(laid.hidden.iter().filter_map(|h| stands(h.0, h.1).map(|_| Move { h: h.0, to: rect(h.2), from: from(h.0), leaves: true }))).collect()
+}
+/// The window to which this one belongs, a question for example that a program asks.
+fn whose(h: HWND) -> Id {
+    // `GetAncestor` leaves out owners of windows that are no popups, as those of many programs are not. Nobody owns so many in a row.
+    let mut last = h;
+    for _ in 0..16 {
+        match unsafe { GetWindow(last, GW_OWNER) } {
+            Ok(o) if !o.is_invalid() => last = o,
+            _ => break,
+        }
+    }
+    id(last)
+}
+
 impl Hall {
     fn desk(&self, h: HWND) -> Option<u128> {
         unsafe { self.manager.as_ref()?.GetWindowDesktopId(h) }.ok().map(|g| g.to_u128()).filter(|g| *g != 0)
@@ -273,7 +302,9 @@ impl Hall {
                 .asked
                 .get(&id(h))
                 .filter(|a| a.last.elapsed() < Duration::from_millis(400) && d.or(now).is_none_or(|d| d == a.on.0) && self.desks.get(&a.on).is_some_and(|s| s.has(id(h))));
-            Some((h, sent.map(|a| a.on).or(Some((d.or(now)?, number(h)?)))?))
+            // And one that waits on a ribbon is where that is, however far it may reach.
+            let waits = || self.beyond.iter().find(|(k, b)| b.contains_key(&id(h)) && d.or(now) == Some(k.0) && self.desks.get(k).is_some_and(|s| s.has(id(h)))).map(|b| *b.0);
+            Some((h, sent.map(|a| a.on).or_else(waits).or(Some((d.or(now)?, number(h)?)))?))
         };
         (all.into_iter().zip(on).filter_map(at).collect(), now)
     }
@@ -322,9 +353,17 @@ impl Hall {
         for (k, s) in self.desks.iter_mut().filter(|(_, s)| s.kind() != kind) {
             // Another way is wanted. On a screen that is not there it waits until that comes back.
             if let Some(f) = floors.iter().find(|f| f.number == k.1) {
+                let before = s.ids();
                 *s = s.turned(kind, self.fronts.get(k).copied(), f.room, &need);
                 self.beyond.remove(k);
                 self.away.retain(|(_, on), _| on != k);
+                // Whoever has no room any more must not lie forgotten behind the others.
+                for i in before.into_iter().filter(|i| !s.has(*i)) {
+                    self.asked.remove(&i);
+                    self.took.remove(&i);
+                    back(hwnd(i));
+                    over(hwnd(i));
+                }
             }
         }
         let Some(now) = now else { return self.publish() };
@@ -354,8 +393,7 @@ impl Hall {
             });
             match kept {
                 Some((before, with)) if before.alike(s) && with.has(i) && with.fits(f.room, &need) => {
-                    *s = with;
-                    s.show(i, f.room, &need);
+                    *s = with.sized(s);
                 }
                 _ if s.open(i, front, f.room, &need) => {}
                 // There is no room for it now. It stays where it is, and is asked again when something has changed.
@@ -432,6 +470,11 @@ impl Hall {
         self.asked.get(&i).is_some_and(|a| a.to == to && (a.times >= ASKED || a.last.elapsed() < Duration::from_millis(AFTER as u64 - 20)))
     }
     fn settle(&mut self, k: Hearth, f: &Floor) {
+        let need = self.need();
+        if let (Some(i), Some(s)) = (self.fronts.get(&k), self.desks.get_mut(&k)) {
+            // Whatever has changed, the one in front is seen.
+            s.show(*i, f.room, &need);
+        }
         self.arrived(k, f.room);
         let astray = self.astray(k, f.room);
         if !astray.is_empty() {
@@ -441,7 +484,13 @@ impl Hall {
         let laid = self.laid(k, f.room);
         let beyond: HashMap<Id, Place> = laid.hidden.iter().map(|h| (h.0, h.2)).collect();
         let was = self.beyond.insert(k, beyond).unwrap_or_default();
-        let glides = self.glides(&laid, &was, &moves);
+        let held = self.held.as_ref().map(|h| h.who);
+        // One that somebody holds is where the hand is, and one that has refused its place is where it is.
+        let stands = |i: Id, p: Place| {
+            let is = seen(hwnd(i));
+            (Some(i) != held && there(hwnd(i)) && !zoomed(i)).then(|| if self.took.get(&i) == Some(&(p, is)) { is } else { p })
+        };
+        let glides = glides(&laid, &was, &moves, stands);
         if let Some(show) = self.show.as_ref().filter(|_| !glides.is_empty()) {
             let (tx, rx) = channel();
             show(f.id, glides, tx);
@@ -452,18 +501,6 @@ impl Hall {
             self.send(i, p, k);
         }
         self.tuck(&laid);
-    }
-    /// What is seen of it: those that are on the screen or come to it go to their place, and on a ribbon the others stand where they would be if
-    /// the screen went on. Nothing, if nobody would see any of it.
-    fn glides(&self, laid: &Laid, was: &HashMap<Id, Place>, moves: &[(Id, Place)]) -> Vec<Move> {
-        let rect = |p: &Place| RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
-        let hidden = |i: Id| laid.hidden.iter().any(|h| h.0 == i);
-        let from = |i: Id| was.get(&i).map(rect);
-        let mut all: Vec<Move> = moves.iter().filter(|m| !hidden(m.0)).map(|(i, p)| Move { h: *i, to: rect(p), from: from(*i), leaves: false }).collect();
-        if !all.is_empty() {
-            all.extend(laid.hidden.iter().filter(|h| there(hwnd(h.0))).map(|h| Move { h: h.0, to: rect(&h.2), from: from(h.0), leaves: true }));
-        }
-        all
     }
     /// Those that wait stand behind those that are seen.
     fn tuck(&self, laid: &Laid) {
@@ -476,13 +513,6 @@ impl Hall {
         for (i, ..) in laid.hidden.iter().filter(|h| Some(h.0) != held && order.get(&h.0).is_some_and(|n| *n < lowest)) {
             under(hwnd(*i), hwnd(low));
         }
-    }
-    /// Move the ribbon on which this one is so that it is seen. Said to the windows only by `settle`.
-    fn bring(&mut self, i: Id, floors: &[Floor]) -> Option<Hearth> {
-        let need = self.need();
-        let (k, s) = self.desks.iter_mut().find(|(_, s)| s.has(i))?;
-        let f = floors.iter().find(|f| f.number == k.1)?;
-        s.show(i, f.room, &need).then_some(*k)
     }
     /// Look once more in a while. What Windows says in between does not put that off.
     fn check_soon(&mut self) {
@@ -530,7 +560,9 @@ impl Hall {
                 };
                 let Some(to) = to else { return };
                 // On its way before it comes to the front, or it would be seen where it has waited.
-                if let Some((k, f)) = self.bring(to, &floors).and_then(|k| Some((k, floors.iter().find(|f| f.number == k.1)?))) {
+                let its = self.desks.iter().find(|(k, s)| k.0 == now && s.has(to)).map(|(k, _)| *k);
+                if let Some((k, f)) = its.and_then(|k| Some((k, floors.iter().find(|f| f.number == k.1)?))) {
+                    self.fronts.insert(k, to);
                     self.settle(k, f);
                 }
                 window::focus(to);
@@ -607,6 +639,8 @@ impl Hall {
             if let Some((on, _)) = places.iter().find(|t| t.0 != i && t.1.has(p.x, p.y)) {
                 self.fronts.insert(k, *on);
             }
+            // Not where it stood when it was here the last time.
+            self.away.remove(&(i, k));
             return;
         };
         let (is, from) = (seen(h), from.unwrap_or(was));
@@ -634,6 +668,8 @@ impl Hall {
     }
     /// Show where the window would stand that somebody is pulling, if it were let go now.
     fn land(&mut self) {
+        // One that has fallen while it was held is never let go.
+        self.held = self.held.take().filter(|h| alive(h.who));
         let Some(held) = &self.held else { return };
         let (h, is) = (hwnd(held.who), seen(hwnd(held.who)));
         // By its edge, it changes its size and not its place.
@@ -719,12 +755,10 @@ impl Hall {
         let i = id(h);
         match what {
             EVENT_SYSTEM_FOREGROUND => {
+                // A question that a program asks brings that one along.
+                let i = whose(h);
                 if let Some(k) = self.desks.iter().find(|(_, s)| s.has(i)).map(|(k, _)| *k) {
                     self.fronts.insert(k, i);
-                    if self.wish.kind == Kind::Ribbon {
-                        let floors = self.floors();
-                        self.bring(i, &floors);
-                    }
                 }
             }
             // One that is maximised becomes smaller as soon as it is pulled: that is no change of its size, so there is none to compare with.
@@ -896,6 +930,12 @@ pub fn trial(args: &[String]) {
                     *POINTER.lock().unwrap() = w.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
                     None
                 }
+                Some(("layout", w)) => {
+                    let kind = [("main", Kind::Main), ("ribbon", Kind::Ribbon)].into_iter().find(|n| n.0 == w).map_or(Kind::Spiral, |n| n.1);
+                    ORDER.lock().unwrap().0 = Some(Wish { gap: 10.0, kind, ink: 0, speed: 0.0 });
+                    news();
+                    None
+                }
                 Some(("front", w)) => {
                     FRONT.store(w.parse().unwrap_or(0), SeqCst);
                     None
@@ -1000,4 +1040,42 @@ pub fn fly(args: &[String]) {
         let _ = unsafe { DwmFlush() };
     }
     println!("{pictures} pictures in {} ms, minimised: {}", begun.elapsed().as_millis(), unsafe { IsIconic(hwnd(h)) }.as_bool());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::Least;
+    const ROOM: Room = Room { at: Place { x: 0, y: 0, w: 1010, h: 500 }, gap: 10 };
+    const LEAST: Least = &|_| (100, 100);
+    fn said(p: &Plan, was: &mut HashMap<Id, Place>, moves: &[Id]) -> Vec<(Id, i32, Option<i32>, bool)> {
+        let laid = p.lay(ROOM, LEAST);
+        let moves: Vec<(Id, Place)> = laid.all().filter(|q| moves.contains(&q.0)).collect();
+        let all = glides(&laid, was, &moves, |_, p| Some(p));
+        *was = laid.hidden.iter().map(|h| (h.0, h.2)).collect();
+        all.into_iter().map(|m| (m.h, m.to.left, m.from.map(|f| f.left), m.leaves)).collect()
+    }
+    #[test]
+    fn a_ribbon_glides_also_where_no_window_has_to_move() {
+        let (mut p, mut was) = (Plan::new(Kind::Ribbon), HashMap::new());
+        (1..=3).for_each(|i| assert!(p.open(i, Some(i - 1), ROOM, LEAST)));
+        // 2 and 3 are seen; 1 leaves to the left.
+        assert_eq!(said(&p, &mut was, &[2, 3]), [(2, 0, None, false), (3, 510, None, false), (1, -515, None, true)]);
+        assert_eq!(said(&p, &mut was, &[]), []);
+        // 1 comes from there, though its window stands in its place already, and 3 goes, whose window stays behind 2.
+        p.show(1, ROOM, LEAST);
+        assert_eq!(said(&p, &mut was, &[2]), [(1, 0, Some(-515), false), (2, 510, None, false), (3, 1020, None, true)]);
+        // And back, before that is over: 3 is told again.
+        p.show(3, ROOM, LEAST);
+        assert_eq!(said(&p, &mut was, &[2]), [(2, 0, None, false), (3, 510, Some(1020), false), (1, -515, None, true)]);
+        // Where only what waits is to change its size, nobody sees anything.
+        assert_eq!(said(&p, &mut was, &[1]), []);
+    }
+    #[test]
+    fn elsewhere_only_those_glide_that_go() {
+        let (mut p, mut was) = (Plan::new(Kind::Spiral), HashMap::new());
+        (1..=3).for_each(|i| assert!(p.open(i, Some(i - 1), ROOM, LEAST)));
+        assert_eq!(said(&p, &mut was, &[3]).len(), 1);
+        assert_eq!(said(&p, &mut was, &[]), []);
+    }
 }

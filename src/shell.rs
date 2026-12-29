@@ -429,7 +429,7 @@ pub struct Shell {
 
     pub theme: Theme,
     from: Theme,
-    to: Theme,
+    pub(crate) to: Theme,
     tint: Spring,
     pub dark: bool,
     /// What Windows says, which is not what is worn when something else was chosen.

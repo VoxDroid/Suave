@@ -194,9 +194,10 @@ impl Plan {
             });
             fits && wide && (!even || halves)
         };
-        let all: Vec<Vec<usize>> = (1..=COLUMNS.min(small)).flat_map(|n| Self::cuts(small, n)).collect();
-        let found = all.iter().find(|c| holds(c, true)).or_else(|| all.iter().find(|c| holds(c, false)));
-        (found.cloned().unwrap_or(vec![small]), found.is_some())
+        // Few columns first, and each number only when it comes to that: there are many ways to cut many windows.
+        let find = |even| (1..=COLUMNS.min(small)).find_map(|n| Self::cuts(small, n).into_iter().find(|c| holds(c, even)));
+        let found = find(true).or_else(|| find(false));
+        (found.clone().unwrap_or(vec![small]), found.is_some())
     }
     fn lay_main(&self, room: Room, least: Least) -> Laid {
         let mut out = Laid::default();
@@ -263,14 +264,17 @@ impl Plan {
         let pairs = seen.windows(2).map(|w| Gap::Between(w[0].0, w[1].0));
         out.seams.extend(gaps.into_iter().zip(pairs).map(|(at, how)| Seam { at, level: true, how, of: room.at }));
         let wide = |r: &(Id, f32)| ((room.at.w as f32 * r.1).round() as i32).clamp(1, room.at.w.max(1));
+        // One that cannot be as narrow as the one it stands behind reaches farther in, behind the others, and never out of the screen.
+        let behind = |r: &(Id, f32), end: Place| end.w.max(least(r.0).0).min(room.at.w);
         let mut x = room.at.x;
         for r in self.row[..from].iter().rev() {
             x -= wide(r) + room.gap;
-            out.hidden.push((r.0, places[0], Place { x, w: wide(r), ..room.at }));
+            out.hidden.push((r.0, Place { w: behind(r, places[0]), ..places[0] }, Place { x, w: wide(r), ..room.at }));
         }
         let mut x = room.at.x + room.at.w + room.gap;
         for r in &self.row[to..] {
-            out.hidden.push((r.0, places[places.len() - 1], Place { x, w: wide(r), ..room.at }));
+            let (end, w) = (places[places.len() - 1], behind(r, places[places.len() - 1]));
+            out.hidden.push((r.0, Place { x: end.x + end.w - w, w, ..end }, Place { x, w: wide(r), ..room.at }));
             x += wide(r) + room.gap;
         }
         out
@@ -340,11 +344,20 @@ impl Plan {
             }
         }
         // One that is alone gets all there is, even if it would like more.
-        let fits = self.row.is_empty() || tried.fits(room, least);
+        // On a ribbon nobody has to make room for it.
+        let fits = self.row.is_empty() || if self.kind == Kind::Ribbon { within(least(new), room) } else { tried.fits(room, least) };
         if fits {
             *self = tried;
         }
         fits
+    }
+    /// As this one stands, but of the size that those that are there have now.
+    pub fn sized(mut self, now: &Plan) -> Plan {
+        self.main = now.main;
+        for r in &mut self.row {
+            r.1 = now.at(r.0).map_or(r.1, |n| now.row[n].1);
+        }
+        self
     }
     /// The share by which a new one in a column gets as much as the others on average.
     fn even(&self) -> f32 {
@@ -454,7 +467,12 @@ impl Plan {
         };
         let across = |s: &&Seam| {
             let (p, s) = (*p, s.at);
-            s.w > 0 && s.h > 0 && if way.level() { s.y < p.y + p.h && p.y < s.y + s.h } else { s.x < p.x + p.w && p.x < s.x + s.w }
+            // Without air between them a gap is a line, and can be moved all the same.
+            if way.level() {
+                s.y < p.y + p.h && p.y < s.y + s.h
+            } else {
+                s.x < p.x + p.w && p.x < s.x + s.w
+            }
         };
         let seam = laid.seams.iter().filter(|s| s.level == way.level() && s.how != Gap::Fixed).filter(across).min_by_key(far);
         if let Some(s) = seam {
@@ -530,7 +548,8 @@ mod tests {
         }
         // Behind one that is seen, and in truth beside the screen.
         for (_, at, truly) in &l.hidden {
-            assert!(l.places.iter().any(|q| q.1 == *at), "{l:?}");
+            assert!(at.x >= room.at.x && at.x + at.w <= room.at.x + room.at.w && (at.y, at.h) == (room.at.y, room.at.h), "{l:?}");
+            assert!(l.places.iter().any(|q| q.1.x >= at.x && q.1.x + q.1.w <= at.x + at.w), "{l:?}");
             assert!(truly.x + truly.w <= room.at.x || truly.x >= room.at.x + room.at.w, "{l:?}");
         }
         let (mut a, mut b): (Vec<Id>, Vec<Id>) = (l.all().map(|q| q.0).collect(), p.ids());
@@ -685,6 +704,47 @@ mod tests {
         assert_eq!((drop(&p, 2, 1890, 70), drop(&p, 2, 1400, 70)), (Some(vec![1, 3, 2]), Some(vec![1, 3, 2])));
         p.show(1, ROOM, &small);
         assert_eq!(drop(&p, 2, 20, 500), Some(vec![2, 1, 3]));
+    }
+    #[test]
+    fn one_that_waits_never_reaches_out_of_the_screen() {
+        let least = |i: Id| if i == 1 || i == 4 { (1200, 500) } else { (300, 200) };
+        let mut p = Plan::new(Kind::Ribbon);
+        (1..=4).for_each(|i| assert!(p.open(i, Some(i - 1), ROOM, &least)));
+        p.show(2, ROOM, &least);
+        let l = p.lay(ROOM, &least);
+        assert_eq!(l.places.iter().map(|q| q.0).collect::<Vec<_>>(), [2, 3]);
+        let of = |i| l.hidden.iter().find(|h| h.0 == i).unwrap().1;
+        assert_eq!((of(1).x, of(1).w, of(4).x + of(4).w, of(4).w), (10, 1200, 1910, 1200));
+        whole(&p, ROOM, &least);
+    }
+    #[test]
+    fn without_air_between_them_the_keys_still_move_a_gap() {
+        let room = Room { gap: 0, ..ROOM };
+        for kind in [Kind::Main, Kind::Ribbon] {
+            let mut p = Plan::new(kind);
+            (1..=2).for_each(|i| assert!(p.open(i, Some(i - 1), room, &small)));
+            let w = |p: &Plan, i| p.lay(room, &small).places.iter().find(|q| q.0 == i).unwrap().1.w;
+            let (a, b) = (w(&p, 1), w(&p, 2));
+            p.grow(2, Way::Left, 40, room, &small);
+            assert_eq!((w(&p, 1), w(&p, 2)), (a - 40, b + 40), "{kind:?}");
+        }
+    }
+    #[test]
+    fn who_comes_back_leaves_the_others_as_large_as_they_are_now() {
+        let mut p = filled(Kind::Main, 3, ROOM);
+        let was = p.clone();
+        p.close(3);
+        p.grow(1, Way::Right, 200, ROOM, &small);
+        let wide = of(&p, 1, ROOM).w;
+        assert!(was.only(|i| i != 3).alike(&p));
+        let back = was.sized(&p);
+        assert_eq!((back.ids(), of(&back, 1, ROOM).w), (vec![1, 2, 3], wide));
+    }
+    #[test]
+    fn one_that_is_too_large_does_not_keep_the_others_off_a_ribbon() {
+        let least = |i: Id| if i == 1 { (2500, 500) } else { (300, 200) };
+        let mut p = Plan::new(Kind::Ribbon);
+        assert!((1..=3).all(|i| p.open(i, Some(i - 1), ROOM, &least)) && !p.open(9, None, ROOM, &|_| (2500, 100)));
     }
     #[test]
     fn from_one_way_to_another() {
