@@ -194,8 +194,10 @@ a path.
 - **The beads are painted by the processor** (`base/beads.rs`), a few thousand pixels, into a window with its own transparency. There is no
   picture on the graphics card for each window, and what is clear lets the pointer through: so the title bar around the beads is still
   that of the program.
-- **Who paints the buttons**, as browsers do, is asked where these are, as Windows asks when the pointer moves (`WM_NCHITTEST`), and the
-  beads are laid over them on a patch in the colour of one pixel beside them.
+- **Who paints the buttons itself**, as browsers do, keeps them. Beads can be laid over those, and it was tried: but Windows shows its own
+  last picture of a window while that closes or goes down, and then the old buttons are back.
+- **Nothing is done to a window before it is seen**, and its style is read again right before it is written: all of it is written at once,
+  and what the program has changed in between would be undone, even that it is seen at all.
 - **Windows' own three corners** are all there are. Others would need code inside the compositor, which Suave does not do.
 
 ## Settings

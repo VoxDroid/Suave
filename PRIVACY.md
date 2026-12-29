@@ -40,9 +40,8 @@ following is written to a file or sent anywhere, except where it says so.
 - **Keys.** To answer the Windows key and its other shortcuts, Suave hears the
   keyboard before other programs do. It looks for its own shortcuts and passes
   everything else on.
-- **Windows.** With beads also where apps paint their own buttons, Suave reads
-  the colour of one pixel of the app's title bar, beside its buttons, to paint the
-  beads on the same colour. It keeps that one colour while the window is open.
+- **The place of bar and dock.** While a new version takes over, it shows a copy of
+  that part of the screen for a few seconds and forgets it.
 - **Sound.** While music plays and the bars are shown, Suave listens to what your
   computer plays, not to the microphone, turns it into the height of a few bars
   and forgets it.

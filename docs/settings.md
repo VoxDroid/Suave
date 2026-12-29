@@ -110,14 +110,16 @@ turn it off, and when Suave ends, is removed or falls over.
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
-| Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
-| Also where apps paint their own | `beads-over-painted` | Browsers, the settings of Windows, VS Code and many others paint their own buttons, and say where these are when Windows asks. There the beads are laid over them, in the colour of the bar beside them | on, off | off |
+| Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. A small window that can only be closed has one. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
 | Title bars | `title-bars` | As Suave: of frosted glass while Suave is of glass, or in its colour while it is solid. File Explorer only has the glass, and browsers keep their own | Windows, As Suave | Windows |
 | Corners | `window-corners` | How round the corners of windows with a title bar are. Windows offers these three and no others | Windows, Small, Square | Windows |
 | Line in Suave's colour | `window-line` | A thin line around windows with a title bar, lit on the one in front | on, off | off |
 
-What stays as it was: programs that paint their own buttons and do not say where, such as Windows Terminal, and programs that run as
-administrator. Dialogs and windows that cannot be maximised keep their buttons, too.
+What keeps its buttons: programs that paint their own, as browsers, Windows Terminal, the settings of Windows and many new apps do, dialogs,
+and programs that run as administrator. Their corners and their line change all the same, except for those that run as administrator.
+
+Some of the programs that paint their own can be told to use the title bar of Windows instead, and get beads then: VS Code with
+`"window.titleBarStyle": "native"` in its settings, for example.
 
 What goes with the buttons: where Windows paints them, it also paints the icon at the left and the menu that a right click on the title bar or
 <kbd>Alt</kbd>+<kbd>Space</kbd> brings, and with beads these are gone. Resting on the middle bead shows no snap layouts, but
