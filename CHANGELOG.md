@@ -9,6 +9,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Power**: a click on the battery opens a page with how full it is, how long that lasts, how many watts go in or out, how worn each battery
   is, the batteries of Bluetooth devices, and the power modes of Windows, on mains power and on battery
 - **Quick settings say what each button is**, and have new ones: do not disturb, resources, power, and the way to the night light of Windows
+- **The root of a drive opens from the menu of a pinned app** (`D:\` reached the app as `D:"`)
 - **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
 
 ## 0.5.1
