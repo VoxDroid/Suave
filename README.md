@@ -131,7 +131,7 @@ taskbar, that is its only key, and the others do what they always did. All of th
 Measured on one computer: a Ryzen 5 5600G with a GeForce RTX 5060 Ti and one screen of 1920 × 1080. Yours will differ.
 [How it stays light](docs/performance.md) says what was measured, with which version, and what the numbers do not say.
 
-## Your taskbar always comes back
+## Your taskbar comes back when you remove Suave
 
 - What it was like is **written down before** it is hidden.
 - A second, tiny copy of Suave only **watches**, and the two start each other again, whoever ends one of them. If Suave keeps falling, it
