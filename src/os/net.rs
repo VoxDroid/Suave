@@ -627,6 +627,14 @@ fn run(commands: Receiver<Cmd>, post: Post<Net>) {
 mod tests {
     use super::*;
 
+    /// Once for the whole run: test threads come and go, and Windows lets go of COM with the last of them.
+    fn com() {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(|| {
+            unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.expect("COM");
+        });
+    }
+
     fn seen(name: &str, signal: u32, secure: bool, connected: bool, profile: &str) -> Seen {
         Seen { ssid: name.as_bytes().to_vec(), signal, secure, connected, profile: profile.into(), ..Default::default() }
     }
@@ -664,10 +672,165 @@ mod tests {
         assert_eq!((g[0].connected, g[0].battery), (true, Some(80)));
         assert_eq!(g[2].battery, None);
     }
+    fn heard() -> Arc<Heard> {
+        Arc::new(Heard { nudge: Nudge::new(|| {}), switched: AtomicBool::new(false), outcomes: Mutex::default(), gadgets: Mutex::default() })
+    }
+    #[test]
+    fn a_network_without_a_name_is_left_out_and_a_signal_is_never_more_than_full() {
+        let n = networks(&[seen("\0\0\0", 90, false, false, ""), seen("loud", u32::MAX, false, false, ""), seen("b", 5, false, false, ""), seen("a", 5, false, false, "")]);
+        assert_eq!(n.iter().map(|n| (n.name.as_str(), n.signal)).collect::<Vec<_>>(), [("loud", 1.0), ("a", 0.05), ("b", 0.05)]);
+        // Whatever bytes a stranger calls their network.
+        let odd = Seen { ssid: vec![0xFF, b'x'], ..Default::default() };
+        assert_eq!(networks(std::slice::from_ref(&odd))[0].name, "\u{FFFD}x");
+        assert_eq!(way_in(std::slice::from_ref(&odd), "\u{FFFD}x").map(|s| s.ssid.clone()), Some(vec![0xFF, b'x']));
+    }
+    /// What the service hands to the callback, made by hand: the length of a name is not believed beyond the room for it.
+    #[test]
+    fn only_the_end_of_a_join_is_noted() {
+        let heard = heard();
+        let tell = |source: WLAN_NOTIFICATION_SOURCES, code: i32, data: Option<&mut WLAN_CONNECTION_NOTIFICATION_DATA>, size: usize| {
+            let mut n = L2_NOTIFICATION_DATA { NotificationSource: source, NotificationCode: code as u32, dwDataSize: size as u32, ..Default::default() };
+            n.pData = data.map_or(std::ptr::null_mut(), |d| d as *mut _ as *mut c_void);
+            unsafe { notified(&mut n, Arc::as_ptr(&heard) as *mut c_void) };
+            std::mem::take(&mut *lock(&heard.outcomes))
+        };
+        let mut c = WLAN_CONNECTION_NOTIFICATION_DATA { wlanReasonCode: 7, ..Default::default() };
+        c.dot11Ssid = DOT11_SSID { uSSIDLength: 4, ..Default::default() };
+        c.dot11Ssid.ucSSID[..4].copy_from_slice(b"home");
+        let (acm, done, all) = (WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_connection_complete.0, size_of::<WLAN_CONNECTION_NOTIFICATION_DATA>());
+        assert_eq!(tell(acm, done, Some(&mut c), all), [("home".to_string(), 7)]);
+        assert_eq!(tell(acm, done, Some(&mut c), 8), [], "too short to hold it");
+        assert_eq!(tell(acm, done, None, all), []);
+        assert_eq!(tell(acm, done + 1, Some(&mut c), all), []);
+        assert_eq!(tell(WLAN_NOTIFICATION_SOURCES(acm.0 + 1), done, Some(&mut c), all), []);
+        c.dot11Ssid.uSSIDLength = u32::MAX;
+        assert_eq!(ssid(&c.dot11Ssid).len(), 32);
+        assert_eq!(tell(acm, done, Some(&mut c), all)[0].0.len(), 32);
+        // Nothing at all.
+        unsafe { notified(std::ptr::null_mut(), std::ptr::null_mut()) };
+    }
+    #[test]
+    fn the_answer_for_gadgets_is_delivered_however_the_questions_end() {
+        let heard = heard();
+        let bag =
+            |number, answered| Bag { heard: heard.clone(), number, parts: vec![Part { thing: Some(1), name: "Buds".into(), connected: true }], charge: vec![(1, 250)], answered };
+        drop(bag(1, false));
+        assert_eq!(lock(&heard.gadgets).take(), Some((1, None)));
+        drop(bag(2, true));
+        assert_eq!(lock(&heard.gadgets).take(), Some((2, Some(vec![Gadget { name: "Buds".into(), connected: true, battery: Some(100) }]))));
+    }
+    #[test]
+    fn a_property_is_taken_only_as_what_it_is() {
+        use windows::Foundation::PropertyValue;
+        com();
+        let map: windows_collections::IMap<HSTRING, IInspectable> = windows::Foundation::Collections::PropertySet::new().and_then(|s| s.cast()).expect("a map");
+        for (name, v) in [(CHARGE, PropertyValue::CreateUInt8(55)), (CONNECTED, PropertyValue::CreateBoolean(true))] {
+            map.Insert(&HSTRING::from(name), &v.expect("value")).expect("kept");
+        }
+        let view = map.GetView().expect("view");
+        assert_eq!(property::<u8>(&view, CHARGE), Some(55));
+        assert_eq!(property::<bool>(&view, CONNECTED), Some(true));
+        assert_eq!(property::<GUID>(&view, CHARGE), None);
+        assert_eq!(property::<u8>(&view, THING), None);
+    }
+    /// A hub that only listens, with what it posts.
+    fn hub() -> (Hub, Arc<Mutex<Vec<Net>>>) {
+        com();
+        let posts = Arc::new(Mutex::new(vec![]));
+        let to = posts.clone();
+        (Hub::new(Arc::new(move |n| lock(&to).push(n)), Nudge::new(|| {})), posts)
+    }
+    #[test]
+    fn a_join_ends_with_what_windows_says_of_it() {
+        let (mut h, posts) = hub();
+        let say = |h: &mut Hub, name: &str, reason| {
+            lock(&h.heard.outcomes).push((name.to_string(), reason));
+            h.refresh();
+            (h.joining.as_ref().map(|j| j.0.clone()), h.now.failed.clone())
+        };
+        h.joining = Some(("home".into(), Instant::now()));
+        let waiting = (Some("home".to_string()), None);
+        assert_eq!(say(&mut h, "other", 5), waiting);
+        assert_eq!(say(&mut h, "home", 5), (None, Some("home".into())));
+        assert_eq!(say(&mut h, "other", 0), (None, Some("home".into())));
+        assert_eq!(say(&mut h, "home", 9), (None, Some("home".into())));
+        // Joined after all, later and by itself.
+        assert_eq!(say(&mut h, "home", 0), (None, None));
+        h.joining = Some(("home".into(), Instant::now()));
+        assert_eq!(say(&mut h, "home", 0), (None, None));
+        // Never a word: after a while it has failed. A computer that has only just started cannot look that far back.
+        if let Some(long_ago) = Instant::now().checked_sub(PATIENCE + Duration::from_secs(1)) {
+            h.joining = Some(("far".into(), long_ago));
+            h.refresh();
+            assert_eq!((h.joining.is_none(), h.now.failed.clone()), (true, Some("far".into())));
+        }
+        // The same again is not told again.
+        let told = lock(&posts).len();
+        h.refresh();
+        h.refresh();
+        assert!(lock(&posts).len() <= told + 1);
+        assert_eq!(lock(&posts).last(), Some(&h.now));
+    }
+    #[test]
+    fn only_the_answer_to_the_last_question_for_gadgets_counts() {
+        let (mut h, _) = hub();
+        let buds = vec![Gadget { name: "Buds".into(), ..Default::default() }];
+        let answer = |h: &mut Hub, number, found| {
+            *lock(&h.heard.gadgets) = Some((number, found));
+            h.refresh();
+        };
+        (h.asked, h.awaited) = (3, Some(Instant::now()));
+        answer(&mut h, 2, Some(buds.clone()));
+        assert!(h.now.gadgets.is_empty() && h.awaited.is_some());
+        answer(&mut h, 3, Some(buds.clone()));
+        assert!(h.now.gadgets == buds && h.awaited.is_none());
+        // A question that broke off keeps what is known.
+        answer(&mut h, 3, None);
+        assert_eq!(h.now.gadgets, buds);
+        // Without Bluetooth there is nothing, and nothing late brings it back.
+        h.gadgets();
+        assert!(h.now.gadgets.is_empty());
+        answer(&mut h, 3, Some(buds));
+        assert!(h.now.gadgets.is_empty());
+    }
+    /// The name is nobody's, so nothing is joined.
+    #[test]
+    fn a_network_that_is_not_there_cannot_be_joined() {
+        let (mut h, _) = hub();
+        let name = format!("Suave.Test.none.{}", std::process::id());
+        h.joining = Some(("home".into(), Instant::now()));
+        h.apply(Cmd::Join(name.clone()));
+        assert!(h.joining.is_none());
+        assert_eq!(h.now.failed.as_ref(), Some(&name));
+        // The line to the service is let go of again.
+        h.refresh();
+        assert!(h.wlan.is_none());
+        assert_eq!(h.now.failed, Some(name));
+    }
+    /// Reads only.
+    #[test]
+    fn the_state_is_told_at_the_start_and_a_dropped_sender_ends_it() {
+        let (told, heard) = channel();
+        let kept = Arc::new(());
+        let held = kept.clone();
+        let tx = start(Arc::new(move |n: Net| {
+            let _ = &held;
+            let _ = told.send(n);
+        }));
+        let first = heard.recv_timeout(Duration::from_secs(20)).expect("told");
+        assert!(first.bars <= 4);
+        tx.send(Cmd::Look).expect("running");
+        drop(tx);
+        let begun = Instant::now();
+        while Arc::strong_count(&kept) > 1 && begun.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(Arc::strong_count(&kept), 1);
+    }
     /// Reads the connection, the radios and the devices; joins, leaves and switches nothing.
     #[test]
     fn the_network_of_this_computer_can_be_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let posts = Arc::new(Mutex::new(vec![]));
         let to = posts.clone();
         let mut h = Hub::new(Arc::new(move |n| lock(&to).push(n)), Nudge::new(|| {}));
@@ -684,7 +847,7 @@ mod tests {
     }
     #[test]
     fn the_questions_for_gadgets_are_understood_by_windows() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let heard = Arc::new(Heard { nudge: Nudge::new(|| {}), switched: AtomicBool::new(false), outcomes: Mutex::default(), gadgets: Mutex::default() });
         ask_gadgets(Bag { heard: heard.clone(), number: 7, parts: vec![], charge: vec![], answered: false });
         for _ in 0..200 {
