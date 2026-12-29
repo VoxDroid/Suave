@@ -126,6 +126,10 @@ fn same(a: &Path, b: &Path) -> bool {
 pub fn installed() -> bool {
     std::env::current_exe().is_ok_and(|e| same(&e, &place()))
 }
+/// Is somebody installing or removing it just now?
+pub fn at_work() -> bool {
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, TURN) }.is_ok_and(|h| unsafe { CloseHandle(h) }.is_ok())
+}
 /// End the installed copy and its guard, to give Windows back what is its own.
 pub fn stop_installed() {
     let _ = stop(&place());

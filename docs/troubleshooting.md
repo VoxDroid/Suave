@@ -67,8 +67,9 @@ After a power cut or a crash of the whole computer, the taskbar may still be set
 - **It is there but stuck.** Start it anew: `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --restart`, or end the larger of the two `Suave`
   processes in the Task Manager.
 - **It says that it has fallen several times.** After three falls within ten minutes it leaves out glass, tiles, the beads and the other
-  screens, until it starts anew. Your settings are kept. After six it asks whether to remove it, and goes on trying either way. Please
-  [report it](#a-report).
+  screens, until it starts anew. Your settings are kept. To leave one of
+  these off for good, turn it on and off again meanwhile. After six falls it asks whether to remove Suave, and goes on trying unless you say
+  yes. Please [report it](#a-report).
 - **It should end.** While it is installed it stays. [Remove it](install.md#remove) with `--keep`, and your settings wait for you.
 
 ## The dock does not show

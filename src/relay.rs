@@ -496,7 +496,8 @@ pub fn helper(args: &[String], there: impl Fn() -> bool) {
         false
     };
     // The one that is installed is started once more. Only where there is none that starts does Windows get back what is its own.
-    if comes() || crate::setup::start_installed() && comes() {
+    // Unless somebody is at it again, who sees to all of this.
+    if comes() || crate::setup::at_work() || crate::setup::start_installed() && comes() {
         return;
     }
     crate::setup::stop_installed();

@@ -5,7 +5,7 @@
 //! way to make Explorer give their room to other windows. The windows are hidden, so that nothing is left at the edge. And they are made
 //! fully transparent, because Explorer slides them out for half a second first, and shows them again whenever it sees a reason.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{mpsc, Mutex, PoisonError};
 use std::thread::{sleep, JoinHandle};
 use std::time::{Duration, Instant};
@@ -475,9 +475,9 @@ fn farewell(exe: &Path) -> HSTRING {
 /// Tell the guard of the program in this file to go.
 pub(crate) fn dismiss(exe: &Path) {
     unsafe {
-        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &farewell(exe)) {
-            let e = Owned::new(e);
-            let _ = SetEvent(*e);
+        // Never closed, and made if there is none: a guard that is only just being started would find a new one otherwise, which says nothing.
+        if let Ok(e) = CreateEventW(None, true, true, &farewell(exe)) {
+            let _ = SetEvent(e);
         }
     }
 }
@@ -503,23 +503,28 @@ pub const CAREFUL: &str = "--careful";
 /// It has fallen by itself, and was not ended by somebody.
 pub const FELL: &str = "--fell";
 
-/// Start this program, belonging to nobody.
+/// Start this program, belonging to nobody. The one in between gives us its own hold on the new one: found by its number, it could have
+/// ended already, and nobody could say with what.
 fn start_apart(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
-    let between = start(exe, &format!("{APART} {args}"))?;
-    let mut pid = 0;
+    let between = start(exe, &format!("{APART} {} {args}", std::process::id()))?;
+    let mut new = 0;
     unsafe {
-        if WaitForSingleObject(*between, 10_000) != WAIT_OBJECT_0 || GetExitCodeProcess(*between, &mut pid).is_err() || pid == 0 {
-            return None;
-        }
-        let rights = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE;
-        OpenProcess(rights, false, pid).ok().map(|h| Owned::new(h))
+        let done = WaitForSingleObject(*between, 10_000) == WAIT_OBJECT_0 && GetExitCodeProcess(*between, &mut new).is_ok();
+        (done && new != 0).then(|| Owned::new(HANDLE(new as usize as _)))
     }
 }
-/// What the copy in between does. Says with what to end.
+/// What the copy in between does. Says with what to end: the hold on the new one, as whoever asked for it has it. These numbers are small.
 pub fn apart(args: &[String]) -> i32 {
-    let Ok(exe) = std::env::current_exe() else { return 0 };
+    let (Ok(exe), Some((who, args))) = (std::env::current_exe(), args.split_first()) else { return 0 };
     let line = args.iter().map(|a| if a.starts_with("--") { a.clone() } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ");
-    start(&exe, &line).map_or(0, |h| unsafe { GetProcessId(*h) } as i32)
+    let mut theirs = HANDLE::default();
+    unsafe {
+        let Some(who) = who.parse().ok().and_then(|p| OpenProcess(PROCESS_DUP_HANDLE, false, p).ok()) else { return 0 };
+        let who = Owned::new(who);
+        let Some(new) = start(&exe, &line) else { return 0 };
+        let _ = DuplicateHandle(GetCurrentProcess(), *new, *who, &mut theirs, 0, false, DUPLICATE_SAME_ACCESS);
+    }
+    theirs.0 as usize as i32
 }
 /// Held by the guard for as long as it lives. When that is let go, by whatever end it has come to, somebody else gets it, and knows.
 fn guarded(exe: &Path) -> Option<Owned<HANDLE>> {
@@ -543,9 +548,23 @@ pub fn watch_over() {
     let bye = bye.0 as isize;
     let _ = std::thread::Builder::new().name("guard".into()).stack_size(128 << 10).spawn(move || keep_guard(&exe, HANDLE(bye as _)));
 }
+/// Held while a guard is being started, until it has what tells it of our goodbye.
+static STARTING: Mutex<()> = Mutex::new(());
+static GUARDED: AtomicBool = AtomicBool::new(false);
+/// We could not start and are about to end. Not before there is somebody who tries again.
+pub fn wait_for_guard() {
+    let watched = std::env::args().any(|a| a == WATCHED);
+    let _ = watched
+        || (0..100).any(|_| {
+            GUARDED.load(Relaxed) || {
+                sleep(Duration::from_millis(50));
+                false
+            }
+        });
+}
 fn keep_guard(exe: &Path, bye: HANDLE) {
     let Some(post) = guarded(exe) else { return };
-    let ours = |a: &String| ![WATCHED, CAREFUL, FELL].contains(&a.as_str());
+    let ours = |a: &String| ![WATCHED, CAREFUL, FELL, "--restart"].contains(&a.as_str());
     let args: String = std::env::args().skip(1).filter(ours).map(|a| format!(" \"{a}\"")).collect();
     let mut missed = 0;
     loop {
@@ -558,6 +577,10 @@ fn keep_guard(exe: &Path, bye: HANDLE) {
         if unsafe { WaitForSingleObject(bye, 0) } == WAIT_OBJECT_0 {
             return;
         }
+        let turn = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+        if unsafe { WaitForSingleObject(bye, 0) } == WAIT_OBJECT_0 {
+            return;
+        }
         if let Some(guard) = start_apart(exe, &format!("{GUARD} {}{args}", std::process::id())) {
             // Should we end before it has opened its eyes, these two are still there to be found.
             for handle in [bye, unsafe { GetCurrentProcess() }] {
@@ -565,23 +588,27 @@ fn keep_guard(exe: &Path, bye: HANDLE) {
                 let _ = unsafe { DuplicateHandle(GetCurrentProcess(), handle, *guard, &mut theirs, 0, false, DUPLICATE_SAME_ACCESS) };
             }
         }
-        // Until it has it. One that cannot be started is tried again, and not all the time.
+        drop(turn);
+        // Until it has it, or had it and was ended again already. One that cannot be started is tried again, and not all the time.
         let there = (0..100).any(|_| {
             sleep(Duration::from_millis(30));
-            let free = got(unsafe { WaitForSingleObject(*post, 0) }, 0);
-            if free {
-                let _ = unsafe { ReleaseMutex(*post) };
+            let post = (*post, unsafe { WaitForSingleObject(*post, 0) });
+            if got(post.1, 0) {
+                let _ = unsafe { ReleaseMutex(post.0) };
             }
-            !free
+            post.1 != WAIT_OBJECT_0
         });
+        GUARDED.fetch_or(there, Relaxed);
         missed = if there { 0 } else { missed + 1 };
         if missed > 0 {
-            sleep(Duration::from_secs(10 * missed.min(30)));
+            // Woken by a goodbye, which is seen above.
+            unsafe { WaitForSingleObject(bye, 10_000 * missed.min(30)) };
         }
     }
 }
 /// We mean to end; the guard goes too, and does nothing. Without a guard of ours nothing happens: another copy may have one.
 pub fn goodbye() {
+    let _turn = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
     let bye = HANDLE(BYE.load(Relaxed) as _);
     if !bye.is_invalid() {
         let _ = unsafe { SetEvent(bye) };
@@ -629,16 +656,20 @@ struct Next {
     ask: bool,
 }
 /// It has ended with this. `falls`: when it fell before, in milliseconds.
-fn next(code: u32, falls: &mut Vec<u64>, now: u64) -> Next {
+fn next(code: u32, falls: &mut Vec<u64>, ends: &mut Vec<u64>, now: u64) -> Next {
     // By the Task Manager, by "taskkill" and by PowerShell: that says nothing about how it is. Nor does being asked to begin anew.
     const ENDED: [u32; 6] = [1, u32::MAX, 0xC000_013A, AGAIN as u32, OVER as u32, ENDED_BY_WINDOWS];
-    falls.retain(|t| now.saturating_sub(*t) < 600_000);
+    // Asked to begin anew, it gets every chance again.
+    falls.retain(|t| now.saturating_sub(*t) < 600_000 && code != AGAIN as u32);
+    ends.retain(|t| now.saturating_sub(*t) < 10_000);
+    ends.push(now);
     if !ENDED.contains(&code) {
         falls.push(now);
     }
     let n = if ENDED.contains(&code) { 0 } else { falls.len() };
-    let after = Duration::from_secs([0, 0, 0, 1, 2, 5, 10, 30][n.min(7)]);
-    Next { after, careful: falls.len() >= 3 && code != AGAIN as u32, fell: n > 0, ask: n == 6 }
+    // Nobody ends it by hand this often: something does, and whoever uses the computer still wants it to do something else.
+    let after = Duration::from_secs([0, 0, 0, 1, 2, 5, 10, 30][n.min(7)].max(if ends.len() > 20 { 2 } else { 0 }));
+    Next { after, careful: falls.len() >= 3, fell: n > 0, ask: n == 6 }
 }
 /// Whom to watch, and with what to start it again. `GUARD` itself may be there or not.
 fn orders(args: &[String]) -> Option<(u32, String)> {
@@ -658,7 +689,7 @@ pub fn guard(args: &[String]) {
     let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Owned::new(h)) };
     // What it took to start is not needed for sleeping.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
-    let (mut falls, mut asked) = (vec![], false);
+    let (mut falls, mut ends, mut asked) = (vec![], vec![], false);
     loop {
         // One that is gone before we could look has fallen.
         let mut code = u32::MAX - 1;
@@ -699,7 +730,7 @@ pub fn guard(args: &[String]) {
             }
             code = OVER as u32;
         }
-        let next = next(code, &mut falls, unsafe { GetTickCount64() });
+        let next = next(code, &mut falls, &mut ends, unsafe { GetTickCount64() });
         if next.careful && !stands() {
             give_up();
             break;
@@ -778,6 +809,7 @@ mod tests {
     #[test]
     fn whoever_ends_it_gets_it_back_at_once_and_one_that_falls_comes_back_with_care() {
         const FELL: u32 = 0xC000_0409;
+        let next = |code, f: &mut Vec<u64>, now| next(code, f, &mut vec![], now);
         let soon = |careful, fell| Next { after: Duration::ZERO, careful, fell, ask: false };
         // The Task Manager, as often as somebody likes.
         let mut f = vec![];
@@ -796,6 +828,11 @@ mod tests {
         assert_eq!(next(FELL, &mut f, 700_000), soon(false, true));
         // One that could not start at all is one that fell.
         assert_eq!(next(FAILED as u32, &mut vec![699_000, 699_500], 700_000).after, Duration::from_secs(1));
+        // Something that ends it all the time does not keep the processor busy with it.
+        let (mut f, mut e) = (vec![], vec![]);
+        let all: Vec<u64> = (0..40).map(|k| super::next(1, &mut f, &mut e, k * 100).after.as_secs()).collect();
+        assert_eq!((all[19], all[20], all[39]), (0, 2, 2));
+        assert_eq!(super::next(1, &mut f, &mut e, 20_000).after, Duration::ZERO);
     }
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_owned).collect()

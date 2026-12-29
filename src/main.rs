@@ -111,6 +111,9 @@ fn main() {
                 let why = if setup::too_old() { "\n\nSuave needs Windows 11." } else { "" };
                 unsafe { MessageBoxW(None, &HSTRING::from(format!("{e}{why}")), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND) };
             }
+            if setup::installed() {
+                taskbar::wait_for_guard();
+            }
             std::process::exit(taskbar::FAILED);
         }
     };

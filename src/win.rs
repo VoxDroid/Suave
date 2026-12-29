@@ -493,7 +493,7 @@ pub fn restart_other(ears: isize) -> bool {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return false };
         let p = Owned::new(p);
         let _ = PostMessageW(Some(hwnd(ears)), RESTART, WPARAM(0), LPARAM(0));
-        if WaitForSingleObject(*p, 4000) != WAIT_OBJECT_0 && TerminateProcess(*p, 1).is_err() {
+        if WaitForSingleObject(*p, 4000) != WAIT_OBJECT_0 && TerminateProcess(*p, taskbar::AGAIN as u32).is_err() {
             return false;
         }
     }
