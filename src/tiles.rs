@@ -370,16 +370,20 @@ impl Hall {
         self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
         put(hwnd(i), to)
     }
+    /// Those that stand where they were sent, or are to go elsewhere by now, begin anew the next time.
+    fn arrived(&mut self, k: Hearth, room: Room) {
+        for (i, p) in self.places(k, room) {
+            if self.asked.get(&i).is_some_and(|a| a.to != p || seen(hwnd(i)) == p) {
+                self.asked.remove(&i);
+            }
+        }
+    }
     /// Is it still on its way to this place, or has it been asked often enough?
     fn told_already(&self, i: Id, to: Place) -> bool {
         self.asked.get(&i).is_some_and(|a| a.to == to && (a.times >= ASKED || a.last.elapsed() < Duration::from_millis(AFTER as u64 - 20)))
     }
     fn settle(&mut self, k: Hearth, f: &Floor) {
-        for (i, p) in self.places(k, f.room) {
-            if self.asked.get(&i).is_some_and(|a| a.to != p || seen(hwnd(i)) == p) {
-                self.asked.remove(&i);
-            }
-        }
+        self.arrived(k, f.room);
         let astray = self.astray(k, f.room);
         if !astray.is_empty() {
             self.check_soon();
@@ -545,6 +549,7 @@ impl Hall {
         self.publish();
     }
     fn check_on(&mut self, k: Hearth, f: &Floor) {
+        self.arrived(k, f.room);
         let mut larger = vec![];
         for (i, p, is) in self.astray(k, f.room) {
             let times = self.asked.get(&i).filter(|a| a.to == p).map_or(0, |a| a.times);
@@ -594,6 +599,9 @@ impl Hall {
             EVENT_SYSTEM_MOVESIZESTART => self.held = Some((i, seen(h))),
             EVENT_SYSTEM_MOVESIZEEND => {
                 let from = self.held.take().filter(|f| f.0 == i).map(|f| f.1);
+                // Whatever it has refused before, this was somebody's hand.
+                self.asked.remove(&i);
+                self.took.remove(&i);
                 self.dropped(h, from);
             }
             EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => self.crowd = Instant::now() + Duration::from_millis(CROWD as u64),
