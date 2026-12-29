@@ -47,8 +47,9 @@ struct Places {
     home: Option<PathBuf>,
     /// The key for programs that start at sign-in.
     run: String,
-    /// The task that does it better.
+    /// The task that does it better, and how it is taken away again.
     task: Option<String>,
+    untask: fn(&Places) -> Result<(), String>,
     /// The classes of the user, where the line in Explorer's menu goes, and whether it is wanted.
     classes: String,
     menu: bool,
@@ -71,6 +72,7 @@ impl Places {
             home: std::env::var_os("SUAVE_HOME").is_none().then(os::home),
             run: RUN.into(),
             task: Some(NAME.into()),
+            untask: not_at_sign_in,
             classes: verbs::CLASSES.into(),
             menu: Prefs::load().explorer,
             relay,
@@ -102,6 +104,9 @@ fn give_back() -> Result<(), String> {
     }
     if dressed && !os::dress::sweep(false, Duration::ZERO) {
         return Err("A window that fills the screen or does not answer still has no buttons. Please leave the full screen or close it, and then repeat this.".into());
+    }
+    if os::place::left() {
+        return Err("A window that fills the screen still stands where tiling put it. Please leave the full screen, and then repeat this.".into());
     }
     Ok(())
 }
@@ -292,7 +297,7 @@ fn go_back(p: &Places, was_there: bool, why: String) -> String {
             (p.restore)().err().unwrap_or_else(|| "The Suave that was here before does not start now either, so the taskbar of Windows is back.".into())
         );
     }
-    let left = [not_at_sign_in(p).err(), (p.restore)().err()];
+    let left = [(p.untask)(p).err(), (p.restore)().err()];
     tidy(p, false);
     let left: Vec<String> = left.into_iter().flatten().collect();
     if left.is_empty() {
@@ -318,7 +323,7 @@ fn uninstall_from(p: &Places, keep: bool) -> Result<(), String> {
     say("  Giving the taskbar and the Start menu of Windows back ...");
     let back = (p.restore)();
     // Whatever else goes wrong, it does not come again by itself.
-    let task = not_at_sign_in(p);
+    let task = (p.untask)(p);
     verbs::remove(&p.classes);
     // The program and what it has written down are needed to repeat this.
     back?;
@@ -373,7 +378,17 @@ fn not_at_sign_in(p: &Places) -> Result<(), String> {
         say("  The Task Scheduler of Windows does not run, so there is nothing to remove from it.");
         return Ok(());
     };
-    match unsafe { folder.DeleteTask(&BSTR::from(name), 0) } {
+    // The name is one for the whole computer: the task may be that of another user of it.
+    let text = unsafe { folder.GetTask(&BSTR::from(name)).and_then(|t| t.Xml()) }.ok().map(|x| x.to_string());
+    remove_task(name, text.as_deref(), &p.exe, || unsafe { folder.DeleteTask(&BSTR::from(name), 0) })
+}
+/// Only a task that can be read and starts our own file is taken away. Of any other nothing is said: it is not for us to remove, nor for
+/// the person to be told to.
+fn remove_task(name: &str, text: Option<&str>, exe: &Path, delete: impl FnOnce() -> windows::core::Result<()>) -> Result<(), String> {
+    if !text.is_some_and(|t| starts(t, exe)) {
+        return Ok(());
+    }
+    match delete() {
         Err(e) if e.code() == E_ACCESSDENIED => {
             Err(format!("The task \"{name}\" was made by an administrator, and only one can remove it: open PowerShell as administrator and enter  schtasks /delete /tn {name} /f"))
         }
@@ -421,11 +436,11 @@ fn make_task(folder: &ITaskFolder, name: &str, exe: &Path) -> windows::core::Res
 }
 /// Does a task that we may not change do the same already? A second way to start would start a second Suave.
 fn is_there(folder: &ITaskFolder, name: &str, exe: &Path) -> bool {
-    unsafe {
-        folder
-            .GetTask(&BSTR::from(name))
-            .is_ok_and(|t| t.Enabled().is_ok_and(|on| on.as_bool()) && t.Xml().is_ok_and(|x| x.to_string().to_lowercase().contains(&command(exe).to_lowercase())))
-    }
+    unsafe { folder.GetTask(&BSTR::from(name)).is_ok_and(|t| t.Enabled().is_ok_and(|on| on.as_bool()) && t.Xml().is_ok_and(|x| starts(&x.to_string(), exe))) }
+}
+/// Does the text of a task say that it starts this file?
+fn starts(text: &str, exe: &Path) -> bool {
+    text.to_lowercase().contains(&command(exe).to_lowercase())
 }
 fn command(exe: &Path) -> String {
     format!("<Command>{}</Command>", exe.display().to_string().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
@@ -655,6 +670,7 @@ mod tests {
                 home: Some(folder.join("home")),
                 run: key.clone(),
                 task: None,
+                untask: not_at_sign_in,
                 classes: format!(r"{key}\Classes"),
                 menu: true,
                 relay: || None,
@@ -836,17 +852,30 @@ mod tests {
         assert_eq!(t.there().as_deref(), Some("two"));
         t.clean();
     }
-    /// Asks the real Task Scheduler for a task that cannot be.
     #[test]
     fn a_task_that_stays_does_not_keep_the_rest() {
         let _one = alone();
         let mut t = Trial::new("task-stays");
         install_from(&t.from("one.exe"), &t.places).unwrap();
-        t.places.task = Some(r"no such folder\Suave:?*".into());
-        let e = uninstall_from(&t.places, false);
-        // Where there is no Task Scheduler this is fine as well.
-        assert!(e.is_ok() == tasks().is_err(), "{e:?}");
+        t.places.untask = |p| not_at_sign_in(p).and(Err("the task stays".into()));
+        let e = uninstall_from(&t.places, false).unwrap_err();
+        assert!(e.contains("the task stays"), "{e}");
         assert!(!t.places.exe.exists() && !t.from("home").exists() && t.run().is_none());
+    }
+    #[test]
+    fn only_our_own_task_is_taken_away_or_spoken_of() {
+        let exe = Path::new(r"C:\Users\Ann\AppData\Local\Programs\Suave\suave.exe");
+        let ours = task_text("S-1-5-21-1", exe);
+        let theirs = task_text("S-1-5-21-2", Path::new(r"C:\Users\Ben\AppData\Local\Programs\Suave\suave.exe"));
+        let refused = || Err(E_ACCESSDENIED.into());
+        // Another's, or one that cannot be read: it is not touched, and nothing is said.
+        for text in [Some(theirs.as_str()), Some("<Task/>"), None] {
+            assert_eq!(remove_task("Suave", text, exe, || panic!("not ours")), Ok(()));
+        }
+        assert_eq!(remove_task("Suave", Some(&ours), exe, || Ok(())), Ok(()));
+        assert_eq!(remove_task("Suave", Some(&ours.to_uppercase()), exe, || Err(ERROR_FILE_NOT_FOUND.to_hresult().into())), Ok(()));
+        assert!(remove_task("Suave", Some(&ours), exe, refused).is_err_and(|e| e.contains("schtasks /delete /tn Suave /f")));
+        assert!(remove_task("Suave", Some(&ours), exe, || Err(E_FAIL.into())).is_err_and(|e| e.contains("still in the Task Scheduler")));
     }
     #[test]
     fn a_running_program_is_moved_to_where_it_can_be() {
@@ -890,6 +919,8 @@ mod tests {
         let _one = alone();
         let mut trial = Trial::new("task");
         trial.places.task = Some(name.clone());
+        // It is taken away as the task of the file it starts.
+        trial.places.exe = exe.into();
         let p = &trial.places;
         let gone = (not_at_sign_in(p), not_at_sign_in(p));
         println!("{:?}\n{}\nbefore {before:?}\nafter {after:?}", t.elapsed(), xml.unwrap());
