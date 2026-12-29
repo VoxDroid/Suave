@@ -570,7 +570,7 @@ mod tests {
         // The furthest that still counts, and a screen to the left of and above the main one.
         let p = Parts::read("bar -1000000 1000000 16384 1\ndock -3840 -2160 3840 90 and more\n");
         assert_eq!((p.bar, p.dock), (Some((-1_000_000, 1_000_000, 16_384, 1)), Some((-3840, -2160, 3840, 90))));
-        let p = Parts::read(&("edge 0 0 1 1\n".repeat(30) + &"room 0 5\n".repeat(9) + &"room 2 2001\nbar 0 0 1 1\n"));
+        let p = Parts::read(&("edge 0 0 1 1\n".repeat(30) + &"room 0 5\n".repeat(9) + "room 2 2001\nbar 0 0 1 1\n"));
         assert_eq!((p.more.len(), p.room.len(), p.bar), (7, 4, None), "only the first 40 lines are read");
         let p = Parts::read(&("room 0 5\n".repeat(9) + "room 2 2001\nroom 3 0\nbody 999 -5 0\ntext 1 2\nscale 1\nbar 99999999999 0 1 1"));
         assert_eq!(p.room, vec![(Side::ALL[0], 5); 4]);

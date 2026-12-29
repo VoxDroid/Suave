@@ -834,7 +834,8 @@ mod tests {
     fn answer(picture: Option<Vec<u8>>) -> Answer {
         Answer { title: "t".into(), artist: "a".into(), album: String::new(), picture }
     }
-    fn reply(inbox: &Arc<Mutex<Vec<(u64, u32, Answer)>>>, answer: Option<Answer>) -> Reply {
+    type Inbox = Arc<Mutex<Vec<(u64, u32, Answer)>>>;
+    fn reply(inbox: &Inbox, answer: Option<Answer>) -> Reply {
         Reply { inbox: inbox.clone(), nudge: Nudge::new(|| {}), seat: 3, number: 4, answer }
     }
     #[test]
