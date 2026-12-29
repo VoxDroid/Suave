@@ -22,6 +22,7 @@ mod sheet;
 mod shell;
 mod sys;
 mod theme;
+mod tile;
 #[cfg_attr(not(feature = "tour"), path = "notour.rs")]
 mod tour;
 mod view;
