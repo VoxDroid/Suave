@@ -1,5 +1,6 @@
 //! The icons of the notification area, notifications, and the switcher.
 use super::*;
+use crate::desk::peek::fit;
 use crate::os::toast::Toast;
 use crate::shell::quick::*;
 use crate::whole::{NEWS, SWITCH_H};
@@ -201,6 +202,9 @@ impl Shell {
     pub(super) fn draw_switch(&mut self) {
         let p = self.switch_in.x;
         if p < 0.01 {
+            if self.whole.stage.is_some() || self.whole.no_stage {
+                self.glimpses(&[], Rect::default());
+            }
             return;
         }
         let t = self.theme;
@@ -209,7 +213,7 @@ impl Shell {
         self.g.clip(self.pill_box(), 32.0);
         self.grown_over(self.hung_wide(), wide, p);
         self.part(p, 0, (0.0, -6.0));
-        let b = self.over_bar_box(wide, SWITCH_H);
+        let b = self.over_bar_box(wide, self.switch_h());
         let left = b.cx() - cell * all.len() as f32 / 2.0;
         let at_x = self.anim(&Id::Switch(usize::MAX), 0, at as f32 / 100.0, true) * 100.0;
         self.g.fill(rect(left + at_x * cell + 4.0, b.y + 16.0, cell - 8.0, cell - 8.0), cell * 0.27, t.held);
@@ -228,12 +232,43 @@ impl Shell {
             self.g.alpha = a;
             if self.whole.switch.is_some() {
                 let x = left + k as f32 * cell;
-                let tall = if self.bar_at.upright() { rect(x, b.y, cell, b.h) } else { self.strip(x, cell, 0.0, self.bar() + SWITCH_H) };
+                let tall = if self.bar_at.upright() { rect(x, b.y, cell, SWITCH_H) } else { self.strip(x, cell, 0.0, self.bar() + SWITCH_H) };
                 self.spot(&Id::Switch(k), tall);
             }
         }
         let title = all.get(at).map(|w| if self.discreet { self.name(&self.apps.owner(&w.app, &w.exe)) } else { w.title.clone() }).unwrap_or_default();
         self.g.text(&title, rect(b.cx() - wide / 2.0 + 24.0, b.y + 16.0 + cell, wide - 48.0, 28.0), 14.0, 600, t.text, Centre);
+        let mut shots = vec![];
+        if let Some((w, h)) = self.glimpse() {
+            let r = rect(b.cx() - w.min(wide - 40.0) / 2.0, b.y + SWITCH_H - 2.0, w.min(wide - 40.0), h);
+            self.part(p, 3, (0.0, -10.0));
+            let whole = self.g.alpha;
+            for (k, win) in all.iter().enumerate() {
+                // One fades into the next.
+                let seen = self.anim(&Id::Switch(k), 7, (k == at) as u8 as f32, true);
+                if seen < 0.01 {
+                    continue;
+                }
+                self.g.alpha = whole * seen;
+                let app = self.apps.owner(&win.app, &win.exe);
+                if self.discreet || win.minimised {
+                    // Windows has no picture of one that is put away; a tour has none of any.
+                    let plate = fit(r, (1600.0, 900.0));
+                    self.g.fill(plate, 9.0, t.raised);
+                    self.picture(&app, plate.centred(56.0, 56.0));
+                } else {
+                    // Until it is there, and where there is none, its icon stands below it.
+                    self.picture(&app, r.centred(48.0, 48.0));
+                    shots.push((win.id, self.g.screen(r), self.g.alpha));
+                }
+            }
+            self.g.alpha = whole;
+            if self.whole.switch.is_some() {
+                self.spot(&Id::Switch(at), r);
+            }
+        }
+        let within = self.pill_box();
+        self.glimpses(&shots, within);
         self.whole();
         self.g.unclip();
     }

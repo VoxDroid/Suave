@@ -144,7 +144,7 @@ impl Shell {
     /// Is a panel where the dock stands? Then the dock makes way. The sheet wants some air besides.
     pub(super) fn dock_crowded(&self) -> bool {
         let dock = self.dock_span();
-        let choosing = self.whole.seen().map(|s| self.over_bar_box(self.switch_w(s.all.len()).0, SWITCH_H));
+        let choosing = self.whole.seen().map(|s| self.over_bar_box(self.switch_w(s.all.len()).0, self.switch_h()));
         // On the bar's side, whatever comes out of the bar comes out towards the dock.
         if self.stacked() {
             let quiet = self.open.is_none() && choosing.is_none();
@@ -203,7 +203,7 @@ impl Shell {
             v.push(end(NEWS.0, NEWS.1));
         }
         if let Some(s) = self.whole.seen() {
-            v.push(bar.to_edge(screen, self.over_bar_box(self.switch_w(s.all.len()).0, SWITCH_H)));
+            v.push(bar.to_edge(screen, self.over_bar_box(self.switch_w(s.all.len()).0, self.switch_h())));
         }
         if self.open == Some(Panel::Quick) {
             v.push(end(self.page.wide(), self.quick_h()));

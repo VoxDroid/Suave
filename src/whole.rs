@@ -2,7 +2,9 @@
 //! keys that used to belong to Windows.
 use crate::agenda;
 use crate::base::date::Date;
+use crate::base::rect::Rect;
 use crate::beads::Titles;
+use crate::desk::peek::Peek;
 use crate::gfx::Gfx;
 use crate::os::dress::Round;
 use crate::os::keys::{self, Key, Take};
@@ -28,6 +30,10 @@ const TILED: &str = "suave:tiles";
 const GLANCE: Duration = Duration::from_millis(110);
 pub const NEWS: (f32, f32) = (384.0, 92.0);
 pub const SWITCH_H: f32 = 142.0;
+/// The live picture of the chosen window below them: how wide it may be, how high, and the air below.
+const GLIMPSE: (f32, f32, f32) = (440.0, 250.0, 20.0);
+/// On a screen that is less high than this there is no room for it.
+const GLIMPSE_FROM: f32 = 620.0;
 const CELL: f32 = 92.0;
 
 /// The windows that can be switched to, and the one that would be chosen now.
@@ -58,6 +64,9 @@ pub struct Whole {
     pub switch: Option<Switch>,
     /// The window that was clicked there, until Alt is let go, and the one that was in front right after.
     pub clicked: Option<(isize, isize)>,
+    /// The live pictures of the switcher, and that they could not be had this time.
+    pub stage: Option<Peek>,
+    pub no_stage: bool,
 }
 impl Whole {
     /// When something here has to happen by itself.
@@ -197,7 +206,47 @@ impl Shell {
     /// How wide the switcher is, and one place in it.
     pub fn switch_w(&self, n: usize) -> (f32, f32) {
         let cell = ((self.g.w - 160.0) / n.max(1) as f32).min(CELL);
-        ((cell * n as f32 + 40.0).max(260.0), cell)
+        let least = if self.glimpse().is_some() { GLIMPSE.0 + 40.0 } else { 260.0 };
+        ((cell * n as f32 + 40.0).max(least.min(self.g.w - 80.0)), cell)
+    }
+    /// How large the picture of the chosen window may be, where there is room for one.
+    pub fn glimpse(&self) -> Option<(f32, f32)> {
+        let high = if self.bar_at.upright() { self.g.h - 160.0 } else { self.g.h };
+        (high >= GLIMPSE_FROM && self.g.w >= 700.0).then(|| (GLIMPSE.0, (high * 0.28).min(GLIMPSE.1).round()))
+    }
+    /// How deep the switcher is with it.
+    pub fn switch_h(&self) -> f32 {
+        SWITCH_H + self.glimpse().map_or(0.0, |g| g.1 + GLIMPSE.2)
+    }
+    /// The live pictures: made when the switcher is seen, and gone with it. `shots`: window, box on the screen, and how visible.
+    pub fn glimpses(&mut self, shots: &[(isize, Rect, f32)], within: Rect) {
+        if self.discreet {
+            return;
+        }
+        if shots.is_empty() && self.whole.switch.is_none() {
+            (self.whole.stage, self.whole.no_stage) = (None, false);
+            return;
+        }
+        if self.whole.stage.is_none() && !std::mem::replace(&mut self.whole.no_stage, true) {
+            self.whole.stage = Peek::new(self.stage, self.monitor.scale, self.g.device()).ok().inspect(|s| s.show(self.input));
+        }
+        // Those beside the chosen one are made ready, for one of them comes next.
+        let near = self.whole.switch.as_ref().map_or(vec![], |s| {
+            let n = s.all.len();
+            [s.at, (s.at + 1) % n.max(1), (s.at + n.max(1) - 1) % n.max(1)].iter().filter_map(|i| s.all.get(*i)).filter(|w| !w.minimised).map(|w| w.id).collect()
+        });
+        let Some(stage) = &mut self.whole.stage else { return };
+        let mut all: Vec<isize> = shots.iter().map(|s| s.0).chain(near).collect();
+        all.sort_unstable();
+        all.dedup();
+        stage.fill(&all);
+        // The stage counts in pixels.
+        let k = self.monitor.scale;
+        let px = |r: Rect| Rect { x: (r.x * k).round(), y: (r.y * k).round(), w: (r.w * k).round(), h: (r.h * k).round() };
+        let places: Vec<(isize, Rect, f32)> = shots.iter().map(|s| (s.0, px(s.1), s.2)).collect();
+        if stage.put(&places, px(within)).is_err() {
+            self.whole.stage = None;
+        }
     }
 
     pub fn whole_tick(&mut self, now: Instant) {

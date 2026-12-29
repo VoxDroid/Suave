@@ -2,6 +2,10 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.6.0
+
+- **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
+
 ## 0.5.1
 
 - **Settings > Dock no longer ends Suave** when the dock is at the left or right and as long as that side

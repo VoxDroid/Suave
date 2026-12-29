@@ -40,7 +40,7 @@ use crate::sheet::Sheet;
 use crate::sys::{Ask, Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::view::Tune;
-use crate::whole::{Whole, NEWS, SWITCH_H};
+use crate::whole::{Whole, NEWS};
 use crate::win::{self, Button, Ev};
 use barmenu::Kind;
 use dock::layout::{Hover, Row};
@@ -1646,7 +1646,7 @@ impl Shell {
         let free = quick == 0.0 || long - self.prefs.frame - bar.turn(self.page.wide(), self.quick_h()).0 - 60.0 > (long + self.island_w) / 2.0 + 12.0;
         let hover = self.hot == Some(Id::Island) && free;
         let (w, d) = if choosing {
-            self.over_bar_size(self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, SWITCH_H)
+            self.over_bar_size(self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, self.switch_h())
         } else if home > 0.0 {
             let (w, h) = self.home_size();
             bar.turn(w, h)
