@@ -151,6 +151,26 @@ fn on_a_screen(p: Place) -> Place {
         Place { x: p.x.clamp(room.x, room.x + room.w - w), y: p.y.clamp(room.y, room.y + room.h - h), w, h }
     }
 }
+/// What has to be done to put a window back. Apart from the doing, so that all of it can be tried.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Return {
+    /// It stays as it is now, and goes there when it is neither small nor large: how it is shown meanwhile, and whether it comes up large.
+    Later { show: SHOW_WINDOW_CMD, large: bool },
+    /// Moved there now, and maximised again.
+    Now { large: bool },
+}
+/// `large`: it was maximised when we came. `small`, `zoomed` and `visible`: how it is now. `restores`: it was to come up large.
+fn put_back(large: bool, small: bool, zoomed: bool, visible: bool, restores: bool) -> Return {
+    if !(small || zoomed || !visible) {
+        return Return::Now { large };
+    }
+    let show = match (visible, small) {
+        (false, _) => SW_HIDE,
+        (_, true) => SW_SHOWMINNOACTIVE,
+        _ => SW_SHOWMAXIMIZED,
+    };
+    Return::Later { show, large: small && (large || restores) }
+}
 /// Back to where it was before we came.
 pub fn back(h: HWND) {
     let (who, how) = marked(h);
@@ -170,34 +190,33 @@ pub fn back(h: HWND) {
             let _ = RemovePropW(h, MARK);
             return;
         }
-        let (small, zoomed, seen) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
-        if was.w <= 0 || was.h <= 0 {
-            // Nothing that could be a place.
-        } else if small || zoomed || !seen {
-            // It stays as it is now, and goes there when it is neither.
-            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-            if GetWindowPlacement(h, &mut p).is_ok() {
-                let (x, y) = corner(was);
-                p.rcNormalPosition = RECT { left: was.x - x, top: was.y - y, right: was.x - x + was.w, bottom: was.y - y + was.h };
-                p.flags = WPF_ASYNCWINDOWPLACEMENT | if small && (large || p.flags.contains(WPF_RESTORETOMAXIMIZED)) { WPF_RESTORETOMAXIMIZED } else { Default::default() };
-                p.showCmd = match (seen, small) {
-                    (false, _) => SW_HIDE,
-                    (_, true) => SW_SHOWMINNOACTIVE,
-                    _ => SW_SHOWMAXIMIZED,
+        let (small, zoomed, visible) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
+        if was.w > 0 && was.h > 0 {
+            match put_back(large, small, zoomed, visible, false) {
+                Return::Later { .. } => {
+                    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                    if GetWindowPlacement(h, &mut p).is_ok() {
+                        let (x, y) = corner(was);
+                        p.rcNormalPosition = RECT { left: was.x - x, top: was.y - y, right: was.x - x + was.w, bottom: was.y - y + was.h };
+                        if let Return::Later { show, large } = put_back(large, small, zoomed, visible, p.flags.contains(WPF_RESTORETOMAXIMIZED)) {
+                            p.flags = WPF_ASYNCWINDOWPLACEMENT | if large { WPF_RESTORETOMAXIMIZED } else { Default::default() };
+                            p.showCmd = show.0 as u32;
+                            let _ = SetWindowPlacement(h, &p);
+                        }
+                    }
                 }
-                .0 as u32;
-                let _ = SetWindowPlacement(h, &p);
-            }
-        } else {
-            let go = || SetWindowPos(h, None, was.x, was.y, was.w, was.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-            let _ = go();
-            let to = MonitorFromPoint(POINT { x: was.x + was.w / 2, y: was.y + was.h / 2 }, MONITOR_DEFAULTTONEAREST);
-            if to != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
-                // On a screen of another scale it changes its size on arrival.
-                let _ = go();
-            }
-            if large {
-                let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
+                Return::Now { large } => {
+                    let go = || SetWindowPos(h, None, was.x, was.y, was.w, was.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+                    let _ = go();
+                    let to = MonitorFromPoint(POINT { x: was.x + was.w / 2, y: was.y + was.h / 2 }, MONITOR_DEFAULTTONEAREST);
+                    if to != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
+                        // On a screen of another scale it changes its size on arrival.
+                        let _ = go();
+                    }
+                    if large {
+                        let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
+                    }
+                }
             }
         }
         let _ = RemovePropW(h, WAS);
@@ -206,9 +225,12 @@ pub fn back(h: HWND) {
 }
 /// What a Suave that is gone has moved is ours from now on, with the note of where it was.
 pub fn adopt() {
-    for h in every() {
+    adopt_among(every());
+}
+fn adopt_among(all: Vec<HWND>) {
+    for h in all {
         let (who, how) = marked(h);
-        if who != 0 && who != std::process::id() && !dress::lives(who) {
+        if dress::mine(who, std::process::id(), dress::lives, false) {
             let v = std::process::id() as u64 | (how as u64) << 32;
             let _ = unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) };
         }
@@ -216,9 +238,18 @@ pub fn adopt() {
 }
 /// Put back whatever a Suave that is gone has moved, and with `ours` what this one has.
 pub fn sweep(ours: bool) {
-    let mine = |who: u32| who != 0 && if who == std::process::id() { ours } else { !dress::lives(who) };
+    sweep_among(every(), ours);
+}
+fn sweep_among(all: Vec<HWND>, ours: bool) {
     // From the lowest up, so that the one in front stays there.
-    every().into_iter().rev().filter(|h| mine(marked(*h).0)).for_each(back);
+    all.into_iter().rev().filter(|h| dress::mine(marked(*h).0, std::process::id(), dress::lives, ours)).for_each(back);
+}
+/// Is one of them still where a Suave that is gone had put it? After a sweep: one that fills the screen was left in peace.
+pub fn left() -> bool {
+    left_among(every())
+}
+fn left_among(all: Vec<HWND>) -> bool {
+    all.into_iter().any(|h| dress::mine(marked(h).0, std::process::id(), dress::lives, false))
 }
 
 #[cfg(test)]
@@ -243,5 +274,100 @@ mod tests {
         back(h);
         assert_eq!(outer(h), first);
         let _ = unsafe { DestroyWindow(h) };
+    }
+
+    #[test]
+    fn how_a_window_goes_back_follows_how_it_is_now() {
+        let later = |show, large| Return::Later { show, large };
+        // large when we came, then now: small, zoomed, visible, to come up large
+        let table = [
+            ((false, false, false, true, false), Return::Now { large: false }),
+            ((true, false, false, true, false), Return::Now { large: true }),
+            ((false, false, true, true, false), later(SW_SHOWMAXIMIZED, false)),
+            ((true, false, true, true, false), later(SW_SHOWMAXIMIZED, false)),
+            ((false, true, false, true, false), later(SW_SHOWMINNOACTIVE, false)),
+            ((true, true, false, true, false), later(SW_SHOWMINNOACTIVE, true)),
+            ((false, true, false, true, true), later(SW_SHOWMINNOACTIVE, true)),
+            ((false, false, false, false, false), later(SW_HIDE, false)),
+            ((true, false, false, false, false), later(SW_HIDE, false)),
+            ((true, true, false, false, false), later(SW_HIDE, true)),
+        ];
+        for ((large, small, zoomed, visible, restores), want) in table {
+            assert_eq!(put_back(large, small, zoomed, visible, restores), want, "{large} {small} {zoomed} {visible} {restores}");
+        }
+    }
+
+    /// A tiny window of our own, shown without the keyboard, behind all others, on the second screen if there is one. A tool window, so
+    /// that no Suave that runs takes it for one to tile or to dress.
+    fn shown(x: i32) -> HWND {
+        unsafe {
+            let second = !MonitorFromPoint(POINT { x: 1960, y: 200 }, MONITOR_DEFAULTTONULL).is_invalid();
+            let x = x + if second { 1960 } else { 40 };
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, x, 200, 120, 90, None, None, None, None).unwrap();
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            h
+        }
+    }
+    fn above(a: HWND, b: HWND) -> bool {
+        let all = every();
+        all.iter().position(|h| *h == a) < all.iter().position(|h| *h == b)
+    }
+
+    #[test]
+    fn a_window_that_is_seen_goes_back_and_keeps_its_place_among_the_others() {
+        use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+        // As Suave itself is: else what is seen and where a window is are counted differently on a scaled screen.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let (other, h) = (shown(0), shown(20));
+        let (first, over) = (outer(h), above(other, h));
+        assert!(unsafe { IsWindowVisible(h) }.as_bool());
+        assert!(put(h, Place { x: first.x + 40, y: first.y + 30, w: 140, h: 100 }));
+        assert_ne!(outer(h), first);
+        back(h);
+        assert_eq!((outer(h), marked(h), above(other, h)), (first, (0, 0), over));
+        assert!(unsafe { IsWindowVisible(h).as_bool() && GetForegroundWindow() != h });
+        let _ = unsafe { (DestroyWindow(h), DestroyWindow(other)) };
+    }
+
+    /// Only over windows of our own, that are never shown: a sweep over all windows would move real ones.
+    #[test]
+    fn what_one_that_is_gone_has_moved_is_taken_over_or_put_back() {
+        use std::os::windows::process::CommandExt;
+        const NO_CONSOLE: u32 = 0x0800_0000;
+        let new = || unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_OVERLAPPEDWINDOW, 120, 130, 640, 480, None, None, None, None) }.unwrap();
+        let owned_by = |h: HWND, who: u32| {
+            let v = who as u64 | (marked(h).1 as u64) << 32;
+            unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.unwrap();
+        };
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let mut alive =
+            std::process::Command::new(system.join("PING.EXE")).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(NO_CONSOLE).spawn().unwrap();
+        let (gone, me) = (u32::MAX - 3, std::process::id());
+        let (orphan, theirs, ours) = (new(), new(), new());
+        let first = outer(orphan);
+        let moved = Place { x: 300, y: 310, w: 500, h: 400 };
+        for (h, who) in [(orphan, gone), (theirs, alive.id()), (ours, me)] {
+            assert!(put(h, moved));
+            owned_by(h, who);
+        }
+        let there = outer(theirs);
+        let all = vec![orphan, theirs, ours];
+        assert!(left_among(all.clone()) && !left_among(vec![theirs, ours]));
+        sweep_among(all.clone(), false);
+        assert_eq!((outer(orphan), marked(orphan).0), (first, 0));
+        assert_eq!((outer(theirs), marked(theirs).0, outer(ours), marked(ours).0), (there, alive.id(), there, me));
+        assert!(!left_among(all.clone()));
+        // Taking over keeps the note of where it was, so that it can go back from here.
+        assert!(put(orphan, moved));
+        owned_by(orphan, gone);
+        adopt_among(all.clone());
+        assert_eq!((marked(orphan).0, marked(theirs).0, marked(ours).0), (me, alive.id(), me));
+        sweep_among(all, true);
+        assert_eq!((outer(orphan), outer(ours), marked(orphan).0, marked(ours).0), (first, first, 0, 0));
+        assert_eq!((outer(theirs), marked(theirs).0), (there, alive.id()));
+        let _ = alive.kill();
+        let _ = alive.wait();
+        let _ = unsafe { (DestroyWindow(orphan), DestroyWindow(theirs), DestroyWindow(ours)) };
     }
 }
