@@ -311,49 +311,57 @@ impl List {
 
     /// Windows keeps its banners until we can show them: the user allows it, the list has been read, and the shell wishes it.
     fn share(&mut self) {
-        let s = Switch::real();
-        if self.banners == Banners::Unasked {
-            let _turn = turn();
-            s.give_back();
-            self.banners = Banners::Windows;
-        }
-        let able = self.allowed == Some(true) && self.begun && !self.blind && WISH.load(Relaxed);
-        // Asked before anything is changed, and not while the shell may be waiting for its turn on its way out.
-        let judge = able && if self.banners == Banners::Ours { self.trial } else { self.banners == Banners::Windows && s.now() != Some(0) };
-        let free = judge && !limited();
-        let _turn = turn();
-        // Given back by `banners` in the meantime, and wished away once more before we came to look.
-        if self.banners == Banners::Ours && s.was().is_none() {
-            self.banners = Banners::Windows;
-        }
-        if !able || !WISH.load(Relaxed) {
-            if self.banners == Banners::Ours {
-                s.bring_back();
-            }
-            self.banners = Banners::Windows;
-        } else if self.banners == Banners::Ours {
-            // Nobody has written down all that the switch does. Should it count as a rule to be quiet as well, we would keep quiet too.
-            if std::mem::take(&mut self.trial) && !free {
-                s.bring_back();
-                self.banners = Banners::Given;
-            }
-        } else if self.banners == Banners::Windows && s.now() != Some(0) && s.put_away() {
-            (self.banners, self.trial) = (Banners::Ours, free);
-        }
+        let able = self.allowed == Some(true) && self.begun && !self.blind;
+        share_by(&Switch::real(), &mut self.banners, &mut self.trial, able, || WISH.load(Relaxed), limited);
     }
     fn ours_to_show(&mut self) -> bool {
-        if self.banners != Banners::Ours || limited() {
-            return false;
-        }
-        let _turn = turn();
-        let s = Switch::real();
-        // Somebody has turned them on again in the settings. Then it is Windows that shows them, and we do not fight about it.
-        if s.now() != Some(0) {
-            s.bring_back();
-            self.banners = Banners::Given;
-        }
-        self.banners == Banners::Ours
+        ours_by(&Switch::real(), &mut self.banners, limited)
     }
+}
+/// Who shows the banners from here on. `able`: we see what comes in. `wish`: the shell wants to show them. `limited`: a rule of
+/// Windows keeps them away just now.
+fn share_by(s: &Switch, banners: &mut Banners, trial: &mut bool, able: bool, wish: impl Fn() -> bool, limited: impl Fn() -> bool) {
+    if *banners == Banners::Unasked {
+        let _turn = turn();
+        s.give_back();
+        *banners = Banners::Windows;
+    }
+    let able = able && wish();
+    // Asked before anything is changed, and not while the shell may be waiting for its turn on its way out.
+    let judge = able && if *banners == Banners::Ours { *trial } else { *banners == Banners::Windows && s.now() != Some(0) };
+    let free = judge && !limited();
+    let _turn = turn();
+    // Given back by `banners` in the meantime, and wished away once more before we came to look.
+    if *banners == Banners::Ours && s.was().is_none() {
+        *banners = Banners::Windows;
+    }
+    if !able || !wish() {
+        if *banners == Banners::Ours {
+            s.bring_back();
+        }
+        *banners = Banners::Windows;
+    } else if *banners == Banners::Ours {
+        // Nobody has written down all that the switch does. Should it count as a rule to be quiet as well, we would keep quiet too.
+        if std::mem::take(trial) && !free {
+            s.bring_back();
+            *banners = Banners::Given;
+        }
+    } else if *banners == Banners::Windows && s.now() != Some(0) && s.put_away() {
+        (*banners, *trial) = (Banners::Ours, free);
+    }
+}
+/// Is it for us to show one that has just come?
+fn ours_by(s: &Switch, banners: &mut Banners, limited: impl Fn() -> bool) -> bool {
+    if *banners != Banners::Ours || limited() {
+        return false;
+    }
+    let _turn = turn();
+    // Somebody has turned them on again in the settings. Then it is Windows that shows them, and we do not fight about it.
+    if s.now() != Some(0) {
+        s.bring_back();
+        *banners = Banners::Given;
+    }
+    *banners == Banners::Ours
 }
 /// In steps of 100 ns since 1601 in Greenwich, as `os::now` counts.
 fn local(at: i64) -> i64 {
@@ -727,6 +735,120 @@ mod tests {
         ] {
             assert_eq!(plain(id), name);
         }
+    }
+    /// Who shows the banners, on a setting of our own.
+    struct Desk {
+        place: Place,
+        banners: Banners,
+        trial: bool,
+    }
+    impl Desk {
+        fn new(name: &str) -> Desk {
+            Desk { place: Place::new(name), banners: Banners::Unasked, trial: false }
+        }
+        fn share(&mut self, able: bool, wish: bool, limited: bool) -> (Banners, Option<u32>) {
+            share_by(&self.place, &mut self.banners, &mut self.trial, able, || wish, || limited);
+            (self.banners, self.place.now())
+        }
+        fn ours(&mut self, limited: bool) -> bool {
+            ours_by(&self.place, &mut self.banners, || limited)
+        }
+    }
+    #[test]
+    fn banners_are_ours_only_while_we_can_show_them() {
+        let mut d = Desk::new("share");
+        d.place.set(1);
+        // Not before the list is there, and not unless the shell wants them.
+        assert_eq!(d.share(false, true, false), (Banners::Windows, Some(1)));
+        assert_eq!(d.share(true, false, false), (Banners::Windows, Some(1)));
+        assert!(!d.ours(false));
+        assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+        assert!(d.trial);
+        assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+        assert!(!d.trial);
+        assert!(d.ours(false));
+        assert!(!d.ours(true), "a rule to be quiet counts for us too");
+        assert_eq!(d.banners, Banners::Ours);
+        // As soon as we do not see them any more, or the shell does not want them, they are Windows' again.
+        for (able, wish) in [(false, true), (true, false)] {
+            assert_eq!(d.share(able, wish, false), (Banners::Windows, Some(1)));
+            assert!(d.place.clean());
+            assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+        }
+    }
+    #[test]
+    fn banners_the_user_takes_back_stay_theirs() {
+        let mut d = Desk::new("taken");
+        d.share(true, true, false);
+        d.place.set(1);
+        assert!(!d.ours(false));
+        assert_eq!((d.banners, d.place.now()), (Banners::Given, Some(1)));
+        assert!(d.place.clean());
+        assert_eq!(d.share(true, true, false), (Banners::Given, Some(1)));
+        // Also after we could not see for a while does a new look start with Windows.
+        assert_eq!(d.share(false, true, false).0, Banners::Windows);
+    }
+    #[test]
+    fn if_putting_them_away_keeps_us_quiet_too_they_go_back() {
+        let mut d = Desk::new("trial");
+        // Free before, and limited once they are away: that was our own doing.
+        assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+        assert_eq!(d.share(true, true, true), (Banners::Given, None));
+        assert!(d.place.clean());
+        // Limited from the start says nothing about the switch.
+        let mut d = Desk::new("trial limited");
+        assert_eq!(d.share(true, true, true), (Banners::Ours, Some(0)));
+        assert_eq!(d.share(true, true, true), (Banners::Ours, Some(0)));
+    }
+    #[test]
+    fn a_start_gives_back_what_a_crash_left_and_quiet_of_the_user_stays() {
+        let mut d = Desk::new("crash");
+        d.place.set(5);
+        assert!(d.place.put_away());
+        assert_eq!(d.share(false, false, false), (Banners::Windows, Some(5)));
+        assert!(d.place.clean());
+        let mut d = Desk::new("theirs");
+        d.place.set(0);
+        assert_eq!(d.share(true, true, false), (Banners::Windows, Some(0)));
+        assert_eq!(d.share(true, true, false), (Banners::Windows, Some(0)));
+        assert!(!d.ours(false) && d.place.clean());
+    }
+    #[test]
+    fn what_was_given_back_from_outside_is_taken_again() {
+        let mut d = Desk::new("outside");
+        d.place.set(1);
+        d.share(true, true, false);
+        // As `banners(true)` does it, from the shell on its way out, which then wishes them away once more.
+        d.place.bring_back();
+        assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+    }
+    /// Names come from other programs.
+    #[test]
+    fn odd_app_ids_still_give_a_name() {
+        for (id, name) in [("!", ""), ("a!b", "a"), ("...", "..."), ("x.y.", "y"), ("_8wekyb3d8bbwe!App", ""), ("A_b.C_d", "C_d"), ("é.ü", "ü")] {
+            assert_eq!(plain(id), name, "{id:?}");
+        }
+        assert!(plain(&"a.".repeat(10_000)) == "a");
+    }
+    #[test]
+    fn only_a_balloon_of_explorer_has_a_program_behind_it() {
+        assert_eq!(behind("Some.App"), None);
+        assert_eq!(behind(&format!("{BALLOON}Suave.Test.none")), None);
+        assert_eq!(behind(""), None);
+        assert_eq!(registered("Suave.Test.Nobody.Has.This", "DisplayName"), None);
+    }
+    #[test]
+    fn a_name_that_points_into_a_library_is_read_from_it() {
+        let said = spelled(r"@%SystemRoot%\system32\shell32.dll,-21769");
+        assert!(!said.is_empty() && !said.starts_with('@'), "{said}");
+        for plain in ["Mail", "", "@", "@no such thing,-1", "a@b"] {
+            assert_eq!(spelled(plain), plain);
+        }
+    }
+    #[test]
+    fn whoever_shows_the_banners_themselves_looks_often() {
+        assert_eq!(pace(true), SOON);
+        assert!([LATER, AWAY].contains(&pace(false)));
     }
     #[test]
     fn a_moment_is_told_as_the_clock_on_the_wall() {
