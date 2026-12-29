@@ -341,7 +341,7 @@ mod tests {
             assert!(all.iter().all(|x| *x >= start && rule.until.is_none_or(|u| *x <= u)), "{round} {rule:?} {start:?}");
             assert!(rule.count.is_none_or(|c| all.len() <= c.max(1) as usize), "{round} {rule:?}");
             // The beginning is always the first of them, unless the rule ends before it.
-            assert_eq!(all.first(), Some(&start).filter(|_| rule.until.is_none_or(|u| start <= u)), "{round} {rule:?}");
+            assert_eq!(all.first(), rule.until.is_none_or(|u| start <= u).then_some(&start), "{round} {rule:?}");
             // What was skipped to get to a later window is not missed.
             let from = start.plus(next(750) as i64);
             let to = from.plus(next(200) as i64);
