@@ -46,7 +46,7 @@ also how to go back.
 | | |
 |---|---|
 | Needs | Windows 11 on an Intel or AMD processor (x64) |
-| Tested with | One screen. With several, Suave stands on the main one |
+| Tested with | One and two screens. Each has a bar and a dock of its own |
 | Signature | None yet: Windows may warn, and Smart App Control blocks it where that is on |
 
 ## Files
