@@ -8,6 +8,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
   screen only: Settings > Bar > Screens
 - **Windows tile**: they share the screen without gaps you did not ask for, evenly, and uneven only where an app cannot be that small. On
   every screen and every desktop, with <kbd>Win</kbd>+<kbd>T</kbd> (Settings > App windows)
+- **Windows' snap bar stays away** while windows tile, and also where it still came down although it was off
 - **Keys for the tiles**: <kbd>Win</kbd> and an arrow goes to the next window, with <kbd>Shift</kbd> it moves there, also to the next
   screen, and with <kbd>Alt</kbd> it grows
 - **Windows of every screen glide** from desktop to desktop, not only those of the main one

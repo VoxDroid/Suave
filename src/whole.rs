@@ -174,7 +174,9 @@ impl Shell {
     /// The bar of snap layouts Windows lets down from the upper edge would come out from under ours.
     pub fn snap_now(&self) {
         if self.whole.on && !self.discreet && self.leads() {
-            crate::os::snap::away(self.prefs.bar_side == crate::prefs::Place::Top && !self.prefs.snap_bar);
+            // Tiles have their places, and nothing is to be dropped anywhere else.
+            let p = &self.prefs;
+            crate::os::snap::away(p.tile || p.bar_side == crate::prefs::Place::Top && !p.snap_bar);
         }
     }
 

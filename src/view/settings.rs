@@ -590,7 +590,9 @@ impl Shell {
         y = self.said(words, x, y, w);
         self.part(p, 2, FROM);
         y = self.switch_line(Opt::Names, "Names in all desktops", self.prefs.names, x, y, w);
-        y = self.switch_line(Opt::SnapBar, "Snap bar of Windows at the top", self.prefs.snap_bar, x, y, w);
+        // While windows tile there is none.
+        let (on, tile) = (self.prefs.snap_bar, self.prefs.tile);
+        self.muted(!tile, |s| y = s.switch_line(Opt::SnapBar, "Snap bar of Windows at the top", on && !tile, x, y, w));
         self.part(p, 3, FROM);
         self.action(Id::AllDesks, rect(x, y + 12.0, w, FOOT - 12.0), i::DESKS, "Show all desktops", 0.0);
         y + FOOT

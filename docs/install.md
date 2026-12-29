@@ -55,7 +55,7 @@ If the new program does not start, everything is put back as it was, the older v
 | The taskbar of Windows | How it was is written to `%LOCALAPPDATA%\Suave\taskbar` first. Then it is set to hide by itself, hidden and made transparent, on every screen |
 | Banners of Windows | Turned off, only if Windows lets Suave read your notifications. This is one value in your part of the registry (`...\Notifications\Settings`, `NOC_GLOBAL_SETTING_TOASTS_ENABLED`); what was there before is kept in the file `banners` and in a second value ending in `.Suave` |
 | Windows of other programs | Only what you turn on in [settings, *App windows*](settings.md#app-windows): their buttons, title bars, corners and the line around them. Each window that is changed carries a mark that says how it was, and gets all of it back when Suave ends or is removed |
-| Bar of snap layouts | Turned off while the bar of Suave stands at the top. One value in your part of the registry (`...\Explorer\Advanced`, `EnableSnapBar`), put back when Suave ends or is removed |
+| Bar of snap layouts | Turned off while the bar of Suave stands at the top, or while windows tile. One value in your part of the registry (`...\Explorer\Advanced`, `EnableSnapBar`), put back when Suave ends or is removed |
 | Keys | It answers the [keys listed here](shortcuts.md#keys-of-windows-that-suave-takes) while it runs |
 | The notification area | It receives the icons and hands each on to Explorer |
 | Room on the screen | It asks Explorer for the strip at the top, as any program may |
