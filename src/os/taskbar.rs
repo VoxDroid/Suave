@@ -47,9 +47,12 @@ impl Note {
     }
     /// An error is not the same as no note: whoever takes it for that would write down our own state as the one before us.
     fn find() -> std::io::Result<Option<Note>> {
+        Note::find_at(&Note::place())
+    }
+    fn find_at(place: &Path) -> std::io::Result<Option<Note>> {
         let mut tries = 0;
         let s = loop {
-            match std::fs::read(Note::place()) {
+            match std::fs::read(place) {
                 Ok(b) => break String::from_utf8_lossy(&b).into_owned(),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                 // Somebody looks for viruses in it, or it is just being replaced.
@@ -65,8 +68,11 @@ impl Note {
     }
     /// In one step, so that there is never half a note.
     fn write(self) -> std::io::Result<()> {
-        let (place, new) = (Note::place(), Note::place().with_extension("new"));
-        std::fs::create_dir_all(super::home())?;
+        self.write_at(&Note::place())
+    }
+    fn write_at(self, place: &Path) -> std::io::Result<()> {
+        let new = place.with_extension("new");
+        place.parent().map_or(Ok(()), std::fs::create_dir_all)?;
         std::fs::write(&new, format!("{}{}\n", self.state, if self.back { " back" } else { "" }))?;
         std::fs::rename(new, place)
     }
@@ -141,11 +147,14 @@ fn leave_word(state: u32) {
     use super::reg::{bytes, set_bytes, Root};
     const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3";
     if let Some(mut b) = bytes(Root::User, PLACE, "Settings") {
-        if let Some(flags) = b.get_mut(8) {
-            *flags = *flags & !1 | (state & ABS_AUTOHIDE) as u8;
+        if tell_hiding(&mut b, state) {
             let _ = set_bytes(PLACE, "Settings", &b);
         }
     }
+}
+/// Into what Explorer keeps of its bars. False if that is too short to hold it.
+fn tell_hiding(kept: &mut [u8], state: u32) -> bool {
+    kept.get_mut(8).map(|flags| *flags = *flags & !1 | (state & ABS_AUTOHIDE) as u8).is_some()
 }
 /// By which we know a bar that we have made transparent ourselves. Goes with the window.
 const GLASS: PCWSTR = w!("Suave.Glass");
@@ -180,16 +189,24 @@ fn appear(bar: HWND) -> bool {
         GetWindowLongPtrW(bar, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize == 0 && RemovePropW(bar, GLASS).is_ok()
     }
 }
+/// What is to be written down before the bars are put away, if anything. Err: they are not to be put away, as another process of ours
+/// is giving them back.
+fn to_write(note: Option<Note>, begun: bool, now: u32) -> Result<Option<Note>, ()> {
+    match note {
+        Some(n) if !n.back => Ok(None),
+        _ if begun => Err(()),
+        _ => Ok(Some(Note { state: note.map_or(now, |n| n.state), back: false })),
+    }
+}
 /// None when Explorer does not answer or has no bar yet. `begun`: has it been written down that they are away?
 fn put_away(begun: &mut bool) -> Option<()> {
     let bar = main_bar()?;
     let now = ask(bar, ABM_GETSTATE, 0)? as u32;
     let note = Note::find().ok()?;
-    if note.is_none_or(|n| n.back) {
-        // What cannot be written down cannot be put back. And if it was us who wrote it, another process gives them back right now.
-        if *begun || (Note { state: note.map_or(now, |n| n.state), back: false }).write().is_err() {
-            return Some(());
-        }
+    // What cannot be written down cannot be put back. And if it was us who wrote it, another process gives them back right now.
+    let Ok(new) = to_write(note, *begun, now) else { return Some(()) };
+    if new.is_some_and(|n| n.write().is_err()) {
+        return Some(());
     }
     *begun = true;
     let all = bars();
@@ -343,18 +360,22 @@ pub fn restore() -> bool {
         let _ = unsafe { PostThreadMessageW(w.id, WM_QUIT, WPARAM(0), LPARAM(0)) };
         let _ = w.thread.join();
     }
-    let Ok(note) = Note::find() else { return false };
+    restore_from(&Note::place(), bars, leave_word, REBIRTH, BUSY)
+}
+/// `restore` from what is written down at `place`.
+fn restore_from(place: &Path, bars: impl Fn() -> Vec<HWND>, leave_word: impl FnOnce(u32), rebirth: Duration, busy: Duration) -> bool {
+    let Ok(note) = Note::find_at(place) else { return false };
     if let Some(n) = note {
         // Stays until all is done, but tells another process of ours not to hide them again.
-        let _ = Note { back: true, ..n }.write();
+        let _ = Note { back: true, ..n }.write_at(place);
     }
-    let done = insist(bars, note.map(|n| n.state), REBIRTH, BUSY);
+    let done = insist(bars, note.map(|n| n.state), rebirth, busy);
     if let Some(n) = note {
         if done != Some(true) {
             leave_word(n.state);
         }
         if done != Some(false) {
-            let _ = std::fs::remove_file(Note::place());
+            let _ = std::fs::remove_file(place);
         }
     }
     done != Some(false)
@@ -401,12 +422,12 @@ pub fn hidden() -> bool {
 }
 /// Does a bar of Explorer still hold room for itself on this screen? Seen from where it lies, without asking Explorer, who may be busy.
 pub fn in_the_way(room: (i32, i32, i32, i32)) -> bool {
+    main_bar().is_some_and(|bar| beside(place_of(bar).0, room))
+}
+/// Does it lie outside the room, so that the room ends before it? One that hides by itself reaches into the room, if only by two pixels.
+fn beside(at: RECT, room: (i32, i32, i32, i32)) -> bool {
     let (l, t, r, b) = (room.0, room.1, room.0 + room.2, room.1 + room.3);
-    main_bar().is_some_and(|bar| {
-        let (at, _) = place_of(bar);
-        // One that hides by itself reaches into the room, if only by two pixels.
-        at.left >= r || at.right <= l || at.top >= b || at.bottom <= t
-    })
+    at.left >= r || at.right <= l || at.top >= b || at.bottom <= t
 }
 /// Wait until Explorer has done what it was told, at most this long.
 pub fn settle(most: Duration) {
@@ -422,15 +443,18 @@ pub fn settle(most: Duration) {
         let there = bars.iter().all(|b| {
             let (at, screen) = place_of(*b);
             now.push((at.left, at.top, at.right, at.bottom));
-            let (w, h) = (at.right.min(screen.right) - at.left.max(screen.left), at.bottom.min(screen.bottom) - at.top.max(screen.top));
-            // One that hides by itself leaves two pixels at the edge.
-            (anywhere || (w.min(h) <= 4) == away) && unsafe { IsWindowVisible(*b) }.as_bool() != away
+            (anywhere || tucked(at, screen) == away) && unsafe { IsWindowVisible(*b) }.as_bool() != away
         });
         if std::mem::replace(&mut before, now) == before && there {
             return;
         }
         sleep(Duration::from_millis(30));
     }
+}
+/// No more of it on the screen than one that hides by itself leaves at the edge: two pixels, or a few more on a fine screen.
+fn tucked(at: RECT, screen: RECT) -> bool {
+    let (w, h) = (at.right.min(screen.right) - at.left.max(screen.left), at.bottom.min(screen.bottom) - at.top.max(screen.top));
+    w.min(h) <= 4
 }
 /// Where a bar is, and its screen.
 fn place_of(bar: HWND) -> (RECT, RECT) {
@@ -515,10 +539,14 @@ fn start_apart(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
         (done && new != 0 && GetProcessId(hold) != 0).then(|| Owned::new(hold))
     }
 }
+/// The arguments as one line again: all but switches in quotes, for the spaces in them.
+fn quoted(args: &[String]) -> String {
+    args.iter().map(|a| if a.starts_with("--") { a.clone() } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ")
+}
 /// What the copy in between does. Says with what to end: the hold on the new one, as whoever asked for it has it. These numbers are small.
 pub fn apart(args: &[String]) -> i32 {
     let (Ok(exe), Some((who, args))) = (std::env::current_exe(), args.split_first()) else { return 0 };
-    let line = args.iter().map(|a| if a.starts_with("--") { a.clone() } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ");
+    let line = quoted(args);
     let mut theirs = HANDLE::default();
     unsafe {
         let Some(who) = who.parse().ok().and_then(|p| OpenProcess(PROCESS_DUP_HANDLE, false, p).ok()) else { return 0 };
@@ -974,5 +1002,248 @@ mod tests {
     fn everybody_finds_the_same_farewell() {
         assert_eq!(farewell(Path::new(r"C:\A\Suave.exe")), farewell(Path::new(r"c:\a\suave.EXE")));
         assert_ne!(farewell(Path::new(r"C:\A\suave.exe")), farewell(Path::new(r"C:\B\suave.exe")));
+    }
+    /// A folder of its own, gone with it.
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let at = std::env::temp_dir().join(format!("suave-test-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&at);
+            Folder(at)
+        }
+        fn note(&self) -> PathBuf {
+            self.0.join("taskbar")
+        }
+        fn says(&self, what: &[u8]) -> Option<Note> {
+            std::fs::create_dir_all(&self.0).unwrap();
+            std::fs::write(self.note(), what).unwrap();
+            Note::find_at(&self.note()).unwrap()
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn what_was_there_before_is_read_as_it_was_written() {
+        let f = Folder::new("note");
+        // No folder yet, so no note.
+        assert_eq!(Note::find_at(&f.note()).unwrap(), None);
+        for note in [Note { state: 2, back: false }, Note { state: 3, back: true }, Note { state: 0, back: false }] {
+            note.write_at(&f.note()).unwrap();
+            assert_eq!(Note::find_at(&f.note()).unwrap(), Some(note));
+        }
+        // In one step: nothing is left beside it.
+        assert_eq!(std::fs::read_dir(&f.0).unwrap().count(), 1);
+        // Spoilt by a power cut: as nearly everybody has them, and never taken for no note.
+        for spoilt in [&b""[..], b"\0\0\0\0", b"x back", b"-1", b"99999999999999999999", &[0xFF, 0xFE, 0x80]] {
+            assert_eq!(f.says(spoilt).map(|n| n.state), Some(ABS_ALWAYSONTOP), "{spoilt:?}");
+        }
+        assert_eq!(f.says(b"1 bac"), Some(Note { state: 1, back: false }));
+        // What cannot be read is an error: a folder where the file should be.
+        std::fs::remove_file(f.note()).unwrap();
+        std::fs::create_dir(f.note()).unwrap();
+        assert!(Note::find_at(&f.note()).is_err());
+        assert!(Note { state: 1, back: false }.write_at(&f.note()).is_err());
+    }
+    #[test]
+    fn what_was_before_us_is_written_down_once() {
+        let (away, back) = (Note { state: 2, back: false }, Note { state: 2, back: true });
+        assert_eq!(to_write(None, false, 1), Ok(Some(Note { state: 1, back: false })));
+        assert_eq!(to_write(Some(away), false, 1), Ok(None));
+        assert_eq!(to_write(Some(away), true, 1), Ok(None));
+        // Given back before and hidden anew: the state from before the first time stays.
+        assert_eq!(to_write(Some(back), false, 1), Ok(Some(away)));
+        // Somebody else gives them back while we watch.
+        assert_eq!((to_write(Some(back), true, 1), to_write(None, true, 1)), (Err(()), Err(())));
+    }
+    #[test]
+    fn only_the_hiding_is_changed_in_what_explorer_keeps() {
+        let kept: Vec<u8> = (0..48).map(|k| if k == 8 { 0b0111_1010 } else { k }).collect();
+        let mut now = kept.clone();
+        assert!(tell_hiding(&mut now, ABS_AUTOHIDE | ABS_ALWAYSONTOP));
+        assert_eq!(now[8], 0b0111_1011);
+        assert!(tell_hiding(&mut now, ABS_ALWAYSONTOP));
+        assert_eq!(now, kept);
+        let mut short = vec![0xFF; 8];
+        assert!(!tell_hiding(&mut short, ABS_AUTOHIDE) && short == vec![0xFF; 8]);
+    }
+    #[test]
+    fn the_note_goes_only_when_the_bars_are_back() {
+        let f = Folder::new("restore");
+        let kept = Note { state: 0, back: false };
+        let mut word = None;
+        // Nothing written down and nobody there: done.
+        assert!(restore_from(&f.note(), Vec::new, |s| word = Some(s), Duration::ZERO, BUSY));
+        assert_eq!((word, f.note().exists()), (None, false));
+        // No Explorer: the next one is told, and the note has done its work.
+        kept.write_at(&f.note()).unwrap();
+        assert!(restore_from(&f.note(), Vec::new, |s| word = Some(s), Duration::ZERO, BUSY));
+        assert_eq!((word, f.note().exists()), (Some(0), false));
+        // A window that takes it all.
+        let bar = Fake::new(Duration::ZERO);
+        word = None;
+        kept.write_at(&f.note()).unwrap();
+        assert!(restore_from(&f.note(), || vec![bar.hwnd()], |s| word = Some(s), REBIRTH, BUSY));
+        assert_eq!((word, f.note().exists(), bar.glassy()), (None, false, false));
+        // A folder in its place cannot be read, and nothing is done.
+        std::fs::create_dir_all(f.note()).unwrap();
+        assert!(!restore_from(&f.note(), || vec![bar.hwnd()], |s| word = Some(s), REBIRTH, BUSY));
+        assert_eq!(word, None);
+        bar.end();
+        // One that does not listen in time: it is all still to be done, and says so.
+        std::fs::remove_dir(f.note()).unwrap();
+        kept.write_at(&f.note()).unwrap();
+        let slow = Fake::new(Duration::from_millis(1500));
+        assert!(!restore_from(&f.note(), || vec![slow.hwnd()], |s| word = Some(s), REBIRTH, Duration::ZERO));
+        assert_eq!((word, Note::find_at(&f.note()).unwrap()), (Some(0), Some(Note { back: true, ..kept })));
+        slow.end();
+    }
+    #[test]
+    fn only_a_bar_outside_the_room_is_out_of_the_way() {
+        let at = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let room = (100, 0, 1920, 1032);
+        for out in [at(100, 1032, 2020, 1080), at(52, 0, 100, 1032), at(2020, 0, 2068, 1032), at(100, -48, 2020, 0)] {
+            assert!(beside(out, room), "{out:?}");
+        }
+        for inside in [at(100, 1030, 2020, 1078), at(52, 0, 102, 1032), at(2018, 0, 2066, 1032), at(100, -46, 2020, 2)] {
+            assert!(!beside(inside, room), "{inside:?}");
+        }
+    }
+    #[test]
+    fn a_bar_is_tucked_away_when_only_its_edge_is_seen() {
+        let at = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let screen = at(0, 0, 1920, 1080);
+        for hidden in [at(0, 1078, 1920, 1126), at(-46, 0, 2, 1080), at(1916, 0, 1964, 1080), at(0, -48, 1920, 0), at(0, 1200, 1920, 1248)] {
+            assert!(tucked(hidden, screen), "{hidden:?}");
+        }
+        for shown in [at(0, 1032, 1920, 1080), at(0, 1075, 1920, 1123), at(0, 0, 48, 1080)] {
+            assert!(!tucked(shown, screen), "{shown:?}");
+        }
+    }
+    /// A window of our own that is never shown.
+    fn quiet(class: PCWSTR, proc: WNDPROC, style: WINDOW_EX_STYLE) -> HWND {
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: proc, lpszClassName: class, ..Default::default() });
+            CreateWindowExW(WS_EX_NOACTIVATE | style, class, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap()
+        }
+    }
+    unsafe extern "system" fn dull(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+    #[test]
+    fn a_window_that_another_has_made_of_glass_is_left_alone() {
+        let h = quiet(w!("Suave.Test.Layered"), Some(dull), WS_EX_LAYERED);
+        vanish(h);
+        assert!(unsafe { GetPropW(h, GLASS).is_invalid() });
+        // Not ours to undo, and nothing left to do.
+        assert!(appear(h));
+        assert_ne!(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } & WS_EX_LAYERED.0 as isize, 0);
+        unsafe { DestroyWindow(h) }.unwrap();
+    }
+    #[test]
+    fn what_is_not_a_bar_is_left_as_it_is_when_it_shows() {
+        let h = quiet(w!("Suave.Test.NoBar"), Some(dull), WINDOW_EX_STYLE(0));
+        unsafe {
+            shown(Default::default(), EVENT_OBJECT_SHOW, h, OBJID_WINDOW.0, 0, 0, 0);
+            shown(Default::default(), EVENT_OBJECT_SHOW, h, OBJID_CLIENT.0, 0, 0, 0);
+            shown(Default::default(), EVENT_OBJECT_SHOW, HWND::default(), OBJID_WINDOW.0, 0, 0, 0);
+            assert!(GetPropW(h, GLASS).is_invalid());
+            assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize, 0);
+            DestroyWindow(h).unwrap();
+        }
+        // Nor is it taken for one of Explorer's.
+        assert!(!explorers(h) && of_class(w!("Suave.Test.NoBar")).is_empty());
+    }
+    #[test]
+    fn a_new_work_area_or_screen_is_looked_at_soon_and_nothing_else_is() {
+        let h = quiet(w!("Suave.Test.Soon"), Some(proc), WINDOW_EX_STYLE(0));
+        let set = |m: u32, w: usize| unsafe {
+            let _ = KillTimer(Some(h), SOON);
+            SendMessageW(h, m, Some(WPARAM(w)), None);
+            KillTimer(Some(h), SOON).is_ok()
+        };
+        assert!(set(WM_SETTINGCHANGE, SPI_SETWORKAREA.0 as usize));
+        assert!(set(WM_DISPLAYCHANGE, 32));
+        assert!(!set(WM_SETTINGCHANGE, 0) && !set(WM_NULL, 0));
+        unsafe { DestroyWindow(h) }.unwrap();
+    }
+    #[test]
+    fn a_process_is_known_by_its_file() {
+        assert_eq!(program(std::process::id()), std::env::current_exe().ok());
+        // Nobody has this number.
+        assert_eq!((program(0), program(u32::MAX)), (None, None));
+    }
+    fn ends_with(p: HANDLE) -> u32 {
+        let mut code = 0;
+        unsafe {
+            assert_eq!(WaitForSingleObject(p, 10_000), WAIT_OBJECT_0);
+            GetExitCodeProcess(p, &mut code).unwrap();
+        }
+        code
+    }
+    #[test]
+    fn a_program_is_started_with_its_arguments() {
+        let cmd = PathBuf::from(super::super::tool("cmd.exe"));
+        assert_eq!(ends_with(*start(&cmd, "/d /c exit 7").unwrap()), 7);
+        assert!(start(Path::new(r"C:\nowhere at all\suave.exe"), "").is_none());
+    }
+    #[test]
+    fn the_copy_in_between_hands_over_its_hold_on_the_new_one() {
+        // The new one is this test program, which only lists its tests and ends.
+        let us = std::process::id().to_string();
+        let hold = apart(&[us.clone(), "--list".into()]);
+        assert!(hold > 0);
+        let hold = unsafe { Owned::new(HANDLE(hold as usize as _)) };
+        assert_ne!(unsafe { GetProcessId(*hold) }, 0);
+        assert_eq!(ends_with(*hold), 0);
+        // Without somebody to hand it to, nothing is started.
+        for nobody in [vec![], words("x --list"), words("0 --list"), words("4294967295 --list")] {
+            assert_eq!(apart(&nobody), 0, "{nobody:?}");
+        }
+    }
+    #[test]
+    fn switches_stay_bare_and_all_else_is_quoted() {
+        assert_eq!(quoted(&words("--guard 12 --watched --whole -x")), r#"--guard "12" --watched --whole "-x""#);
+        assert_eq!(quoted(&["a b".into()]), r#""a b""#);
+        assert_eq!(quoted(&[]), "");
+    }
+    #[test]
+    fn the_guard_of_one_file_is_told_to_go_and_no_other() {
+        let (ours, other) = (std::env::temp_dir().join("suave-test-a.exe"), std::env::temp_dir().join("suave-test-b.exe"));
+        let said = |exe: &Path| unsafe {
+            let e = Owned::new(CreateEventW(None, true, false, &farewell(exe)).unwrap());
+            WaitForSingleObject(*e, 0) == WAIT_OBJECT_0
+        };
+        let held = unsafe { Owned::new(CreateEventW(None, true, false, &farewell(&ours)).unwrap()) };
+        assert!(!said(&ours));
+        dismiss(&ours);
+        assert!(said(&ours) && !said(&other));
+        // A guard that was told before it looked for work ends at once.
+        keep_guard(&ours, *held);
+    }
+    #[test]
+    fn there_is_one_guard_at_a_time() {
+        let exe = std::env::temp_dir().join(format!("suave-test-one-{}.exe", std::process::id()));
+        let post = guarded(&exe).unwrap();
+        assert!(got(unsafe { WaitForSingleObject(*post, 0) }, 0));
+        let free = |exe: PathBuf| std::thread::spawn(move || got(unsafe { WaitForSingleObject(*guarded(&exe).unwrap(), 0) }, 0)).join().unwrap();
+        assert!(!free(exe.clone()));
+        unsafe { ReleaseMutex(*post) }.unwrap();
+        assert!(free(exe.clone()));
+        // That one has ended without letting go, which counts as free as well.
+        assert!(got(unsafe { WaitForSingleObject(*post, 0) }, 0));
+        unsafe { ReleaseMutex(*post) }.unwrap();
+        assert!(got(WAIT_EVENT(WAIT_OBJECT_0.0 + 1), 1) && got(WAIT_EVENT(WAIT_ABANDONED_0.0 + 1), 1));
+        assert!(!got(WAIT_TIMEOUT, 0) && !got(WAIT_OBJECT_0, 1) && !got(WAIT_FAILED, 0));
+    }
+    #[test]
+    fn what_stays_is_said_with_its_number() {
+        assert_eq!(stays(), None);
+        stay(OVER);
+        let said = stays();
+        stay(0);
+        assert_eq!((said, stays()), (Some(OVER), None));
     }
 }
