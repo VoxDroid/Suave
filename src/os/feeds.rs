@@ -238,4 +238,49 @@ mod tests {
         // Out of the tests only https is asked at all.
         assert_eq!(fetch(&format!("{base}/a.ics?key=1")), Err(NOT_REACHED));
     }
+    /// The address is whatever somebody pasted, and the answer whatever a stranger's server sends.
+    #[test]
+    fn odd_addresses_are_refused_or_read_as_what_they_are() {
+        assert_eq!(Source::read("http://example.org/x"), Err("Only https addresses"));
+        assert_eq!(Source::read("HTTP://example.org/x"), Err("Only https addresses"));
+        assert_eq!(Source::read(&format!("https://h.org/{}", "a".repeat(LONGEST))), Err("That is no calendar address"));
+        for bad in [
+            "https://h.org:65536/",
+            "https://h.org:/",
+            "https://:443/",
+            "https://h.org:443:80/",
+            "https://[::1]/",
+            "https://h.org/a\r\nHost: x",
+            "https://h.org/\"x",
+            "C:\\",
+            "webcal://",
+        ] {
+            assert!(Source::read(bad).is_err(), "{bad:?}");
+        }
+        // Nothing before the host passes for it, also not behind a question mark.
+        assert!(trusted("https://google.com@evil.example/x").is_none());
+        assert_eq!(trusted("https://evil.example?@google.com").map(|u| u.host), Some("evil.example".into()));
+        assert_eq!(trusted("HTTPS://H.Example/A").map(|u| (u.host, u.path)), Some(("h.example".into(), "/A".into())));
+        // What is kept is what was read, and an address that is none shows nothing.
+        let file = Source::read(r#""C:\x\y.ics""#).unwrap();
+        assert_eq!((file.kept(), format!("{file:?}").as_str()), (r"C:\x\y.ics", "File(y.ics)"));
+        let web = Source::read("webcals://h.org/s?k=1").unwrap();
+        assert_eq!(web.kept(), "https://h.org/s?k=1");
+        assert_eq!(Source::Web("nonsense SECRET".into()).shown(), "");
+    }
+    #[test]
+    fn a_long_calendar_must_begin_and_end_as_one() {
+        let long = |head: &str, tail: &str| format!("{head}{}{tail}", "X-FILL:x\r\n".repeat(2000)).into_bytes();
+        let base = serve(vec![
+            ("/whole", "200 OK".into(), long("begin:vcalendar\r\n", "End:VCalendar\r\n")),
+            ("/late", "200 OK".into(), long(&format!("{}BEGIN:VCALENDAR\r\n", " ".repeat(5000)), "END:VCALENDAR\r\n")),
+            ("/trailed", "200 OK".into(), long("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", "")),
+            ("/empty", "200 OK".into(), vec![]),
+        ]);
+        let get = |p: &str| fetch_by(local, &format!("{base}{p}")).map(|all| all.len());
+        assert_eq!(get("/whole"), Ok(20_032));
+        for p in ["/late", "/trailed", "/empty"] {
+            assert_eq!(get(p), Err(NOT_ONE), "{p}");
+        }
+    }
 }
