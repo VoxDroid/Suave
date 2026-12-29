@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Suave: a fast, lightweight desktop shell for Windows 11, written in Rust</title>
-<meta name="description" content="Suave is a fast, lightweight desktop shell for Windows 11, written in Rust. It replaces the taskbar, Start menu, quick settings, notifications and Alt+Tab. One 2.5 MB file, free and open source.">
+<meta name="description" content="Suave is a fast, lightweight desktop shell for Windows 11, written in Rust. It replaces the taskbar, Start menu, quick settings, notifications and Alt+Tab. One 2.7 MB file, free and open source.">
 <link rel="canonical" href="https://voxdroid.github.io/Suave/">
 <meta name="theme-color" content="#1c1210">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Suave">
 <meta property="og:url" content="https://voxdroid.github.io/Suave/">
 <meta property="og:title" content="Suave: a fast, lightweight shell for Windows 11">
-<meta property="og:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.5 MB file. Written in Rust, free and open source.">
+<meta property="og:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.7 MB file. Written in Rust, free and open source.">
 <meta property="og:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Suave: the home panel flowing out of the bar over an evening in the dunes">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Suave: a fast, lightweight shell for Windows 11">
-<meta name="twitter:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.5 MB file. Written in Rust, free and open source.">
+<meta name="twitter:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.7 MB file. Written in Rust, free and open source.">
 <meta name="twitter:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
@@ -35,7 +35,7 @@
   "applicationCategory": "DesktopEnhancementApplication",
   "operatingSystem": "Windows 11",
   "processorRequirements": "x64",
-  "softwareVersion": "0.4.2",
+  "softwareVersion": "0.5.0",
   "url": "https://voxdroid.github.io/Suave/",
   "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -158,7 +158,7 @@
   <svg class="slabshape onlyjs" id="slabshape" aria-hidden="true"><path class="shade s1"/><path class="shade s2"/><path class="shade s3"/><path class="body" fill-rule="evenodd"/></svg>
   <div class="slab" id="slab">
     <h1><img class="logo" src="icon.svg" width="100" height="100" alt="">Suave</h1>
-    <p class="lead">A fast, lightweight desktop shell for Windows 11, written in Rust. Bar, dock, launcher, notifications and music visualizer in one 2.5 MB file.</p>
+    <p class="lead">A fast, lightweight desktop shell for Windows 11, written in Rust. Bar, dock, launcher, notifications and music visualizer in one 2.7 MB file.</p>
     <div class="install">
       <p class="label" id="l-install">Paste this into PowerShell</p>
       <div class="cmd">
@@ -335,6 +335,19 @@
   </div>
 </section>
 
+<section class="block" id="tiles" data-title="Windows that tile">
+  <figure class="big">
+    <picture><source media="(max-width: 700px)" srcset="img/layouts-s.webp" width="640" height="1290"><img src="img/layouts.webp" width="1920" height="430" loading="lazy" decoding="async" alt="Three ways to tile, drawn: Spiral halves the window in front, Main has one large window and a column beside it, Ribbon lines windows up side by side"></picture>
+  </figure>
+  <div class="split">
+    <h2>Windows that tile</h2>
+    <div>
+      <p><span class="k"><kbd>Win</kbd>+<kbd>T</kbd></span>, and your windows share the screen instead of lying over each other; the same keys let them stand freely again. Choose between a spiral, one large window beside the others, and a ribbon that glides along. Each screen and each desktop does so for itself.</p>
+      <p>Go from one to the next with <span class="k"><kbd>Win</kbd>+arrows</span>, or drag a window by its title: a pane shows where it will land. It is off until you turn it on.</p>
+    </div>
+  </div>
+</section>
+
 <section class="block keys" id="keys" data-title="Shortcuts">
   <h2>Shortcuts</h2>
     <figure class="sheet">
@@ -349,7 +362,8 @@
         <tr><th scope="row"><span class="k"><kbd>Win</kbd>+<kbd>/</kbd></span></th><td>Every shortcut, of Suave and of Windows; type to find one</td></tr>
         <tr><th scope="row"><span class="k"><kbd>Win</kbd>+<kbd>Ctrl</kbd>+</span><span class="k"><kbd>&#8592;</kbd> <kbd>&#8594;</kbd></span></th><td>The next desktop</td></tr>
         <tr><th scope="row"><span class="k"><kbd>Win</kbd>+<kbd>Tab</kbd></span></th><td>All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches (Windows 11 24H2 or later)</td></tr>
-        <tr><th scope="row"><span class="k"><kbd>Alt</kbd>+<kbd>Tab</kbd></span></th><td>Choose a window; then arrows, <kbd>Del</kbd> to close it, <kbd>Esc</kbd> to change nothing</td></tr>
+        <tr><th scope="row"><span class="k"><kbd>Alt</kbd>+<kbd>Tab</kbd></span></th><td>Choose a window; then arrows or a click, <kbd>Del</kbd> to close it, <kbd>Esc</kbd> to change nothing</td></tr>
+        <tr><th scope="row"><span class="k"><kbd>Win</kbd>+<kbd>T</kbd></span></th><td>Windows tile, or stand freely</td></tr>
       </tbody>
     </table>
   <dl class="also">
@@ -366,7 +380,7 @@
     <p>Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 &#215; 1080 at 180 Hz. One computer and one screen: yours will differ. No browser engine, no service, no account. <a href="https://github.com/VoxDroid/Suave/blob/main/docs/performance.md">What was measured, and with which version</a>.</p>
   </div>
   <dl class="numbers">
-    <div class="n1"><dt>2.5 MB</dt><dd>The program, one file.</dd></div>
+    <div class="n1"><dt>2.7 MB</dt><dd>The program, one file.</dd></div>
     <div class="n2"><dt>4 MB</dt><dd>Memory in use at rest. 10 to 20 MB while music plays, up to 100 MB with everything open.</dd></div>
     <div class="n3"><dt>0.1 %</dt><dd>About this much of one processor core while nothing happens, most of it a thread of the graphics driver.</dd></div>
     <div class="n4"><dt>1 %</dt><dd>About this much of one core while music plays in the bar. Silk takes 2.5 %, and the liquid, which is painted, about 13 %.</dd></div>
@@ -379,15 +393,15 @@
 
 <section class="block safe" id="safe" data-title="Your taskbar">
   <div class="head">
-    <h2>Your taskbar always comes back</h2>
-    <p>A shell that takes something from Windows has to be able to give it back, also when it fails.</p>
+    <h2>Suave stays, until you remove it</h2>
+    <p>A shell has to be there, always. And what it takes from Windows, it gives back when you remove it.</p>
   </div>
   <ol class="chain">
     <li><b>Written down first.</b> What the taskbar was like is saved before it is hidden.</li>
-    <li><b>A guard watches.</b> A second, tiny copy of Suave only watches. If Suave falls over, it is back within a second. The third time within two minutes, the guard gives you the taskbar of Windows back instead.</li>
+    <li><b>A guard watches.</b> A second, tiny copy of Suave only watches. Whichever of the two ends, the other starts it again at once. If Suave keeps falling, it comes back with less and goes on trying. The taskbar of Windows returns when you remove Suave.</li>
     <li><b>One line removes it.</b> The same line that installs it can remove it, or run the line for removal. You are asked for no administrator rights.</li>
     <li><b>No file of Windows is changed.</b> Nothing is loaded into other programs, and only your own account is touched. Suave starts when you sign in; in safe mode it does not.</li>
-    <li><b>Do not disturb, borrowed.</b> While Suave shows your notifications, the settings of Windows say that &#8220;do not disturb&#8221; is on. That keeps its own banners away, and it is as you had it as soon as Suave ends.</li>
+    <li><b>Do not disturb, borrowed.</b> While Suave shows your notifications, the settings of Windows say that &#8220;do not disturb&#8221; is on. That keeps its own banners away, and it is as you had it once Suave is removed.</li>
   </ol>
   <div class="net">
     <h3>What goes over the network</h3>
@@ -418,7 +432,11 @@
     </details>
     <details name="faq">
       <summary>Does it work with two screens, or a screen reader?</summary>
-      <p>Not yet. It has been tested with one screen; with several, it stands on the main one, and once installed it hides the taskbar on all of them. There is no tiling, its parts have no names for screen readers, and the tasks that programs put into their taskbar list are not there.</p>
+      <p>With two screens, yes: each has a bar, a dock and panels of its own, or you choose the main one only. All desktops at once and notifications as they arrive are on the main screen. Not with a screen reader yet: its parts have no names for one.</p>
+    </details>
+    <details name="faq">
+      <summary>How do I end it?</summary>
+      <p>While it is installed it is your shell and stays: ended in the Task Manager, it is back at once. <code>suave.exe --restart</code> starts it anew, and removing it is the way out; your settings can wait for you.</p>
     </details>
     <details name="faq">
       <summary>Will it run on Windows 10, or on ARM?</summary>
@@ -437,8 +455,8 @@
 
 <section class="block next" id="next" data-title="What comes next">
   <h2>What comes next</h2>
-  <p class="large">Not there yet: more than one screen, tiling, the tasks that programs put into their taskbar list, and names for screen readers.</p>
-  <p>Coming next: tiling and more than one screen, then more things for the bar and other languages. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
+  <p class="large">Not there yet: the tasks that programs put into their taskbar list, other languages, and names for screen readers.</p>
+  <p>Coming next: a panel for the battery with the power modes, one for what the processor, memory, drives and network are doing, and night light. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
 </section>
 
 </main>
