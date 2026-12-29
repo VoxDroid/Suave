@@ -837,4 +837,87 @@ mod tests {
         println!("{new:?}");
         assert!(new.version >= v("0.1.0"));
     }
+    #[test]
+    fn it_asks_github_for_what_is_newer_than_itself() {
+        let src = Source::github();
+        assert_eq!((src.releases.as_str(), src.downloads), (release::RELEASES, std::env::temp_dir()));
+        assert_eq!((src.trusted)("http://127.0.0.1:1/r"), None);
+        assert_eq!(own().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+    #[test]
+    fn taking_too_long_is_not_the_same_as_nobody_there() {
+        let said = |code: u32| why(windows::core::Error::from_hresult(windows::core::HRESULT(code as i32)));
+        assert_eq!((said(0x8007_2EE2), said(0x8007_2EE7), said(0x8000_4005)), (SLOW, UNREACHED, UNREACHED));
+    }
+    #[test]
+    fn a_download_is_held_to_its_size_and_its_time() {
+        /// A place with no room left.
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let web = Web::new();
+        let trusted = web.source(Path::new("")).trusted;
+        let body = vec![7u8; 100_000];
+        web.on("/said", 200, "", &body);
+        // The header only keeps the server from saying how long it is.
+        web.on("/unsaid", 200, "X-No: Content-Length\r\n", &body);
+        web.on("/gone", 410, "", b"");
+        web.send_on("/round", "/round");
+        let fetch = |path: &str, most: u64, patience: Duration, out: &mut dyn Write| {
+            let mut steps = vec![];
+            let done = get(trusted, &format!("{}{path}", web.base), most, patience, out, &mut |p| steps.push(p));
+            (done, steps)
+        };
+        let mut all = vec![];
+        let (done, steps) = fetch("/said", 100_000, FOR_A_QUESTION, &mut all);
+        assert_eq!((done, all.len(), steps.last()), (Ok(()), 100_000, Some(&100)));
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]));
+        // Without a length there is nothing to say about how far it is.
+        all.clear();
+        assert_eq!((fetch("/unsaid", 100_000, FOR_A_QUESTION, &mut all), all.len()), ((Ok(()), vec![]), 100_000));
+        for path in ["/said", "/unsaid"] {
+            let mut all = vec![];
+            assert_eq!(fetch(path, 99_999, FOR_A_QUESTION, &mut all).0, Err(ODD), "{path}");
+            assert!(all.len() < 100_000);
+        }
+        assert_eq!(fetch("/said", 100_000, Duration::ZERO, &mut vec![]).0, Err(SLOW));
+        assert_eq!(fetch("/said", 100_000, FOR_A_QUESTION, &mut Full).0, Err(DISK));
+        assert_eq!(fetch("/gone", 100, FOR_A_QUESTION, &mut vec![]).0, Err(ODD));
+        assert_eq!(fetch("/none", 100, FOR_A_QUESTION, &mut vec![]).0, Err(NONE));
+        // Sent round in a circle, it gives up.
+        let before = web.asked.lock().unwrap().len();
+        assert_eq!(fetch("/round", 100, FOR_A_QUESTION, &mut vec![]).0, Err(ODD));
+        assert_eq!(web.asked.lock().unwrap().len() - before, HOPS + 1);
+    }
+    #[test]
+    fn what_was_found_is_told_also_when_it_cannot_be_written_down() {
+        let (web, f) = (Web::new(), Folder::new());
+        web.release("0.2.0", EXE, &sum(EXE));
+        // A file where the folder of the note should be.
+        std::fs::write(f.0.join("home"), "x").unwrap();
+        let found = daily(&web.source(&f.0), &f.0.join("home").join("looked"), 100, v("0.1.0"));
+        assert_eq!(found.map(|r| r.version), Some(v("0.2.0")));
+        // A note that says no version says nothing is newer.
+        let noted = f.0.join("looked");
+        std::fs::write(&noted, "100 soon").unwrap();
+        assert_eq!(daily(&web.source(&f.0), &noted, 101, v("0.1.0")), None);
+    }
+    #[test]
+    fn a_checked_program_that_was_started_is_left_where_it_is() {
+        let f = Folder::new();
+        let folder = f.0.join("one");
+        std::fs::create_dir(&folder).unwrap();
+        // A program of Windows that does not know "--install" and ends.
+        let exe = folder.join("suave.exe");
+        std::fs::copy(crate::os::tool("where.exe"), &exe).unwrap();
+        let child = install(Checked { exe: exe.clone(), held: None, started: false }, true).unwrap();
+        assert!(!ended(child).unwrap().success());
+        assert!(exe.exists());
+    }
 }
