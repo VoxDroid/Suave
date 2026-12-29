@@ -142,3 +142,25 @@ impl Drop for Fly {
         self.birds.iter().for_each(|b| plain(b.h, false));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_window_is_let_fly_only_while_somebody_lets_it() {
+        let asked = Arc::new(Mutex::new(vec![]));
+        wear(None);
+        assert!(!send(5));
+        let kept = asked.clone();
+        wear(Some(Arc::new(move |h| kept.lock().unwrap().push(h))));
+        assert!(send(6) && send(7));
+        wear(None);
+        assert!(!send(8));
+        assert_eq!(*asked.lock().unwrap(), [6, 7]);
+        // No window, no sizes; and nothing happens to it.
+        assert_eq!(sizes(0), None);
+        plain(0, true);
+    }
+}

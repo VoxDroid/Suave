@@ -132,6 +132,8 @@ struct Clock {
     pm: Option<bool>,
     /// Only a number: not a time unless something says so.
     bare: bool,
+    /// "03:00", with both figures of the hour: as the clock of 24 hours writes it, so nothing is guessed about it.
+    exact: bool,
 }
 fn one_clock(s: &str) -> Option<Clock> {
     let (s, pm) = match s.strip_suffix("am").map(|r| (r, false)).or_else(|| s.strip_suffix("pm").map(|r| (r, true))) {
@@ -147,8 +149,9 @@ fn one_clock(s: &str) -> Option<Clock> {
     } else {
         (two(s)?, 0, pm.is_none())
     };
+    let exact = pm.is_none() && s.find(':') == Some(2);
     let fits = m < 60 && if pm.is_some() { (1..=12).contains(&h) } else { h < 24 };
-    fits.then_some(Clock { h, m, pm, bare })
+    fits.then_some(Clock { h, m, pm, bare, exact })
 }
 impl Clock {
     /// In minutes from midnight. `guess`: a small number without "am" or "pm" is in the afternoon.
@@ -179,10 +182,11 @@ fn range(mut a: Clock, mut b: Clock) -> (u16, u16) {
         }
         _ => {}
     }
-    let guess = a.pm.is_none() && b.pm.is_none() && a.h < 7 && b.h <= 12;
+    let open = a.pm.is_none() && b.pm.is_none() && !(a.exact && b.exact);
+    let guess = open && a.h < 7 && b.h <= 12;
     let (from, mut to) = (a.minutes(guess), b.minutes(guess));
     // "9-5" ends in the afternoon.
-    if to <= from && a.pm.is_none() && b.pm.is_none() && b.h < 12 && to + 720 > from {
+    if to <= from && open && b.h < 12 && to + 720 > from {
         to += 720;
     }
     (from, to)
@@ -554,7 +558,7 @@ pub fn read(text: &str, when: &When) -> Phrase {
     let mut have = Have::default();
     let (mut day, mut last, mut time, mut repeat, mut weekday) = (None, None, None, Repeat::Never, None);
     let (mut until, mut days, mut minutes, mut remind) = (None, None, None, Remind::Usual);
-    let mut left: Vec<&str> = vec![];
+    let mut left: Vec<&Word> = vec![];
     let mut i = 0;
     // "remind me to call Ana"
     let asked_to = line.low(0) == "remind" && line.low(1) == "me";
@@ -564,7 +568,7 @@ pub fn read(text: &str, when: &When) -> Phrase {
     }
     while i < w.len() {
         let Some((said, used)) = line.take(i, &have) else {
-            left.push(&w[i].raw);
+            left.push(&w[i]);
             i += 1;
             continue;
         };
@@ -601,14 +605,19 @@ pub fn read(text: &str, when: &When) -> Phrase {
         }
         u => u,
     };
-    while left.last().is_some_and(|w| matches!(*w, "-" | "\u{2013}" | "," | "@")) {
+    // What stands in quotes is a title as it is.
+    while left.last().is_some_and(|w| !w.quoted && matches!(w.raw.as_str(), "-" | "\u{2013}" | "," | "@")) {
         left.pop();
     }
     // "remind me in 20 minutes to stretch"
-    while left.first().is_some_and(|w| matches!(*w, "-" | "\u{2013}" | "," | ":") || asked_to && w.eq_ignore_ascii_case("to")) {
+    while left.first().is_some_and(|w| !w.quoted && (matches!(w.raw.as_str(), "-" | "\u{2013}" | "," | ":") || asked_to && w.raw.eq_ignore_ascii_case("to"))) {
         left.remove(0);
     }
-    let title = left.join(" ").trim_end_matches(',').to_string();
+    let quoted = left.last().is_some_and(|w| w.quoted);
+    let mut title = left.iter().map(|w| w.raw.as_str()).collect::<Vec<_>>().join(" ");
+    if !quoted {
+        title.truncate(title.trim_end_matches(',').len());
+    }
     Phrase { title, date, last, time, repeat, until, remind }
 }
 
@@ -996,6 +1005,208 @@ mod tests {
         assert_eq!(named_day("March 3rd: taxes"), Some((None, 3, 3)));
         for t in ["buy milk", "1/2 marathon", "call at 5", "march on", "30 february"] {
             assert_eq!(named_day(t), None, "{t}");
+        }
+    }
+    #[test]
+    fn more_ways_of_saying_it() {
+        for (text, date, time) in [
+            ("x tues", d(2026, 12, 29), None),
+            ("x weds", d(2026, 12, 30), None),
+            ("x thur", d(2026, 12, 31), None),
+            ("x thurs", d(2026, 12, 31), None),
+            ("x sept 3", d(2027, 9, 3), None),
+            ("x in two days", d(2026, 12, 29), None),
+            ("x in three weeks", d(2027, 1, 17), None),
+            ("x in 2 months", d(2027, 2, 27), None),
+            ("x in 1 year", d(2027, 12, 27), None),
+            ("x yesterday", d(2026, 12, 26), None),
+            ("x next year", d(2027, 12, 28), None),
+            ("x this friday", d(2027, 1, 1), None),
+            ("x the 3 jan", d(2027, 1, 3), None),
+            ("x all day friday", d(2027, 1, 1), None),
+            ("x 3pm-4", d(2026, 12, 28), from(15, 16)),
+            ("x 11am-1", d(2026, 12, 28), from(11, 13)),
+            ("x 1pm-11", d(2026, 12, 28), from(13, 23)),
+            ("x 9-10 pm", d(2026, 12, 28), from(21, 22)),
+            ("x 9-10 am", d(2026, 12, 28), from(9, 10)),
+        ] {
+            let x = p(text);
+            assert_eq!((x.title.as_str(), x.date, x.time), ("x", date, time), "{text}");
+        }
+        assert_eq!(p("x weekdays").repeat, Repeat::Weekdays);
+        // "15 pm" is no time, and a day already said leaves "in 3 days" alone.
+        assert_eq!((p("x 15 pm").title.as_str(), p("x 15 pm").time), ("x 15 pm", None));
+        let x = p("x today in 3 days");
+        assert_eq!((x.date, x.title.as_str()), (d(2026, 12, 27), "x in 3 days"));
+        // A day or a month that is not there is only words.
+        for text in ["x next banana", "x this year", "x in 3 fortnights"] {
+            assert_eq!((p(text).title.as_str(), p(text).date), (text, d(2026, 12, 28)), "{text}");
+        }
+        // A second time or day is part of the title.
+        assert_eq!(p("x 15:00 to 5 jan").time, at(15, 0));
+        assert_eq!(p("x remind 1h no reminder").title, "x no reminder");
+    }
+    #[test]
+    fn hours_written_with_two_figures_are_not_moved_to_the_afternoon() {
+        for (text, a, b) in [("x 01:00-02:00", 60, 120), ("x 00:00-02:19", 0, 139), ("x 09:00-05:00", 540, 300), ("x 12:00-11:00", 720, 660), ("x 03:00 to 04:30", 180, 270)] {
+            assert_eq!(p(text).time, Some((a, Some(b))), "{text}");
+        }
+        // One figure is still how somebody speaks.
+        assert_eq!(p("x 1:00-2:00").time, from(13, 14));
+        let mut e = Entry::new("night shift", d(2027, 1, 5));
+        e.time = Some((60, Some(120)));
+        assert_eq!(read(&typed(&e), &when()).time, e.time);
+    }
+    #[test]
+    fn a_title_of_marks_alone_stays_when_it_is_quoted() {
+        assert_eq!((p("\"-\" 15:00").title.as_str(), p("\"a,\"").title.as_str(), p("- a, -").title.as_str()), ("-", "a,", "a"));
+    }
+    #[test]
+    fn a_changed_event_keeps_the_days_left_out_only_if_it_still_repeats() {
+        let mut old = Entry::new("gym", d(2027, 1, 4));
+        old.repeat = Repeat::Weekly(1);
+        old.not = vec![d(2027, 1, 11)];
+        assert_eq!(p("gym every week").entry(Some(&old)).not, old.not);
+        assert!(p("gym").entry(Some(&old)).not.is_empty());
+        assert!(p("gym every week").entry(None).not.is_empty());
+    }
+    #[test]
+    fn every_kind_of_repetition_is_said() {
+        let today = d(2026, 12, 27);
+        for (text, part) in [
+            ("x daily", "every day"),
+            ("x weekdays", "on weekdays"),
+            ("x every 2 weeks", "every 2 weeks"),
+            ("x monthly", "every month"),
+            ("x every 3 months", "every 3 months"),
+            ("x yearly", "every year"),
+            ("x daily until 3 jan", "until Sun 3 Jan 2027"),
+        ] {
+            assert!(said(&p(text), today, true, None).contains(part), "{text}: {}", said(&p(text), today, true, None));
+        }
+        assert!(said(&p("x 15:00 remind at time"), today, true, None).ends_with("reminder"));
+        assert!(said(&p("x remind off"), today, true, Some(10)).ends_with("no reminder"));
+        assert!(said(&p("x 15:00 remind 2h"), today, true, None).ends_with("2 h before"));
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn n(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+        fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[self.n(of.len() as u64) as usize]
+        }
+    }
+    const WORDS: [&str; 62] = [
+        "x",
+        "at",
+        "@",
+        "from",
+        "to",
+        "until",
+        "till",
+        "for",
+        "in",
+        "on",
+        "the",
+        "next",
+        "this",
+        "every",
+        "each",
+        "other",
+        "and",
+        "of",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "months",
+        "year",
+        "remind",
+        "me",
+        "reminder",
+        "no",
+        "off",
+        "before",
+        "all",
+        "am",
+        "pm",
+        "a",
+        "two",
+        "0",
+        "1",
+        "3",
+        "12",
+        "13",
+        "99",
+        "9999",
+        "3rd",
+        "31st",
+        "friday",
+        "sat",
+        "jan",
+        "feb",
+        "today",
+        "tomorrow",
+        "noon",
+        "15:00",
+        "9-10",
+        "11-1pm",
+        "3/4",
+        "1.2.2027",
+        "2027-01-05",
+        "30m",
+        "\"",
+        "-",
+        "\u{e9}\u{1f642}",
+    ];
+    #[test]
+    fn whatever_is_typed_makes_an_event_that_holds_together() {
+        let mut r = Rng(0x5eed);
+        for _ in 0..3000 {
+            let text: Vec<&str> = (0..r.n(8)).map(|_| r.pick(&WORDS)).collect();
+            let text = text.join(if r.n(10) == 0 { "" } else { " " });
+            let w = When { month_first: r.n(2) == 0, now: r.n(1440) as u16, ..when() };
+            let x = read(&text, &w);
+            assert!(x.last >= x.date, "{text}: {x:?}");
+            assert!(x.time.is_none_or(|(a, b)| a < 1440 && b.is_none_or(|b| b < 1440)), "{text}: {x:?}");
+            assert!(x.until.is_none_or(|u| u >= x.date && x.repeat != Repeat::Never), "{text}: {x:?}");
+            assert!(Date::new(x.date.y, x.date.m, x.date.d).is_some() && Date::new(x.last.y, x.last.m, x.last.d).is_some(), "{text}");
+            let _ = (said(&x, w.today, false, Some(5)), named_day(&text), asked(&text));
+        }
+    }
+    #[test]
+    fn any_event_put_back_to_be_changed_says_the_same() {
+        let mut r = Rng(77);
+        for round in 0..1500 {
+            let date = d(2027, 1, 1).plus(r.n(800) as i64);
+            let title: Vec<&str> = (0..1 + r.n(4)).map(|_| r.pick(&WORDS)).filter(|w| *w != "\"").collect();
+            let Some(title) = super::super::agenda::tidy(&title.join(" ")) else { continue };
+            let mut e = Entry::new(&title, date);
+            e.repeat = [Repeat::Never, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly(1), Repeat::Weekly(3), Repeat::Monthly(2), Repeat::Yearly(1)][r.n(7) as usize];
+            if r.n(3) == 0 {
+                e.last = date.plus(r.n(10) as i64);
+            }
+            if r.n(2) == 0 {
+                let a = r.n(1440) as u16;
+                e.time = Some((a, (r.n(2) == 0).then(|| r.n(1440) as u16)));
+            }
+            if e.repeat != Repeat::Never && r.n(3) == 0 {
+                e.until = Some(date.plus(r.n(400) as i64));
+            }
+            e.remind = [Remind::Usual, Remind::Never, Remind::Before(0), Remind::Before(30), Remind::Before(120), Remind::Before(2880)][r.n(6) as usize];
+            let t = typed(&e);
+            let back = read(&t, &When { base: e.date, today: e.date, now: 0, month_first: r.n(2) == 0 }).entry(None);
+            assert_eq!(
+                (&back.title, back.date, back.last, back.time, back.repeat, back.until, back.remind),
+                (&e.title, e.date, e.last, e.time, e.repeat, e.until, e.remind),
+                "{round}: {e:?} as {t:?}"
+            );
         }
     }
 }

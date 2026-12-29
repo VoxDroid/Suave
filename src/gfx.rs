@@ -1268,6 +1268,15 @@ fn sane(what: &str, p: &[(f32, f32)]) {
 mod tests {
     use super::*;
     #[test]
+    fn only_a_card_that_went_away_is_said_to_be_gone() {
+        for code in [D2DERR_RECREATE_TARGET, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET] {
+            assert!(gone(&Error::from_hresult(code)), "{code:?}");
+        }
+        for code in [windows::Win32::Foundation::E_FAIL, windows::Win32::Foundation::E_OUTOFMEMORY, windows::Win32::Foundation::S_OK] {
+            assert!(!gone(&Error::from_hresult(code)), "{code:?}");
+        }
+    }
+    #[test]
     fn a_picture_without_width_or_height_never_reaches_the_card() {
         let p = |w, h, bytes| Picture { w, h, bgra: vec![0; bytes] };
         assert!(whole(&p(2, 3, 24)));

@@ -621,4 +621,13 @@ mod tests {
             same(&s);
         }
     }
+    #[test]
+    fn lists_in_lists_without_end_say_nothing() {
+        let deep = |n: usize| format!("a = {}{}", "[".repeat(n), "]".repeat(n));
+        assert!(read(&deep(30)).is_some());
+        for n in [50, 100, 100_000] {
+            assert_eq!(read(&deep(n)), None, "{n}");
+            assert_eq!(read(&format!("a = {}", "{b = ".repeat(n))), None, "{n}");
+        }
+    }
 }

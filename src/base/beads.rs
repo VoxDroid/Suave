@@ -232,4 +232,37 @@ mod tests {
         b.arrive();
         assert_eq!(ink(&b), calm);
     }
+    #[test]
+    fn a_box_is_filled_between_its_corners_and_no_further() {
+        let mut s = Sheet::default();
+        s.fresh(30, 20, 1.0);
+        s.fill((5.0, 5.0), (25.0, 15.0), 0.0, RED);
+        let a = alpha(&s);
+        let covered: u32 = a.iter().map(|a| u32::from(*a > 127)).sum();
+        assert_eq!((covered, a[10 * 30 + 15], a[10 * 30 + 2], a[0]), (200, 255, 0, 0));
+        // Round corners take from the corner and leave the middle.
+        let mut round = Sheet::default();
+        round.fresh(30, 20, 1.0);
+        round.fill((5.0, 5.0), (25.0, 15.0), 5.0, RED);
+        assert!(alpha(&round)[5 * 30 + 5] < a[5 * 30 + 5]);
+        assert_eq!(alpha(&round)[10 * 30 + 15], 255);
+    }
+    #[test]
+    fn a_maximised_window_has_two_boxes_and_a_small_one_only_what_it_has() {
+        let at = [(20.0, 15.0), (48.0, 15.0), (76.0, 15.0)];
+        let picture = |full: f32, has: [bool; 3]| {
+            let mut s = Sheet::default();
+            s.fresh(96, 30, 1.0);
+            let mut b = Beads::new(1.0);
+            (b.has, b.seen.x, b.near.x, b.full.x) = (has, 1.0, 1.0, full);
+            b.paint(&mut s, &skin(), &at, 30.0);
+            let mut out = vec![0; s.w * s.h];
+            s.write(&mut out, None);
+            out
+        };
+        assert_ne!(picture(0.0, [true; 3]), picture(1.0, [true; 3]));
+        let only = picture(0.0, [false, false, true]);
+        assert!(only.iter().enumerate().all(|(i, a)| *a >> 24 == 0 || i % 96 > 60), "only the last bead is there");
+        assert!(only.iter().any(|a| *a > 0));
+    }
 }

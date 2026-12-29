@@ -124,6 +124,10 @@ impl Entry {
             }
         }
         s += &format!(" {}", self.title);
+        // A title such as "10:00 call mum" would be read as a time and what follows it.
+        if self.time.is_none() && self.title.split_once(char::is_whitespace).is_some_and(|w| read_times(w.0).is_some()) {
+            s += " [all day]";
+        }
         let every = |n: u16, one: &str| if n <= 1 { format!("every {one}") } else { format!("every {n} {one}s") };
         let repeat = match self.repeat {
             Repeat::Never => None,
@@ -161,20 +165,21 @@ impl Entry {
         rest = after.trim_start();
         let mut e = Entry::new("", date);
         e.last = last.max(date);
-        // The tags, from the end.
+        // The tags, from the end. "[all day]" says that what looks like a time is the title.
+        let mut all_day = false;
         while let Some(inner) = rest.strip_suffix(']') {
             let Some(at) = inner.rfind('[') else { break };
-            if !e.tag(inner[at + 1..].trim()) {
+            let tag = inner[at + 1..].trim();
+            if tag == "all day" {
+                all_day = true;
+            } else if !e.tag(tag) {
                 break;
             }
             rest = inner[..at].trim_end();
         }
         if let Some((word, after)) = rest.split_once(char::is_whitespace) {
-            let time = match word.split_once('-') {
-                Some((a, b)) => read_hm(a).zip(read_hm(b)).map(|(a, b)| (a, Some(b))),
-                None => read_hm(word).map(|a| (a, None)),
-            };
-            if time.is_some() {
+            let time = read_times(word);
+            if time.is_some() && !all_day {
                 (e.time, rest) = (time, after.trim_start());
             }
         }
@@ -263,6 +268,13 @@ fn read_hm(s: &str) -> Option<u16> {
     }
     let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
     (h < 24 && m < 60).then_some(h * 60 + m)
+}
+/// "15:00" or "15:00-16:00"
+fn read_times(word: &str) -> Option<(u16, Option<u16>)> {
+    match word.split_once('-') {
+        Some((a, b)) => read_hm(a).zip(read_hm(b)).map(|(a, b)| (a, Some(b))),
+        None => read_hm(word).map(|a| (a, None)),
+    }
 }
 /// One line, without what cannot be shown, without the brackets that would read as tags, and not too long.
 pub fn tidy(title: &str) -> Option<String> {
@@ -666,5 +678,94 @@ mod tests {
         let there: Vec<_> = b.entries().filter(|e| !e.occurrences(day, day).is_empty()).map(|e| e.title.as_str()).collect();
         assert_eq!(there, ["train"]);
         assert!(b.written().contains("2027-01-05 23:00-01:00 train"));
+    }
+    #[test]
+    fn each_tag_is_read_and_a_wrong_one_is_part_of_the_title() {
+        let one = |line: &str| Book::read(line).entries().next().cloned().unwrap();
+        assert_eq!(one("2027-01-05 x [every 3 months]").repeat, Repeat::Monthly(3));
+        assert_eq!(one("2027-01-05 x [every 2 years]").repeat, Repeat::Yearly(2));
+        assert_eq!(one("2027-01-05 x [every 4 weeks]").repeat, Repeat::Weekly(4));
+        assert_eq!(one("2027-01-05 x [every month]").repeat, Repeat::Monthly(1));
+        assert_eq!(one("2027-01-05 x [every day]").repeat, Repeat::Daily);
+        assert_eq!(one("2027-01-05 x [remind 2 weeks]").remind, Remind::Before(MOST_LEAD));
+        assert_eq!(one("2027-01-05 x [remind 999 weeks]").remind, Remind::Before(MOST_LEAD), "never more than two weeks");
+        for bad in [
+            "x [every 0 weeks]",
+            "x [every many weeks]",
+            "x [every 2 fortnights]",
+            "x [until soon]",
+            "x [not then]",
+            "x [remind 30]",
+            "x [remind 30 moons]",
+            "x [remind 999999999 weeks]",
+            "x [whatever]",
+            "x ]",
+        ] {
+            let e = one(&format!("2027-01-05 {bad}"));
+            // Brackets that are no tag are not kept as brackets.
+            assert_eq!((e.title, e.repeat, e.until, e.remind), (tidy(bad).unwrap(), Repeat::Never, None, Remind::Usual), "{bad}");
+        }
+    }
+    #[test]
+    fn what_is_no_date_or_time_is_not_read_as_one() {
+        for bad in ["27-01-05", "20270-01-05", "2027-001-05", "2027-01", "2027-01-05-1", "2027-+1-05", "", "--"] {
+            assert_eq!(read_iso(bad), None, "{bad}");
+        }
+        for bad in ["24:00", "12:60", "12:5", "1200", ":30", "12:", "123:00", "-1:00"] {
+            assert_eq!(read_hm(bad), None, "{bad}");
+        }
+        assert_eq!(read_hm("7:05"), Some(425));
+    }
+    #[test]
+    fn a_title_that_begins_like_a_time_stays_a_title() {
+        for title in ["10:00 call mum", "9:00-10:00 slot", "x [all day]", "7:30"] {
+            let mut b = Book::default();
+            let k = b.add(Entry::new(title, d(2027, 1, 5))).unwrap();
+            let again = Book::read(&b.written());
+            let e = again.entries().next().unwrap();
+            assert_eq!((e.title.as_str(), e.time), (b.get(k).unwrap().title.as_str(), None), "{}", b.written());
+            assert_eq!(again.written(), b.written());
+        }
+    }
+    #[test]
+    fn what_was_taken_away_here_is_not_brought_back_by_the_file() {
+        let known = "2027-01-05 a\n2027-01-06 b\n";
+        let mut book = Book::read(known);
+        let a = book.entries().next().unwrap().key;
+        assert!(book.remove(a));
+        // The file has been touched since, and still says both.
+        assert!(book.take_over(known, "2027-01-05 a\n2027-01-06 b\n2027-01-07 c\n"));
+        assert_eq!(book.written(), "2027-01-06 b\n2027-01-07 c\n");
+        assert!(!book.replace(a, Entry::new("gone", d(2027, 1, 1))));
+    }
+    #[test]
+    fn what_is_never_to_be_reminded_of_is_not() {
+        let mut e = Entry::new("a", d(2027, 1, 5));
+        e.remind = Remind::Never;
+        assert_eq!(Happening::of(&e, e.date, e.last).reminder(Some(5)), None);
+    }
+
+    fn rng(state: &mut u64, n: u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state % n
+    }
+    #[test]
+    fn any_bytes_make_a_book_that_is_written_as_it_was_found() {
+        let parts =
+            ["2027-01-05", "..", " ", "15:00", "-", "[", "]", "every", "day", "week", "not", "until", "remind", "0", "3", "x", "\t", "\u{feff}", "\u{1}", "é🙂", "\n", "\r\n"];
+        let mut s = 9;
+        for _ in 0..3000 {
+            let text: String = (0..rng(&mut s, 20)).map(|_| parts[rng(&mut s, parts.len() as u64) as usize]).collect();
+            let book = Book::read(&text);
+            let written = book.written();
+            assert_eq!(Book::read(&written).written(), written, "{text:?}");
+            for e in book.entries() {
+                assert!(e.last >= e.date && !e.title.is_empty() && e.title.chars().count() <= LONGEST, "{text:?}");
+                let days = e.occurrences(d(2027, 1, 1), d(2027, 3, 1));
+                assert!(days.windows(2).all(|w| w[0].0 < w[1].0) && days.iter().all(|o| o.0 <= o.1), "{text:?}");
+            }
+        }
     }
 }

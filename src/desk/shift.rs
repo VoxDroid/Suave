@@ -310,3 +310,97 @@ impl Drop for Shift {
 fn parts(r: &RECT, area: &RECT) -> [f32; 4] {
     [r.left - area.left, r.top - area.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::over::tests::{pump, unseen};
+
+    fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn places_on_a_stage_are_counted_from_its_corner() {
+        assert_eq!(parts(&r(-1900, 20, -1600, 220), &r(-1920, 0, 0, 1080)), [20.0, 20.0, 300.0, 200.0]);
+        let p = how(640, 480);
+        let (from, to) = (p.rcSource, p.rcDestination);
+        assert_eq!((from, to, p.opacity, p.fVisible.as_bool()), (r(0, 0, 640, 480), r(0, 0, 640, 480), 255, true));
+    }
+
+    fn window(class: PCWSTR, style: WINDOW_STYLE, x: i32, y: i32, w: i32, h: i32) -> HWND {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let hi = GetModuleHandleW(None).unwrap();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: class, ..Default::default() });
+            CreateWindowExW(Default::default(), class, w!("test"), style | WS_VISIBLE, x, y, w, h, None, None, Some(hi.into()), None).unwrap()
+        }
+    }
+    /// Steps until the stage is gone; how many pictures that took.
+    fn run(stage: &mut Shift) -> usize {
+        let mut n = 0;
+        while stage.step(1.0 / 60.0) {
+            n += 1;
+            assert!(n < 2000, "it never ends");
+            pump(2);
+        }
+        n
+    }
+
+    /// With the real Windows, on a desktop of its own that nobody sees.
+    #[test]
+    #[ignore = "speaks to the desktop"]
+    fn windows_glide_to_their_places_and_the_stage_goes() {
+        unseen(w!("SuaveShiftTest"), on);
+    }
+    fn on(gpu: ID3D11Device) {
+        let (one, two) = (window(w!("SuaveShiftTest"), WS_OVERLAPPEDWINDOW, 40, 40, 400, 300), window(w!("SuaveShiftTest"), WS_OVERLAPPEDWINDOW, 500, 100, 300, 300));
+        let speck = window(w!("SuaveShiftTest"), WS_POPUP, 0, 0, 5, 5);
+        let beads = window(w!("Suave.Beads"), WS_POPUP, 300, 40, 80, 20);
+        let _ = unsafe { SetWindowPos(beads, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE) };
+        pump(150);
+        let picture = crate::os::picture::Picture { w: 1000, h: 700, bgra: vec![0x40; 1000 * 700 * 4] };
+        let behind = still(&gpu, &picture).unwrap();
+        let mut stage = Shift::new((0, 0, 1000, 700), 1.0, 30.0, &gpu).unwrap();
+        assert!(!stage.step(0.1), "nothing is up");
+        let at = |h: HWND| frame(id(h)).unwrap();
+        let go = Move { h: id(one), to: at(two), from: None, leaves: false };
+        // Without a wallpaper and without a picture of one there is no stage to be had.
+        assert!(!stage.go(&[go], 0, None) && !stage.up());
+        assert!(stage.go(&[go], 0, Some(&behind)) && stage.up());
+        let on_it: Vec<isize> = stage.cards.iter().map(|c| c.h).collect();
+        assert!(on_it.contains(&id(one)) && on_it.contains(&id(two)) && !on_it.contains(&id(speck)) && !on_it.contains(&id(beads)));
+        assert_eq!(stage.cards.iter().filter(|c| c.beads.is_some()).count(), 1, "the beads go with their window");
+        let card = |s: &Shift, h: HWND| s.cards.iter().find(|c| c.h == id(h)).unwrap().at.map(|s| s.goal);
+        assert_eq!(card(&stage, one), parts(&at(two), &stage.area));
+        // Its window is not there yet, so it waits, but not for ever.
+        let begun = Instant::now();
+        run(&mut stage);
+        assert!(begun.elapsed() >= Duration::from_millis(250) && !stage.up() && stage.cards.is_empty());
+        // Where the windows are there, it goes at once. One seen to come from elsewhere starts there.
+        let come = Move { h: id(one), to: at(one), from: Some(r(-400, 40, 0, 340)), leaves: false };
+        assert!(stage.go(&[come], id(two), Some(&behind)));
+        assert!(stage.cards.iter().find(|c| c.h == id(one)).unwrap().at[0].x < 0.0);
+        assert!(run(&mut stage) > 3);
+        // At once, without any movement; and one that leaves is not waited for.
+        let mut jump = Shift::new((0, 0, 1000, 700), 1.0, 0.0, &gpu).unwrap();
+        assert!(jump.go(&[Move { h: id(one), to: r(2000, 0, 2400, 300), from: None, leaves: true }], 0, Some(&behind)));
+        let begun = Instant::now();
+        run(&mut jump);
+        assert!(begun.elapsed() < Duration::from_millis(2000));
+        // One that goes down while it is on the stage takes the stage with it.
+        assert!(stage.go(&[go], 0, Some(&behind)));
+        let _ = unsafe { ShowWindow(one, SW_MINIMIZE) };
+        pump(100);
+        assert!(!stage.step(0.016) && !stage.up());
+        let win = stage.kit.win;
+        drop(stage);
+        pump(30);
+        assert!(!unsafe { IsWindow(Some(win)) }.as_bool(), "the stage is still there");
+        for h in [one, two, speck, beads] {
+            let _ = unsafe { DestroyWindow(h) };
+        }
+    }
+}

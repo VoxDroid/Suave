@@ -656,4 +656,53 @@ mod tests {
         }
         assert_eq!(back, all.as_bytes());
     }
+    #[test]
+    fn every_accented_letter_counts_as_the_plain_one() {
+        for (plain, accented) in [
+            ('a', "àáâãäåāăąǎǍḁẚạảấầậặẠ"),
+            ('b', "ḃḅḇ"),
+            ('c', "çćĉċčḉÇ"),
+            ('d', "ðďđḋḍḓ"),
+            ('e', "èéêëēĕėęěḕẹếệÉ"),
+            ('f', "ḟ"),
+            ('g', "ĝğġģḡ"),
+            ('h', "ĥħḣḫẖ"),
+            ('i', "ìíîïĩīĭįıǐḭịỉ"),
+            ('j', "ĵ"),
+            ('k', "ķĸḱḵ"),
+            ('l', "ĺļľŀłḷḽ"),
+            ('m', "ḿṁṃ"),
+            ('n', "ñńņňŋṅṋÑ"),
+            ('o', "òóôõöøōőơǒṍọợØ"),
+            ('p', "ṕṗ"),
+            ('r', "ŕŗřṙṟ"),
+            ('s', "śŝşšſșṡṩẛ"),
+            ('t', "ţťŧțṫṱẗ"),
+            ('u', "ùúûüũūŭůűųưǔǜṳụự"),
+            ('v', "ṽṿ"),
+            ('w', "ŵẁẉẘ"),
+            ('x', "ẋẍ"),
+            ('y', "ýÿŷẏẙỳỹŸ"),
+            ('z', "źżžẑẕ"),
+            ('α', "ά"),
+            ('ε', "έ"),
+            ('η', "ή"),
+            ('ι', "ΐίϊ"),
+            ('ο', "ό"),
+            ('υ', "ΰϋύ"),
+            ('ω', "ώ"),
+            ('σ', "ς"),
+            ('е', "ё"),
+            ('a', "Ａａ"),
+        ] {
+            for c in accented.chars() {
+                assert_eq!(score(&plain.to_string(), &c.to_string()), Some(1000), "{c} is not {plain}");
+            }
+        }
+    }
+    #[test]
+    fn a_control_character_parts_words() {
+        assert_eq!(tier("cf", "Cool\u{1}Files"), tier("cf", "Cool Files"));
+        assert_eq!(tier("cf", "Cool\u{85}Files"), tier("cf", "Cool Files"));
+    }
 }
