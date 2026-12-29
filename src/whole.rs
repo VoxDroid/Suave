@@ -14,7 +14,7 @@ use crate::planner;
 use crate::shell::barmenu::{self, Kind};
 use crate::shell::{Id, Page, Panel, Shell};
 use crate::sys::Msg;
-use crate::win::Button;
+use crate::win::{self, Button};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -23,6 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, VK_DOWN};
 /// So long it says that an icon will not answer.
 const READ: Duration = Duration::from_millis(5200);
 /// Alt+Tab pressed and let go faster than this only changes the window; nobody has to see how.
+/// The source of our own word about the tiles.
+const TILED: &str = "suave:tiles";
 const GLANCE: Duration = Duration::from_millis(110);
 pub const NEWS: (f32, f32) = (384.0, 92.0);
 pub const SWITCH_H: f32 = 142.0;
@@ -54,8 +56,8 @@ pub struct Whole {
     /// A program that was here before us and never said how it wants to hear of clicks, and until when to say so.
     pub deaf: Option<(String, Instant)>,
     pub switch: Option<Switch>,
-    /// The window that was clicked there, until Alt is let go.
-    pub clicked: Option<isize>,
+    /// The window that was clicked there, until Alt is let go, and the one that was in front right after.
+    pub clicked: Option<(isize, isize)>,
 }
 impl Whole {
     /// When something here has to happen by itself.
@@ -212,6 +214,9 @@ impl Shell {
         }
         if self.whole.seen().is_some() && self.switch_in.goal == 0.0 {
             self.unhide();
+            // Whatever else is always on top must not lie over what feels the mouse, while what shows is seen.
+            win::raise(self.show);
+            win::raise(self.input);
             self.settle();
         }
     }
@@ -441,15 +446,17 @@ impl Shell {
                 let was = self.prefs.clone();
                 self.prefs.tile = !was.tile;
                 self.apply(&was);
-                let (title, body) = match self.prefs.tile {
-                    true => ("Windows tile", format!("{}. Win+T lets them stand freely", crate::prefs::Layout::WORDS[self.prefs.tile_layout.at()])),
-                    false => ("Windows stand freely", "Win+T tiles them again".into()),
-                };
-                self.say("Suave", "suave:tiles", title, &body, 3);
+                let on = self.prefs.tile;
+                match self.elsewhere() {
+                    Some(n) => _ = self.sys.heads().one(n, Msg::Tiled(on)),
+                    None => self.say_tiled(on),
+                }
             }
             Key::Next => self.switch(1),
             Key::Back => self.switch(-1),
-            Key::Step(x, _) => self.switch(x),
+            // After a click Alt may still be held, and an arrow then is not a new choice.
+            Key::Step(x, _) if self.whole.switch.is_some() => self.switch(x),
+            Key::Step(..) => {}
             Key::Choose => {
                 if let Some(s) = self.whole.switch.take() {
                     if let Some(w) = s.all.get(s.at) {
@@ -457,8 +464,8 @@ impl Shell {
                     }
                     self.settle();
                     self.look_soon(60);
-                } else if let Some(id) = self.whole.clicked.take().filter(|id| window::lead(window::front()) != *id) {
-                    // Clicked while Alt was still held, and it did not come.
+                } else if let Some(id) = self.whole.clicked.take().filter(|(id, front)| id != front && window::lead(window::front()) == *front).map(|c| c.0) {
+                    // Clicked while Alt was still held, and it did not come. Whoever has gone elsewhere since then is left there.
                     window::show(id);
                 }
             }
@@ -497,6 +504,17 @@ impl Shell {
         self.volume_by(if by > 0.0 { (to - was).max(f32::EPSILON) } else { (to - was).min(0.0) });
     }
     /// The first press goes to the window before this one, every other one step on, and around at the ends.
+    /// A word on the key that turns it on and off. Not over something that is said only once, such as a reminder.
+    pub(crate) fn say_tiled(&mut self, on: bool) {
+        if self.whole.now.as_ref().is_some_and(|n| n.0.source != TILED) {
+            return;
+        }
+        let (title, body) = match on {
+            true => ("Windows tile", format!("{}. Win+T lets them stand freely", crate::prefs::Layout::WORDS[self.prefs.tile_layout.at()])),
+            false => ("Windows stand freely", "Win+T tiles them again".into()),
+        };
+        self.say("Suave", TILED, title, &body, 3);
+    }
     fn switch(&mut self, by: i32) {
         self.over_drop();
         self.bud_close();

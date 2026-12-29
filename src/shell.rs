@@ -357,7 +357,7 @@ pub struct Song {
 
 pub struct Shell {
     pub g: Gfx,
-    show: isize,
+    pub(crate) show: isize,
     pub input: isize,
     pub monitor: Screen,
     /// The part of the screen that is ours, in pixels.
@@ -501,6 +501,10 @@ pub struct Shell {
     pub stops: Vec<reach::Stop>,
     pub reach: Option<Id>,
     pub by_key: bool,
+    /// Where they were last, for when that goes away.
+    reach_was: Option<(Page, reach::Stop)>,
+    /// The next letter is a space that has been used up.
+    no_space: bool,
     /// What the page beside the names of the settings has, before what is scrolled away was cut off.
     pub rolled: Vec<(Id, Rect)>,
     pub down: Option<Id>,
@@ -814,6 +818,8 @@ impl Shell {
             stops: vec![],
             reach: None,
             by_key: false,
+            reach_was: None,
+            no_space: false,
             rolled: vec![],
             down: None,
             anims: HashMap::new(),
@@ -1776,7 +1782,7 @@ impl Shell {
         }
         self.open = p;
         // Nobody has used a key in it yet.
-        (self.by_key, self.reach) = (false, None);
+        (self.by_key, self.reach, self.reach_was) = (false, None, None);
         self.seek = None;
         self.settings.typing = false;
         self.deeds(None);
@@ -2572,6 +2578,7 @@ impl Shell {
                 }
             }
             Ev::Key(k) => self.key(VIRTUAL_KEY(k)),
+            Ev::Char(' ') if std::mem::take(&mut self.no_space) => {}
             Ev::Char(c) => {
                 self.sheet_type(c);
                 if self.open == Some(Panel::Quick) && self.settings.typing {
@@ -2902,6 +2909,7 @@ impl Shell {
     }
 
     fn key(&mut self, k: VIRTUAL_KEY) {
+        self.no_space = false;
         // AltGr comes as Ctrl and Alt together, and makes letters.
         let (ctrl, shift) = (win::held(VK_CONTROL) && !win::held(VK_MENU), win::held(VK_SHIFT));
         if k == VK_ESCAPE && self.drag_off() {
@@ -3045,7 +3053,7 @@ impl Shell {
                     s.at = i;
                     let id = s.all.get(i).map(|w| w.id);
                     self.on_key(Key::Choose);
-                    self.whole.clicked = id;
+                    self.whole.clicked = id.map(|id| (id, window::lead(window::front())));
                 }
             }
             Id::Back => self.quick(Page::Main),
@@ -3647,6 +3655,7 @@ impl Shell {
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
             Msg::Small(h) => self.put_down(h),
+            Msg::Tiled(on) => self.say_tiled(on),
             Msg::Shift(on, moves, up) => self.shift(on, &moves, up),
             Msg::Track(t) => {
                 let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());

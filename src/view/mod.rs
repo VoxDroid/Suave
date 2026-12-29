@@ -254,7 +254,8 @@ impl Shell {
     }
     /// How much a thing is pointed at and pressed.
     fn feel(&mut self, id: &Id) -> (f32, f32) {
-        let hot = self.hot.as_ref() == Some(id) && self.mouse.is_some();
+        // What the keys are on is lit as well.
+        let hot = self.hot.as_ref() == Some(id) && self.mouse.is_some() || self.by_key && self.reach.as_ref() == Some(id);
         let down = self.down.as_ref() == Some(id);
         (self.anim(id, 0, hot as u8 as f32, true), self.anim(id, 1, down as u8 as f32, true))
     }

@@ -39,6 +39,8 @@ pub enum Msg {
     Shift(isize, Vec<Move>, std::sync::mpsc::Sender<bool>),
     /// A window is to be minimised.
     Small(isize),
+    /// Windows tile now, or no longer: said where somebody is.
+    Tiled(bool),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
     /// The to-do list as it stands in its file; nothing if it could not be read just now.

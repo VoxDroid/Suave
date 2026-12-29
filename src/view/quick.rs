@@ -86,7 +86,7 @@ impl Shell {
         let Some(s) = on else { return };
         // Kept as a place on the page, so that it goes along when that is scrolled.
         let up = if s.rolls { up } else { 0.0 };
-        let r = s.at.inset(-3.0, -3.0);
+        let r = s.at.inset(1.0, 1.0);
         let new = shown < 0.02;
         let [x, y, w, h] = [(1, r.x), (2, r.y + up), (3, r.w), (4, r.h)].map(|(n, v)| {
             if new {

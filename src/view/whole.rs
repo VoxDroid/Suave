@@ -72,7 +72,7 @@ impl Shell {
             self.spot(&id, r);
         }
         let rows = all.len().div_ceil(PER_ROW).max(1) as f32 * TILE;
-        let tip = match &self.hot {
+        let tip = match if self.by_key { &self.reach } else { &self.hot } {
             Some(Id::Tray(w)) => self.whole.tray.iter().find(|i| i.which == *w).map(|i| i.tip.lines().next().unwrap_or_default().to_string()).unwrap_or_default(),
             _ => String::new(),
         };

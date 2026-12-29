@@ -211,7 +211,7 @@ impl Shell {
     }
     /// The head of the screen somebody is at: that of the window in front, or of the pointer while that is nobody's. None if it is the one
     /// that leads.
-    pub(super) fn elsewhere(&self) -> Option<u32> {
+    pub(crate) fn elsewhere(&self) -> Option<u32> {
         let front = window::front();
         let on = if window::own(front) || window::worked_in(front) { os::screen_of(front) } else { os::screen_below(win::pointer()) };
         self.head_of(on)
