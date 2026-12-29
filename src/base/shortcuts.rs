@@ -18,6 +18,8 @@ pub const PARTS: [&str; 2] = ["Suave", "Windows"];
 pub const SHEET: [&[Group]; 2] = [SUAVE, WINDOWS];
 /// The group whose keys count while Alt+Tab is going on.
 pub const CHOOSING: &str = "While choosing a window";
+/// These are only taken while windows tile.
+pub const TILING: &str = "While windows tile";
 
 const fn everywhere(name: &'static str, lines: &'static [Line]) -> Group {
     Group { name, place: false, lines }
@@ -47,6 +49,17 @@ pub const SUAVE: &[Group] = &[
             ("Win Shift 1-9", "One more window of it"),
             ("Win Ctrl LeftRight", "The desktop beside this one"),
             ("Win Tab", "All desktops at once"),
+        ],
+    ),
+    everywhere(
+        TILING,
+        &[
+            ("Win Arrows", "Go to the window beside"),
+            ("Win Shift Arrows", "Change places with it"),
+            ("Win Alt Arrows", "Larger or smaller"),
+            ("Win F", "Let it float, or tile it again"),
+            ("Win M", "Fill the screen, and back"),
+            ("Win W", "Close it"),
         ],
     ),
     within(
@@ -452,6 +465,8 @@ mod tests {
     use super::*;
     use crate::os::keys::tests::{Desk, ALL};
     use crate::os::keys::{Key, Take};
+    use crate::tile::Way;
+    use crate::tiles::Do;
     use std::collections::HashSet;
     use std::mem::discriminant;
 
@@ -516,7 +531,7 @@ mod tests {
         }
         all.iter()
             .map(|chord| {
-                let mut hands = Desk::new(Take { overview: true, ..ALL });
+                let mut hands = Desk::new(Take { overview: true, tile: group == TILING, ..ALL });
                 if group == CHOOSING {
                     hands.keys(&[0x12, 0x09, -0x09]);
                 }
@@ -581,8 +596,14 @@ mod tests {
             Some(Key::Close) => Key::Louder,
             Some(Key::Louder) => Key::Quieter,
             Some(Key::Quieter) => Key::Mute,
+            Some(Key::Mute) => Key::Tile(Do::Go(Way::Left)),
+            Some(Key::Tile(Do::Go(_))) => Key::Tile(Do::Move(Way::Up)),
+            Some(Key::Tile(Do::Move(_))) => Key::Tile(Do::Grow(Way::Right)),
+            Some(Key::Tile(Do::Grow(_))) => Key::Tile(Do::Float),
+            Some(Key::Tile(Do::Float)) => Key::Tile(Do::Fill),
+            Some(Key::Tile(Do::Fill)) => Key::Tile(Do::Close),
             // Tongue is no key: it has no line.
-            Some(Key::Mute | Key::Tongue) => return None,
+            Some(Key::Tile(Do::Close) | Key::Tongue) => return None,
         })
     }
     #[test]

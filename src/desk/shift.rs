@@ -20,6 +20,8 @@ struct Card {
     at: [Spring; 4],
     /// How large its window was when it was looked at last, with the edge that is not seen.
     size: (i32, i32),
+    /// The beads that stand on it, how far from its right edge and from its top.
+    beads: Option<(IDCompositionVisual2, Live, f32, f32)>,
 }
 pub struct Shift {
     area: RECT,
@@ -49,6 +51,29 @@ fn how(w: i32, h: i32) -> DWM_THUMBNAIL_PROPERTIES {
     DWM_THUMBNAIL_PROPERTIES { dwFlags: dw, fVisible: TRUE, opacity: u8::MAX, rcSource: all, rcDestination: all, ..Default::default() }
 }
 
+/// The small windows of ours that stand for the buttons of others.
+fn beads(h: HWND) -> bool {
+    let mut b = [0u16; 16];
+    let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
+    String::from_utf16_lossy(&b[..n]) == "Suave.Beads" && unsafe { IsWindowVisible(h) }.as_bool()
+}
+impl Kit {
+    /// A live picture of a window as it is, on another.
+    fn pin(&self, h: isize, on: &IDCompositionVisual2) -> Result<(IDCompositionVisual2, Live)> {
+        let all = outer(h);
+        unsafe {
+            let (mut v, mut thumb) = (std::ptr::null_mut(), 0isize);
+            (self.shared)(self.win, hwnd(h), 2, &how(all.right - all.left, all.bottom - all.top), self.dev.as_raw(), &mut v, &mut thumb).ok()?;
+            let live = Live(thumb);
+            if v.is_null() {
+                return Err(E_POINTER.into());
+            }
+            let picture: IDCompositionVisual2 = IUnknown::from_raw(v).cast()?;
+            on.AddVisual(&picture, false, None)?;
+            Ok((picture, live))
+        }
+    }
+}
 impl Shift {
     /// `area` in pixels: left, top, width, height. `speed` as for a spring; 0 is at once.
     pub fn new(area: (i32, i32, i32, i32), scale: f32, speed: f32, gpu: &ID3D11Device) -> Result<Shift> {
@@ -87,6 +112,17 @@ impl Shift {
         let front = id(unsafe { GetForegroundWindow() });
         let all: Vec<HWND> = all_windows().into_iter().skip_while(|h| below != 0 && id(*h) != below).collect();
         for h in all.into_iter().rev() {
+            if beads(h) {
+                // They stand right above their window, and go with it.
+                if let (Some(c), Some(at)) = (self.cards.last_mut(), frame(id(h))) {
+                    c.beads = self
+                        .kit
+                        .pin(id(h), &c.root)
+                        .ok()
+                        .map(|(v, live)| (v, live, c.at[0].x + c.at[2].x - (at.left - self.area.left) as f32, (at.top - self.area.top) as f32 - c.at[1].x));
+                }
+                continue;
+            }
             if let Some(c) = self.shown(h).and_then(|(at, round)| self.card(id(h), at, round, id(h) == front).ok()) {
                 unsafe { self.kit.root.AddVisual(&c.root, false, None)? };
                 self.cards.push(c);
@@ -162,7 +198,7 @@ impl Shift {
             cut.AddVisual(&picture, false, None)?;
             root.AddVisual(&cut, false, None)?;
             let at = parts(&at, &self.area).map(|v| Spring::px(v, if self.speed > 0.0 { self.speed } else { 1000.0 }));
-            Ok(Card { h, root, clip, picture, live, shade, round, at, size })
+            Ok(Card { h, root, clip, picture, live, shade, round, at, size, beads: None })
         }
     }
     /// One picture. False when it is over and the stage is gone.
@@ -211,6 +247,10 @@ impl Shift {
                 c.root.SetOffsetX2(x)?;
                 c.root.SetOffsetY2(y)?;
                 round_off(&c.clip, w, h, c.round)?;
+                if let Some((v, _, right, top)) = &c.beads {
+                    v.SetOffsetX2(w - right)?;
+                    v.SetOffsetY2(*top)?;
+                }
                 if let Some(s) = seen.filter(|s| s.right > s.left && s.bottom > s.top) {
                     let (kx, ky) = (w / (s.right - s.left) as f32, h / (s.bottom - s.top) as f32);
                     let (dx, dy) = ((all.left - s.left) as f32 * kx, (all.top - s.top) as f32 * ky);

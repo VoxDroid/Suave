@@ -626,6 +626,21 @@ pub(crate) mod tests {
         assert_eq!(d.opened, []);
     }
     #[test]
+    fn arrows_are_for_windows_that_tile_and_only_then() {
+        const UP: i32 = VK_UP.0 as i32;
+        let mut d = Desk::new(Take { tile: true, ..ALL });
+        assert_eq!(d.keys(&[W, LEFT, -LEFT, UP, -UP, -W]), [Key::Tile(Do::Go(Way::Left)), Key::Tile(Do::Go(Way::Up))]);
+        assert_eq!(d.keys(&[W, SH, RIGHT, -RIGHT, -SH, A, RIGHT, -RIGHT, -A, -W]), [Key::Tile(Do::Move(Way::Right)), Key::Tile(Do::Grow(Way::Right))]);
+        assert_eq!(d.keys(&[W, 70, -70, 77, -77, 87, -87, -W]), [Key::Tile(Do::Float), Key::Tile(Do::Fill), Key::Tile(Do::Close)]);
+        // The desktops keep theirs, and whoever types an arrow alone means an arrow.
+        assert_eq!(d.keys(&[W, C, LEFT, -LEFT, -C, -W, LEFT, -LEFT, SH, LEFT, -LEFT, -SH]), [Key::Desk(-1)]);
+        assert_eq!((d.opened.as_slice(), d.down.len()), (&[][..], 0));
+        // A game keeps all of them, and Windows does while nothing tiles.
+        d.game = true;
+        assert_eq!(d.keys(&[W, LEFT, -LEFT, 70, -70, -W]), []);
+        assert_eq!(Desk::new(Take { tile: false, ..ALL }).keys(&[W, LEFT, -LEFT, SH, LEFT, -LEFT, -SH, 70, -70, -W]), []);
+    }
+    #[test]
     fn win_slash_wherever_the_slash_is() {
         const OEM_2: i32 = 0xBF;
         const SEVEN: i32 = 0x37;
@@ -769,7 +784,7 @@ pub(crate) mod tests {
                     whole = false;
                 } else if lossy && roll < 6 {
                     let mut on = || dice.below(2) == 0;
-                    d.machine.set(Take { win: on(), desks: on(), tab: on(), volume: true, overview: on(), tongue: on() });
+                    d.machine.set(Take { win: on(), desks: on(), tab: on(), volume: true, overview: on(), tongue: on(), tile: on() });
                     whole = false;
                 } else if roll < 8 {
                     d.now += 3000;

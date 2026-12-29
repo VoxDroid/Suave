@@ -519,7 +519,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SLIDERS: [Opt; 15] = [
+    const SLIDERS: [Opt; 16] = [
         Opt::Vivid,
         Opt::Clear,
         Opt::Round,
