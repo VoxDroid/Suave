@@ -855,8 +855,9 @@ impl Prefs {
 const TRIES: u32 = 50;
 static UNREAD: AtomicBool = AtomicBool::new(false);
 fn keep(file: &std::path::Path) {
-    if UNREAD.swap(false, SeqCst) {
-        let _ = std::fs::copy(file, file.with_extension("toml.bad"));
+    // Still held, it is not written over either, and the next time this is tried again.
+    if UNREAD.load(SeqCst) && std::fs::copy(file, file.with_extension("toml.bad")).is_ok() {
+        UNREAD.store(false, SeqCst);
     }
 }
 fn write(f: PathBuf, s: &str) -> bool {
@@ -1041,8 +1042,11 @@ mod tests {
         // Held for longer than anybody waits: what stood in it is kept beside before anything is written over it, once.
         let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(&file).unwrap();
         assert!(Prefs::load_from(&file) == Prefs::default());
-        drop(held);
         std::fs::remove_file(&bad).unwrap();
+        // The first change comes while it is still held.
+        keep(&file);
+        assert!(!bad.exists());
+        drop(held);
         keep(&file);
         assert_eq!(std::fs::read(&bad).unwrap(), b"icons = 52\n");
         std::fs::remove_file(&bad).unwrap();

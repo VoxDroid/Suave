@@ -2,6 +2,15 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.7.1
+
+- **Alt+Tab with the bar at the bottom**: the icons can be clicked again. Since 0.6.0 a click there did nothing, or took another window
+- **The weather** comes back at once after the clock was put back, is known on a screen that is plugged in later, and is not asked for while
+  a short bar has no room for it
+- **Resources and Power** no longer measure while the screen is off
+- **Settings that cannot be read** are kept as `suave.toml.bad` also if the file is still held when something is changed
+- **Escape** closes quick settings at once after the page of the weather
+
 ## 0.7.0
 
 - **Weather in the bar**, off until you turn it on and choose a town: the sky and the warmth, and a page with the next 24 hours and six days.

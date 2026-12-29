@@ -1930,20 +1930,19 @@ impl Shell {
         self.page_in.go(1.0);
         self.page_up.set(0.0);
         self.armed = None;
-        self.settings.typing = false;
+        // What was typed on the page before is over, or the next Escape would go to a field that is not there.
+        (self.settings.typing, self.diary.typing) = (false, None);
         if p.setting().is_some() {
             self.settings_open();
         }
         self.sys.watch_sound(p == Page::Sound);
         self.sys.watch_net(matches!(p, Page::Net | Page::Blue | Page::Power));
-        self.sys.watch_power(p == Page::Power);
         if p == Page::Load {
             self.vitals.begin();
         }
         if p == Page::Weather {
             self.weather_page();
         }
-        self.sys.watch_vitals(p == Page::Load);
         if p == Page::News {
             self.whole.unseen = 0;
             self.whole.now = None;
@@ -3497,6 +3496,10 @@ impl Shell {
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         self.gauges_now();
+        // Nor is anything measured for a page while the screen is off.
+        let seen = self.open == Some(Panel::Quick) && !self.hidden_or_unseen();
+        self.sys.watch_vitals(seen && self.page == Page::Load);
+        self.sys.watch_power(seen && self.page == Page::Power);
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         let song = self.open == Some(Panel::Home) && !self.song_covered();
         let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || song || self.looks_shown());

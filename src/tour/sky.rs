@@ -100,6 +100,14 @@ pub fn steps() -> Vec<Do> {
         }),
         Wait(900),
         Check("the page without a town is as deep as it says", roomy),
+        Check("back from there Escape closes at once", |s| {
+            s.quick(Page::Main);
+            s.event(Ev::Key(0x1b));
+            let closed = s.open.is_none();
+            s.quick(Page::Weather);
+            closed && s.diary.typing == Some(Typing::Town)
+        }),
+        Wait(900),
         Shot("a2-no-town"),
         Now(|s| "lis".chars().for_each(|c| s.event(Ev::Char(c)))),
         Wait(700),

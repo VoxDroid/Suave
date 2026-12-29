@@ -115,6 +115,15 @@ pub fn steps() -> Vec<Do> {
             !v.cores.is_empty() && v.memory.used > 0 && !v.top.is_empty() && v.top.iter().all(|p| !p.name.is_empty())
         }),
         Check("it is as deep as it says", roomy),
+        Check("while the screen is off nothing is measured, and after that it goes on", |s| {
+            // On a tour the screen counts as seen whatever it does.
+            s.discreet = false;
+            s.event(Ev::Asleep(true));
+            let off = !s.sys.looks_closely();
+            s.event(Ev::Asleep(false));
+            s.discreet = true;
+            off && s.sys.looks_closely()
+        }),
         Now(|s| s.show(None)),
         Wait(1500),
         Now(|s| s.vitals.begin()),

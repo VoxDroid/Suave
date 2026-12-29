@@ -5,6 +5,7 @@ use crate::agenda::Typing;
 use crate::base::towns::{self, Spot};
 use crate::base::weather::{self, Forecast};
 use crate::prefs::Degrees;
+use crate::view::crowd::Step;
 use std::sync::Arc;
 
 const EVERY: Duration = Duration::from_secs(30 * 60);
@@ -43,6 +44,13 @@ pub struct Weather {
 impl Weather {
     pub fn new() -> Weather {
         Weather { spot: None, now: None, at: 0, failed: None, asking: vec![], next: None, kept: vec![], town: Field::default(), fahrenheit: false }
+    }
+    /// When to ask again. A clock that was put back makes what is known one from the future, which says nothing about now.
+    fn due(&self) -> Option<Instant> {
+        if self.failed.is_none() && self.at > greenwich() + 60 {
+            return self.next.map(|_| Instant::now());
+        }
+        self.next
     }
     /// Another town, or none. What was told of it lately still counts.
     fn turn_to(&mut self, spot: Option<Spot>) {
@@ -95,6 +103,10 @@ impl Shell {
         let spot = if self.prefs.weather { towns::find(&self.prefs.town) } else { None };
         if spot != self.weather.spot {
             self.weather.turn_to(spot);
+            // One that is known from before is told of here, for nobody asks for it again.
+            if let Some(m) = self.weather_said().filter(|_| self.leads()) {
+                self.sys.tell_others(m);
+            }
             self.dirty = true;
         }
         self.weather.fahrenheit = match self.prefs.degrees {
@@ -109,7 +121,9 @@ impl Shell {
         // Behind a film on this screen the bar of another one may still be seen.
         let seen = !self.unseen() && self.leaving.is_none() && (!self.hidden || self.many);
         let asks = self.leads() && !self.discreet && seen && w.spot.as_ref().is_some_and(|s| !w.asking.contains(s));
-        w.next.filter(|_| asks)
+        // Where the bar has no room for it and nobody looks at the page, nobody is asked either.
+        let shown = self.many || !self.crowd.without(Step::Weather) || self.open == Some(Panel::Quick) && self.page == Page::Weather;
+        w.due().filter(|_| asks && shown)
     }
     pub(super) fn weather_look(&mut self) {
         let now = Instant::now();
@@ -183,6 +197,12 @@ mod tests {
         assert!(w.known().is_some() && w.failed.is_none() && !soon(&w));
         w.turn_to(None);
         assert!(w.known().is_none());
+        // The clock was put back since: at once, unless that has just failed.
+        w.turn_to(a.clone());
+        w.at = greenwich() + 3600;
+        assert!(w.due().is_some_and(|t| t <= Instant::now()));
+        w.told(a.clone().unwrap(), greenwich(), Err("Could not be reached"));
+        assert!(w.due().is_some_and(|t| t > Instant::now()));
         // Kept for long, it is asked for again.
         w.kept[0].1 -= 3600;
         w.turn_to(a);

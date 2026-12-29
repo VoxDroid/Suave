@@ -232,8 +232,8 @@ impl Shell {
             self.g.alpha = a;
             if self.whole.switch.is_some() {
                 let x = left + k as f32 * cell;
-                let tall = if self.bar_at.upright() { rect(x, b.y, cell, SWITCH_H) } else { self.strip(x, cell, 0.0, self.bar() + SWITCH_H) };
-                self.spot(&Id::Switch(k), tall);
+                let r = column(self.bar_at, x, cell, b.y);
+                self.spot(&Id::Switch(k), r);
             }
         }
         let title = all.get(at).map(|w| if self.discreet { self.name(&self.apps.owner(&w.app, &w.exe)) } else { w.title.clone() }).unwrap_or_default();
@@ -271,5 +271,35 @@ impl Shell {
         self.glimpses(&shots, within);
         self.whole();
         self.g.unclip();
+    }
+}
+
+/// Where a click takes the program whose place begins at `x`, in a switcher that begins at `y`. Under a bar at the top it goes up to the edge of
+/// the screen. At the bottom the icons are at the far end, and the picture lies between them and the bar.
+fn column(side: Side, x: f32, wide: f32, y: f32) -> Rect {
+    if side == Side::Top {
+        rect(x, 0.0, wide, y + SWITCH_H)
+    } else {
+        rect(x, y, wide, SWITCH_H)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_click_on_an_icon_of_the_switcher_hits_it_on_every_side() {
+        let (screen, cell) = ((1920.0, 1080.0), 92.0);
+        for deep in [SWITCH_H, SWITCH_H + 270.0] {
+            for side in [Side::Top, Side::Bottom] {
+                let b = side.rect(screen, 720.0, 480.0, 48.0, deep);
+                let r = column(side, 720.0, cell, b.y);
+                assert!(r.has(720.0 + cell / 2.0, b.y + 12.0 + cell / 2.0), "{side:?} {deep}: {r:?}");
+                // Nothing of the picture below them belongs to an icon.
+                assert!(!r.has(720.0 + cell / 2.0, b.y + SWITCH_H + 20.0));
+            }
+            assert!(column(Side::Left, 300.0, cell, 400.0).has(340.0, 450.0));
+        }
+        assert!(column(Side::Top, 720.0, cell, 48.0).has(740.0, 1.0), "up to the edge");
     }
 }
