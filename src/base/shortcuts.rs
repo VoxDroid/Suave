@@ -701,7 +701,7 @@ mod tests {
     fn what_was_found_is_marked() {
         let w = |q: &str| words(q);
         assert_eq!(marks("Snap to one side", &w("snap side")), [(0, 4), (12, 16)]);
-        assert_eq!(marks("Close the window", &w("win window")), [(11, 17)]);
+        assert_eq!(marks("Close the window", &w("win window")), [(10, 16)]);
         assert_eq!(marks("Close the window", &w("e")), []);
         assert_eq!(words("  Win + S "), ["win", "+", "s"]);
         assert_eq!(words("ctrl++"), ["ctrl"]);
