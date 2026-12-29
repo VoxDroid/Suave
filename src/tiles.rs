@@ -164,6 +164,20 @@ struct Floor {
     all: Place,
     room: Room,
 }
+/// The room for tiles in what bars leave of a screen: the air at its edge is the air between two windows.
+fn room_in((x, y, w, h): (i32, i32, i32, i32), gap: f32, scale: f32) -> Room {
+    let gap = (gap * scale).round() as i32;
+    Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap }
+}
+/// Where one stands that is let float: in the middle and of a size that shows it.
+fn afloat(r: Place, least: (i32, i32)) -> Place {
+    let (w, h) = ((r.w * 11 / 20).max(least.0).min(r.w), (r.h * 13 / 20).max(least.1).min(r.h));
+    Place { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h }
+}
+/// The least that one can be which was sent to `p` and is `is`: where it is larger, that much, and no more than there is.
+fn larger_than(p: Place, is: Place, room: Place, had: (i32, i32)) -> (i32, i32) {
+    (if is.w > p.w { is.w.min(room.w) } else { had.0 }, if is.h > p.h { is.h.min(room.h) } else { had.1 })
+}
 /// Where a window was told to go.
 #[derive(Clone, Copy)]
 struct Asked {
@@ -276,8 +290,7 @@ impl Hall {
     fn floors(&self) -> Vec<Floor> {
         let floor = |s: os::Screen| {
             let (x, y, w, h) = os::room(s.id)?;
-            let gap = (self.wish.gap * s.scale).round() as i32;
-            let room = Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap };
+            let room = room_in((x, y, w, h), self.wish.gap, s.scale);
             Some(Floor { id: s.id, number: os::screen_number(s.id), scale: s.scale, all: Place { x: s.x, y: s.y, w: s.w, h: s.h }, room })
         };
         os::screens().into_iter().filter_map(floor).filter(|f| f.room.at.w > 0 && f.room.at.h > 0).collect()
@@ -638,10 +651,7 @@ impl Hall {
             Do::Float if placed => {
                 self.desks.get_mut(&k).into_iter().for_each(|s| s.close(front));
                 self.float.insert(front);
-                // In the middle and of a size that shows that it floats.
-                let (r, least) = (f.room.at, need(front));
-                let (w, h_) = ((r.w * 11 / 20).max(least.0).min(r.w), (r.h * 13 / 20).max(least.1).min(r.h));
-                put(h, Place { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h_) / 2, w, h: h_ });
+                put(h, afloat(f.room.at, need(front)));
                 self.settle(k, f);
             }
             Do::Float => {
@@ -666,9 +676,13 @@ impl Hall {
         let floors = self.floors();
         let now = self.here(&floors).1;
         let (Some(f), Some(now)) = (floors.iter().find(|f| f.id == screen_of(h)), now) else { return };
-        let (k, need, p) = ((now, f.number), self.need(), pointer());
+        self.put_down((now, f.number), i, from, || seen(h), pointer(), f.room);
+    }
+    /// What it means that somebody has let go of this one at `p`: `is` says where it stands now.
+    fn put_down(&mut self, k: Hearth, i: Id, from: Option<Place>, is: impl FnOnce() -> Place, p: POINT, room: Room) {
+        let need = self.need();
         let Some(s) = self.desks.get_mut(&k) else { return };
-        let Laid { places, seams, .. } = s.lay(f.room, &need);
+        let Laid { places, seams, .. } = s.lay(room, &need);
         let Some(was) = places.iter().find(|p| p.0 == i).map(|p| p.1) else {
             if !self.desks.values().any(|s| s.has(i)) {
                 // It floats, or is a question of a program: it has no place, and takes none.
@@ -682,14 +696,14 @@ impl Hall {
             self.away.remove(&(i, k));
             return;
         };
-        let (is, from) = (seen(h), from.unwrap_or(was));
+        let (is, from) = (is(), from.unwrap_or(was));
         if from.w == 0 || (is.w, is.h) == (from.w, from.h) {
-            if let Some(to) = s.dropped(i, (p.x, p.y), f.room, &need) {
+            if let Some(to) = s.dropped(i, (p.x, p.y), room, &need) {
                 *s = to;
             }
         } else {
             // Each edge that has moved takes its gap along.
-            let gap = f.room.gap;
+            let gap = room.gap;
             let edges = [
                 (true, was.x, from.x, is.x, -gap),
                 (true, was.x + was.w, from.x + from.w, is.x + is.w, 0),
@@ -700,7 +714,7 @@ impl Hall {
                 let along = |p: &Place| if level { p.y < was.y + was.h && was.y < p.y + p.h } else { p.x < was.x + was.w && was.x < p.x + p.w };
                 let seam = seams.iter().find(|s| s.level == level && (if level { s.at.x } else { s.at.y }) == old + off && along(&s.at));
                 if let Some(seam) = seam {
-                    s.pull(seam, new + off, f.room, &need);
+                    s.pull(seam, new + off, room, &need);
                 }
             }
         }
@@ -713,7 +727,7 @@ impl Hall {
         let (h, is) = (hwnd(held.who), seen(hwnd(held.who)));
         // By its edge, it changes its size and not its place.
         let pulled = held.from.w == 0 || (is.w, is.h) == (held.from.w, held.from.h) && (is.x, is.y) != (held.from.x, held.from.y);
-        let place = Some(()).filter(|_| pulled && !zoomed(held.who) && !self.float.contains(&held.who)).and_then(|_| self.landing(held, screen_of(h)));
+        let place = Some(()).filter(|_| pulled && !zoomed(held.who) && !self.float.contains(&held.who)).and_then(|_| self.landing(held, screen_of(h), pointer()));
         let (wish, who) = (self.wish, held.who);
         if let Some(held) = &mut self.held {
             if held.hint.is_none() && place.is_some() {
@@ -723,9 +737,9 @@ impl Hall {
         }
         unsafe { SetTimer(Some(self.window), LAND, 16, None) };
     }
-    fn landing(&self, held: &Held, screen: isize) -> Option<Place> {
+    fn landing(&self, held: &Held, screen: isize, p: POINT) -> Option<Place> {
         let f = held.floors.iter().find(|f| f.id == screen)?;
-        let (k, need, p) = ((held.now?, f.number), self.need(), pointer());
+        let (k, need) = ((held.now?, f.number), self.need());
         let empty = Plan::new(self.wish.kind);
         let s = self.desks.get(&k).unwrap_or(&empty);
         let after = if s.has(held.who) {
@@ -765,7 +779,7 @@ impl Hall {
             }
             self.took.insert(i, (p, is));
             let l = self.least.entry(i).or_insert((f.scale, (120, 120)));
-            let more = (if is.w > p.w { is.w.min(f.room.at.w) } else { l.1 .0 }, if is.h > p.h { is.h.min(f.room.at.h) } else { l.1 .1 });
+            let more = larger_than(p, is, f.room.at, l.1);
             if more != l.1 && answers(hwnd(i)) {
                 l.1 = more;
                 larger.push(i);
@@ -1128,5 +1142,248 @@ mod tests {
         (1..=3).for_each(|i| assert!(p.open(i, Some(i - 1), ROOM, LEAST)));
         assert_eq!(said(&p, &mut was, &[3]).len(), 1);
         assert_eq!(said(&p, &mut was, &[]), []);
+    }
+
+    /// A hall of windows that are not there: their numbers are too small to be any window's, so nothing of anybody is touched.
+    fn hall(kind: Kind) -> Hall {
+        Hall {
+            wish: Wish { gap: 10.0, kind, ink: 0, speed: 0.0 },
+            desks: HashMap::new(),
+            manager: None,
+            away: HashMap::new(),
+            least: HashMap::new(),
+            took: HashMap::new(),
+            asked: HashMap::new(),
+            float: HashSet::new(),
+            crowd: Instant::now(),
+            held: None,
+            beyond: HashMap::new(),
+            fronts: HashMap::new(),
+            large: HashMap::new(),
+            show: None,
+            checking: false,
+            window: HWND::default(),
+        }
+    }
+    const K: Hearth = (ONLY, 1);
+    const FLOOR: Floor = Floor { id: 7, number: 1, scale: 1.0, all: ROOM.at, room: ROOM };
+    fn tiled(kind: Kind, ids: &[Id]) -> Hall {
+        let mut a = hall(kind);
+        let mut s = Plan::new(kind);
+        let mut front = None;
+        for i in ids {
+            assert!(s.open(*i, front, ROOM, LEAST));
+            front = Some(*i);
+        }
+        a.desks.insert(K, s);
+        a
+    }
+    fn places(a: &Hall) -> Vec<(Id, Place)> {
+        a.places(K, ROOM)
+    }
+    fn middle(p: Place) -> POINT {
+        POINT { x: p.x + p.w / 2, y: p.y + p.h / 2 }
+    }
+
+    #[test]
+    fn the_room_keeps_air_at_its_edge_at_every_scale() {
+        assert_eq!(room_in((0, 40, 1000, 600), 10.0, 1.0), Room { at: Place { x: 10, y: 50, w: 980, h: 580 }, gap: 10 });
+        assert_eq!(room_in((-1920, 0, 1920, 1040), 10.0, 1.25), Room { at: Place { x: -1907, y: 13, w: 1894, h: 1014 }, gap: 13 });
+        assert_eq!(room_in((0, 0, 100, 100), 0.0, 2.0).at, Place { x: 0, y: 0, w: 100, h: 100 });
+        assert!(room_in((0, 0, 10, 10), 10.0, 1.0).at.w < 0, "a screen with no room is left out by who asks");
+    }
+    #[test]
+    fn one_that_floats_stands_in_the_middle_and_never_past_the_room() {
+        let r = Place { x: 100, y: 0, w: 1000, h: 800 };
+        assert_eq!(afloat(r, (0, 0)), Place { x: 325, y: 140, w: 550, h: 520 });
+        assert_eq!(afloat(r, (700, 600)), Place { x: 250, y: 100, w: 700, h: 600 });
+        assert_eq!(afloat(r, (5000, 5000)), r);
+    }
+    #[test]
+    fn one_that_stayed_larger_is_known_to_need_that_much() {
+        let (p, room) = (Place { x: 0, y: 0, w: 300, h: 200 }, ROOM.at);
+        let of = |w, h| larger_than(p, Place { x: 5, y: 5, w, h }, room, (120, 130));
+        assert_eq!([of(300, 200), of(400, 200), of(300, 250), of(200, 100), of(9000, 9000)], [(120, 130), (400, 130), (120, 250), (120, 130), (room.w, room.h)]);
+    }
+    #[test]
+    fn what_is_known_of_a_window_is_told() {
+        let mut a = tiled(Kind::Spiral, &[1, 2]);
+        assert_eq!((a.need()(1), a.need()(9)), ((120, 120), (120, 120)));
+        a.least.insert(9, (1.0, (300, 400)));
+        a.float.insert(8);
+        assert_eq!(a.need()(9), (300, 400));
+        assert!(a.knows(1) && a.knows(9) && a.knows(8) && !a.knows(5));
+        assert_eq!(a.laid((ONLY, 2), ROOM).places, [], "nothing on a screen nothing is on");
+        assert_eq!(places(&a).len(), 2);
+    }
+    #[test]
+    fn a_window_that_is_asked_often_enough_or_only_just_is_left_in_peace() {
+        let mut a = tiled(Kind::Spiral, &[1]);
+        let to = Place { x: 1, y: 2, w: 3, h: 4 };
+        assert!(!a.told_already(1, to));
+        // There is no such window, so it cannot be sent, but that it was asked is kept.
+        assert!(!a.send(1, to, K));
+        assert_eq!((a.asked[&1].times, a.told_already(1, to)), (1, true), "only just");
+        assert!(!a.told_already(1, ROOM.at), "another place is another question");
+        a.asked.get_mut(&1).unwrap().last -= Duration::from_secs(1);
+        assert!(!a.told_already(1, to));
+        a.send(1, to, K);
+        a.send(1, to, K);
+        a.asked.get_mut(&1).unwrap().last -= Duration::from_secs(1);
+        assert_eq!((a.asked[&1].times, a.told_already(1, to)), (ASKED, true));
+        a.send(1, ROOM.at, K);
+        assert_eq!(a.asked[&1].times, 1);
+    }
+    #[test]
+    fn what_was_asked_of_one_that_is_to_go_elsewhere_is_forgotten() {
+        let mut a = tiled(Kind::Spiral, &[1, 2]);
+        let [one, two] = places(&a)[..] else { panic!() };
+        a.send(one.0, one.1, K);
+        a.send(two.0, Place::default(), K);
+        a.arrived(K, ROOM);
+        assert_eq!(a.asked.keys().copied().collect::<Vec<_>>(), [one.0], "it is still on its way");
+    }
+    #[test]
+    fn windows_that_are_not_to_be_seen_are_not_sent_anywhere() {
+        for kind in [Kind::Spiral, Kind::Main, Kind::Ribbon] {
+            let mut a = tiled(kind, &[1, 2, 3, 4]);
+            a.fronts.insert(K, 1);
+            assert!(a.astray(K, ROOM).is_empty());
+            a.settle(K, &FLOOR);
+            a.check_on(K, &FLOOR);
+            assert!(a.asked.is_empty() && !a.checking && a.took.is_empty(), "{kind:?}");
+            // Where those of a ribbon wait is remembered for the next time.
+            assert_eq!(a.beyond[&K].len(), a.laid(K, ROOM).hidden.len());
+            if kind == Kind::Ribbon {
+                assert!(a.laid(K, ROOM).places.iter().any(|p| p.0 == 1), "the one in front is seen");
+            }
+        }
+    }
+    #[test]
+    fn a_window_dropped_onto_another_changes_places_with_it() {
+        let mut a = tiled(Kind::Spiral, &[1, 2]);
+        let [one, two] = places(&a)[..] else { panic!() };
+        a.put_down(K, one.0, Some(one.1), || one.1, middle(two.1), ROOM);
+        assert_eq!(places(&a), [(two.0, one.1), (one.0, two.1)]);
+        // Nothing is known of where it was before: then it was where it belongs.
+        a.put_down(K, one.0, None, || two.1, middle(one.1), ROOM);
+        assert_eq!(places(&a), [one, two]);
+        a.put_down(K, one.0, Some(Place::default()), || Place { w: 99, ..two.1 }, middle(two.1), ROOM);
+        assert_eq!(places(&a), [(two.0, one.1), (one.0, two.1)], "one that was maximised has no size to compare with");
+    }
+    #[test]
+    fn an_edge_that_is_pulled_takes_the_gap_along() {
+        for (left_of_the_seam, to) in [(true, 300), (false, 710)] {
+            let mut a = tiled(Kind::Spiral, &[1, 2]);
+            let [one, two] = places(&a)[..] else { panic!() };
+            let (i, was, is) =
+                if left_of_the_seam { (one.0, one.1, Place { w: to - one.1.x, ..one.1 }) } else { (two.0, two.1, Place { x: to, w: two.1.x + two.1.w - to, ..two.1 }) };
+            a.put_down(K, i, Some(was), || is, POINT::default(), ROOM);
+            let [now_one, now_two] = places(&a)[..] else { panic!() };
+            assert_eq!(if left_of_the_seam { now_one.1 } else { now_two.1 }, is, "{left_of_the_seam}");
+            assert_eq!(now_two.1.x - now_one.1.x - now_one.1.w, ROOM.gap);
+        }
+        // An edge with no window beyond it stays where the screen ends.
+        let mut a = tiled(Kind::Spiral, &[1]);
+        let one = places(&a)[0];
+        a.put_down(K, 1, Some(one.1), || Place { w: 500, h: 200, ..one.1 }, POINT::default(), ROOM);
+        assert_eq!(places(&a), [one]);
+    }
+    #[test]
+    fn one_from_another_screen_is_let_in_beside_the_one_under_the_pointer() {
+        let mut a = tiled(Kind::Spiral, &[1, 2]);
+        let [one, two] = places(&a)[..] else { panic!() };
+        let mut other = Plan::new(Kind::Spiral);
+        assert!(other.open(3, None, ROOM, LEAST));
+        a.desks.insert((ONLY, 2), other.clone());
+        a.away.insert((3, K), other);
+        a.put_down(K, 3, None, || panic!("it has no place here to compare with"), middle(one.1), ROOM);
+        assert_eq!((a.fronts[&K], a.away.len()), (one.0, 0));
+        // One that has no place anywhere is left alone, and so is all else.
+        a.fronts.insert(K, two.0);
+        a.put_down(K, 99, None, || panic!("it floats"), middle(one.1), ROOM);
+        a.put_down((ONLY, 3), 1, None, || panic!("nothing is tiled there"), middle(one.1), ROOM);
+        assert_eq!((a.fronts[&K], places(&a)), (two.0, vec![one, two]));
+    }
+    #[test]
+    fn where_a_window_would_land_is_where_it_does() {
+        let held = |who, now| Held { who, from: Place::default(), now, floors: vec![FLOOR], hint: None };
+        let mut a = tiled(Kind::Spiral, &[1, 2]);
+        let [one, two] = places(&a)[..] else { panic!() };
+        // Onto the other one: there. Onto nothing: where it was.
+        assert_eq!(a.landing(&held(1, Some(ONLY)), 7, middle(two.1)), Some(two.1));
+        assert_eq!(a.landing(&held(1, Some(ONLY)), 7, POINT { x: -50, y: -50 }), Some(one.1));
+        // No such screen, or nobody knows which desktop this is.
+        assert_eq!(a.landing(&held(1, Some(ONLY)), 8, middle(two.1)), None);
+        assert_eq!(a.landing(&held(1, None), 7, middle(two.1)), None);
+        // One without a place gets none; one from another screen gets one, and nothing changes before it is let go.
+        assert_eq!(a.landing(&held(9, Some(ONLY)), 7, middle(two.1)), None);
+        let mut other = Plan::new(Kind::Spiral);
+        assert!(other.open(3, None, ROOM, LEAST));
+        a.desks.insert((ONLY, 2), other);
+        let would = a.landing(&held(3, Some(ONLY)), 7, middle(two.1)).unwrap();
+        assert!(would.w > 0 && would.w < ROOM.at.w);
+        assert_eq!(places(&a), [one, two]);
+        // And where there is no room at all for it, nowhere.
+        a.least.insert(3, (1.0, (5000, 5000)));
+        assert_eq!(a.landing(&held(3, Some(ONLY)), 7, middle(two.1)), None);
+    }
+    #[test]
+    fn one_that_fell_while_it_was_held_is_let_go_of() {
+        let mut a = tiled(Kind::Spiral, &[1]);
+        a.held = Some(Held { who: 1, from: Place::default(), now: Some(ONLY), floors: vec![], hint: None });
+        a.land();
+        assert!(a.held.is_none());
+        a.land();
+    }
+    #[test]
+    fn what_windows_says_is_noted() {
+        let mut a = tiled(Kind::Ribbon, &[1, 2]);
+        a.hear(EVENT_SYSTEM_FOREGROUND, hwnd(2));
+        assert_eq!(a.fronts[&K], 2);
+        a.hear(EVENT_SYSTEM_FOREGROUND, hwnd(9));
+        assert_eq!(a.fronts[&K], 2, "one without a place changes nothing");
+        a.hear(EVENT_SYSTEM_MINIMIZESTART, hwnd(1));
+        assert!(a.crowd > Instant::now(), "more may be about to go down");
+        // One that was maximised and no longer is has its share again. One that was not, or still is, changes nothing.
+        assert!(a.desks.get_mut(&K).unwrap().fill(1, true));
+        a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
+        assert!(a.desks[&K].filled(1), "nobody listens to this one");
+        a.large.insert(1, (HWINEVENTHOOK::default(), false));
+        a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
+        assert!(a.desks[&K].filled(1));
+        a.large.insert(1, (HWINEVENTHOOK::default(), true));
+        a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
+        assert!(!a.desks[&K].filled(1));
+        // A menu that goes is nothing to us.
+        a.hear(EVENT_OBJECT_HIDE, hwnd(9));
+    }
+    #[test]
+    fn who_has_a_place_is_told_to_who_listens_to_the_keys_and_so_is_who_fills_the_screen() {
+        let mut a = tiled(Kind::Ribbon, &[1, 2]);
+        a.publish();
+        assert_eq!(*PLACED.lock().unwrap(), BTreeSet::from([1, 2]));
+        assert!(a.desks.get_mut(&K).unwrap().fill(2, true));
+        a.listen();
+        assert_eq!(a.large.keys().copied().collect::<Vec<_>>(), [2]);
+        a.desks.get_mut(&K).unwrap().fill(2, false);
+        a.listen();
+        assert!(a.large.is_empty());
+        a.desks.clear();
+        a.publish();
+        assert!(PLACED.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn keys_wait_in_line_until_the_thread_takes_them() {
+        // Without a thread that tiles nothing is posted and nothing is done.
+        tell(Do::Float);
+        tell(Do::Go(Way::Left));
+        again();
+        assert_eq!(ORDER.lock().unwrap().1, [Do::Float, Do::Go(Way::Left)]);
+        let begun = Instant::now();
+        off();
+        assert!(begun.elapsed() < Duration::from_millis(500), "there is nobody to wait for");
+        assert_eq!(ORDER.lock().unwrap().0, None);
+        ORDER.lock().unwrap().1.clear();
     }
 }
