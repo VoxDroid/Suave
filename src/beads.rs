@@ -224,8 +224,8 @@ fn caption(h: HWND) -> Option<i32> {
 /// put it out of use for a while.
 fn closes(h: HWND) -> bool {
     let menu = unsafe { GetSystemMenu(h, false) };
-    if menu.is_invalid() {
-        // One that has beads has no menu any more.
+    if unsafe { GetMenuItemCount(Some(menu)) } < 0 {
+        // Without its buttons a window has no menu either, and it gets a new one only when somebody opens it.
         return true;
     }
     let how = unsafe { GetMenuState(menu, SC_CLOSE, MF_BYCOMMAND) };
