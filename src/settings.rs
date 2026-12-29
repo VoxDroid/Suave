@@ -87,6 +87,7 @@ pub enum Opt {
     WindowLine,
     Titles,
     Tile,
+    TileLayout,
     TileGap,
     DockRoom,
 }
@@ -226,6 +227,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::SnapBar => flip(&mut p.snap_bar),
         Opt::Screens => p.screens = prefs::Screens::nth(n),
         Opt::Tile => flip(&mut p.tile),
+        Opt::TileLayout => p.tile_layout = prefs::Layout::nth(n),
         Opt::Buttons => {
             // They were made with the line around them and a title bar that suits them; without is a choice as well.
             if (p.buttons, Buttons::nth(n)) == (Buttons::Windows, Buttons::Beads) {
@@ -275,6 +277,7 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Turn => p.at_once as usize,
         Opt::Side => p.bar_side.at(),
         Opt::Screens => p.screens.at(),
+        Opt::TileLayout => p.tile_layout.at(),
         Opt::DockSide => p.dock_side.at(),
         Opt::Shape => p.bar_shape.at(),
         Opt::DockShape => p.dock_shape.at(),
@@ -369,7 +372,7 @@ impl Shell {
             if !p.tile {
                 self.shifts.clear();
             }
-        } else if p.tile_gap != was.tile_gap {
+        } else if (p.tile_gap, p.tile_layout) != (was.tile_gap, was.tile_layout) {
             self.tiles_now();
         }
         if (p.glide, p.tile) != (was.glide, was.tile) {
@@ -614,6 +617,7 @@ mod tests {
             (Opt::Turn, 3),
             (Opt::Side, 4),
             (Opt::Screens, 2),
+            (Opt::TileLayout, 3),
             (Opt::DockSide, 5),
             (Opt::Shape, 4),
             (Opt::DockShape, 4),

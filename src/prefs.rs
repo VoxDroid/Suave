@@ -129,6 +129,10 @@ choice!(
     /// Which screens have a bar and a dock.
     Screens, Every { Every = "All of them", Main = "The main one" }
 );
+choice!(
+    /// How windows share the screen while they tile.
+    Layout, Spiral { Spiral = "Spiral", Main = "Main", Ribbon = "Ribbon" }
+);
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
     /// The side of the screen the bar stands at.
@@ -395,6 +399,7 @@ pub struct Prefs {
     pub screens: Screens,
     /// Windows stand beside each other and share the room, with so much air between two.
     pub tile: bool,
+    pub tile_layout: Layout,
     pub tile_gap: f32,
     /// What the windows of other programs look like: their buttons, their corners, and the line around them.
     pub buttons: Buttons,
@@ -494,7 +499,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_layout "tile-layout", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -560,6 +565,7 @@ impl Default for Prefs {
             snap_bar: false,
             screens: Default::default(),
             tile: false,
+            tile_layout: Default::default(),
             tile_gap: 10.0,
             buttons: Default::default(),
             corners: Default::default(),
@@ -871,6 +877,7 @@ mod tests {
             snap_bar: true,
             screens: Screens::Main,
             tile: true,
+            tile_layout: Layout::Ribbon,
             tile_gap: 4.0,
             buttons: Buttons::Beads,
             corners: Corners::Square,

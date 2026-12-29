@@ -135,6 +135,11 @@ pub fn put(h: HWND, to: Place) -> bool {
         SetWindowPos(h, None, at.x, at.y, at.w, at.h, how).is_ok()
     }
 }
+/// Behind that one, where nobody sees it. Neither moves, and neither gets the keyboard.
+pub fn under(h: HWND, that: HWND) {
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(h, Some(that), 0, 0, 0, 0, how) };
+}
 /// So that it can be seen on some screen: that one may be gone on which it stood.
 fn on_a_screen(p: Place) -> Place {
     let r = corners(p);

@@ -3,6 +3,9 @@
 //! *Spiral*: a new window takes half of the one in front, beside it where that is wide and below it where it is not. So the whole is a tree
 //! whose every fork is a gap between two parts, and a window that goes gives its place to its neighbour.
 
+mod plan;
+pub use plan::{Kind, Laid, Plan};
+
 /// A window, as Windows names it.
 pub type Id = isize;
 
@@ -57,12 +60,32 @@ enum Node {
         b: Box<Node>,
     },
 }
-/// A gap that can be pulled: where it is, and the way to its fork from the root.
+/// What is on both sides of a gap.
+#[derive(Clone, PartialEq, Debug)]
+enum Gap {
+    /// The way to its fork from the root of a spiral.
+    Fork(Vec<bool>),
+    /// The large one, and all the others.
+    Main,
+    /// Two that stand side by side in a row.
+    Between(Id, Id),
+    /// It stays where it is.
+    Fixed,
+}
+impl Gap {
+    fn depth(&self) -> usize {
+        match self {
+            Gap::Fork(path) => path.len(),
+            _ => 0,
+        }
+    }
+}
+/// A gap that can be pulled: where it is, and between whom.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Seam {
     pub at: Place,
     pub level: bool,
-    path: Vec<bool>,
+    how: Gap,
     /// What the two parts share.
     of: Place,
 }
@@ -128,7 +151,7 @@ impl Node {
         } else {
             (Place { h: first, ..at }, Place { y: at.y + first + gap, h: share - first, ..at }, Place { y: at.y + first, h: gap, ..at })
         };
-        seams.push(Seam { at: seam, level, path: path.clone(), of: at });
+        seams.push(Seam { at: seam, level, how: Gap::Fork(path.clone()), of: at });
         for (node, place, second) in [(a, pa, false), (b, pb, true)] {
             path.push(second);
             node.lay(place, gap, least, path, out, seams);
@@ -270,7 +293,8 @@ impl Spiral {
     /// The gap has been pulled so that the first part ends here.
     pub fn pull(&mut self, seam: &Seam, to: i32) {
         let (from, long) = if seam.level { (seam.of.x, seam.of.w - seam.at.w) } else { (seam.of.y, seam.of.h - seam.at.h) };
-        if let Some(part) = self.root.as_mut().and_then(|r| r.fork(&seam.path)) {
+        let Gap::Fork(path) = &seam.how else { return };
+        if let Some(part) = self.root.as_mut().and_then(|r| r.fork(path)) {
             *part = ((to - from) as f32 / long.max(1) as f32).clamp(PART, 1.0 - PART);
         }
     }
@@ -281,7 +305,7 @@ impl Spiral {
         let (x, y) = p.middle();
         // Those around it, the innermost last.
         let around = |s: &&Seam| s.level == way.level() && s.of.has(x, y);
-        if let Some(s) = seams.iter().filter(around).max_by_key(|s| s.path.len()) {
+        if let Some(s) = seams.iter().filter(around).max_by_key(|s| s.how.depth()) {
             let now = if s.level { s.at.x } else { s.at.y };
             self.pull(s, now + if way.first() { -by } else { by });
         }

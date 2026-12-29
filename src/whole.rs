@@ -136,7 +136,15 @@ impl Shell {
     pub fn tiles_now(&self) {
         if self.whole.on && !self.discreet && self.leads() {
             let post = self.sys.shift();
-            crate::tiles::wear(self.prefs.tile.then_some(crate::tiles::Wish { gap: self.prefs.tile_gap }), move |on, moves, up| post((on, moves, up)));
+            let kind = match self.prefs.tile_layout {
+                crate::prefs::Layout::Spiral => crate::tile::Kind::Spiral,
+                crate::prefs::Layout::Main => crate::tile::Kind::Main,
+                crate::prefs::Layout::Ribbon => crate::tile::Kind::Ribbon,
+            };
+            let (c, part) = (self.theme.accent, |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
+            let ink = part(c.r) | part(c.g) << 8 | part(c.b) << 16;
+            let wish = crate::tiles::Wish { gap: self.prefs.tile_gap, kind, ink, speed: if self.still { 0.0 } else { 19.0 * self.prefs.pace } };
+            crate::tiles::wear(self.prefs.tile.then_some(wish), move |on, moves, up| post((on, moves, up)));
         }
     }
     /// The windows of other programs, as they were chosen, in the colours there are now.
@@ -158,6 +166,8 @@ impl Shell {
                 _ if self.glass.goal > 0.0 => Titles::Glass,
                 _ => Titles::Colour,
             };
+            // The place where a window will land has Suave's colour as well.
+            self.tiles_now();
             crate::beads::wear(crate::beads::Wish {
                 beads,
                 corners,

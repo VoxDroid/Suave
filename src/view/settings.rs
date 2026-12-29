@@ -2,7 +2,7 @@
 use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
 use crate::prefs::{
-    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Titles,
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Layout, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Titles,
 };
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
@@ -70,7 +70,7 @@ impl Shell {
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + 2.0 * SET + FOOT,
-            Page::Titles => 6.0 * SET + 2.0 * AIR + 5.0 * SAID,
+            Page::Titles => 7.0 * SET + 2.0 * AIR + 5.0 * SAID,
             Page::About => self.about_h(),
             _ => 0.0,
         };
@@ -553,7 +553,14 @@ impl Shell {
         self.part(p, 1, FROM);
         let from = y;
         self.muted(whole, |s| _ = s.switch_line(Opt::Tile, "Tile windows", q.tile, x, from, w));
-        y = self.said("They share the screen; the newest takes half of the front one", x, y + SET, w);
+        let from = y + SET;
+        self.muted(whole && q.tile, |s| _ = s.choose(Opt::TileLayout, "Layout", Layout::WORDS, x, from, w));
+        let words = match q.tile_layout {
+            Layout::Spiral => "They share the screen; the newest takes half of the front one",
+            Layout::Main => "One is large, and the others stand in a column beside it",
+            Layout::Ribbon => "Side by side; what has no room waits beside the screen",
+        };
+        y = self.said(words, x, from + SET, w);
         let from = y;
         // Paled once, here: the line itself is not to do it again.
         self.muted(whole && q.tile, |s| _ = s.pull_line(Opt::TileGap, "Air between them", true, x, from, w));

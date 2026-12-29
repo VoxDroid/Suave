@@ -7,6 +7,10 @@ use super::*;
 pub struct Move {
     pub h: isize,
     pub to: RECT,
+    /// It is seen to come from there, if it stood somewhere else in truth.
+    pub from: Option<RECT>,
+    /// It leaves the screen there, and its window will stand somewhere else.
+    pub leaves: bool,
 }
 struct Card {
     h: isize,
@@ -22,6 +26,7 @@ struct Card {
     size: (i32, i32),
     /// The beads that stand on it, how far from its right edge and from its top.
     beads: Option<(IDCompositionVisual2, Live, f32, f32)>,
+    leaves: bool,
 }
 pub struct Shift {
     area: RECT,
@@ -91,13 +96,18 @@ impl Shift {
             // One has come since then that is not on it.
             self.lower();
         }
-        if !self.up && self.raise(below, behind).is_err() {
+        let new = !self.up;
+        if new && self.raise(below, behind).is_err() {
             self.lower();
             return false;
         }
         (self.alpha, self.rests) = (1.0, None);
         for m in moves {
             if let Some(c) = self.cards.iter_mut().find(|c| c.h == m.h) {
+                c.leaves = m.leaves;
+                if let Some(from) = m.from.filter(|_| new) {
+                    c.at.iter_mut().zip(self::parts(&from, &self.area)).for_each(|(s, v)| s.set(v));
+                }
                 for (s, v) in c.at.iter_mut().zip(self::parts(&m.to, &self.area)) {
                     s.go(v);
                 }
@@ -199,7 +209,7 @@ impl Shift {
             cut.AddVisual(&picture, false, None)?;
             root.AddVisual(&cut, false, None)?;
             let at = parts(&at, &self.area).map(|v| Spring::px(v, if self.speed > 0.0 { self.speed } else { 1000.0 }));
-            Ok(Card { h, root, clip, picture, live, shade, round, at, size, beads: None })
+            Ok(Card { h, root, clip, picture, live, shade, round, at, size, beads: None, leaves: false })
         }
     }
     /// One picture. False when it is over and the stage is gone.
@@ -227,7 +237,7 @@ impl Shift {
         } else {
             let since = self.rests.get_or_insert_with(Instant::now).elapsed();
             // Not before the windows are where their pictures are.
-            let there = |c: &Card| frame(c.h).is_none_or(|r| parts(&r, &self.area).iter().zip(&c.at).all(|(a, b)| (a - b.goal).abs() < 2.0));
+            let there = |c: &Card| c.leaves || frame(c.h).is_none_or(|r| parts(&r, &self.area).iter().zip(&c.at).all(|(a, b)| (a - b.goal).abs() < 2.0));
             if since > Duration::from_millis(250) || self.cards.iter().all(there) {
                 self.alpha -= dt / FADE;
             }
