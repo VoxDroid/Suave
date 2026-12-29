@@ -133,7 +133,7 @@ impl Shell {
     pub fn tiles_now(&self) {
         if self.whole.on && !self.discreet {
             let post = self.sys.shift();
-            crate::tiles::wear(self.prefs.tile.then_some(crate::tiles::Wish { gap: self.prefs.tile_gap }), move |moves, up| post((moves, up)));
+            crate::tiles::wear(self.prefs.tile.then_some(crate::tiles::Wish { gap: self.prefs.tile_gap }), move |on, moves, up| post((on, moves, up)));
         }
     }
     /// The windows of other programs, as they were chosen, in the colours there are now.

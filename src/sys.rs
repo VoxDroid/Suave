@@ -36,7 +36,7 @@ pub enum Msg {
     Jumps(String, Vec<jump::Jump>),
     Key(keys::Key),
     /// Windows go to their tiles, and whoever moves them waits to hear that their pictures are up.
-    Shift(Vec<Move>, std::sync::mpsc::Sender<bool>),
+    Shift(isize, Vec<Move>, std::sync::mpsc::Sender<bool>),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
     /// The to-do list as it stands in its file; nothing if it could not be read just now.
@@ -385,8 +385,8 @@ impl Services {
         let _ = self.questions.send((n, q.to_owned()));
     }
     /// How those who tile say that windows go somewhere, and hear that it can be seen.
-    pub fn shift(&self) -> crate::os::Post<(Vec<Move>, std::sync::mpsc::Sender<bool>)> {
-        self.link.post(|(moves, up)| Msg::Shift(moves, up))
+    pub fn shift(&self) -> crate::os::Post<(isize, Vec<Move>, std::sync::mpsc::Sender<bool>)> {
+        self.link.post(|(on, moves, up)| Msg::Shift(on, moves, up))
     }
     pub fn take_keys(&self, what: keys::Take) {
         keys::take(what, self.link.post(Msg::Key));

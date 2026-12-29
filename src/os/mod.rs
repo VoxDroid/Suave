@@ -193,6 +193,13 @@ fn pretend(all: &mut [Screen]) {
         (s.w, s.h, s.scale) = (*w as i32, *h as i32, fitting(*w as i32, *h as i32, *scale));
     }
 }
+/// The number Windows has for a screen, as in DISPLAY2. It is the same again when the screen has been off.
+pub fn screen_number(screen: isize) -> u32 {
+    let mut i = MONITORINFOEXW::default();
+    i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let _ = unsafe { GetMonitorInfoW(HMONITOR(screen as *mut _), &mut i.monitorInfo) };
+    i.szDevice.iter().filter(|c| (48..58).contains(*c)).fold(0, |n, c| n.wrapping_mul(10).wrapping_add(*c as u32 - 48))
+}
 /// How many pictures a second a screen shows.
 pub fn rate(screen: isize) -> u32 {
     let mut i = MONITORINFOEXW::default();

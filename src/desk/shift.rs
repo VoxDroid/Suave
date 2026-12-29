@@ -87,13 +87,16 @@ impl Shift {
     /// Show everything as it is, and begin to move these. Only when this has come back, and one more picture has been shown, may the windows
     /// themselves be moved. `below`: the window that stays in front of it, 0 for none. False if there is no stage to be had.
     pub fn go(&mut self, moves: &[Move], below: isize) -> bool {
+        if self.up && moves.iter().any(|m| !self.cards.iter().any(|c| c.h == m.h)) {
+            // One has come since then that is not on it.
+            self.lower();
+        }
         if !self.up && self.raise(below).is_err() {
             self.lower();
             return false;
         }
         (self.alpha, self.rests) = (1.0, None);
         for m in moves {
-            // One that has come since then is no reason to begin again: it is seen where it goes, when the stage is gone.
             if let Some(c) = self.cards.iter_mut().find(|c| c.h == m.h) {
                 for (s, v) in c.at.iter_mut().zip(self::parts(&m.to, &self.area)) {
                     s.go(v);
@@ -104,9 +107,8 @@ impl Shift {
     }
     fn raise(&mut self, below: isize) -> Result<()> {
         unsafe {
-            let paper = FindWindowW(w!("Progman"), None)?;
             let from = (self.area.left, self.area.top);
-            let back = self.kit.card(&Seen { h: id(paper), desk: None, at: outer(id(paper)), round: 0.0, shade: false, active: false }, from, &mut self.paper)?;
+            let back = self.kit.card(&self.kit.backdrop(&self.area)?, from, &mut self.paper)?;
             self.kit.root.AddVisual(&back, false, None)?;
         }
         let front = id(unsafe { GetForegroundWindow() });
@@ -204,6 +206,12 @@ impl Shift {
     /// One picture. False when it is over and the stage is gone.
     pub fn step(&mut self, dt: f32) -> bool {
         if !self.up {
+            return false;
+        }
+        // One that has gone down or closed would stay on it, and nobody would see what is below.
+        let gone = |c: &Card| unsafe { IsIconic(hwnd(c.h)).as_bool() || !IsWindowVisible(hwnd(c.h)).as_bool() };
+        if self.cards.iter().any(gone) {
+            self.lower();
             return false;
         }
         let mut moving = false;

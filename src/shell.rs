@@ -484,8 +484,8 @@ pub struct Shell {
     links: Option<Desks>,
     slide: Option<Slide>,
     /// Windows on their way to their tiles, and who waits to hear that this can be seen: after so many pictures more.
-    shift: Option<Shift>,
-    shifting: Option<(std::sync::mpsc::Sender<bool>, u8)>,
+    pub(crate) shifts: Vec<(isize, Shift)>,
+    shifting: Vec<(std::sync::mpsc::Sender<bool>, u8)>,
     pub over: Option<overview::Overview>,
     pub lead: Spring,
     pub trail: Spring,
@@ -757,8 +757,8 @@ impl Shell {
             desks,
             links: None,
             slide: None,
-            shift: None,
-            shifting: None,
+            shifts: vec![],
+            shifting: vec![],
             over: None,
             lead: Spring::unit(desks.1 as f32, 30.0),
             trail: Spring::unit(desks.1 as f32, 17.0),
@@ -1160,7 +1160,7 @@ impl Shell {
         ];
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
-            || self.shift.as_ref().is_some_and(|s| s.up())
+            || self.shifts.iter().any(|s| s.1.up())
             || self.over_moving()
             || !self.still && self.starting.is_some()
             || own
@@ -1254,16 +1254,15 @@ impl Shell {
         self.unpainted = false;
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
-        if let Some(s) = &mut self.shift {
-            s.step(dt);
-        }
-        if let Some((up, left)) = self.shifting.take() {
-            if left == 0 {
+        self.shifts.iter_mut().for_each(|s| _ = s.1.step(dt));
+        self.shifting.retain_mut(|(up, left)| {
+            let done = *left == 0;
+            if done {
                 let _ = up.send(true);
-            } else {
-                self.shifting = Some((up, left - 1));
             }
-        }
+            *left = left.saturating_sub(1);
+            !done
+        });
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
         if landed {
             // Only now may we step aside for a film over there.
@@ -1808,7 +1807,8 @@ impl Shell {
                 self.open = None;
                 self.bud_drop();
                 // Nobody would move it any more, and it lies above everything.
-                (self.shift, self.shifting) = (None, None);
+                self.shifts.clear();
+                self.shifting.clear();
             }
             self.hear();
             win::show(self.show, !full);
@@ -1883,15 +1883,18 @@ impl Shell {
         self.links.is_some()
     }
     /// Windows are about to go to their tiles. They wait until live pictures of them stand in their place.
-    fn shift(&mut self, moves: &[Move], up: std::sync::mpsc::Sender<bool>) {
-        let busy = self.still || self.hidden || self.over.is_some() || self.slide.as_ref().is_some_and(|s| s.heading().is_some());
-        if self.shift.is_none() && !busy {
-            self.shift = Shift::new(self.stage, self.monitor.scale, 19.0 * self.prefs.pace, self.g.device()).ok();
+    fn shift(&mut self, on: isize, moves: &[Move], up: std::sync::mpsc::Sender<bool>) {
+        let busy = !self.prefs.tile || self.still || self.hidden || self.over.is_some() || self.slide.as_ref().is_some_and(|s| s.heading().is_some());
+        if !busy && !self.shifts.iter().any(|s| s.0 == on) {
+            // Each screen has a stage of its own.
+            let screen = os::screens().into_iter().find(|s| s.id == on);
+            let new = screen.and_then(|s| Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0 * self.prefs.pace, self.g.device()).ok());
+            self.shifts.extend(new.map(|s| (on, s)));
         }
-        let gone = !busy && self.shift.as_mut().is_some_and(|s| s.go(moves, self.show));
+        let gone = !busy && self.shifts.iter_mut().any(|s| s.0 == on && s.1.go(moves, self.show));
         if gone {
             win::raise(self.input);
-            self.shifting = Some((up, 2));
+            self.shifting.push((up, 2));
         } else {
             // Then they just jump.
             let _ = up.send(false);
@@ -3257,7 +3260,7 @@ impl Shell {
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
-            Msg::Shift(moves, up) => self.shift(&moves, up),
+            Msg::Shift(on, moves, up) => self.shift(on, &moves, up),
             Msg::Track(t) => {
                 let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());
                 let same = match (&t, &self.track) {
@@ -3376,7 +3379,7 @@ impl Shell {
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;
-        self.shift = None;
+        self.shifts.clear();
         self.over = None;
         self.bud_drop();
         self.barmenu_drop();

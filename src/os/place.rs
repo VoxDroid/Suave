@@ -28,6 +28,9 @@ fn unpack(v: u64) -> Place {
     Place { x: n(48), y: n(32), w: n(16), h: n(0) }
 }
 
+fn corners(p: Place) -> RECT {
+    RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h }
+}
 fn place(r: RECT) -> Place {
     Place { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
 }
@@ -134,7 +137,7 @@ pub fn put(h: HWND, to: Place) -> bool {
 }
 /// So that it can be seen on some screen: that one may be gone on which it stood.
 fn on_a_screen(p: Place) -> Place {
-    let r = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
+    let r = corners(p);
     unsafe {
         if !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid() {
             return p;
@@ -158,6 +161,15 @@ pub fn back(h: HWND) {
     unsafe {
         let was = on_a_screen(unpack(GetPropW(h, WAS).0 as usize as u64));
         let large = how & LARGE != 0;
+        if MonitorFromRect(&corners(was), MONITOR_DEFAULTTONEAREST) != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
+            // Somebody has taken it to another screen, and there it stays.
+            if large && !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() {
+                let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
+            }
+            let _ = RemovePropW(h, WAS);
+            let _ = RemovePropW(h, MARK);
+            return;
+        }
         let (small, zoomed, seen) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
         if was.w <= 0 || was.h <= 0 {
             // Nothing that could be a place.

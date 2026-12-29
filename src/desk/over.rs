@@ -135,12 +135,7 @@ impl Stage {
         Ok(Item { h: w.h, at: w.at, active: w.active, visual, _live: live })
     }
     fn wallpaper(&self) -> Option<Item> {
-        unsafe {
-            let paper = FindWindowW(w!("Progman"), None).ok()?;
-            let mut at = RECT::default();
-            GetWindowRect(paper, &mut at).ok()?;
-            self.picture(&Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false }).ok()
-        }
+        self.picture(&self.kit.backdrop(&self.area).ok()?).ok()
     }
     /// Show these windows, front to back, on `desks` miniatures. `held`: the one that is dragged, which is on none of them. Says
     /// which of them there is no picture of; whoever asked draws something in their place.

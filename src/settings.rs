@@ -355,8 +355,14 @@ impl Shell {
         if (p.meters, p.memory) != (was.meters, was.memory) {
             self.sys.measure(p.meters || p.memory);
         }
-        if (p.tile, p.tile_gap) != (was.tile, was.tile_gap) {
+        if p.tile != was.tile {
+            // The keys for it are ours or not.
             self.begin_whole();
+            if !p.tile {
+                self.shifts.clear();
+            }
+        } else if p.tile_gap != was.tile_gap {
+            self.tiles_now();
         }
         if p.glide != was.glide {
             // The keys for it are ours or not.

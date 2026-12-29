@@ -115,6 +115,8 @@ struct Machine {
     spaced: bool,
     /// The key that types "/" on the keyboard in use, and whether it takes Shift there. Zero: not asked, as on an American one.
     slash: (u16, bool),
+    /// The window in front is none of those that tile.
+    loose: bool,
 }
 impl Machine {
     fn set(&mut self, take: Take) {
@@ -260,7 +262,7 @@ impl Machine {
                 let ours = win() && held(CTRL) && !held(SHIFT) && !held(ALT);
                 return ours.then_some(Key::Desk(if vk == VK_LEFT.0 { -1 } else { 1 }));
             }
-            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if take.tile && win() && !held(CTRL) => {
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if take.tile && !self.loose && win() && !held(CTRL) => {
                 let way = match VIRTUAL_KEY(vk) {
                     VK_LEFT => Way::Left,
                     VK_RIGHT => Way::Right,
@@ -376,8 +378,11 @@ fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
     }
     // Asked when Win goes down, so that it is there for whatever follows.
     let slash = (matches!(k.vkCode as u16, LWIN | RWIN) && !k.flags.contains(LLKHF_UP)).then(layout_slash);
+    let arrow = matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && !k.flags.contains(LLKHF_UP);
+    let loose = (arrow && (held(LWIN) || held(RWIN))).then(crate::tiles::loose);
     let Some((a, post)) = live(|l| {
         l.machine.slash = slash.unwrap_or(l.machine.slash);
+        l.machine.loose = loose.unwrap_or(l.machine.loose);
         let a = l.machine.stroke(k.vkCode as u16 & 0xFF, k.flags.contains(LLKHF_UP), k.time, &held, &game);
         (a, a.post.iter().any(Option::is_some).then(|| l.post.clone()))
     }) else {

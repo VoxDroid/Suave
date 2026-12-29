@@ -12,8 +12,8 @@ use crate::os::window::{self, every};
 use crate::os::{self, hwnd, id};
 use crate::tile::{beside, Id, Place, Room, Spiral, Way};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -22,7 +22,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 #[cfg(feature = "tour")]
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_ALL};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -46,43 +46,60 @@ pub enum Do {
     Fill,
     Close,
 }
-/// Says that windows are about to go somewhere, and wants to hear when their pictures stand in their place. False: they jump.
-type Show = Arc<dyn Fn(Vec<Move>, Sender<bool>) + Send + Sync>;
+/// Says that windows of this screen are about to go somewhere, and wants to hear when their pictures stand in their place. False: they jump.
+type Show = Arc<dyn Fn(isize, Vec<Move>, Sender<bool>) + Send + Sync>;
 
+/// A thread that tiles, and the word that ends it. Each has its own: one that is called off may still be busy when the next one begins.
+type Worker = (JoinHandle<()>, Arc<AtomicBool>);
 static ORDER: Mutex<(Option<Wish>, Vec<Do>)> = Mutex::new((None, vec![]));
-static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 /// The window of the thread that takes our messages; 0 while there is none.
 static HOME: AtomicIsize = AtomicIsize::new(0);
+/// The windows that have a place, for the one who listens to the keys.
+static PLACED: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
 const NEWS: u32 = WM_APP + 1;
 const AGAIN: u32 = WM_APP + 2;
+const TOLD: u32 = WM_APP + 3;
 
 /// Windows tile like this from now on, or stand as they like again.
-pub fn wear(wish: Option<Wish>, show: impl Fn(Vec<Move>, Sender<bool>) + Send + Sync + 'static) {
+pub fn wear(wish: Option<Wish>, show: impl Fn(isize, Vec<Move>, Sender<bool>) + Send + Sync + 'static) {
     let Some(wish) = wish else {
         // What an earlier run has left, though nobody wants it any more. Once will do.
         static TIDY: std::sync::Once = std::sync::Once::new();
         TIDY.call_once(|| crate::os::spawn("tidy", || place::sweep(false)));
-        return off();
+        // Whoever draws has no time to wait for it.
+        return end();
     };
     ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(wish);
     let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
-    if worker.as_ref().is_none_or(|w| w.is_finished()) {
-        let show: Show = Arc::new(show);
-        *worker = std::thread::Builder::new()
-            .name("tiles".into())
-            .stack_size(512 << 10)
-            .spawn(move || live(wish, Some(show), || ORDER.lock().unwrap_or_else(|e| e.into_inner()).0.is_none()))
-            .ok();
-    } else {
-        news();
+    if worker.as_ref().is_some_and(|w| !w.0.is_finished() && !w.1.load(SeqCst)) {
+        return news();
     }
+    let (show, over): (Show, _) = (Arc::new(show), Arc::new(AtomicBool::new(false)));
+    let (before, mine) = (worker.take(), over.clone());
+    let work = move || {
+        // The one before still puts windows back, and would do so with those that have just been tiled again.
+        if let Some((w, _)) = before {
+            let _ = w.join();
+        }
+        live(wish, Some(show), || mine.load(SeqCst))
+    };
+    *worker = std::thread::Builder::new().name("tiles".into()).stack_size(512 << 10).spawn(work).ok().map(|w| (w, over));
+}
+/// Nobody tiles any more: said, and not waited for.
+fn end() {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
+    if let Some(w) = WORKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w.1.store(true, SeqCst);
+    }
+    news();
 }
 /// Everybody back to where they were. Waits for that, but not for ever.
 pub fn off() {
-    ORDER.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
-    let Some(worker) = WORKER.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    end();
     let begun = Instant::now();
-    while !worker.is_finished() && begun.elapsed() < Duration::from_millis(1500) {
+    let done = || WORKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|w| w.0.is_finished());
+    while !done() && begun.elapsed() < Duration::from_millis(1500) {
         news();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -93,25 +110,23 @@ pub fn tell(what: Do) {
 }
 /// The room has changed, or may have: a bar, the dock, the screen.
 pub fn again() {
-    let h = HOME.load(SeqCst);
-    if h != 0 {
-        let _ = unsafe { PostMessageW(Some(HWND(h as _)), AGAIN, WPARAM(0), LPARAM(0)) };
-    }
+    post(AGAIN, 0, 0);
 }
 fn news() {
+    post(NEWS, 0, 0);
+}
+fn post(what: u32, a: usize, b: isize) {
     let h = HOME.load(SeqCst);
     if h != 0 {
-        let _ = unsafe { PostMessageW(Some(HWND(h as _)), NEWS, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(HWND(h as _)), what, WPARAM(a), LPARAM(b)) };
     }
 }
-
-/// The screen whose windows tile: the main one.
-fn screen() -> Option<os::Screen> {
-    let all = os::screens();
-    // Tried out, it can be another, where nobody works.
-    let other = if cfg!(feature = "tour") { std::env::var("TILE_SCREEN").ok().and_then(|v| v.parse().ok()) } else { None };
-    all.into_iter().nth(other.unwrap_or(0))
+/// Is there a window in front that has no place among the tiles? Then the arrows are for Windows, which may still put it somewhere.
+pub fn loose() -> bool {
+    let h = unsafe { GetForegroundWindow() };
+    dress::framed(h) && PLACED.try_lock().is_ok_and(|p| !p.contains(&id(h)))
 }
+
 /// So many milliseconds after the last word of Windows everything is looked at: a program that opens says a lot at once.
 const LULL: u32 = 12;
 /// When windows go down or come up it is often all of them, one after the other.
@@ -120,261 +135,397 @@ const CROWD: u32 = 90;
 const AFTER: u32 = 160;
 const LOOK: usize = 1;
 const CHECK: usize = 2;
+/// So often a window is asked before it is believed that it cannot; one that does not answer is asked for longer.
+const ASKED: u32 = 3;
+const PATIENT: u32 = 20;
 
 /// The desktop of somebody who has only one, and whose Windows has no number for it.
 const ONLY: u128 = 1;
+/// A desktop, on one of the screens. Each has a spiral of its own.
+type Hearth = (u128, u32);
+
+/// A screen, and what bars leave of it.
+#[derive(Clone, Copy)]
+struct Floor {
+    id: isize,
+    /// It keeps this number when it is switched off and on again.
+    number: u32,
+    scale: f32,
+    all: Place,
+    room: Room,
+}
+/// Where a window was told to go.
+#[derive(Clone, Copy)]
+struct Asked {
+    to: Place,
+    on: Hearth,
+    times: u32,
+    last: Instant,
+}
 
 struct Hall {
     wish: Wish,
-    desks: HashMap<u128, Spiral>,
+    desks: HashMap<Hearth, Spiral>,
     manager: Option<IVirtualDesktopManager>,
     /// How the others stood around those that are away for a while, minimised for example: so they come back to their place.
-    away: HashMap<Id, Spiral>,
-    /// The least each can be: as it says, and as it has shown.
-    least: HashMap<Id, (i32, i32)>,
+    away: HashMap<(Id, Hearth), Spiral>,
+    /// The least each can be: as it says, and as it has shown. In pixels, at this scale.
+    least: HashMap<Id, (f32, (i32, i32))>,
     /// What each made of the last place it was given, where that is not what it is: it is not asked for the same again.
     took: HashMap<Id, (Place, Place)>,
-    /// Those for whom there was no room.
+    asked: HashMap<Id, Asked>,
+    /// Those that somebody wants to float.
     float: HashSet<Id>,
     /// Until then more may go down or come up.
     crowd: Instant,
-    /// Somebody is pulling this one just now.
-    held: Option<Id>,
-    front: Option<Id>,
+    /// Somebody is pulling this one just now, and there it was when that began.
+    held: Option<(Id, Place)>,
+    /// The one that was last in front, for each of them.
+    fronts: HashMap<Hearth, Id>,
+    /// Those that are maximised over their tile. Windows says nothing when they come back, unless it is asked.
+    large: HashMap<Id, HWINEVENTHOOK>,
     /// What is seen while they go from one place to another. None: they just jump.
     show: Option<Show>,
-    /// So often it has been tried to have them stand as they should.
-    tries: u32,
+    /// The next check is on its way.
+    checking: bool,
     window: HWND,
 }
 thread_local! {
     static HALL: RefCell<Option<Hall>> = const { RefCell::new(None) };
 }
-/// Asking other programs, Windows may call us again in the middle of it. What that was about must not be lost: everything is looked at once
-/// more when we are done.
 fn with<T>(f: impl FnOnce(&mut Hall) -> T) -> Option<T> {
-    HALL.with(|h| match h.try_borrow_mut() {
-        Ok(mut h) => h.as_mut().map(f),
-        Err(_) => {
-            again();
-            None
-        }
-    })
+    HALL.with(|h| h.try_borrow_mut().ok()?.as_mut().map(f))
+}
+fn alive(i: Id) -> bool {
+    unsafe { IsWindow(Some(hwnd(i))) }.as_bool()
+}
+fn zoomed(i: Id) -> bool {
+    unsafe { IsZoomed(hwnd(i)) }.as_bool()
+}
+fn screen_of(h: HWND) -> isize {
+    unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+fn pointer() -> POINT {
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    p
 }
 
 impl Hall {
     fn desk(&self, h: HWND) -> Option<u128> {
         unsafe { self.manager.as_ref()?.GetWindowDesktopId(h) }.ok().map(|g| g.to_u128()).filter(|g| *g != 0)
     }
-    /// The windows that take part, from top to bottom: those on the main screen.
-    fn here(&self) -> Vec<HWND> {
-        let Some(main) = screen() else { return vec![] };
-        let on = |h: &HWND| unsafe { MonitorFromWindow(*h, MONITOR_DEFAULTTONEAREST) }.0 as isize == main.id;
-        every().into_iter().filter(|h| tested(*h) && there(*h) && on(h) && place::tiles(*h)).collect()
+    /// All screens, with the room there is on each, less the air at its edge.
+    fn floors(&self) -> Vec<Floor> {
+        let floor = |s: os::Screen| {
+            let (x, y, w, h) = os::room(s.id)?;
+            let gap = (self.wish.gap * s.scale).round() as i32;
+            let room = Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap };
+            Some(Floor { id: s.id, number: os::screen_number(s.id), scale: s.scale, all: Place { x: s.x, y: s.y, w: s.w, h: s.h }, room })
+        };
+        os::screens().into_iter().filter_map(floor).filter(|f| f.room.at.w > 0 && f.room.at.h > 0).collect()
     }
-    /// What bars leave of the main screen, less the air at its edge.
-    fn room(&self) -> Option<Room> {
-        let s = screen()?;
-        let (x, y, w, h) = os::room(s.id)?;
-        let gap = (self.wish.gap * s.scale).round() as i32;
-        Some(Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap })
+    /// The windows that take part, from top to bottom, each with the desktop it is on and the screen, and the desktop that is seen.
+    fn here(&mut self, floors: &[Floor]) -> (Vec<(HWND, Hearth)>, Option<u128>) {
+        let all: Vec<HWND> = every().into_iter().filter(|h| tested(*h) && there(*h) && place::tiles(*h)).collect();
+        let mut on: Vec<Option<u128>> = all.iter().map(|h| self.desk(*h)).collect();
+        if !all.is_empty() && on.iter().all(|d| d.is_none()) && desk::shown().is_some() {
+            // Nobody has an answer: Explorer may have begun anew, and the one we ask is still of the old one.
+            self.manager = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
+            on = all.iter().map(|h| self.desk(*h)).collect();
+        }
+        // One that has only just opened belongs to no desktop yet: it is seen, so it is on the one that is.
+        let now = on.iter().flatten().next().copied().or_else(desk::shown).or((!all.is_empty()).then_some(ONLY));
+        let number = |h: HWND| floors.iter().find(|f| f.id == screen_of(h)).map(|f| f.number);
+        let at = |(h, d): (HWND, Option<u128>)| {
+            // One that has just been sent to another screen may not have got there yet.
+            let sent = self.asked.get(&id(h)).filter(|a| a.last.elapsed() < Duration::from_millis(400) && self.desks.get(&a.on).is_some_and(|s| s.has(id(h))));
+            Some((h, sent.map(|a| a.on).or(Some((d.or(now)?, number(h)?)))?))
+        };
+        (all.into_iter().zip(on).filter_map(at).collect(), now)
+    }
+    fn need(&self) -> impl Fn(Id) -> (i32, i32) + use<> {
+        let all = self.least.clone();
+        move |i| all.get(&i).map_or((120, 120), |l| l.1)
     }
     /// Who is there, who is new, who has gone: and everybody to their place.
     fn look(&mut self) {
-        let Some(room) = self.room() else { return };
-        let here = self.here();
-        let mut now = None;
-        let mut on: HashMap<Id, Option<u128>> = HashMap::new();
-        for h in &here {
-            let d = self.desk(*h);
-            now = now.or(d);
-            on.insert(id(*h), d);
+        let floors = self.floors();
+        if floors.is_empty() {
+            return;
         }
-        // One that has only just opened belongs to no desktop yet: it is seen, so it is on the one that is.
-        let now = now.or_else(desk::shown).or((!here.is_empty()).then_some(ONLY));
-        let on: HashMap<Id, u128> = on.into_iter().filter_map(|(i, d)| Some((i, d.or(now)?))).collect();
-        // Gone, minimised, or on another desktop by now.
-        for (d, s) in &mut self.desks {
+        let (here, now) = self.here(&floors);
+        let on: HashMap<Id, Hearth> = here.iter().map(|(h, k)| (id(*h), *k)).collect();
+        // Gone, minimised, or on another desktop or screen by now.
+        let mut left = vec![];
+        for (k, s) in &mut self.desks {
             let was = s.clone();
             for i in s.ids() {
                 let there = match on.get(&i) {
-                    Some(o) => o == d,
+                    Some(o) => o == k,
                     // Of a desktop that is not seen nothing can be said, as long as the window lives.
                     // One with a film over the whole screen comes back to its place.
-                    None => unsafe { IsWindow(Some(hwnd(i))) }.as_bool() && (Some(*d) != now || window::fullscreen(i).is_some()),
+                    None => alive(i) && (Some(k.0) != now || window::fullscreen(i).is_some()),
                 };
                 if !there {
                     s.close(i);
-                    self.away.insert(i, was.clone());
+                    left.push((i, *k, was.clone()));
                 }
             }
         }
-        let lives = |i: &Id| unsafe { IsWindow(Some(hwnd(*i))) }.as_bool();
-        self.float.retain(lives);
-        self.away.retain(|i, _| lives(i));
-        self.least.retain(|i, _| lives(i));
-        self.took.retain(|i, _| lives(i));
-        let Some(now) = now else { return };
+        for (i, k, was) in left {
+            // They often go one by one: whoever went before them is still known from then.
+            let full = self.away.iter().find(|((_, on), w)| *on == k && w.has(i) && w.only(|o| was.has(o)) == was).map(|(_, w)| w.clone());
+            self.away.insert((i, k), full.unwrap_or(was));
+        }
+        self.float.retain(|i| alive(*i));
+        self.away.retain(|(i, _), _| alive(*i));
+        self.least.retain(|i, _| alive(*i));
+        self.took.retain(|i, _| alive(*i));
+        self.asked.retain(|i, _| alive(*i));
+        self.fronts.retain(|_, i| alive(*i));
+        self.desks.retain(|_, s| !s.ids().is_empty());
+        let Some(now) = now else { return self.publish() };
         let mut grown = vec![];
         // New ones, the lowest first: the one in front is the last to come, as if they had been opened one after the other.
-        for h in here.iter().rev() {
+        for (h, k) in here.iter().rev().filter(|(_, k)| k.0 == now) {
             let i = id(*h);
-            if on.get(&i) == Some(&now) && !self.desks.entry(now).or_default().has(i) && !self.float.contains(&i) {
-                self.least.entry(i).or_insert_with(|| least(*h));
-                let front = self.front.filter(|f| *f != i);
-                let all = &self.least;
-                let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
-                let s = self.desks.entry(now).or_default();
-                // Back to its place, if the others still stand as they did around it.
-                let kept = self.away.remove(&i).map(|was| {
-                    let ids = s.ids();
-                    (was.only(|o| ids.contains(&o)), was.only(|o| o == i || ids.contains(&o)))
-                });
-                match kept {
-                    Some((before, with)) if before == *s && with.has(i) && with.fits(room, &need) => *s = with,
-                    _ if s.open(i, front, room, &need) => {}
-                    _ => {
-                        self.float.insert(i);
-                        continue;
-                    }
-                }
-                // One that opens as large as the screen would lie over all the others.
-                if unsafe { IsZoomed(*h) }.as_bool() && place::fresh(*h) {
-                    grown.push(i);
-                }
-                self.front = Some(i);
+            let Some(f) = floors.iter().find(|f| f.number == k.1) else { continue };
+            if self.float.contains(&i) {
+                continue;
             }
+            // On a screen where everything is drawn larger it needs more.
+            if self.least.get(&i).is_none_or(|l| l.0 != f.scale) {
+                self.least.insert(i, (f.scale, least(*h)));
+                self.took.remove(&i);
+            }
+            if self.desks.get(k).is_some_and(|s| s.has(i)) {
+                continue;
+            }
+            let front = self.fronts.get(k).copied().filter(|f| *f != i);
+            let need = self.need();
+            let s = self.desks.entry(*k).or_default();
+            // Back to its place, if the others still stand as they did around it.
+            let kept = self.away.remove(&(i, *k)).map(|was| {
+                let ids = s.ids();
+                (was.only(|o| ids.contains(&o)), was.only(|o| o == i || ids.contains(&o)))
+            });
+            match kept {
+                Some((before, with)) if before == *s && with.has(i) && with.fits(f.room, &need) => *s = with,
+                _ if s.open(i, front, f.room, &need) => {}
+                // There is no room for it now. It stays where it is, and is asked again when something has changed.
+                _ => continue,
+            }
+            // One that opens as large as the screen would lie over all the others.
+            if zoomed(i) && place::fresh(*h) {
+                grown.push((i, *k, f.room));
+            }
+            self.fronts.insert(*k, i);
         }
-        self.tries = 0;
-        for i in grown {
-            if let Some(p) = self.places(now, room).into_iter().find(|p| p.0 == i) {
+        for (i, k, room) in grown {
+            if let Some(p) = self.places(k, room).into_iter().find(|p| p.0 == i) {
                 put(hwnd(i), p.1);
             }
         }
-        self.settle(now, room);
+        for f in &floors {
+            self.settle((now, f.number), f);
+        }
+        self.listen();
+        self.publish();
     }
-    fn places(&self, desk: u128, room: Room) -> Vec<(Id, Place)> {
-        let all = &self.least;
-        self.desks.get(&desk).map(|s| s.lay(room, &|i| all.get(&i).copied().unwrap_or((120, 120))).0).unwrap_or_default()
+    fn publish(&self) {
+        *PLACED.lock().unwrap_or_else(|e| e.into_inner()) = self.desks.values().flat_map(|s| s.ids()).collect();
     }
-    fn settle(&mut self, desk: u128, room: Room) {
-        let all = &self.least;
-        let Some(s) = self.desks.get(&desk) else { return };
-        let mut moves = vec![];
-        for (i, p) in s.lay(room, &|i| all.get(&i).copied().unwrap_or((120, 120))).0 {
-            let h = hwnd(i);
-            // One that fills the screen does so because somebody wants it.
-            let is = seen(h);
-            let refused = self.took.get(&i) == Some(&(p, is));
-            if self.held != Some(i) && !unsafe { IsZoomed(h) }.as_bool() && is != p && !refused && window::fullscreen(i).is_none() {
-                moves.push((i, p));
+    /// Hear when one that is maximised comes back: the others may have moved on below it.
+    fn listen(&mut self) {
+        let now: Vec<Id> = self.desks.values().flat_map(|s| s.ids()).filter(|i| zoomed(*i)).collect();
+        self.large.retain(|i, ear| {
+            let still = now.contains(i);
+            if !still {
+                let _ = unsafe { UnhookWinEvent(*ear) };
+            }
+            still
+        });
+        for i in now {
+            self.large.entry(i).or_insert_with(|| unsafe {
+                let mut pid = 0;
+                let thread = GetWindowThreadProcessId(hwnd(i), Some(&mut pid));
+                SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(told), pid, thread, WINEVENT_OUTOFCONTEXT)
+            });
+        }
+    }
+    fn places(&self, k: Hearth, room: Room) -> Vec<(Id, Place)> {
+        self.desks.get(&k).map(|s| s.lay(room, &self.need()).0).unwrap_or_default()
+    }
+    /// Those that do not stand where they belong: their place, and where they are.
+    fn astray(&self, k: Hearth, room: Room) -> Vec<(Id, Place, Place)> {
+        let free = |i: Id| self.held.is_none_or(|h| h.0 != i) && !zoomed(i) && window::fullscreen(i).is_none();
+        let all = self.places(k, room).into_iter().map(|(i, p)| (i, p, seen(hwnd(i))));
+        // One that fills the screen does so because somebody wants it, and one that has refused this place already does so again.
+        all.filter(|(i, p, is)| p != is && self.took.get(i) != Some(&(*p, *is)) && free(*i)).collect()
+    }
+    /// Send it there, and remember that. False: it cannot be sent.
+    fn send(&mut self, i: Id, to: Place, on: Hearth) -> bool {
+        let times = self.asked.get(&i).filter(|a| a.to == to).map_or(0, |a| a.times);
+        self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
+        put(hwnd(i), to)
+    }
+    /// Is it still on its way to this place, or has it been asked often enough?
+    fn told_already(&self, i: Id, to: Place) -> bool {
+        self.asked.get(&i).is_some_and(|a| a.to == to && (a.times >= ASKED || a.last.elapsed() < Duration::from_millis(AFTER as u64 - 20)))
+    }
+    fn settle(&mut self, k: Hearth, f: &Floor) {
+        for (i, p) in self.places(k, f.room) {
+            if self.asked.get(&i).is_some_and(|a| a.to != p || seen(hwnd(i)) == p) {
+                self.asked.remove(&i);
             }
         }
+        let astray = self.astray(k, f.room);
+        if !astray.is_empty() {
+            self.check_soon();
+        }
+        let moves: Vec<(Id, Place)> = astray.into_iter().filter(|(i, p, _)| !self.told_already(*i, *p)).map(|(i, p, _)| (i, p)).collect();
         if let Some(show) = self.show.as_ref().filter(|_| !moves.is_empty()) {
             let to = |p: &Place| RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
             let (tx, rx) = channel();
-            show(moves.iter().map(|(i, p)| Move { h: *i, to: to(p) }).collect(), tx);
+            show(f.id, moves.iter().map(|(i, p)| Move { h: *i, to: to(p) }).collect(), tx);
             // It has to be on the screen before what is behind it changes. Whoever is too busy for it lets them jump.
             let _ = rx.recv_timeout(Duration::from_millis(90));
         }
-        let mut moved = false;
         for (i, p) in moves {
-            moved |= put(hwnd(i), p);
+            self.send(i, p, k);
         }
-        if moved {
+    }
+    /// Look once more in a while. What Windows says in between does not put that off.
+    fn check_soon(&mut self) {
+        if !std::mem::replace(&mut self.checking, true) {
             unsafe { SetTimer(Some(self.window), CHECK, AFTER, None) };
         }
     }
-    fn need(&self) -> HashMap<Id, (i32, i32)> {
-        self.least.clone()
-    }
-    /// The desktop that is seen, going by what stands on it.
-    fn now(&self) -> Option<u128> {
-        self.here().into_iter().find_map(|h| self.desk(h)).or_else(desk::shown).or(Some(ONLY))
-    }
     fn obey(&mut self, what: Do) {
-        let front = id(unsafe { GetForegroundWindow() });
-        let (Some(room), Some(now)) = (self.room(), self.now()) else { return };
-        let all = self.need();
-        let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
-        let step = room.gap.max(8) * 4;
-        let Some(s) = self.desks.get_mut(&now) else { return };
-        let places = s.lay(room, &need).0;
-        // With nothing of ours in front, an arrow goes to the one that was there last.
-        let from = if s.has(front) { front } else { self.front.filter(|f| s.has(*f)).or(s.ids().first().copied()).unwrap_or(0) };
+        let h = in_front();
+        let front = id(h);
+        match what {
+            Do::Fill => {
+                if place::tiles(h) {
+                    let _ = unsafe { ShowWindowAsync(h, if zoomed(front) { SW_RESTORE } else { SW_MAXIMIZE }) };
+                    unsafe { SetTimer(Some(self.window), LOOK, AFTER, None) };
+                }
+                return;
+            }
+            // Not the desktop, or a panel of ours.
+            Do::Close => {
+                return if dress::framed(h) {
+                    window::close(front)
+                }
+            }
+            _ => {}
+        }
+        let floors = self.floors();
+        let Some(now) = self.here(&floors).1.or_else(desk::shown).or(Some(ONLY)) else { return };
+        // With nothing of anybody in front it is about the screen on which the pointer is.
+        let on = if dress::framed(h) { screen_of(h) } else { unsafe { MonitorFromPoint(pointer(), MONITOR_DEFAULTTONEAREST) }.0 as isize };
+        let Some(f) = floors.iter().find(|f| f.id == on).or(floors.first()) else { return };
+        let k = (now, f.number);
+        let (need, step) = (self.need(), f.room.gap.max(8) * 4);
+        let places = self.places(k, f.room);
+        let all: Vec<(Id, Place)> = floors.iter().flat_map(|f| self.places((now, f.number), f.room)).collect();
+        let placed = places.iter().any(|p| p.0 == front);
         match what {
             Do::Go(way) => {
-                let to = if s.has(front) { beside(&places, front, way) } else { Some(from) };
-                if let Some(to) = to.filter(|t| *t != 0) {
-                    window::focus(to);
+                let to = if placed {
+                    beside(&places, front, way).or_else(|| beside(&all, front, way))
+                } else {
+                    // An arrow goes to the one that was there last.
+                    self.fronts.get(&k).copied().filter(|l| places.iter().any(|p| p.0 == *l)).or(places.first().or(all.first()).map(|p| p.0))
+                };
+                to.into_iter().for_each(window::focus);
+            }
+            Do::Move(way) if placed => {
+                if let Some(to) = beside(&places, front, way) {
+                    if self.desks.get_mut(&k).is_some_and(|s| s.swap(front, to, f.room, &need)) {
+                        self.settle(k, f);
+                    }
+                    return;
+                }
+                // Past the last one there may be another screen.
+                let screens: Vec<(Id, Place)> = floors.iter().map(|f| (f.id, f.all)).collect();
+                let Some(t) = beside(&screens, f.id, way).and_then(|s| floors.iter().find(|f| f.id == s)) else { return };
+                let to = (now, t.number);
+                let near = beside(&all, front, way);
+                if self.desks.entry(to).or_default().open(front, near, t.room, &need) {
+                    self.desks.get_mut(&k).into_iter().for_each(|s| s.close(front));
+                    self.fronts.insert(to, front);
+                    self.settle(to, t);
+                    self.settle(k, f);
                 }
             }
-            Do::Move(way) => {
-                if beside(&places, front, way).is_some_and(|to| s.swap(front, to, room, &need)) {
-                    self.settle(now, room);
-                }
+            Do::Grow(way) if placed => {
+                self.desks.get_mut(&k).into_iter().for_each(|s| s.grow(front, way, step, f.room, &need));
+                self.settle(k, f);
             }
-            Do::Grow(way) if s.has(front) => {
-                s.grow(front, way, step, room, &need);
-                self.settle(now, room);
-            }
-            Do::Grow(_) => {}
-            Do::Float if s.has(front) => {
-                s.close(front);
+            Do::Float if placed => {
+                self.desks.get_mut(&k).into_iter().for_each(|s| s.close(front));
                 self.float.insert(front);
                 // In the middle and of a size that shows that it floats.
-                let r = room.at;
-                let (w, h) = ((r.w * 11 / 20).max(need(front).0).min(r.w), (r.h * 13 / 20).max(need(front).1).min(r.h));
-                put(hwnd(front), Place { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h });
-                self.settle(now, room);
+                let (r, least) = (f.room.at, need(front));
+                let (w, h_) = ((r.w * 11 / 20).max(least.0).min(r.w), (r.h * 13 / 20).max(least.1).min(r.h));
+                put(h, Place { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h_) / 2, w, h: h_ });
+                self.settle(k, f);
             }
             Do::Float => {
-                if self.float.remove(&front) {
-                    // It may have changed its mind about how small it can be.
-                    self.least.remove(&front);
-                    self.took.remove(&front);
-                    self.look();
-                }
+                self.float.remove(&front);
+                // It may have changed its mind about how small it can be.
+                self.least.remove(&front);
+                self.took.remove(&front);
+                self.asked.remove(&front);
+                return self.look();
             }
-            Do::Fill if place::tiles(hwnd(front)) => {
-                let _ = unsafe { ShowWindowAsync(hwnd(front), if IsZoomed(hwnd(front)).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }) };
-                unsafe { SetTimer(Some(self.window), LOOK, AFTER, None) };
-            }
-            Do::Fill => {}
-            Do::Close if dress::framed(hwnd(front)) => window::close(front),
-            // The desktop, or a panel of ours.
-            Do::Close => {}
+            _ => {}
         }
+        self.publish();
     }
     /// Somebody has let go of a window: it was pulled by its title onto another, or by its edge.
-    fn dropped(&mut self, h: HWND) {
+    fn dropped(&mut self, h: HWND, from: Option<Place>) {
         let i = id(h);
-        if unsafe { IsZoomed(h).as_bool() || IsWindowArranged(h).as_bool() } {
+        if zoomed(i) || unsafe { IsWindowArranged(h) }.as_bool() {
             // Dropped at an edge of the screen, where Windows gave it a place. It goes back to its own.
             return;
         }
-        let (Some(room), Some(now)) = (self.room(), self.now()) else { return };
-        let all = self.need();
-        let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
-        let Some(s) = self.desks.get_mut(&now).filter(|s| s.has(i)) else { return };
-        let (places, seams) = s.lay(room, &need);
-        let Some(was) = places.iter().find(|p| p.0 == i).map(|p| p.1) else { return };
-        let is = seen(h);
-        if (is.w, is.h) == (was.w, was.h) {
-            let mut p = POINT::default();
-            let _ = unsafe { GetCursorPos(&mut p) };
-            let Some((on, at)) = places.into_iter().find(|t| t.0 != i && t.1.has(p.x, p.y)) else { return };
+        let floors = self.floors();
+        let now = self.here(&floors).1;
+        let (Some(f), Some(now)) = (floors.iter().find(|f| f.id == screen_of(h)), now) else { return };
+        let (k, need, p) = ((now, f.number), self.need(), pointer());
+        let Some(s) = self.desks.get_mut(&k) else { return };
+        let (places, seams) = s.lay(f.room, &need);
+        let below = places.iter().find(|t| t.0 != i && t.1.has(p.x, p.y)).copied();
+        let Some(was) = places.iter().find(|p| p.0 == i).map(|p| p.1) else {
+            // It comes from another screen, and gets its place beside the one it was dropped on.
+            if let Some((on, _)) = below {
+                self.fronts.insert(k, on);
+            }
+            return;
+        };
+        let (is, from) = (seen(h), from.unwrap_or(was));
+        if (is.w, is.h) == (from.w, from.h) {
+            let Some((on, at)) = below else { return };
             // Near an edge it goes beside; in the middle the two change places.
             let (u, v) = ((p.x - at.x) as f32 / at.w as f32, (p.y - at.y) as f32 / at.h as f32);
             let near = [(u, Way::Left), (1.0 - u, Way::Right), (v, Way::Up), (1.0 - v, Way::Down)].into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
-            let beside = near.is_some_and(|(far, way)| far < 0.27 && s.put(i, on, way, room, &need));
+            let beside = near.is_some_and(|(far, way)| far < 0.27 && s.put(i, on, way, f.room, &need));
             if !beside {
-                s.swap(i, on, room, &need);
+                s.swap(i, on, f.room, &need);
             }
         } else {
             // Each edge that has moved takes its gap along.
-            let edges = [(true, was.x, is.x, -room.gap), (true, was.x + was.w, is.x + is.w, 0), (false, was.y, is.y, -room.gap), (false, was.y + was.h, is.y + is.h, 0)];
-            for (level, old, new, off) in edges.into_iter().filter(|e| e.1 != e.2) {
+            let gap = f.room.gap;
+            let edges = [
+                (true, was.x, from.x, is.x, -gap),
+                (true, was.x + was.w, from.x + from.w, is.x + is.w, 0),
+                (false, was.y, from.y, is.y, -gap),
+                (false, was.y + was.h, from.y + from.h, is.y + is.h, 0),
+            ];
+            for (level, old, _, new, off) in edges.into_iter().filter(|e| e.2 != e.3) {
                 let along = |p: &Place| if level { p.y < was.y + was.h && was.y < p.y + p.h } else { p.x < was.x + was.w && was.x < p.x + p.w };
                 let seam = seams.iter().find(|s| s.level == level && (if level { s.at.x } else { s.at.y }) == old + off && along(&s.at));
                 if let Some(seam) = seam {
@@ -385,48 +536,75 @@ impl Hall {
     }
     /// Does everybody stand where it was put? One that is larger could not be smaller, whatever it has said, and that is known from now on.
     fn check(&mut self) {
-        let Some(room) = self.room() else { return };
-        self.tries += 1;
-        let Some(now) = self.now() else { return };
-        let all = self.least.clone();
-        let places = self.desks.get(&now).map(|s| s.lay(room, &|i| all.get(&i).copied().unwrap_or((120, 120))).0).unwrap_or_default();
-        let off: Vec<(Id, Place, Place)> = places
-            .into_iter()
-            .map(|(i, p)| (i, p, seen(hwnd(i))))
-            .filter(|(i, p, is)| p != is && self.held != Some(*i) && !unsafe { IsZoomed(hwnd(*i)) }.as_bool() && window::fullscreen(*i).is_none())
-            .collect();
-        // Once more, quietly: a program that has just begun has other things to do, or puts itself where it stood the last time.
-        if !off.is_empty() && (self.tries < 3 || off.iter().any(|o| !answers(hwnd(o.0))) && self.tries < 20) {
-            off.iter().for_each(|(i, p, _)| _ = put(hwnd(*i), *p));
-            unsafe { SetTimer(Some(self.window), CHECK, AFTER, None) };
+        self.checking = false;
+        let floors = self.floors();
+        let Some(now) = self.here(&floors).1 else { return };
+        for f in &floors {
+            self.check_on((now, f.number), f);
+        }
+        self.publish();
+    }
+    fn check_on(&mut self, k: Hearth, f: &Floor) {
+        let mut larger = vec![];
+        for (i, p, is) in self.astray(k, f.room) {
+            let times = self.asked.get(&i).filter(|a| a.to == p).map_or(0, |a| a.times);
+            // Once more, quietly: a program that has just begun has other things to do, or puts itself where it stood the last time.
+            if times < ASKED || times < PATIENT && !answers(hwnd(i)) {
+                if times == 0 || self.asked.get(&i).is_some_and(|a| a.last.elapsed() >= Duration::from_millis(AFTER as u64 - 20)) {
+                    self.send(i, p, k);
+                }
+                self.check_soon();
+                continue;
+            }
+            self.took.insert(i, (p, is));
+            let l = self.least.entry(i).or_insert((f.scale, (120, 120)));
+            let more = (if is.w > p.w { is.w.min(f.room.at.w) } else { l.1 .0 }, if is.h > p.h { is.h.min(f.room.at.h) } else { l.1 .1 });
+            if more != l.1 && answers(hwnd(i)) {
+                l.1 = more;
+                larger.push(i);
+            }
+        }
+        if larger.is_empty() {
             return;
         }
-        let mut learnt = false;
-        for (i, p, is) in off {
-            self.took.insert(i, (p, is));
-            let l = self.least.entry(i).or_insert((120, 120));
-            let more = (if is.w > p.w { is.w } else { l.0 }, if is.h > p.h { is.h } else { l.1 });
-            if more != *l && answers(hwnd(i)) {
-                *l = more;
-                learnt = true;
-            }
+        // With what is known now there may be no room for all of them. Then one of those that turned out larger goes back to where it was.
+        let need = self.need();
+        while let Some(s) = self.desks.get_mut(&k).filter(|s| !s.fits(f.room, &need) && s.ids().len() > 1) {
+            let front = self.fronts.get(&k).copied();
+            let Some(out) = larger.pop().or(front).filter(|i| s.has(*i)).or_else(|| s.ids().last().copied()) else { break };
+            s.close(out);
+            self.asked.remove(&out);
+            back(hwnd(out));
         }
-        if learnt && self.tries < 40 {
-            // With what is known now there may be no room for all of them. The last one goes and floats.
-            let all = self.least.clone();
-            let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
-            if let Some(s) = self.desks.get_mut(&now) {
-                while !s.fits(room, &need) && s.ids().len() > 1 {
-                    let last = self.front.filter(|f| s.has(*f)).or_else(|| s.ids().last().copied());
-                    let Some(last) = last else { break };
-                    s.close(last);
-                    self.float.insert(last);
-                    back(hwnd(last));
-                    self.front = s.ids().last().copied();
+        self.settle(k, f);
+    }
+    /// Is this one of those that something is known about?
+    fn knows(&self, i: Id) -> bool {
+        self.least.contains_key(&i) || self.float.contains(&i) || self.desks.values().any(|s| s.has(i))
+    }
+    /// A word of Windows about a window.
+    fn hear(&mut self, what: u32, h: HWND) {
+        let i = id(h);
+        match what {
+            EVENT_SYSTEM_FOREGROUND => {
+                if let Some(k) = self.desks.iter().find(|(_, s)| s.has(i)).map(|(k, _)| *k) {
+                    self.fronts.insert(k, i);
                 }
             }
-            self.settle(now, room);
+            EVENT_SYSTEM_MOVESIZESTART => self.held = Some((i, seen(h))),
+            EVENT_SYSTEM_MOVESIZEEND => {
+                let from = self.held.take().filter(|f| f.0 == i).map(|f| f.1);
+                self.dropped(h, from);
+            }
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => self.crowd = Instant::now() + Duration::from_millis(CROWD as u64),
+            // Only of those that were maximised, and only when they no longer are.
+            EVENT_OBJECT_LOCATIONCHANGE if !self.large.contains_key(&i) || zoomed(i) => return,
+            // Menus, tips and the like come and go all the time.
+            EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED..=EVENT_OBJECT_UNCLOAKED if !self.knows(i) && !dress::framed(h) => return,
+            _ => {}
         }
+        let left = self.crowd.saturating_duration_since(Instant::now()).as_millis() as u32;
+        unsafe { SetTimer(Some(self.window), LOOK, LULL.max(left), None) };
     }
 }
 
@@ -435,24 +613,20 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         match m {
             AGAIN => {
                 SetTimer(Some(h), LOOK, AFTER, None);
-                LRESULT(0)
             }
+            TOLD => _ = with(|a| a.hear(wp.0 as u32, HWND(lp.0 as _))),
             NEWS => {
-                let done = with(|a| {
-                    let what = {
-                        let mut o = ORDER.lock().unwrap_or_else(|e| e.into_inner());
-                        (o.0, std::mem::take(&mut o.1))
-                    };
-                    if let Some(w) = what.0.filter(|w| *w != a.wish) {
+                let (wish, orders) = {
+                    let mut o = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+                    (o.0, std::mem::take(&mut o.1))
+                };
+                with(|a| {
+                    if let Some(w) = wish.filter(|w| *w != a.wish) {
                         a.wish = w;
                         a.look();
                     }
-                    what.1.into_iter().for_each(|d| a.obey(d));
+                    orders.into_iter().for_each(|d| a.obey(d));
                 });
-                if done.is_none() {
-                    let _ = PostMessageW(Some(h), NEWS, WPARAM(0), LPARAM(0));
-                }
-                LRESULT(0)
             }
             WM_TIMER => {
                 let _ = KillTimer(Some(h), wp.0);
@@ -461,37 +635,19 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     CHECK => a.check(),
                     _ => {}
                 });
-                LRESULT(0)
             }
-            _ => DefWindowProcW(h, m, wp, lp),
+            _ => return DefWindowProcW(h, m, wp, lp),
         }
+        LRESULT(0)
     }
 }
+/// Windows may say something while we wait for another program, in the middle of a look at all of them. So it only goes to the end of the
+/// queue, where nothing is lost and the order is kept.
 unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
-    if object != OBJID_WINDOW.0 || child != 0 {
-        return;
+    // The parts of windows are windows as well.
+    if object == OBJID_WINDOW.0 && child == 0 && dress::style(h) & WS_CHILD.0 == 0 {
+        post(TOLD, what as usize, id(h));
     }
-    with(|a| {
-        match what {
-            EVENT_SYSTEM_FOREGROUND => {
-                if a.desks.values().any(|s| s.has(id(h))) {
-                    a.front = Some(id(h));
-                }
-            }
-            EVENT_SYSTEM_MOVESIZESTART => a.held = Some(id(h)),
-            EVENT_SYSTEM_MOVESIZEEND => {
-                a.held = None;
-                a.dropped(h);
-            }
-            _ => {}
-        }
-        let crowd = matches!(what, EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND);
-        if crowd {
-            a.crowd = Instant::now() + Duration::from_millis(CROWD as u64);
-        }
-        let left = a.crowd.saturating_duration_since(Instant::now()).as_millis() as u32;
-        unsafe { SetTimer(Some(a.window), LOOK, LULL.max(left), None) };
-    });
 }
 
 /// Tried out, only those are touched that were named.
@@ -504,6 +660,16 @@ fn tested(h: HWND) -> bool {
 #[cfg(not(feature = "tour"))]
 fn tested(_: HWND) -> bool {
     true
+}
+/// Tried out, another one can be taken for the one in front, so that nobody loses the keyboard.
+#[cfg(feature = "tour")]
+static FRONT: AtomicIsize = AtomicIsize::new(0);
+fn in_front() -> HWND {
+    #[cfg(feature = "tour")]
+    if FRONT.load(SeqCst) != 0 {
+        return hwnd(FRONT.load(SeqCst));
+    }
+    unsafe { GetForegroundWindow() }
 }
 
 /// The life of the thread, until `over` says so.
@@ -525,12 +691,14 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
             away: HashMap::new(),
             least: HashMap::new(),
             took: HashMap::new(),
+            asked: HashMap::new(),
             float: HashSet::new(),
             crowd: Instant::now(),
             held: None,
-            front: None,
+            fronts: HashMap::new(),
+            large: HashMap::new(),
             show,
-            tries: 0,
+            checking: false,
             window,
         };
         HALL.with(|h| *h.borrow_mut() = Some(hall));
@@ -549,8 +717,9 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
             DispatchMessageW(&m);
         }
         HOME.store(0, SeqCst);
-        ears.into_iter().for_each(|e| _ = UnhookWinEvent(e));
-        HALL.with(|h| h.borrow_mut().take());
+        let hall = HALL.with(|h| h.borrow_mut().take());
+        ears.into_iter().chain(hall.into_iter().flat_map(|h| h.large.into_values())).for_each(|e| _ = UnhookWinEvent(e));
+        PLACED.lock().unwrap_or_else(|e| e.into_inner()).clear();
         place::sweep(true);
         let _ = DestroyWindow(window);
     }
@@ -573,6 +742,10 @@ pub fn trial(args: &[String]) {
                 Some(("do", "float")) => Some(Do::Float),
                 Some(("do", "fill")) => Some(Do::Fill),
                 Some(("do", "close")) => Some(Do::Close),
+                Some(("front", w)) => {
+                    FRONT.store(w.parse().unwrap_or(0), SeqCst);
+                    None
+                }
                 _ => None,
             };
             if let Some(o) = order {
@@ -580,21 +753,24 @@ pub fn trial(args: &[String]) {
             }
             let Ok(i) = l.trim().parse() else { continue };
             NAMED.lock().unwrap().push(i);
-            let _ = unsafe { PostMessageW(FindWindowExW(Some(HWND_MESSAGE), None, w!("Suave.Tiles"), None).ok(), WM_TIMER, WPARAM(LOOK), LPARAM(0)) };
+            post(WM_TIMER, LOOK, 0);
         }
     });
     let until = Instant::now() + Duration::from_secs_f32(long);
     println!("ready");
     let show: Option<Show> = (std::env::var_os("TILE_JUMP").is_none()).then(|| {
-        let (tx, rx) = channel::<(Vec<Move>, Sender<bool>)>();
+        let (tx, rx) = channel::<(isize, Vec<Move>, Sender<bool>)>();
         std::thread::spawn(move || {
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-            let Some(mut stage) = stage() else { return };
+            let mut stages: HashMap<isize, Shift> = HashMap::new();
             let mut last = Instant::now();
             loop {
-                let new = if stage.up() { rx.try_recv().ok() } else { rx.recv().ok() };
-                if let Some((moves, up)) = new {
-                    let done = stage.go(&moves, 0);
+                let new = if stages.values().any(|s| s.up()) { rx.try_recv().ok() } else { rx.recv().ok() };
+                if let Some((on, moves, up)) = new {
+                    if let (false, Some(s)) = (stages.contains_key(&on), stage(on)) {
+                        stages.insert(on, s);
+                    }
+                    let done = stages.get_mut(&on).is_some_and(|s| s.go(&moves, 0));
                     for _ in 0..2 {
                         let _ = unsafe { DwmFlush() };
                     }
@@ -603,12 +779,12 @@ pub fn trial(args: &[String]) {
                 }
                 let dt = last.elapsed().as_secs_f32().min(0.034);
                 last = Instant::now();
-                stage.step(dt);
+                stages.values_mut().for_each(|s| _ = s.step(dt));
                 let _ = unsafe { DwmFlush() };
             }
         });
         let tx = Mutex::new(tx);
-        Arc::new(move |moves, up| _ = tx.lock().unwrap().send((moves, up))) as Show
+        Arc::new(move |on, moves, up| _ = tx.lock().unwrap().send((on, moves, up))) as Show
     });
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(50));
@@ -627,8 +803,8 @@ fn gpu() -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
     gpu
 }
 #[cfg(feature = "tour")]
-fn stage() -> Option<Shift> {
-    let s = screen()?;
+fn stage(on: isize) -> Option<Shift> {
+    let s = os::screens().into_iter().find(|s| s.id == on)?;
     Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu()?).inspect_err(|e| println!("no stage: {e}")).ok()
 }
 

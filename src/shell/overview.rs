@@ -296,7 +296,7 @@ impl Shell {
         o.asked = Some((asked, Instant::now()));
         self.unhide();
         self.slide = None;
-        self.shift = None;
+        self.shifts.clear();
         self.whole.switch = None;
         if self.open.is_some() {
             self.show(None);
