@@ -1,7 +1,7 @@
 <p align="center"><img src="res/icon.svg" width="112" alt=""></p>
 <h1 align="center">Suave</h1>
 <p align="center"><b>A fast, lightweight desktop shell for Windows 11, written in Rust.</b></p>
-<p align="center">The polish of macOS and the freedom of a custom Linux desktop, right on Windows.<br>Bar, dock, launcher, notifications, calendar and music visualizer in <b>one 2.8 MB file</b>.</p>
+<p align="center">The polish of macOS and the freedom of a custom Linux desktop, right on Windows.<br>Bar, dock, launcher, notifications, calendar and music visualizer in <b>one 2.9 MB file</b>.</p>
 <p align="center"><b>4 MB</b> of memory in use at rest · <b>0.1 %</b> of one CPU core at rest · <b>180 fps</b> on a 180 Hz screen<br>No Electron. No web view. No account. No telemetry.</p>
 
 <p align="center">
@@ -132,7 +132,7 @@ taskbar, that is its only key, and the others do what they always did. All of th
 
 | | |
 |---|---|
-| The program | 2.8 MB, one file |
+| The program | 2.9 MB, one file |
 | While nothing happens | about 0.1 % of one processor core, and 4 MB of memory in use |
 | While music plays in the bar | 1 to 3 % of one core with seven of the eight looks. The liquid takes more, about 13 % |
 | With everything open | up to 100 MB of memory in use |

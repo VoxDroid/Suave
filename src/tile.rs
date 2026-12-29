@@ -255,6 +255,7 @@ impl Spiral {
         }
     }
     /// As this one is, but only with those that are there.
+    #[cfg(test)]
     pub fn only(&self, there: impl Fn(Id) -> bool) -> Spiral {
         let mut s = self.clone();
         self.ids().into_iter().filter(|i| !there(*i)).for_each(|i| s.close(i));
