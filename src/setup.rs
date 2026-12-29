@@ -86,7 +86,7 @@ impl Places {
     }
 }
 
-fn give_back() -> Result<(), String> {
+pub(crate) fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
     os::place::sweep(false);
@@ -126,9 +126,14 @@ fn same(a: &Path, b: &Path) -> bool {
 pub fn installed() -> bool {
     std::env::current_exe().is_ok_and(|e| same(&e, &place()))
 }
+/// End the installed copy and its guard, to give Windows back what is its own.
+pub fn stop_installed() {
+    let _ = stop(&place());
+}
 /// Start the installed copy. False if there is none.
 pub fn start_installed() -> bool {
-    place().is_file() && taskbar::start(&place(), "").is_some()
+    // Should its guard do the same in this moment, one of the two leaves without a word.
+    place().is_file() && taskbar::start(&place(), taskbar::WATCHED).is_some()
 }
 /// Does this window belong to the installed copy?
 pub fn is_installed_one(ears: isize) -> bool {
@@ -301,7 +306,8 @@ fn go_back(p: &Places, was_there: bool, why: String) -> String {
         if (p.start)(&p.exe).is_ok() {
             return as_before;
         }
-        // It stays for the next sign-in. Until then there has to be a taskbar.
+        // It stays for the next sign-in. Until then there has to be a taskbar, and no guard that takes it away again.
+        let _ = (p.stop)(&p.exe);
         return format!(
             "{why}\n  {}",
             (p.restore)().err().unwrap_or_else(|| "The Suave that was here before does not start now either, so the taskbar of Windows is back.".into())
@@ -581,36 +587,44 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
         all.dedup();
         all
     };
-    // The guards first, or they would start them again.
-    taskbar::dismiss(exe);
-    owners(EARS).into_iter().filter_map(taskbar::program).for_each(|e| taskbar::dismiss(&e));
-    let pids = copies();
-    if pids.is_empty() {
-        tidy_windows();
-        return Ok(());
-    }
-    let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
-    // So many seconds for all of them together.
-    let wait = |all: &[Owned<HANDLE>], most: u64| {
-        let until = Instant::now() + Duration::from_secs(most);
-        for h in all {
-            unsafe { WaitForSingleObject(**h, until.saturating_duration_since(Instant::now()).as_millis() as u32) };
+    // One that was only just being started tells its guard anew, and that one is ended with the next round.
+    let mut rounds = 0;
+    loop {
+        rounds += 1;
+        // The guards first, or they would start them again.
+        taskbar::dismiss(exe);
+        owners(EARS).into_iter().filter_map(taskbar::program).for_each(|e| taskbar::dismiss(&e));
+        let pids = copies();
+        if pids.is_empty() {
+            tidy_windows();
+            return Ok(());
         }
-    };
-    // Held until the end: as long as somebody holds one, Windows gives its number to nobody else.
-    let held = open(PROCESS_SYNCHRONIZE);
-    let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
-    wait(&held, 2);
-    let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
-    for h in &rest {
-        let _ = unsafe { TerminateProcess(**h, 0) };
-    }
-    // They do nothing any more, but a busy graphics driver can take its time to let go of them.
-    wait(&held, 15);
-    if copies().is_empty() {
-        // One that had to be ended by force has put nothing back, and an older one that comes after it knows nothing of this.
-        tidy_windows();
-        return Ok(());
+        let open = |rights| pids.iter().filter_map(|p| unsafe { OpenProcess(rights, false, *p) }.ok().map(|h| unsafe { Owned::new(h) })).collect::<Vec<_>>();
+        // So many seconds for all of them together.
+        let wait = |all: &[Owned<HANDLE>], most: u64| {
+            let until = Instant::now() + Duration::from_secs(most);
+            for h in all {
+                unsafe { WaitForSingleObject(**h, until.saturating_duration_since(Instant::now()).as_millis() as u32) };
+            }
+        };
+        // Held until the end: as long as somebody holds one, Windows gives its number to nobody else.
+        let held = open(PROCESS_SYNCHRONIZE);
+        let _ = unsafe { EnumWindows(Some(tell), LPARAM(&pids as *const _ as isize)) };
+        wait(&held, 2);
+        let rest = open(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE);
+        for h in &rest {
+            let _ = unsafe { TerminateProcess(**h, 0) };
+        }
+        // They do nothing any more, but a busy graphics driver can take its time to let go of them.
+        wait(&held, 15);
+        if copies().is_empty() {
+            // One that had to be ended by force has put nothing back, and an older one that comes after it knows nothing of this.
+            tidy_windows();
+            return Ok(());
+        }
+        if rounds == 4 {
+            break;
+        }
     }
     Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())
 }

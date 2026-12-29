@@ -5,7 +5,7 @@
 //! way to make Explorer give their room to other windows. The windows are hidden, so that nothing is left at the edge. And they are made
 //! fully transparent, because Explorer slides them out for half a second first, and shows them again whenever it sees a reason.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{mpsc, Mutex, PoisonError};
 use std::thread::{sleep, JoinHandle};
 use std::time::{Duration, Instant};
@@ -488,6 +488,11 @@ static BYE: AtomicIsize = AtomicIsize::new(0);
 pub const SURPLUS: i32 = 77;
 /// With this one that is to be started once more, because somebody has asked for it.
 pub const AGAIN: i32 = 78;
+/// With this one that the end of the session has ended, or an installer that wants its file. It comes back, if there is still somebody to
+/// come back to: another program may have called the end of the session off.
+pub const OVER: i32 = 79;
+/// What Windows itself says for those it ends then.
+const ENDED_BY_WINDOWS: u32 = 0x4001_0004;
 /// And with this one that could not start.
 pub const FAILED: i32 = 3;
 /// The first word of a copy that only starts another one and ends, with the number of that one. So neither of the two belongs to the other, and
@@ -495,6 +500,8 @@ pub const FAILED: i32 = 3;
 pub const APART: &str = "--apart";
 /// Start with as little as possible: something of what was chosen may be why it has fallen.
 pub const CAREFUL: &str = "--careful";
+/// It has fallen by itself, and was not ended by somebody.
+pub const FELL: &str = "--fell";
 
 /// Start this program, belonging to nobody.
 fn start_apart(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
@@ -538,7 +545,7 @@ pub fn watch_over() {
 }
 fn keep_guard(exe: &Path, bye: HANDLE) {
     let Some(post) = guarded(exe) else { return };
-    let ours = |a: &String| ![WATCHED, CAREFUL].contains(&a.as_str());
+    let ours = |a: &String| ![WATCHED, CAREFUL, FELL].contains(&a.as_str());
     let args: String = std::env::args().skip(1).filter(ours).map(|a| format!(" \"{a}\"")).collect();
     let mut missed = 0;
     loop {
@@ -580,25 +587,58 @@ pub fn goodbye() {
         let _ = unsafe { SetEvent(bye) };
     }
 }
+/// Is this the copy that is the shell here, and stays whatever happens? One that is only tried out can be ended, and gives everything back.
+fn stands() -> bool {
+    #[cfg(feature = "tour")]
+    if std::env::args().any(|a| a == "--stand-in") {
+        return std::env::var_os("SUAVE_LOOSE").is_none();
+    }
+    crate::setup::installed()
+}
+/// One that is only tried out and does not come back: Windows gets back what is its own.
+fn give_up() {
+    #[cfg(feature = "tour")]
+    if let Some(file) = std::env::args().skip_while(|a| a != "--stand-in").nth(1) {
+        let _ = std::fs::OpenOptions::new().append(true).open(file).and_then(|mut f| std::io::Write::write_all(&mut f, b"gave back\n"));
+        return;
+    }
+    let _ = (0..5).any(|_| crate::setup::give_back().is_ok());
+}
+/// The copy that runs, if it is another program than ours: a newer build, or one somebody has downloaded to look at.
+fn stranger(exe: &Path) -> Option<Owned<HANDLE>> {
+    let ears = (0..40).find_map(|_| {
+        crate::win::other().or_else(|| {
+            sleep(Duration::from_millis(50));
+            None
+        })
+    })?;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(ears as _), Some(&mut pid)) };
+    if program(pid).is_none_or(|p| p.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy())) {
+        return None;
+    }
+    unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Owned::new(h)) }
+}
 /// How it is started again.
 #[derive(PartialEq, Debug)]
 struct Next {
     after: Duration,
     careful: bool,
+    fell: bool,
     /// Not even that helps: the person is asked.
     ask: bool,
 }
 /// It has ended with this. `falls`: when it fell before, in milliseconds.
 fn next(code: u32, falls: &mut Vec<u64>, now: u64) -> Next {
     // By the Task Manager, by "taskkill" and by PowerShell: that says nothing about how it is. Nor does being asked to begin anew.
-    const ENDED: [u32; 4] = [1, u32::MAX, 0xC000_013A, AGAIN as u32];
+    const ENDED: [u32; 6] = [1, u32::MAX, 0xC000_013A, AGAIN as u32, OVER as u32, ENDED_BY_WINDOWS];
     falls.retain(|t| now.saturating_sub(*t) < 600_000);
     if !ENDED.contains(&code) {
         falls.push(now);
     }
     let n = if ENDED.contains(&code) { 0 } else { falls.len() };
     let after = Duration::from_secs([0, 0, 0, 1, 2, 5, 10, 30][n.min(7)]);
-    Next { after, careful: falls.len() >= 3 && code != AGAIN as u32, ask: n == 6 }
+    Next { after, careful: falls.len() >= 3 && code != AGAIN as u32, fell: n > 0, ask: n == 6 }
 }
 /// Whom to watch, and with what to start it again. `GUARD` itself may be there or not.
 fn orders(args: &[String]) -> Option<(u32, String)> {
@@ -618,7 +658,7 @@ pub fn guard(args: &[String]) {
     let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Owned::new(h)) };
     // What it took to start is not needed for sleeping.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
-    let mut falls = vec![];
+    let (mut falls, mut asked) = (vec![], false);
     loop {
         // One that is gone before we could look has fallen.
         let mut code = u32::MAX - 1;
@@ -634,29 +674,48 @@ pub fn guard(args: &[String]) {
             }
             let _ = unsafe { GetExitCodeProcess(**p, &mut code) };
             if code == SURPLUS as u32 {
-                // That one has a guard of its own.
-                break;
+                // The same program has a guard of its own. Any other goes one day, and then it is our turn again.
+                let Some(other) = Some(()).filter(|_| stands()).and_then(|_| stranger(&exe)) else { break };
+                ours = Some(other);
+                continue;
             }
         }
         if unsafe { WaitForSingleObject(*bye, 0) } == WAIT_OBJECT_0 {
             break;
         }
-        // Windows ends everybody when the person signs out.
-        if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
-            // It did not get to it itself.
+        // Windows ends everybody when the person signs out, us as well. Still here after a while, it has been called off.
+        let leaves = || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0;
+        if leaves() || [OVER as u32, ENDED_BY_WINDOWS].contains(&code) {
+            // It may not have got to it itself.
             session_ends();
-            break;
+            if !stands() {
+                break;
+            }
+            let begun = Instant::now();
+            while begun.elapsed() < Duration::from_secs(5) || leaves() && begun.elapsed() < Duration::from_secs(60) {
+                if unsafe { WaitForSingleObject(*bye, 500) } == WAIT_OBJECT_0 {
+                    return;
+                }
+            }
+            code = OVER as u32;
         }
         let next = next(code, &mut falls, unsafe { GetTickCount64() });
-        if next.ask {
+        if next.careful && !stands() {
+            give_up();
+            break;
+        }
+        if next.ask && !std::mem::replace(&mut asked, true) {
             let exe = exe.clone();
             let _ = std::thread::Builder::new().spawn(move || offer(&exe));
         }
         // Somebody may remove it in the meantime.
         if unsafe { WaitForSingleObject(*bye, next.after.as_millis() as u32) } == WAIT_OBJECT_0 {
+            if !stands() {
+                give_up();
+            }
             break;
         }
-        ours = start_apart(&exe, &if next.careful { format!("{again} {CAREFUL}") } else { again.clone() });
+        ours = start_apart(&exe, &[again.as_str(), if next.careful { CAREFUL } else { "" }, if next.fell { FELL } else { "" }].join(" "));
     }
     drop(post);
 }
@@ -690,21 +749,22 @@ pub fn stand_in(file: &str) -> ! {
     }
 }
 /// Nothing is given back any more: we are there again in a moment, or with the next session.
-static STAYS: AtomicBool = AtomicBool::new(false);
-pub fn stays() -> bool {
-    STAYS.load(Relaxed)
+/// Holds with what we end then, by which the guard knows.
+static STAYS: AtomicI32 = AtomicI32::new(0);
+pub fn stays() -> Option<i32> {
+    Some(STAYS.load(Relaxed)).filter(|c| *c != 0)
 }
-pub fn stay() {
-    STAYS.store(true, Relaxed);
+pub fn stay(code: i32) {
+    STAYS.store(code, Relaxed);
 }
 /// The person signs out. Suave is there again with the next session, so the taskbar and the snap bar stay as they are, and Explorer does not
 /// show them for a moment then. Where it is not installed they are given back.
 pub fn session_ends() {
     super::toast::banners(true);
-    let back = crate::setup::installed();
+    let back = stands();
     super::snap::session_ends(back);
     if back {
-        return stay();
+        return stay(OVER);
     }
     // The note stays: should Explorer write its state once more, we still know the one before.
     if let Some(n) = Note::read() {
@@ -718,10 +778,10 @@ mod tests {
     #[test]
     fn whoever_ends_it_gets_it_back_at_once_and_one_that_falls_comes_back_with_care() {
         const FELL: u32 = 0xC000_0409;
-        let soon = |careful| Next { after: Duration::ZERO, careful, ask: false };
+        let soon = |careful, fell| Next { after: Duration::ZERO, careful, fell, ask: false };
         // The Task Manager, as often as somebody likes.
         let mut f = vec![];
-        (0..50).for_each(|k| assert_eq!(next(1, &mut f, k * 100), soon(false)));
+        (0..50).for_each(|k| assert_eq!(next(1, &mut f, k * 100), soon(false, false)));
         assert!(f.is_empty());
         let all: Vec<Next> = (0..8).map(|k| next(FELL, &mut f, 10_000 + k * 1000)).collect();
         assert_eq!(all.iter().map(|n| n.after.as_secs()).collect::<Vec<_>>(), [0, 0, 1, 2, 5, 10, 30, 30]);
@@ -729,9 +789,11 @@ mod tests {
         // Asked once, and it goes on all the same.
         assert_eq!(all.iter().filter(|n| n.ask).count(), 1);
         // Ended by hand while it was careful, it stays so. Asked to begin anew, it does so with everything.
-        assert_eq!((next(1, &mut f, 20_000), next(AGAIN as u32, &mut f, 20_000)), (soon(true), soon(false)));
+        assert_eq!((next(1, &mut f, 20_000), next(AGAIN as u32, &mut f, 20_000)), (soon(true, false), soon(false, false)));
+        // Nor is the end of a session a fall.
+        assert_eq!((next(OVER as u32, &mut vec![], 0), next(ENDED_BY_WINDOWS, &mut vec![], 0)), (soon(false, false), soon(false, false)));
         // Ten minutes later it is forgotten.
-        assert_eq!(next(FELL, &mut f, 700_000), soon(false));
+        assert_eq!(next(FELL, &mut f, 700_000), soon(false, true));
         // One that could not start at all is one that fell.
         assert_eq!(next(FAILED as u32, &mut vec![699_000, 699_500], 700_000).after, Duration::from_secs(1));
     }

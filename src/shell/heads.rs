@@ -94,7 +94,7 @@ impl Shell {
         if !self.leads() {
             return;
         }
-        let fell = !self.discreet && std::env::args().any(|a| a == crate::os::taskbar::WATCHED);
+        let fell = !self.discreet && std::env::args().any(|a| a == crate::os::taskbar::FELL);
         let falls = noted();
         let after = patience(fell, falls);
         if let (true, Some(n)) = (fell, falls) {

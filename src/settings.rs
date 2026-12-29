@@ -447,7 +447,8 @@ impl Shell {
     pub fn save_look(&mut self) {
         // A tour only writes where it was told to.
         let may = !self.discreet || std::env::var_os("SUAVE_HOME").is_some();
-        self.settings.said = Some(if may && self.prefs.save_look() { "Saved as look.toml, beside your settings" } else { "The file could not be written" });
+        self.settings.said =
+            Some(if may && self.real.as_ref().unwrap_or(&self.prefs).save_look() { "Saved as look.toml, beside your settings" } else { "The file could not be written" });
         self.settings.saved |= Prefs::look_file().is_file();
     }
     pub fn load_look(&mut self) {

@@ -409,10 +409,8 @@ pub struct Shell {
     /// What is applied comes from another head, which knows it.
     pub(crate) echo: bool,
     pub quit: bool,
-    /// And to be started again at once.
-    pub anew: bool,
     /// What was chosen, while we run with less than that because we have fallen.
-    real: Option<Prefs>,
+    pub(crate) real: Option<Prefs>,
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
     /// The shapes of the bar and the dock that are drawn now.
@@ -745,7 +743,6 @@ impl Shell {
             agreed: prefs.clone(),
             echo: false,
             quit: false,
-            anew: false,
             real,
             leaving: None,
             save_at: None,
@@ -2629,8 +2626,8 @@ impl Shell {
             Ev::Quit => self.leave(),
             Ev::Restart => {
                 // As it stands, without a word to anybody: in a moment we are there again.
-                taskbar::stay();
-                (self.quit, self.anew) = (true, true);
+                taskbar::stay(taskbar::AGAIN);
+                self.quit = true;
             }
             Ev::HandOver => self.hand_over(),
             Ev::End => self.quit = true,
@@ -3508,6 +3505,9 @@ impl Shell {
                 let was = self.prefs.clone();
                 self.prefs.follow(&p.0, &p.1);
                 self.agreed.follow(&p.0, &p.1);
+                if let Some(real) = &mut self.real {
+                    real.follow(&p.0, &p.1);
+                }
                 if was != self.prefs {
                     self.echo = true;
                     self.apply(&was);
@@ -3833,7 +3833,7 @@ impl Shell {
         self.planner_close();
         self.diary_close();
         self.sys.listen(false);
-        if taskbar::stays() {
+        if taskbar::stays().is_some() {
             // The session ends, or we begin anew: everything stays as it is.
             return;
         }

@@ -499,6 +499,7 @@ pub fn helper(args: &[String], there: impl Fn() -> bool) {
     if comes() || crate::setup::start_installed() && comes() {
         return;
     }
+    crate::setup::stop_installed();
     let _ = std::fs::remove_file(file());
     os::toast::banners(true);
     os::snap::away(false);

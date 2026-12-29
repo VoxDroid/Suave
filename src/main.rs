@@ -155,6 +155,10 @@ fn main() {
                 return win::ask_other(other, said("--quit"));
             }
             if said("--quit") {
+                // One that has fallen is not there for a moment, but its guard is.
+                if let (false, Ok(exe)) = (setup::installed(), std::env::current_exe()) {
+                    taskbar::dismiss(&exe);
+                }
                 return;
             }
             if win::only_one() {
@@ -298,6 +302,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     let guard = whole.then(|| {
         std::thread::spawn(|| {
             taskbar::watch_over();
+            win::end_late();
             os::trace("guard");
             taskbar::hide();
             os::trace("taskbar told to go");
@@ -323,10 +328,10 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     s.heads_gone();
     post.try_iter().for_each(|m| s.message(m));
     s.close();
-    if s.anew {
-        // Our guard sees by this that it was wanted.
+    if let Some(code) = taskbar::stays() {
+        // By which our guard knows how to go on.
         unsafe {
-            let _ = TerminateProcess(GetCurrentProcess(), taskbar::AGAIN as u32);
+            let _ = TerminateProcess(GetCurrentProcess(), code as u32);
         }
     }
     taskbar::goodbye();

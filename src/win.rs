@@ -232,12 +232,12 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         // Windows may end us as soon as we have answered this, so what would outlive us is given back here.
         WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.leads && d.ears == me) => {
             // Also with the taskbar in its place: being quiet puts the banners away as well.
-            let over = l.0 as u32 & ENDSESSION_CLOSEAPP == 0;
-            if over && crate::setup::installed() {
+            if crate::setup::installed() {
+                // Nor is the guard told goodbye: whoever ends us may only want to put a newer file somewhere, and the end of the session may
+                // still be called off.
                 taskbar::session_ends();
-                taskbar::goodbye();
             } else {
-                // Somebody only wants us to close, to put a newer file in our place; or we do not come back with the next session.
+                // We do not come back with the next session.
                 toast::banners(true);
                 crate::os::snap::away(false);
                 if taskbar::hidden() {
@@ -483,15 +483,30 @@ pub fn other() -> Option<isize> {
 pub fn tell_pin(ears: isize) -> bool {
     unsafe { PostMessageW(Some(hwnd(ears)), PIN, WPARAM(0), LPARAM(0)) }.is_ok()
 }
-/// Have the running copy begin anew: asked first, and ended if it does not answer. Its guard starts it. False if it cannot be reached.
+/// Have the running copy begin anew: asked first, and ended if it does not answer. Its guard starts it, and if it has none just now, we do.
+/// False if it cannot be reached.
 pub fn restart_other(ears: isize) -> bool {
+    let installed = crate::setup::is_installed_one(ears);
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(ears), Some(&mut pid));
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return false };
         let p = Owned::new(p);
         let _ = PostMessageW(Some(hwnd(ears)), RESTART, WPARAM(0), LPARAM(0));
-        WaitForSingleObject(*p, 4000) == WAIT_OBJECT_0 || TerminateProcess(*p, 1).is_ok()
+        if WaitForSingleObject(*p, 4000) != WAIT_OBJECT_0 && TerminateProcess(*p, 1).is_err() {
+            return false;
+        }
+    }
+    let there = (0..80).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        other().is_some_and(|new| new != ears)
+    });
+    there || !installed || crate::setup::start_installed()
+}
+/// Windows ends those with a lower number later. So another program that holds up the end of the session has done so before we are gone.
+pub fn end_late() {
+    unsafe {
+        let _ = SetProcessShutdownParameters(0x100, 0);
     }
 }
 pub fn ask_other(ears: isize, to_quit: bool) {
