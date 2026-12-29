@@ -12,6 +12,11 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Everything fits on small screens**: what is in the bar makes way in good time, so islands no longer touch, and panels no longer
   reach over the edge
 
+## 0.4.2
+
+- **Suave's glide between desktops works with a second screen**: with one connected, Windows slid the whole screen instead, bar and all.
+  The overview shows the wallpaper again there too
+
 ## 0.4.1
 
 - **Beads stay on old console windows**: those of `cmd` and others in the old console stood still when the window was moved
