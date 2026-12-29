@@ -113,6 +113,8 @@ fn main() {
         #[cfg(feature = "tour")]
         Some("--tile") => return tiles::trial(&args[1..]),
         #[cfg(feature = "tour")]
+        Some("--fly") => return tiles::fly(&args[1..]),
+        #[cfg(feature = "tour")]
         Some("--beads") => return beads::trial(&args[1..]),
         // Before anything that starts a shell: whatever this is given, nothing is started by it.
         Some("--pin") => std::process::exit(os::asked::command(args.get(1).map(String::as_str), || win::other().is_some_and(win::tell_pin))),

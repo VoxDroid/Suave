@@ -44,7 +44,7 @@ fn outer(h: isize) -> RECT {
 fn frame(h: isize) -> Option<RECT> {
     attribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS)
 }
-fn how(w: i32, h: i32) -> DWM_THUMBNAIL_PROPERTIES {
+pub(super) fn how(w: i32, h: i32) -> DWM_THUMBNAIL_PROPERTIES {
     const ENABLE_3D: u32 = 0x400_0000;
     let all = RECT { right: w, bottom: h, ..Default::default() };
     let dw = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;

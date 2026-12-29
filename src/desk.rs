@@ -1,6 +1,7 @@
 //! Going from one desktop to another. Windows would slide the whole screen and take our own windows away
 //! while it does, so it is told to switch at once, behind a stage on which only the windows glide.
 //! The overview of all desktops has a stage of its own, in `desk/over.rs`, made of the same things.
+pub mod fly;
 pub mod over;
 pub mod peek;
 pub mod shift;

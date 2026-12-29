@@ -544,10 +544,61 @@ pub fn trial(args: &[String]) {
     live(Wish { gap: 10.0 }, show, move || Instant::now() >= until);
 }
 #[cfg(feature = "tour")]
-fn stage() -> Option<Shift> {
+fn gpu() -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
-    let (s, mut gpu) = (os::screens().into_iter().next()?, None);
+    let mut gpu = None;
     unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }.ok()?;
-    Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu?).inspect_err(|e| println!("no stage: {e}")).ok()
+    gpu
+}
+#[cfg(feature = "tour")]
+fn stage() -> Option<Shift> {
+    let s = os::screens().into_iter().next()?;
+    Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu()?).inspect_err(|e| println!("no stage: {e}")).ok()
+}
+
+/// `--fly <window> <x> <y>`: let this window fly there when it is minimised, for four seconds. For trying it out.
+#[cfg(feature = "tour")]
+pub fn fly(args: &[String]) {
+    use crate::desk::fly::Fly;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    static WENT: AtomicIsize = AtomicIsize::new(0);
+    unsafe extern "system" fn told(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+        WENT.store(id(h), SeqCst);
+    }
+    let n: Vec<isize> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    let [h, x, y] = n[..] else { return };
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let on = windows::core::BOOL(1);
+        println!("still: {:?}", DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4));
+        let on = MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize;
+        let s = os::screens().into_iter().find(|s| s.id == on).unwrap();
+        let mut f = Fly::new((s.x, s.y, s.w, s.h), s.scale, &gpu().unwrap()).unwrap();
+        let _ear = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, None, Some(told), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let (mut at, mut all) = (RECT::default(), RECT::default());
+        println!("ready");
+        let (until, mut last, mut m) = (Instant::now() + Duration::from_secs(4), Instant::now(), MSG::default());
+        while Instant::now() < until {
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+            if !IsIconic(hwnd(h)).as_bool() {
+                let p = seen(hwnd(h));
+                at = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
+                let _ = GetWindowRect(hwnd(h), &mut all);
+            }
+            if WENT.swap(0, SeqCst) == h {
+                let (x, y) = (x as i32, y as i32);
+                println!("{:?}", f.go(h, at, all, RECT { left: x, top: y, right: x + 44, bottom: y + 44 }, false, 8.0, 0));
+                last = Instant::now();
+            }
+            let dt = last.elapsed().as_secs_f32().min(0.034);
+            last = Instant::now();
+            f.step(dt);
+            let _ = DwmFlush();
+        }
+        let off = windows::core::BOOL(0);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+    }
 }
