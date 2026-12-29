@@ -35,7 +35,7 @@
   "applicationCategory": "DesktopEnhancementApplication",
   "operatingSystem": "Windows 11",
   "processorRequirements": "x64",
-  "softwareVersion": "0.6.0",
+  "softwareVersion": "0.7.0",
   "url": "https://voxdroid.github.io/Suave/",
   "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -321,6 +321,10 @@
       <figcaption><b>Power.</b> One mode for mains power, one for the battery.</figcaption>
     </figure>
   </div>
+  <figure class="big later">
+    <img src="img/weather.webp" width="900" height="780" loading="lazy" decoding="async" alt="The weather in the bar beside three rings and the network speed, and its page: 29 degrees in Lisbon, the next 24 hours as a line, and six days">
+    <figcaption><b>The weather, network speed and a ring for the graphics card</b> stand in the bar too, if you turn them on. The weather shows the next 24 hours and six days for a town you type.</figcaption>
+  </figure>
 </section>
 
 <section class="block side flip" id="docked" data-title="Dock">
@@ -426,7 +430,7 @@
   <div class="net">
     <h3>What goes over the network</h3>
     <p>By itself Suave sends nothing. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press the button for that, or once a day if you turn that on (it is off). GitHub then sees what it sees of any download: your internet address and the version of Suave.</p>
-    <p>A calendar you add by its address is fetched from there, at most once an hour. The to-do list and your events are small files, <code>todo.txt</code> and <code>agenda.txt</code>, beside the settings in <code>%LOCALAPPDATA%\Suave</code>. There is no account.</p>
+    <p>A calendar you add by its address is fetched from there, at most once an hour. If you put the weather into the bar and choose a town, open-meteo.com is asked for it, and sees where the town is to some ten kilometres. The to-do list and your events are small files, <code>todo.txt</code> and <code>agenda.txt</code>, beside the settings in <code>%LOCALAPPDATA%\Suave</code>. There is no account.</p>
     <p>An update is fetched over https from GitHub and compared with the SHA-256 of its release. Suave is not signed, so this trusts whoever can publish a release.</p>
   </div>
 </section>
@@ -476,7 +480,7 @@
 <section class="block next" id="next" data-title="What comes next">
   <h2>What comes next</h2>
   <p class="large">Not there yet: the tasks that programs put into their taskbar list, other languages, and names for screen readers.</p>
-  <p>Coming next: a switch for the night light, and more things for the bar. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
+  <p>Coming next: a switch for the night light. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
 </section>
 
 </main>

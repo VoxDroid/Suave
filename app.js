@@ -303,7 +303,7 @@
     ['Search', '#search', 'i-search', 'start menu sums files apps'],
     ['Home panel', '#panel', 'i-home', 'music calendar month todo to do timer stopwatch'],
     ['Dock', '#docked', 'i-dock', 'taskbar pin windows previews tray icons'],
-    ['Resources and power', '#busy', 'i-desks', 'processor memory graphics network battery task manager'],
+    ['Resources and power', '#busy', 'i-desks', 'processor memory graphics network battery task manager weather'],
     ['All desktops', '#desktops', 'i-desks', 'virtual overview win tab'],
     ['Make it yours', '#yours', 'i-sliders', 'settings looks themes glass colour wallpaper'],
     ['Shortcuts', '#keys', 'i-keys', 'keyboard hotkeys alt tab colour picker session update'],
