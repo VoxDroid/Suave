@@ -907,4 +907,86 @@ mod tests {
             println!("{rate}: {:.1} µs a picture, {:.3}% of a core at 100 a second", each * 1e6, each * 100.0 * 100.0);
         }
     }
+    #[test]
+    fn what_is_no_sample_of_a_known_kind_is_silence() {
+        let f = Format { rate: 48_000, channels: 1, width: 5, float: false };
+        assert_eq!(f.mono(&[1; 10]).collect::<Vec<_>>(), [0.0, 0.0]);
+        let mut x = WAVEFORMATEXTENSIBLE::default();
+        x.Format =
+            WAVEFORMATEX { wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16, nChannels: 2, nSamplesPerSec: 48_000, nAvgBytesPerSec: 0, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 22 };
+        let read = |x: &WAVEFORMATEXTENSIBLE| unsafe { Format::read(std::ptr::from_ref(x).cast()) };
+        // Another kind of sound, such as what goes to a receiver undecoded.
+        x.SubFormat = windows::core::GUID::from_u128(0x92);
+        assert_eq!(read(&x), None);
+        x.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        assert!(read(&x).is_some());
+        // Too short to say which kind it is, uneven frames, and rates nothing plays at.
+        x.Format.cbSize = 2;
+        assert_eq!(read(&x), None);
+        x.Format.cbSize = 22;
+        x.Format.nBlockAlign = 7;
+        assert_eq!(read(&x), None);
+        x.Format.nBlockAlign = 8;
+        for rate in [0, 7_999, 768_001, u32::MAX] {
+            x.Format.nSamplesPerSec = rate;
+            assert_eq!(read(&x), None, "{}", rate);
+        }
+    }
+
+    #[test]
+    fn a_silence_is_made_up_for_and_never_more_than_is_looked_at() {
+        for (rate, thin) in [(48_000, 1), (192_000, 4)] {
+            let mut m = Meter::new(rate);
+            m.hush(Duration::from_millis(10));
+            assert_eq!((m.fresh, m.thin), (480, thin));
+            m.fresh = 0;
+            m.hush(Duration::from_secs(3600));
+            assert_eq!(m.fresh, LONG);
+        }
+    }
+
+    #[test]
+    fn another_device_keeps_what_is_shown_and_the_gain() {
+        let mut m = Meter::new(48_000);
+        play(&mut m, 48_000, 1.0, |t| 0.3 * (TAU * 440.0 * t).sin());
+        let (top, bars) = (m.top, m.bars);
+        m.tune(96_000);
+        assert_eq!((m.top, m.bars, m.lit, m.thin, m.still), (top, bars, true, 2, LONG));
+    }
+
+    #[test]
+    fn the_gain_holds_a_peak_and_then_forgets_it_slowly() {
+        let mut m = Meter::new(48_000);
+        (0..100).for_each(|_| m.follow(-10.0, 0.01));
+        assert!((m.top + 10.0).abs() < 0.01, "{}", m.top);
+        // Within the hold nothing moves, after it so many dB a second, and never below what is too quiet.
+        (0..90).for_each(|_| m.follow(-40.0, 0.01));
+        assert!((m.top + 10.0).abs() < 0.01, "{}", m.top);
+        (0..110).for_each(|_| m.follow(-40.0, 0.01));
+        assert!((m.top + 10.0 + FORGET).abs() < 0.2, "{}", m.top);
+        (0..1000).for_each(|_| m.follow(-200.0, 0.01));
+        assert_eq!(m.top, QUIETEST);
+    }
+
+    #[test]
+    fn the_one_who_listens_is_ended_by_the_next_and_by_stop() {
+        // Reads what the output plays, if there is an output; it makes no sound and changes nothing.
+        let post: Post<[f32; BANDS]> = Arc::new(|_| {});
+        let released = |post: &Post<[f32; BANDS]>| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while Arc::strong_count(post) > 1 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Arc::strong_count(post) == 1
+        };
+        listen(post.clone());
+        let first = CURRENT.lock().unwrap().clone().unwrap();
+        assert!(!first.is_set());
+        listen(post.clone());
+        assert!(first.is_set(), "a second call takes the place of the first");
+        std::thread::sleep(Duration::from_millis(40));
+        stop();
+        assert!(CURRENT.lock().unwrap().is_none());
+        assert!(released(&post), "a thread did not end");
+    }
 }
