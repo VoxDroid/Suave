@@ -112,6 +112,10 @@ pub const SUAVE: &[Group] = &[
     within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
 ];
 
+/// Those of the Windows half that Suave takes for itself while windows tile, so that they do not mean what is said there.
+pub const TAKEN_BY_TILES: [&str; 10] =
+    ["Win Up", "Win Down", "Win LeftRight", "Win Alt UpDown", "Win Shift Up", "Win Shift Down", "Win Shift LeftRight", "Win M", "Win W", "Win F"];
+
 pub const WINDOWS: &[Group] = &[
     everywhere(
         "Snapping",
@@ -432,6 +436,14 @@ pub fn found(words: &[String], part: usize) -> Vec<Found> {
         .collect()
 }
 
+/// Without the Windows keys that are Suave's while windows tile. A group of which nothing is left is gone.
+pub fn without_taken(found: &mut Vec<Found>) {
+    for f in found.iter_mut().filter(|f| f.part == 1) {
+        f.lines.retain(|l| !TAKEN_BY_TILES.contains(&l.0));
+    }
+    found.retain(|f| !f.lines.is_empty());
+}
+
 /// Which column each of these heights stands in, and how tall the tallest column is: in their order, `gap` apart, in at most `n`
 /// columns that are as low as that allows.
 pub fn columns(tall: &[f32], n: usize, gap: f32) -> (Vec<usize>, f32) {
@@ -640,6 +652,34 @@ mod tests {
         }
         // Not by the hook, but Suave's all the same.
         assert!(every().all(|(p, _, (keys, _))| p == 0 || !keys.contains("Alt Space")));
+    }
+    #[test]
+    fn while_windows_tile_the_windows_half_leaves_out_what_is_taken() {
+        let mut taken = HashSet::new();
+        for (keys, _) in WINDOWS.iter().flat_map(|g| g.lines) {
+            let ours = ways(keys).any(|way| {
+                let codes: Vec<i32> = way.flat_map(codes).map(i32::from).collect();
+                // The modifiers stay down, and each key that the line may mean is pressed in turn.
+                let (held, last): (Vec<i32>, Vec<i32>) = codes.into_iter().partition(|c| [0x5B, 0x10, 0x11, 0x12].contains(c));
+                last.iter().any(|k| {
+                    let chord: Vec<i32> = held.iter().copied().chain([*k]).collect();
+                    let all: Vec<i32> = chord.iter().copied().chain(chord.iter().rev().map(|k| -k)).collect();
+                    Desk::new(Take { overview: true, tile: true, ..ALL }).keys(&all).iter().any(|k| matches!(k, Key::Tile(_)))
+                })
+            });
+            if ours {
+                taken.insert(*keys);
+            }
+        }
+        assert_eq!(taken, TAKEN_BY_TILES.into_iter().collect::<HashSet<_>>());
+        let mut shown = found(&[], 1);
+        without_taken(&mut shown);
+        let left: Vec<&str> = shown.iter().flat_map(|f| f.lines.iter().map(|l| l.0)).collect();
+        assert!(!left.iter().any(|k| TAKEN_BY_TILES.contains(k)) && left.contains(&"Win Shift M") && left.contains(&"Win Shift Enter"));
+        // The same keys in Suave's half stay: there they say what they do now.
+        let mut suave = found(&[], 0);
+        without_taken(&mut suave);
+        assert_eq!(suave.iter().map(|f| f.lines.len()).sum::<usize>(), SUAVE.iter().map(|g| g.lines.len()).sum::<usize>());
     }
     #[test]
     fn typing_finds() {
