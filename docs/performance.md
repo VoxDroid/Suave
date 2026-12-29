@@ -42,7 +42,7 @@ On a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 1080 at 180
 
 | | |
 |---|---|
-| The program | 2.4 MB, one file |
+| The program | 2.5 MB, one file |
 | Movement | 180 pictures a second; the work for one takes 1 to 3 of the 5.6 ms there are |
 | Processor while nothing happens | about 0.1 % of one core, most of it a thread of the graphics driver |
 | Processor while music plays in the bar | about 1 % of one core for bars, aurora, beads, tide, dots and blocks, 2.5 % for silk, about 13 % for the liquid, which is painted |
@@ -52,9 +52,9 @@ On a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 × 1080 at 180
 
 ### What these numbers do not say
 
-- They are from one computer with one screen. The size and the music are from 0.3.6, the rest from 0.2.0. For the music only the
-  moving was measured, with a made-up song; listening adds a little. A laptop, an integrated graphics processor, another screen or another
-  driver may give other numbers.
+- They are from one computer with one screen. The size is from 0.4.0, the music from 0.3.6 and the rest from 0.2.0. Side by side, 0.4.0
+  took as much memory and as much of the processor as 0.3.10, at rest and with music. For the music only the moving was measured, with a
+  made-up song; listening adds a little. A laptop, an integrated graphics processor, another screen or another driver may give other numbers.
 - Nothing is said about battery life; it was not measured.
 - They are not a comparison with Windows or with any other program.
 - The method is not written down beyond the computer and screen above, so compare your own numbers with care.

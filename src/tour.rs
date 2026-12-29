@@ -391,6 +391,10 @@ fn offers(s: &Shell, name: &str, row: Row) -> bool {
 fn day(s: &Shell, n: i64) -> Date {
     s.today().plus(n)
 }
+/// Twelve days on, or as far as the sheet of this month goes.
+fn far(s: &Shell) -> Date {
+    (2..=12).rev().map(|n| day(s, n)).find(|d| s.spots.iter().any(|p| p.0 == Id::Day(d.number()))).unwrap_or_else(|| day(s, 2))
+}
 /// Events and calendars that nobody has, in files of the tour's own home.
 fn diary(s: &mut Shell) {
     s.diary.kept = std::env::var_os("SUAVE_HOME").is_some();
@@ -3772,7 +3776,7 @@ impl Tour {
             Wait(500),
             Check("Escape lets the day go", |s| s.diary.chosen.is_none() && s.open == Some(Panel::Home)),
             Now(|s| {
-                let (a, b) = (mid(s, &Id::Day(day(s, 1).number())), mid(s, &Id::Day(day(s, 12).number())));
+                let (a, b) = (mid(s, &Id::Day(day(s, 1).number())), mid(s, &Id::Day(far(s).number())));
                 press_at(s, a);
                 s.over_hand(Ev::Move, (a.0 + 20.0, a.1));
                 s.over_hand(Ev::Move, b);
@@ -3780,12 +3784,13 @@ impl Tour {
             }),
             Wait(800),
             Shot("cal-13-span"),
-            Check("a pull across days marks them and counts them", |s| s.diary.span() == Some((day(s, 1), day(s, 12)))),
+            Check("a pull across days marks them and counts them", |s| s.diary.span() == Some((day(s, 1), far(s)))),
             Check("and an event can be made for them", |s| {
+                let last = far(s);
                 let done = s.poke(&Id::SpanAdd);
                 write(s, "trip");
                 key(s, ENTER);
-                done && s.diary.book.entries().any(|e| e.title == "trip" && e.date == day(s, 1) && e.last == day(s, 12))
+                done && s.diary.book.entries().any(|e| e.title == "trip" && e.date == day(s, 1) && e.last == last)
             }),
             Wait(600),
             Shot("cal-13b-span-added"),
