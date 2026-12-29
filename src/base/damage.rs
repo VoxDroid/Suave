@@ -164,4 +164,12 @@ mod tests {
         differ(&old, &new, |a, b| told.push((a.to_vec(), b.to_vec())));
         assert_eq!(told, [(vec![10], vec![]), (vec![40], vec![500]), (vec![], vec![501])]);
     }
+    #[test]
+    fn a_box_of_nothing_has_no_size_and_meets_nothing() {
+        for empty in [at(5, 5, 5, 9), at(5, 5, 9, 5), at(9, 9, 5, 5)] {
+            assert!(empty.empty() && empty.size() == 0 && !empty.meets(&at(0, 0, 100, 100)), "{empty:?}");
+        }
+        assert_eq!(at(-10, -10, 10, 10).size(), 400);
+        assert_eq!(at(0, 0, i32::MAX, i32::MAX).size(), i32::MAX as i64 * i32::MAX as i64);
+    }
 }

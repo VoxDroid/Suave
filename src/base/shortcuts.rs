@@ -701,7 +701,7 @@ mod tests {
     fn what_was_found_is_marked() {
         let w = |q: &str| words(q);
         assert_eq!(marks("Snap to one side", &w("snap side")), [(0, 4), (12, 16)]);
-        assert_eq!(marks("Close the window", &w("win window")), [(10, 16)]);
+        assert_eq!(marks("Close the window", &w("win window")), [(11, 17)]);
         assert_eq!(marks("Close the window", &w("e")), []);
         assert_eq!(words("  Win + S "), ["win", "+", "s"]);
         assert_eq!(words("ctrl++"), ["ctrl"]);
@@ -718,5 +718,42 @@ mod tests {
             assert!(at.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1) && *at.last().unwrap() < n);
             assert!(deep >= tall.iter().sum::<f32>() / n as f32);
         }
+    }
+    #[test]
+    fn a_key_is_meant_by_each_of_its_names() {
+        use Cap::Word;
+        for (cap, names) in [
+            (Cap::Logo, &["win", "windows", "super", "sup"][..]),
+            (Cap::Left, &["left", "arrows", "arr"]),
+            (Cap::Up, &["up", "arrow"]),
+            (Cap::Down, &["down", "arrow"]),
+            (Cap::Right, &["right", "arrow"]),
+            (Word("Ctrl"), &["ctrl", "control"]),
+            (Word("Esc"), &["esc", "escape"]),
+            (Word("Del"), &["del", "delete"]),
+            (Word("Ins"), &["ins", "insert"]),
+            (Word("PrtScn"), &["prtscn", "print"]),
+            (Word("PgUp"), &["pgup", "page"]),
+            (Word("PgDn"), &["pgdn", "page"]),
+            (Word("+"), &["+", "plus"]),
+            (Word("\u{2212}"), &["-", "minus"]),
+            (Word("Backspace"), &["backspace", "back"]),
+            (Word("F4"), &["f4"]),
+        ] {
+            for name in names {
+                assert!(meant(cap, name), "{name} is not {cap:?}");
+            }
+            assert!(!meant(cap, "q") && !meant(cap, "zzz"), "{cap:?}");
+        }
+        // One letter has to be the whole name.
+        assert!(!meant(Cap::Logo, "w") && !meant(Word("Ctrl"), "c") && meant(Word("C"), "c") && !meant(Word("Copilot"), "c"));
+        assert!(caps("F13").is_none() && caps("s").is_none() && caps("").is_none() && caps("?").is_none());
+    }
+    #[test]
+    fn words_that_meet_or_cover_one_another_are_marked_once() {
+        assert_eq!(marks("window", &words("win indo dow")), [(0, 6)]);
+        assert_eq!(marks("windows window", &words("window wind")), [(0, 6), (8, 14)]);
+        // Letters that are not plain keep their places.
+        assert_eq!(marks("\u{e9}cran \u{2013} Screen", &words("screen")), [(11, 17)]);
     }
 }
