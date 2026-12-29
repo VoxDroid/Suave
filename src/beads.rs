@@ -984,6 +984,7 @@ fn press(of: HWND, n: usize) {
         return;
     }
     let what = match n {
+        0 if crate::desk::fly::send(of.0 as isize) => return,
         0 => SC_MINIMIZE,
         1 if unsafe { IsZoomed(of) }.as_bool() => SC_RESTORE,
         1 => SC_MAXIMIZE,

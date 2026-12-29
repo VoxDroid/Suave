@@ -15,6 +15,7 @@ use crate::base::rect::Rect;
 use crate::base::side::Side;
 use crate::base::sum;
 use crate::base::{clockwork, pins, todo};
+use crate::desk::fly::{self, Fly};
 use crate::desk::shift::{Move, Shift};
 use crate::desk::{self, Desks, Slide};
 use crate::ear;
@@ -487,6 +488,9 @@ pub struct Shell {
     slide: Option<Slide>,
     /// Windows on their way to their tiles, and who waits to hear that this can be seen: after so many pictures more.
     pub(crate) shifts: Vec<(isize, Shift)>,
+    /// Windows that fly into the dock, and those that wait until their picture stands in their place: after so many pictures more.
+    fly: Option<Fly>,
+    falling: Vec<(isize, u8)>,
     shifting: Vec<(std::sync::mpsc::Sender<bool>, u8)>,
     pub over: Option<overview::Overview>,
     pub lead: Spring,
@@ -763,6 +767,8 @@ impl Shell {
             links: None,
             slide: None,
             shifts: vec![],
+            fly: None,
+            falling: vec![],
             shifting: vec![],
             over: None,
             lead: Spring::unit(desks.1 as f32, 30.0),
@@ -1167,6 +1173,8 @@ impl Shell {
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
             || self.shifts.iter().any(|s| s.1.up())
+            || self.fly.as_ref().is_some_and(|f| f.up())
+            || !self.falling.is_empty()
             || self.over_moving()
             || !self.still && self.starting.is_some()
             || own
@@ -1261,6 +1269,17 @@ impl Shell {
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
         self.shifts.iter_mut().for_each(|s| _ = s.1.step(dt));
+        for (h, _) in self.fly.as_mut().map(|f| f.step(dt)).unwrap_or_default() {
+            fly::plain(h, false);
+        }
+        self.falling.retain_mut(|(h, left)| {
+            if *left == 0 {
+                window::minimise(*h);
+                return false;
+            }
+            *left -= 1;
+            true
+        });
         self.shifting.retain_mut(|(up, left)| {
             let done = *left == 0;
             if done {
@@ -1901,12 +1920,49 @@ impl Shell {
         }
         let gone = !busy && self.shifts.iter_mut().any(|s| s.0 == on && s.1.go(moves, self.show));
         if gone {
+            if let Some(f) = self.fly.as_ref().filter(|f| f.up()) {
+                f.raise(self.show);
+            }
             win::raise(self.input);
             self.shifting.push((up, 2));
         } else {
             // Then they just jump.
             let _ = up.send(false);
         }
+    }
+    /// Minimise a window: it flies into the icon of its program in the dock.
+    fn put_down(&mut self, h: isize) {
+        if self.discreet || self.falling.iter().any(|f| f.0 == h) {
+            return;
+        }
+        let sent = !self.still && !self.hidden && self.fly_off(h).is_some();
+        if !sent {
+            window::minimise(h);
+        }
+    }
+    fn fly_off(&mut self, h: isize) -> Option<()> {
+        let (at, all) = fly::sizes(h)?;
+        let n = self.tasks.iter().position(|t| t.windows.contains(&h)).and_then(|t| self.slots.iter().position(|s| s.id == self.tasks[t].id))?;
+        let (mid, size) = *self.dock_places().get(n)?;
+        // Into the icon; or to where it is behind the edge, while the dock is away.
+        let out = if self.dock_d.goal > 0.0 { self.dock_lift_goal() + (self.dock_h() - size) / 2.0 } else { -size };
+        let r = self.dock_at.rect(self.screen(), mid - size / 2.0, size.max(1.0), out, size.max(1.0));
+        let (k, (x, y)) = (self.monitor.scale, (self.stage.0 as f32, self.stage.1 as f32));
+        let icon = [x + r.x * k, y + r.y * k, x + r.right() * k, y + r.bottom() * k].map(|v| v.round() as i32);
+        if self.fly.is_none() {
+            // Over all screens, for it may come from another one.
+            let all = os::screens();
+            let (l, t) = (all.iter().map(|s| s.x).min()?, all.iter().map(|s| s.y).min()?);
+            let (r, b) = (all.iter().map(|s| s.x + s.w).max()?, all.iter().map(|s| s.y + s.h).max()?);
+            self.fly = Fly::new((l, t, r - l, b - t), k, self.g.device()).ok();
+        }
+        let icon = windows::Win32::Foundation::RECT { left: icon[0], top: icon[1], right: icon[2], bottom: icon[3] };
+        self.fly.as_mut()?.go(h, at, all, icon, false, 8.0 * k, self.show).ok()?;
+        fly::plain(h, true);
+        win::raise(self.input);
+        self.falling.push((h, 2));
+        self.dirty = true;
+        Some(())
     }
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
@@ -2817,7 +2873,7 @@ impl Shell {
                 let small = self.wins.iter().any(|w| w.id == self.before && w.minimised);
                 match t.windows.iter().position(|w| *w == self.before).filter(|_| !small) {
                     Some(k) if t.windows.len() > 1 => window::show(t.windows[(k + 1) % t.windows.len()]),
-                    Some(_) => window::minimise(self.before),
+                    Some(_) => self.put_down(self.before),
                     None if t.windows.is_empty() => self.launch(&id),
                     None => {
                         // Coming from another app: the one that was used last.
@@ -3271,6 +3327,7 @@ impl Shell {
             Msg::Tray(v) => self.on_tray(v),
             Msg::Toast(e) => self.on_toast(e),
             Msg::Key(k) => return self.on_key(k),
+            Msg::Small(h) => self.put_down(h),
             Msg::Shift(on, moves, up) => self.shift(on, &moves, up),
             Msg::Track(t) => {
                 let new = t.as_ref().is_some_and(|t| t.playing && self.track.as_ref().is_some_and(|o| o.title != t.title) && !t.title.is_empty());
@@ -3364,6 +3421,7 @@ impl Shell {
                 self.beats = beats(m.id);
                 self.monitor = m;
                 self.shifts.clear();
+                self.fly = None;
                 self.recheck = Some(Instant::now() + Duration::from_millis(400));
                 return self.look();
             }
@@ -3403,6 +3461,7 @@ impl Shell {
         self.cover_was = None;
         self.slide = None;
         self.shifts.clear();
+        self.fly = None;
         self.over = None;
         self.bud_drop();
         self.barmenu_drop();

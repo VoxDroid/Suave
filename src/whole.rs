@@ -109,6 +109,7 @@ impl Shell {
             self.snap_now();
             self.windows_now();
             self.tiles_now();
+            crate::desk::fly::wear(Some(self.sys.small()));
         }
     }
     /// Somebody takes over in a moment: only what is in our own hands is let go. What was changed in Windows stays, and the notes of how
@@ -125,6 +126,7 @@ impl Shell {
             tray::stop();
             toast::banners(true);
             crate::os::snap::away(false);
+            crate::desk::fly::wear(None);
             crate::tiles::off();
             crate::beads::off();
         }

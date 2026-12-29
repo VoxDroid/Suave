@@ -22,7 +22,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 #[cfg(feature = "tour")]
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_ALL};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
@@ -808,48 +808,33 @@ fn stage(on: isize) -> Option<Shift> {
     Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu()?).inspect_err(|e| println!("no stage: {e}")).ok()
 }
 
-/// `--fly <window> <x> <y>`: let this window fly there when it is minimised, for four seconds. For trying it out.
+/// `--fly <window> <x> <y>`: minimise this window and let it fly there, as a click in the dock does. For trying it out.
 #[cfg(feature = "tour")]
 pub fn fly(args: &[String]) {
-    use crate::desk::fly::Fly;
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
-    static WENT: AtomicIsize = AtomicIsize::new(0);
-    unsafe extern "system" fn told(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-        WENT.store(id(h), SeqCst);
-    }
+    use crate::desk::fly::{plain, sizes, Fly};
     let n: Vec<isize> = args.iter().filter_map(|a| a.parse().ok()).collect();
     let [h, x, y] = n[..] else { return };
-    unsafe {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let on = windows::core::BOOL(1);
-        println!("still: {:?}", DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4));
-        let on = MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize;
-        let s = os::screens().into_iter().find(|s| s.id == on).unwrap();
-        let mut f = Fly::new((s.x, s.y, s.w, s.h), s.scale, &gpu().unwrap()).unwrap();
-        let _ear = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, None, Some(told), 0, 0, WINEVENT_OUTOFCONTEXT);
-        let (mut at, mut all) = (RECT::default(), RECT::default());
-        println!("ready");
-        let (until, mut last, mut m) = (Instant::now() + Duration::from_secs(4), Instant::now(), MSG::default());
-        while Instant::now() < until {
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                DispatchMessageW(&m);
-            }
-            if !IsIconic(hwnd(h)).as_bool() {
-                let p = seen(hwnd(h));
-                at = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
-                let _ = GetWindowRect(hwnd(h), &mut all);
-            }
-            if WENT.swap(0, SeqCst) == h {
-                let (x, y) = (x as i32, y as i32);
-                println!("{:?}", f.go(h, at, all, RECT { left: x, top: y, right: x + 44, bottom: y + 44 }, false, 8.0, 0));
-                last = Instant::now();
-            }
-            let dt = last.elapsed().as_secs_f32().min(0.034);
-            last = Instant::now();
-            f.step(dt);
-            let _ = DwmFlush();
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let s = os::screens().into_iter().find(|s| s.id == os::screen_of(h)).unwrap();
+    let mut f = Fly::new((s.x, s.y, s.w, s.h), s.scale, &gpu().unwrap()).unwrap();
+    let (at, all) = sizes(h).unwrap();
+    let (x, y) = (x as i32, y as i32);
+    println!("ready");
+    std::thread::sleep(Duration::from_millis(400));
+    f.go(h, at, all, RECT { left: x, top: y, right: x + 44, bottom: y + 44 }, false, 8.0, 0).unwrap();
+    plain(h, true);
+    let (begun, mut last, mut pictures) = (Instant::now(), Instant::now(), 0);
+    while f.up() {
+        let dt = last.elapsed().as_secs_f32().min(0.034);
+        last = Instant::now();
+        if !f.step(dt).is_empty() {
+            plain(h, false);
         }
-        let off = windows::core::BOOL(0);
-        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+        if pictures == 2 {
+            window::minimise(h);
+        }
+        pictures += 1;
+        let _ = unsafe { DwmFlush() };
     }
+    println!("{pictures} pictures in {} ms, minimised: {}", begun.elapsed().as_millis(), unsafe { IsIconic(hwnd(h)) }.as_bool());
 }

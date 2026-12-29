@@ -1,6 +1,31 @@
 //! A window on its way into the dock, or out of it: a live picture that shrinks into the icon of its program. Windows lets minimised windows
-//! fly to where its own taskbar would have them, which nobody sees; so that is turned off for them, see `os/dress.rs`.
+//! fly to where its own taskbar would have them, which nobody sees; so that is turned off for as long as one of ours flies.
 use super::*;
+use crate::os::Post;
+use std::sync::Mutex;
+
+/// Who lets windows fly, while there is a dock to fly to.
+static HOME: Mutex<Option<Post<isize>>> = Mutex::new(None);
+pub fn wear(to: Option<Post<isize>>) {
+    *HOME.lock().unwrap_or_else(|e| e.into_inner()) = to;
+}
+/// This window is to be minimised. False: nobody lets it fly, so whoever asks does it himself.
+pub fn send(h: isize) -> bool {
+    let to = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    to.map(|to| to(h)).is_some()
+}
+/// Windows' own way of letting it come and go, on or off.
+pub fn plain(h: isize, off: bool) {
+    let off = BOOL(off as i32);
+    let _ = unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4) };
+}
+/// What is seen of a window, and all of it with the edge that nobody sees.
+pub fn sizes(h: isize) -> Option<(RECT, RECT)> {
+    let mut all = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut all) }.ok()?;
+    let seen = !unsafe { IsIconic(hwnd(h)) }.as_bool() && unsafe { IsWindowVisible(hwnd(h)) }.as_bool();
+    attribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS).filter(|_| seen).map(|at| (at, all))
+}
 
 struct Bird {
     h: isize,
@@ -64,11 +89,13 @@ impl Fly {
             self.birds.push(Bird { h, root, clip, _picture: picture, _live: live, from, to, round, t, out });
         }
         self.put()?;
-        unsafe {
-            let first = if below != 0 { hwnd(below) } else { HWND_TOPMOST };
-            let _ = SetWindowPos(self.kit.win, Some(first), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-        }
+        self.raise(below);
         Ok(())
+    }
+    /// Above everything but the window `below`: also above a stage that has come since.
+    pub fn raise(&self, below: isize) {
+        let first = if below != 0 { hwnd(below) } else { HWND_TOPMOST };
+        let _ = unsafe { SetWindowPos(self.kit.win, Some(first), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER) };
     }
     /// One picture. Says which have arrived.
     pub fn step(&mut self, dt: f32) -> Vec<(isize, bool)> {
@@ -107,5 +134,11 @@ impl Fly {
             }
         }
         unsafe { self.kit.dev.Commit() }
+    }
+}
+impl Drop for Fly {
+    fn drop(&mut self) {
+        // Nobody would do it any more.
+        self.birds.iter().for_each(|b| plain(b.h, false));
     }
 }
