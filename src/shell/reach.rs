@@ -97,7 +97,7 @@ impl Shell {
         self.by_key = false;
     }
     fn typing_there(&self) -> bool {
-        self.settings.typing || self.page == Page::Calendar && self.diary.typing.is_some()
+        self.settings.typing || matches!(self.page, Page::Calendar | Page::Weather) && self.diary.typing.is_some()
     }
     pub(crate) fn reach_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
         if self.typing_there() {

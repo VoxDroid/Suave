@@ -10,6 +10,7 @@ pub mod dress;
 pub mod edge;
 pub mod feeds;
 pub mod files;
+pub mod gauges;
 pub mod jump;
 pub mod keys;
 pub mod light;

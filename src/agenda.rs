@@ -222,6 +222,8 @@ pub struct Grab {
 pub enum Typing {
     Address,
     Zone,
+    /// A town, on the page of the weather.
+    Town,
 }
 
 /// How everything stands, for the heads of other screens.
@@ -1762,11 +1764,13 @@ impl Shell {
         let q = match typing {
             Typing::Address => &mut self.diary.address,
             Typing::Zone => &mut self.diary.zone,
+            Typing::Town => &mut self.weather.town,
         };
         if let Some(c) = c.filter(|c| !c.is_control()) {
             q.insert(&c.to_string());
         }
         match key {
+            Some((VK_RETURN, ..)) if typing == Typing::Town => return self.town_pick(0),
             Some((VK_RETURN, ..)) => {
                 let id = if typing == Typing::Address { Id::FeedField } else { Id::ZonePick(0) };
                 return self.diary_act(&id);

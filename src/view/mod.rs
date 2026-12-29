@@ -19,6 +19,7 @@ mod quick;
 mod settings;
 mod shapes;
 mod sheet;
+mod sky;
 mod start;
 mod vitals;
 mod whole;
@@ -134,6 +135,7 @@ mod i {
         BALANCED 0xEC49
         LEAF 0xE8BE
         PLUG 0xE945
+        CLOUD 0xE753
     }
 }
 impl Shell {
@@ -248,8 +250,8 @@ impl Shell {
             self.spots.truncate(spots);
         }
         // Every picture that takes a turn has to get the rings as they are now.
-        if (self.prefs.meters || self.prefs.memory) && self.ringing > 0 && self.stands(2) {
-            self.g.only(self.seat(self.rings, self.rings_wide(), self.lit(30.0)), body, &pane, glass);
+        if self.gauges_wide() > 0.0 && self.ringing > 0 && self.stands(2) {
+            self.g.only(self.seat(self.rings, self.gauges_wide(), self.lit(30.0)), body, &pane, glass);
             self.meters(self.rings);
             self.g.done();
         }

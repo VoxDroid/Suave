@@ -412,7 +412,7 @@ fn drives(there: &[(char, u64, u64)], idle: &[(String, f64)], read: &[(String, f
 
 /// How many bytes each adapter has taken in and sent since it came up. Only hardware: what goes through a tunnel goes through that too,
 /// and would count twice.
-fn traffic() -> HashMap<u64, (u64, u64)> {
+pub(super) fn traffic() -> HashMap<u64, (u64, u64)> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     if unsafe { GetIfTable2(&mut table) }.is_err() || table.is_null() {
         return HashMap::new();
@@ -425,7 +425,7 @@ fn traffic() -> HashMap<u64, (u64, u64)> {
     all
 }
 /// Bytes a second, in and out. An adapter that has just come, or has begun to count anew, says nothing yet.
-fn flow(before: &HashMap<u64, (u64, u64)>, now: &HashMap<u64, (u64, u64)>, secs: f64) -> (f64, f64) {
+pub(super) fn flow(before: &HashMap<u64, (u64, u64)>, now: &HashMap<u64, (u64, u64)>, secs: f64) -> (f64, f64) {
     let grown = now.iter().filter_map(|(id, n)| before.get(id).map(|b| (n.0.saturating_sub(b.0), n.1.saturating_sub(b.1))));
     let (a, b) = grown.fold((0, 0), |s, g| (s.0 + g.0, s.1 + g.1));
     (a as f64 / secs, b as f64 / secs)

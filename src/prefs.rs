@@ -237,6 +237,10 @@ choice!(
     /// How far the music reaches along the bar.
     MusicReach, Near { Near = "By the clock", Whole = "Whole bar" }
 );
+choice! {
+    /// How the weather is counted: as in the country Windows is set to, unless one is chosen.
+    Degrees, Country { Country = "Country", Celsius = "Celsius", Fahrenheit = "Fahrenheit" }
+}
 choice!(
     /// How large its pieces are, and so how many there are.
     MusicSize, Normal { Thin = "Thin", Normal = "Normal", Wide = "Wide" }
@@ -342,6 +346,13 @@ pub struct Prefs {
     pub memory: bool,
     /// Beside each of these two rings, how much it is in figures.
     pub load_percent: bool,
+    /// A ring for the graphics card, and what goes over the network in figures.
+    pub graphics: bool,
+    pub traffic: bool,
+    /// The weather, and the town it is asked for: its name, or two numbers. Without a town nobody is asked.
+    pub weather: bool,
+    pub town: String,
+    pub degrees: Degrees,
     pub network: bool,
     pub sound: bool,
     pub bell: bool,
@@ -491,7 +502,7 @@ macro_rules! settings {
 }
 settings!(
     material "material", mode "mode", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
-    desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent",
+    desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent", graphics "graphics", traffic "network-speed", weather "weather", town "weather-town", degrees "degrees",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
     glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
@@ -527,6 +538,11 @@ impl Default for Prefs {
             meters: true,
             memory: true,
             load_percent: false,
+            graphics: false,
+            traffic: false,
+            weather: false,
+            town: String::new(),
+            degrees: Degrees::Country,
             network: true,
             sound: true,
             bell: true,
@@ -729,6 +745,9 @@ impl Prefs {
         if self.own.len() > OWN_LONGEST {
             self.own.clear();
         }
+        if self.town.len() > ZONE_LONGEST {
+            self.town.clear();
+        }
         if self.zone.len() > ZONE_LONGEST || self.zone_name.len() > ZONE_LONGEST {
             self.zone.clear();
             self.zone_name.clear();
@@ -913,6 +932,11 @@ mod tests {
             battery: false,
             percent: true,
             load_percent: true,
+            graphics: true,
+            traffic: true,
+            weather: true,
+            town: "Manila".into(),
+            degrees: Degrees::Celsius,
             quiet: true,
             snap_bar: true,
             screens: Screens::Main,

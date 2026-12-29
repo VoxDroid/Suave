@@ -39,6 +39,7 @@ mod heads;
 mod keys;
 mod power;
 mod shapes;
+mod sky;
 mod vitals;
 
 enum Do {
@@ -1131,7 +1132,7 @@ fn items() -> Vec<Do> {
         Check("so can those of the processor and the memory", |s| {
             let before = s.rings;
             s.set(Opt::LoadPercent, 0);
-            s.count([0.23, 1.0]);
+            s.count(0, &[0.23, 1.0]);
             s.prefs.load_percent && before > 0.0
         }),
         Wait(700),
@@ -1141,8 +1142,8 @@ fn items() -> Vec<Do> {
         }),
         Shot("i-02-usage"),
         Check("a figure that changes is painted by itself", |s| {
-            s.count([0.24, 0.51]);
-            s.used == [24, 51] && s.ringing > 0
+            s.count(0, &[0.24, 0.51]);
+            s.used[..2] == [24, 51] && s.ringing > 0
         }),
         Wait(700),
         Shot("i-02-usage-next"),
@@ -1467,7 +1468,7 @@ fn tight() -> Vec<Do> {
             s.sys.measure(false);
             s.cpu.set(1.0);
             s.memory.set(0.42);
-            s.used = [100, 42];
+            s.used = [100, 42, 0];
             let p = &mut s.prefs;
             (p.meters, p.memory, p.load_percent, p.date, p.seconds, p.title, p.desktops, p.mark) = (true, true, true, true, true, true, true, true);
             (p.network, p.sound, p.bell, p.battery) = (true, true, true, true);
@@ -1548,7 +1549,7 @@ fn mix(name: &'static str, side: fn(&mut Shell)) -> Vec<Do> {
             s.sys.measure(false);
             s.cpu.set(1.0);
             s.memory.set(0.42);
-            s.used = [100, 42];
+            s.used = [100, 42, 0];
             let p = &mut s.prefs;
             (p.meters, p.memory, p.load_percent, p.date, p.seconds, p.title, p.desktops, p.mark) = (true, true, true, true, true, true, true, true);
             (p.network, p.sound, p.bell, p.battery) = (true, true, true, true);
@@ -5192,6 +5193,7 @@ impl Tour {
                 .chain(shapes::shapes())
                 .chain(vitals::steps())
                 .chain(power::steps())
+                .chain(sky::steps())
                 .chain(glimpse::steps())
                 .chain(keys::steps())
                 .chain(looks())

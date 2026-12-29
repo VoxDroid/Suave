@@ -385,10 +385,13 @@ impl Shell {
             (Opt::Meters, "Processor", q.meters, i::CHIP),
             (Opt::Memory, "Memory", q.memory, i::MEMORY),
         ];
-        if q.meters || q.memory {
+        all.push((Opt::Graphics, "Graphics", q.graphics, i::SCREEN));
+        if q.meters || q.memory || q.graphics {
             all.push((Opt::LoadPercent, "Usage percent", q.load_percent, i::PERCENT));
         }
         all.extend([
+            (Opt::Traffic, "Network speed", q.traffic, i::SPEED),
+            (Opt::Weather, "Weather", q.weather, i::CLOUD),
             (Opt::Network, "Network", q.network, if self.net.wifi.is_none() { i::CABLE } else { i::WIFI[3] }),
             (Opt::Sound, "Sound", q.sound, i::VOLUME[2]),
             (Opt::Bell, "Notifications", q.bell, i::BELL),

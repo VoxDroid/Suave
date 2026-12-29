@@ -10,10 +10,10 @@ const ROUND: f32 = 20.0;
 /// How far above the end of its box a line lies that says nothing.
 const FLOOR: f32 = 26.0;
 
-/// The points of a line through these, the newest at the right end, rounded so that it flows and never goes beyond them.
-fn flowing(line: &[f32], left: f32, right: f32, low: f32, high: f32, flow: f32) -> Vec<(f32, f32)> {
+/// The points of a line through these, with room for so many, the newest at the right end, rounded so that it flows and never goes beyond them.
+pub(super) fn flowing(line: &[f32], kept: usize, left: f32, right: f32, low: f32, high: f32, flow: f32) -> Vec<(f32, f32)> {
     const STEPS: usize = 4;
-    let step = (right - left) / (KEPT - 1) as f32;
+    let step = (right - left) / (kept - 1).max(1) as f32;
     // The newest comes in from beyond the edge.
     let x = |k: usize| right + (1.0 - flow) * step - (line.len() - 1 - k) as f32 * step;
     let y = |k: usize| low + (high - low) * line[k].clamp(0.0, 1.0);
@@ -120,7 +120,7 @@ impl Shell {
             if line.len() < 2 {
                 continue;
             }
-            let p = flowing(&line, r.x, r.right(), low, high, self.vitals.flow.x.clamp(0.0, 1.0));
+            let p = flowing(&line, KEPT, r.x, r.right(), low, high, self.vitals.flow.x.clamp(0.0, 1.0));
             let (a, b) = (p[0], p[p.len() - 1]);
             let edge = |from: (f32, f32), to: (f32, f32), new| Bend { from, c1: from, c2: to, to, new };
             let mut under: Vec<Bend> = p.windows(2).enumerate().map(|(k, s)| edge(s[0], s[1], k == 0)).collect();
@@ -167,15 +167,15 @@ mod tests {
     fn a_line_flows_in_from_the_right_and_stays_within() {
         let all: Vec<f32> = (0..=KEPT).map(|k| [0.0, 1.0, 0.3, 7.0, -2.0][k % 5]).collect();
         for flow in [0.0, 0.4, 1.0] {
-            let p = flowing(&all, 10.0, 128.0, 90.0, 40.0, flow);
+            let p = flowing(&all, KEPT, 10.0, 128.0, 90.0, 40.0, flow);
             assert!(p.windows(2).all(|s| s[0].0 < s[1].0), "always on to the right");
             assert!(p.iter().all(|p| (40.0..=90.0).contains(&p.1)));
             let step = 118.0 / (KEPT - 1) as f32;
             assert!((p[p.len() - 1].0 - (128.0 + (1.0 - flow) * step)).abs() < 0.01);
             assert!(p[0].0 <= 10.0 + 0.01, "nothing is missing at the left");
         }
-        assert_eq!(flowing(&[], 0.0, 1.0, 0.0, 1.0, 1.0), []);
-        assert_eq!(flowing(&[0.5], 0.0, 10.0, 0.0, 4.0, 1.0), [(10.0, 2.0)]);
+        assert_eq!(flowing(&[], KEPT, 0.0, 1.0, 0.0, 1.0, 1.0), []);
+        assert_eq!(flowing(&[0.5], KEPT, 0.0, 10.0, 0.0, 4.0, 1.0), [(10.0, 2.0)]);
     }
     #[test]
     fn neighbours_share_a_column_where_there_are_too_many() {

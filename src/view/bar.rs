@@ -26,7 +26,7 @@ impl Shell {
         self.strip(a, long, self.lift() + (self.prefs.bar_height - thick) / 2.0, thick)
     }
     /// The middle of the bar, this far along it.
-    fn centre(&self, a: f32) -> (f32, f32) {
+    pub(super) fn centre(&self, a: f32) -> (f32, f32) {
         self.bar_at.point(self.screen(), a, self.lift() + self.prefs.bar_height / 2.0)
     }
     /// How thick what lies behind a picture is: thinner on a low bar, or it would touch its edges.
@@ -573,13 +573,19 @@ impl Shell {
             self.spot(&id(&seat), self.strip(starts[k], wide + end, 0.0, self.bar()));
         }
         let mut left = left;
-        let rings = self.rings_shown();
-        if rings > 0 {
-            let x = left - 4.0 - rings as f32 * 2.0 - self.rings_wide();
+        let wide = self.gauges_wide();
+        if wide > 0.0 {
+            let x = left - 4.0 - self.rings_shown().max(1) as f32 * 2.0 - wide;
             left = x;
             self.rings = x;
             self.meters(x);
-            self.spot(&Id::Load, self.strip(x, self.rings_wide(), 0.0, self.bar()));
+            self.spot(&Id::Load, self.strip(x, wide, 0.0, self.bar()));
+        }
+        if self.prefs.weather && !self.crowd.without(Step::Weather) {
+            let long = self.sky_long();
+            left -= long + 2.0;
+            self.draw_weather(left, long);
+            self.spot(&Id::Weather, self.strip(left, long, 0.0, self.bar()));
         }
         // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
         let least = if self.bar_at.upright() { 120.0 } else { 200.0 };
@@ -593,17 +599,50 @@ impl Shell {
     }
     /// How many rings were chosen, and how wide they are together.
     fn rings_shown(&self) -> usize {
-        self.ring_on(0) as usize + self.ring_on(1) as usize
+        (0..3).filter(|k| self.ring_on(*k)).count()
     }
-    /// Is the ring of the processor there, or that of the memory?
+    /// Is the ring of the processor there, that of the memory, or that of the graphics card?
     pub fn ring_on(&self, n: usize) -> bool {
-        [self.prefs.meters, self.prefs.memory][n] && !self.crowd.without(Step::Rings)
+        [self.prefs.meters, self.prefs.memory, self.prefs.graphics][n] && !self.crowd.without(Step::Rings)
     }
     pub fn figures_on(&self) -> bool {
         self.prefs.load_percent && !self.crowd.without(Step::Figures)
     }
-    pub(super) fn rings_wide(&self) -> f32 {
-        self.rings_shown() as f32 * self.ring_step() + 4.0
+    /// The rings, and beside them what goes over the network. Nothing: neither is there.
+    pub(super) fn gauges_wide(&self) -> f32 {
+        let rings = self.rings_shown();
+        let speed = if self.speed_on() { self.speed_long() } else { 0.0 };
+        if rings == 0 && speed == 0.0 {
+            0.0
+        } else {
+            rings as f32 * self.ring_step() + 4.0 + speed
+        }
+    }
+    pub fn speed_on(&self) -> bool {
+        self.prefs.traffic && !self.crowd.without(Step::Figures)
+    }
+    /// Room for the longest there is, so that nothing in the bar moves.
+    fn speed_long(&self) -> f32 {
+        if self.bar_at.upright() {
+            38.0
+        } else {
+            74.0
+        }
+    }
+    /// What goes over the network: in above, out below.
+    fn speeds(&mut self, a: f32) {
+        let t = self.theme;
+        let upright = self.bar_at.upright();
+        let (x, y) = self.centre(a + self.speed_long() / 2.0);
+        for (n, dy, glyph, ink) in [(self.flowing.0, -6.5, i::ARROW_DOWN, t.accent), (self.flowing.1, 6.5, i::ARROW_UP, t.dim)] {
+            let words = crate::os::gauges::short(n, upright);
+            if upright {
+                self.g.text(&words, rect(x - 19.0, y + dy * 1.1 - 7.0, 38.0, 14.0), 11.0, 600, if dy < 0.0 { t.text } else { t.dim }, Centre);
+            } else {
+                self.g.icon(glyph, (x - 27.0, y + dy), 8.0, ink);
+                self.g.text(&format!("{words}/s"), rect(x - 19.0, y + dy - 7.0, 58.0, 14.0), 11.0, 600, t.text, Left);
+            }
+        }
     }
     /// From one ring to the next: with room for its figures beside it, or below it where the bar stands upright.
     fn ring_step(&self) -> f32 {
@@ -627,15 +666,18 @@ impl Shell {
     }
     pub(super) fn meters(&mut self, x: f32) {
         let (hot, _) = self.feel(&Id::Load);
-        self.g.fill(self.seat(x, self.rings_wide(), self.lit(34.0)), 17.0, self.theme.raised.faint(hot));
-        let [cpu, memory] = self.used;
-        let glyphs = [(self.ring_on(0), self.cpu.x, i::CHIP, cpu), (self.ring_on(1), self.memory.x, i::MEMORY, memory)];
+        self.g.fill(self.seat(x, self.gauges_wide(), self.lit(34.0)), 17.0, self.theme.raised.faint(hot));
+        let [cpu, memory, graphics] = self.used;
+        let glyphs = [(self.ring_on(0), self.cpu.x, i::CHIP, cpu), (self.ring_on(1), self.memory.x, i::MEMORY, memory), (self.ring_on(2), self.graphics.x, i::SCREEN, graphics)];
         for (k, (_, v, glyph, percent)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
             let a = x + k as f32 * self.ring_step();
             self.gauge(self.centre(a + 17.0), v, glyph);
             if self.figures_on() {
                 self.figures(a, percent);
             }
+        }
+        if self.speed_on() {
+            self.speeds(x + self.rings_shown() as f32 * self.ring_step() + 2.0);
         }
         self.inked = !self.lent;
     }
@@ -665,6 +707,7 @@ impl Shell {
             && self.style.there[2].x == 1.0
             && !self.cpu.moving()
             && !self.memory.moving()
+            && !self.graphics.moving()
             && out.into_iter().all(|s| s.x == 0.0 && !s.moving())
     }
     /// Tell Windows how the arcs stand, while it is the one that draws them. `glide`: from where they are, not at once.
@@ -675,12 +718,12 @@ impl Shell {
         }
         let speed = if glide && !self.still { RING * self.prefs.pace } else { 0.0 };
         let (x, k, accent) = (self.rings, self.g.scale, self.theme.accent);
-        let all = [(self.ring_on(0), self.cpu.goal), (self.ring_on(1), self.memory.goal)];
-        let places = [self.centre(x + 17.0), self.centre(x + 17.0 + self.ring_step())];
+        let all = [(self.ring_on(0), self.cpu.goal), (self.ring_on(1), self.memory.goal), (self.ring_on(2), self.graphics.goal)];
+        let places = [0.0, 1.0, 2.0].map(|n| self.centre(x + 17.0 + n * self.ring_step()));
         let Some(arcs) = &self.g.back.arcs else { return };
-        let mut seat = 0;
+        let mut seat = 0usize;
         for (n, (shown, v)) in all.into_iter().enumerate() {
-            let c = places[usize::from(seat > 0)];
+            let c = places[seat.min(2)];
             let c = (c.0 * k, c.1 * k);
             seat += shown as usize;
             let _ = arcs.set(n, c, ARC * k, THICK * k, if shown { v } else { 0.0 }, speed);

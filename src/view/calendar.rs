@@ -156,7 +156,7 @@ impl Shell {
         self.g.fill(rect(c - s / 2.0, r.cy() - s / 2.0, s, s), s / 2.0, t.dim.mix(t.on_accent, o));
         self.spot(&id, r.inset(-2.0, -6.0));
     }
-    fn entry_field(&mut self, id: Id, r: Rect, q: &Field, typing: bool, hint: &str) {
+    pub(super) fn entry_field(&mut self, id: Id, r: Rect, q: &Field, typing: bool, hint: &str) {
         let t = self.theme;
         let (hot, _) = self.feel(&id);
         self.g.fill(r, r.h / 2.0, t.raised.mix(t.higher, if typing { 0.0 } else { hot }));

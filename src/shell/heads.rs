@@ -168,6 +168,7 @@ impl Shell {
         to(Msg::Toast(crate::os::toast::Event::All(self.whole.news.clone())));
         to(Msg::Clocks(self.planner.timer, self.planner.watch.clone()));
         to(Msg::Awake(self.awake));
+        self.weather_said().into_iter().for_each(to);
         if let Some(d) = &self.links {
             to(Msg::Desks(d.clone()));
         }

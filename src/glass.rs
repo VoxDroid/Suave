@@ -241,14 +241,14 @@ fn colour(c: Colour) -> Color {
     Color { A: byte(c.a), R: byte(c.r), G: byte(c.g), B: byte(c.b) }
 }
 
-/// The arcs of the two rings in the bar, drawn by Windows for the same reason as the bars: a new load is a word to it and
+/// The arcs of the rings in the bar, drawn by Windows for the same reason as the bars: a new load is a word to it and
 /// not a picture of ours, also while the arc is on its way.
 pub struct Arcs {
     all: ShapeVisual,
     ink: CompositionColorBrush,
     /// Told last.
     inked: Cell<Option<Colour>>,
-    each: [Curve; 2],
+    each: [Curve; 3],
     /// What a way that glides is made of.
     straight: LinearEasingFunction,
 }
@@ -274,7 +274,7 @@ impl Arcs {
             all.Shapes()?.Append(&stroke)?;
             Ok(Curve { ring, stroke, told: Cell::new(((0.0, 0.0), 0.0, 0.0)) })
         };
-        let each = [one()?, one()?];
+        let each = [one()?, one()?, one()?];
         Ok(Arcs { all, ink, inked: Cell::new(None), each, straight: c.CreateLinearEasingFunction()? })
     }
     pub fn show(&self, on: bool) -> Result<()> {

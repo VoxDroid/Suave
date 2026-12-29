@@ -1,10 +1,12 @@
 //! Everything that is asked on other threads, and the one line on which the answers come back.
 use crate::base::colour::{dominant, Colour};
+use crate::base::towns::Spot;
+use crate::base::weather::{self, Forecast};
 use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, asked, files, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
+use crate::os::{apps, asked, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -26,6 +28,10 @@ pub enum Msg {
     /// The batteries and the power modes, while somebody looks.
     Power(Arc<power::Power>),
     Night(Option<night::Night>),
+    /// How busy the graphics card is and what goes over the network, for the bar.
+    Gauges(gauges::Gauges),
+    /// The weather there, or why it is not known.
+    Weather(Spot, Result<Arc<Forecast>, &'static str>),
     /// The wallpaper: its file, and the colour that stands for it.
     Paper(String, Option<Colour>),
     /// One of the wallpapers to choose from.
@@ -142,6 +148,8 @@ impl Msg {
             Msg::Vitals(v) => Msg::Vitals(v.clone()),
             Msg::Power(p) => Msg::Power(p.clone()),
             Msg::Night(n) => Msg::Night(*n),
+            Msg::Gauges(g) => Msg::Gauges(*g),
+            Msg::Weather(s, f) => Msg::Weather(s.clone(), f.clone()),
             Msg::Paper(f, c) => Msg::Paper(f.clone(), *c),
             Msg::Bands(b) => Msg::Bands(*b),
             Msg::Desks(d) => Msg::Desks(d.clone()),
@@ -469,12 +477,13 @@ pub const LEADS: u32 = 0;
 /// Which heads want something that costs while it goes on: the sound that is heard, how loud each program is, the networks, what keeps the
 /// computer busy, the batteries.
 #[derive(Default)]
-struct Wanted([Mutex<Vec<u32>>; 5], [Mutex<Option<Sender<()>>>; 2]);
+struct Wanted([Mutex<Vec<u32>>; 6], [Mutex<Option<Sender<()>>>; 3]);
 const EAR: usize = 0;
 const VOICES: usize = 1;
 const NETS: usize = 2;
 const VITALS: usize = 3;
 const POWER: usize = 4;
+const GAUGES: usize = 5;
 impl Wanted {
     /// This head wants it, or no longer. It goes on as long as one of them does, and `act` hears when that begins or ends. Nobody comes in
     /// between, or the last word could be the wrong one.
@@ -621,6 +630,10 @@ impl Services {
         self.wanted.say(NETS, self.number(), on, |on| _ = self.net.send(net::Cmd::Watch(on)));
     }
     #[cfg(feature = "tour")]
+    pub fn gauging(&self) -> bool {
+        self.wanted.1[2].lock().is_ok_and(|v| v.is_some())
+    }
+    #[cfg(feature = "tour")]
     pub fn looks_closely(&self) -> bool {
         self.wanted.1[0].lock().is_ok_and(|v| v.is_some())
     }
@@ -641,6 +654,26 @@ impl Services {
             *self.wanted.1[1].lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| power::start(self.link.all().post(Msg::Power)));
         });
     }
+    /// Of the graphics card and of the network, for as long as the bar can be seen.
+    pub fn watch_gauges(&self, graphics: bool, network: bool, seen: bool) {
+        if self.discreet {
+            return;
+        }
+        if self.number() == LEADS {
+            gauges::want(graphics, network);
+        }
+        self.wanted.say(GAUGES, self.number(), (graphics || network) && seen, |on| {
+            *self.wanted.1[2].lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| gauges::start(self.link.all().post(Msg::Gauges)));
+        });
+    }
+    /// What goes out are the two numbers of the place.
+    pub fn weather(&self, at: Spot) {
+        self.link.later("weather", move |l| {
+            let read = |b: Vec<u8>| weather::read(&String::from_utf8_lossy(&b)).map(Arc::new).ok_or("The answer cannot be read");
+            let got = feeds::weather(&weather::question(at.north, at.east)).and_then(read);
+            l.tell(Msg::Weather(at, got));
+        });
+    }
     pub fn choose_mode(&self, mains: bool, m: power::Mode) {
         if !self.discreet {
             power::choose(mains, m, self.link.all().post(Msg::Power));
@@ -655,6 +688,7 @@ impl Services {
     /// This head goes: nothing is wanted by it any more.
     pub fn rest(&self) {
         self.watch_power(false);
+        self.wanted.say(GAUGES, self.number(), false, |_| *self.wanted.1[2].lock().unwrap_or_else(|e| e.into_inner()) = None);
         self.watch_vitals(false);
         self.watch_sound(false);
         self.watch_net(false);

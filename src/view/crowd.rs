@@ -3,8 +3,9 @@
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
-    /// The figures beside the rings.
+    /// The figures beside the rings, and what goes over the network.
     Figures,
+    Weather,
     Date,
     /// The rings themselves.
     Rings,
@@ -14,7 +15,7 @@ pub enum Step {
 }
 /// Which side of the middle piece it is tight on, and in which order things go there. The date is in the middle and helps both.
 const FIRST: [Step; 3] = [Step::Date, Step::Soon, Step::Desktops];
-const LAST: [Step; 4] = [Step::Figures, Step::Date, Step::Rings, Step::Soon];
+const LAST: [Step; 5] = [Step::Figures, Step::Weather, Step::Date, Step::Rings, Step::Soon];
 /// So much more room than needed has to be there before something comes back, or it would come and go.
 const SPARE: f32 = 8.0;
 
@@ -114,8 +115,8 @@ mod tests {
     #[test]
     fn where_nothing_helps_it_still_comes_to_rest() {
         let mut c = Crowd::default();
-        assert!(rest(&mut c, 200.0) <= 5);
-        assert_eq!(c.gone.len(), 5);
+        assert!(rest(&mut c, 200.0) <= 6);
+        assert_eq!(c.gone.len(), 6);
     }
     #[test]
     fn only_what_helps_goes() {

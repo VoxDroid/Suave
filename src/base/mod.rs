@@ -20,4 +20,6 @@ pub mod shortcuts;
 pub mod side;
 pub mod sum;
 pub mod todo;
+pub mod towns;
 pub mod unsaved;
+pub mod weather;

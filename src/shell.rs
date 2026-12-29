@@ -6,6 +6,7 @@ pub mod items;
 pub mod overview;
 pub mod power;
 pub mod reach;
+pub mod sky;
 pub mod vitals;
 use crate::agenda::{self, Diary};
 mod places;
@@ -139,6 +140,7 @@ pub enum Page {
     Load,
     /// The battery and the power modes.
     Power,
+    Weather,
     // The other pages of the settings.
     Bar,
     Dock,
@@ -175,6 +177,10 @@ pub enum Id {
     Status(Page),
     /// How busy the computer is.
     Load,
+    /// The weather in the bar; where a town is typed, and those that are offered.
+    Weather,
+    TownField,
+    TownPick(usize),
     /// By whose it is and not by its place: that may be another's by the time the button comes up.
     Tray(Which),
     /// The notification that has just come, and the cross on it.
@@ -482,6 +488,10 @@ pub struct Shell {
     pub page_up: Spring,
     pub vitals: vitals::Chart,
     pub current: power::Current,
+    pub weather: sky::Weather,
+    /// What goes over the network, in and out, as the bar says it.
+    pub flowing: (f64, f64),
+    pub graphics: Spring,
     /// Where the light behind the pictures at the right end is.
     pub tab: Spring,
     pub level_d: Spring,
@@ -580,7 +590,7 @@ pub struct Shell {
     pub cpu: Spring,
     pub memory: Spring,
     /// The same two in whole percent, as they are said beside the rings.
-    pub used: [u8; 2],
+    pub used: [u8; 3],
     meter: load::Meter,
     /// When to ask about the load next.
     measure_at: Instant,
@@ -808,6 +818,9 @@ impl Shell {
             page_up: Spring::px(0.0, 24.0),
             vitals: vitals::Chart::new(),
             current: power::Current::new(),
+            weather: sky::Weather::new(),
+            flowing: (0.0, 0.0),
+            graphics: Spring::unit(0.0, RING),
             tab: Spring::px(0.0, 30.0),
             level_d: px(0.0),
             level_until: None,
@@ -887,7 +900,7 @@ impl Shell {
             called: HashMap::new(),
             cpu: Spring::unit(0.0, RING),
             memory: Spring::unit(0.0, RING),
-            used: [0; 2],
+            used: [0; 3],
             meter: load::Meter::default(),
             measure_at: Instant::now(),
             lent: false,
@@ -1013,6 +1026,7 @@ impl Shell {
             .chain(self.whole.due())
             .chain(self.hand_back)
             .chain(self.metered().then_some(self.measure_at))
+            .chain(self.weather_due())
             .chain(self.dock_due())
             .chain(self.planner_due(now))
             .chain(self.diary_due(now));
@@ -1059,17 +1073,18 @@ impl Shell {
             // After a long while out of sight the processors would be told of as they were all that time: that one only begins anew.
             let stale = now > self.measure_at + PULSE;
             // The first look has nothing to compare with and says that the processor does nothing: the next one comes soon.
-            let first = self.used == [0; 2];
+            let first = self.used[..2] == [0; 2];
             self.measure_at = now + if stale || first { PULSE / 4 } else { PULSE };
             let (cpu, memory) = self.meter.sample();
             // In steps that can be seen. A shell that draws for a thousandth keeps the computer busy itself.
             let step = |v: f32| (v * 40.0).round() / 40.0;
             if !stale {
-                self.count([cpu, memory]);
+                self.count(0, &[cpu, memory]);
             }
             let cpu = if stale { self.cpu.goal } else { step(cpu) };
-            self.load(cpu, step(memory));
+            self.load(0, &[cpu, step(memory)]);
         }
+        self.weather_look();
         if self.retake && self.down.is_none() {
             self.retake = false;
             self.take_edge();
@@ -1145,19 +1160,23 @@ impl Shell {
         self.sys.measuring() && !self.hidden_or_unseen()
     }
     /// The figures beside the rings. Only where one of them that is seen has changed is there anything to paint.
-    pub(crate) fn count(&mut self, parts: [f32; 2]) {
-        let used = parts.map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8);
-        let seen = [self.prefs.meters, self.prefs.memory];
-        let news = (0..2).any(|k| seen[k] && used[k] != self.used[k]);
-        self.used = used;
+    pub(crate) fn count(&mut self, first: usize, parts: &[f32]) {
+        let seen = [self.prefs.meters, self.prefs.memory, self.prefs.graphics];
+        let mut news = false;
+        for (k, v) in parts.iter().enumerate().map(|(k, v)| (first + k, v)) {
+            let used = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+            news |= std::mem::replace(&mut self.used[k], used) != used && seen[k];
+        }
         if news && self.prefs.load_percent {
             (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
         }
     }
-    fn load(&mut self, cpu: f32, memory: f32) {
+    /// The rings from the `first` on have these goals now.
+    pub(crate) fn load(&mut self, first: usize, goals: &[f32]) {
         let lent = self.lent && self.lends();
         let mut glide = false;
-        for (ring, v, shown) in [(&mut self.cpu, cpu, self.prefs.meters), (&mut self.memory, memory, self.prefs.memory)] {
+        let rings = [(&mut self.cpu, self.prefs.meters), (&mut self.memory, self.prefs.memory), (&mut self.graphics, self.prefs.graphics)];
+        for ((ring, shown), &v) in rings.into_iter().skip(first).zip(goals) {
             // Both are asked for at once; the one that is not in the bar costs no picture.
             if !shown {
                 ring.set(v);
@@ -1183,6 +1202,21 @@ impl Shell {
         if lent {
             self.arcs(glide);
         }
+    }
+    /// What else the bar measures begins or ends.
+    pub(crate) fn gauges_now(&mut self) {
+        let p = &self.prefs;
+        self.sys.watch_gauges(p.graphics, p.traffic, !self.hidden_or_unseen());
+    }
+    pub(crate) fn gauges_told(&mut self, g: os::gauges::Gauges) {
+        self.count(2, &[g.graphics]);
+        self.load(2, &[(g.graphics * 40.0).round() / 40.0]);
+        let words = |v: (f64, f64)| [v.0, v.1].map(|n| os::gauges::short(n, false));
+        let new = (g.down, g.up);
+        if self.prefs.traffic && words(new) != words(self.flowing) {
+            (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
+        }
+        self.flowing = new;
     }
     /// Are the seconds of the clock on the screen?
     fn counting(&self) -> bool {
@@ -1249,7 +1283,7 @@ impl Shell {
             || self.settling()
             || self.ticking > 1
             || self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving())
-            || self.levels.iter().chain([&self.cpu, &self.memory]).any(|s| s.moving())
+            || self.levels.iter().chain([&self.cpu, &self.memory, &self.graphics]).any(|s| s.moving())
     }
     /// Is there anything else to draw than that, and than a clock or a title turning over in its place?
     pub fn busy(&self) -> bool {
@@ -1330,7 +1364,7 @@ impl Shell {
             ("ticking", self.ticking > 1),
             ("waving", self.waving()),
             ("levels", self.levels.iter().any(|l| l.moving())),
-            ("cpu or memory", self.cpu.moving() || self.memory.moving()),
+            ("cpu or memory", self.cpu.moving() || self.memory.moving() || self.graphics.moving()),
             ("dock", self.dock.springs().into_iter().any(|s| s.moving())),
             ("menu", self.menu.springs().into_iter().any(|s| s.moving())),
             ("slots", self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]).any(|s| s.moving())),
@@ -1348,7 +1382,8 @@ impl Shell {
     }
     /// Nothing but the bars moves, and those Windows moves for us: no new picture is needed.
     pub fn swaying(&self) -> bool {
-        let still = !self.cpu.moving() && !self.memory.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0 && self.planner.ticking == 0;
+        let still =
+            !self.cpu.moving() && !self.memory.moving() && !self.graphics.moving() && self.ringing == 0 && self.titling == 0 && self.ticking == 0 && self.planner.ticking == 0;
         // A clock or title that has just begun to turn over in the last picture is counted from the next one on.
         let still = still && !self.swaps.iter().any(|(k, s)| alone(k) && s.t.moving());
         let loud = self.levels.iter().any(|l| l.moving()) || self.settling();
@@ -1384,7 +1419,7 @@ impl Shell {
         let clock = if self.still { 0.0 } else { dt };
         let dt = if self.still { 2.0 } else { dt };
         self.quiet = self.is_quiet();
-        self.ringing = if self.cpu.moving() || self.memory.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
+        self.ringing = if self.cpu.moving() || self.memory.moving() || self.graphics.moving() { crate::gfx::TURNS } else { self.ringing.saturating_sub(1) };
         // While one of them turns over, and until every picture that takes a turn has it as it is.
         let turns = |keys: &[&str]| keys.iter().any(|k| self.swaps.get(k).is_some_and(|s| s.t.moving()));
         let (title, clock_turns) = (turns(&["title"]), turns(&["clock", "hours", "date"]));
@@ -1455,6 +1490,7 @@ impl Shell {
             &mut self.month_in,
             &mut self.cpu,
             &mut self.memory,
+            &mut self.graphics,
             &mut self.side,
             &mut self.home_in,
             &mut self.song_in,
@@ -1606,6 +1642,7 @@ impl Shell {
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Load => self.vitals.deep(),
                 Page::Power => self.power_deep(),
+                Page::Weather => self.weather_deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
@@ -1899,6 +1936,9 @@ impl Shell {
         self.sys.watch_power(p == Page::Power);
         if p == Page::Load {
             self.vitals.begin();
+        }
+        if p == Page::Weather {
+            self.weather_page();
         }
         self.sys.watch_vitals(p == Page::Load);
         if p == Page::News {
@@ -2643,7 +2683,7 @@ impl Shell {
                     self.address_type(c);
                 }
                 self.planner_type(c);
-                if self.open == Some(Panel::Quick) && self.page == Page::Calendar {
+                if self.open == Some(Panel::Quick) && matches!(self.page, Page::Calendar | Page::Weather) {
                     self.calendar_field(Some(c), None);
                 }
                 if self.open == Some(Panel::Start) && !c.is_control() {
@@ -3078,6 +3118,9 @@ impl Shell {
         match id {
             Id::Logo => self.show(Some(Panel::Start)),
             Id::Load => self.quick(Page::Load),
+            Id::Weather => self.quick(Page::Weather),
+            Id::TownField => self.diary.typing = Some(crate::agenda::Typing::Town),
+            Id::TownPick(n) => self.town_pick(n),
             Id::More if self.page == Page::Load => {
                 window::allow();
                 os::spawn("open", || {
@@ -3286,6 +3329,7 @@ impl Shell {
                 Page::Net => "ms-settings:network",
                 Page::Blue => "ms-settings:bluetooth",
                 Page::Power => "ms-settings:powersleep",
+                Page::Weather => "https://open-meteo.com",
                 Page::News => "ms-settings:notifications",
                 Page::Notes => "ms-settings:notifications",
                 Page::About => "https://github.com/VoxDroid/Suave",
@@ -3449,6 +3493,7 @@ impl Shell {
     }
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
+        self.gauges_now();
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         let song = self.open == Some(Panel::Home) && !self.song_covered();
         let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || song || self.looks_shown());
@@ -3763,6 +3808,8 @@ impl Shell {
             Msg::Vitals(v) => self.vitals_told(v),
             Msg::Power(p) => self.power_told(p),
             Msg::Night(n) => self.night_told(n),
+            Msg::Gauges(g) => self.gauges_told(g),
+            Msg::Weather(at, got) => self.weather_told(at, got),
             // It is the light of the main screen.
             Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {

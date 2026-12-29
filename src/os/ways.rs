@@ -8,6 +8,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const COUNTRY: &str = r"Control Panel\International";
 const LOOK: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
+/// Are degrees counted in Fahrenheit where this computer is? By the country and not by the format: the format of the United States is used
+/// far beyond them.
+pub fn fahrenheit() -> bool {
+    let mut b = [0u16; 16];
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultGeoName(&mut b) };
+    n > 0 && by_fahrenheit(&super::text(&b))
+}
+fn by_fahrenheit(country: &str) -> bool {
+    ["US", "LR", "BS", "BZ", "KY", "PW", "FM", "MH"].contains(&country)
+}
 /// Does the clock count to 24?
 pub fn clock24() -> bool {
     counts_to_24(reg::text(Root::User, COUNTRY, "iTime"))
@@ -43,6 +53,11 @@ pub fn stay_awake(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn few_count_in_fahrenheit() {
+        assert_eq!(["US", "PH", "GB", "", "us"].map(by_fahrenheit), [true, false, false, false, false]);
+        let _ = fahrenheit();
+    }
     #[test]
     fn the_habits_of_the_country_are_read_as_windows_writes_them() {
         let say = |s: &str| Some(s.to_owned());

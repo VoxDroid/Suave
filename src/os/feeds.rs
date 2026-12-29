@@ -115,6 +115,15 @@ fn fetch_by(trusted: fn(&str) -> Option<Url>, address: &str) -> Result<Vec<u8>, 
     let has = |part: &[u8], word: &[u8]| part.windows(word.len()).any(|w| w.eq_ignore_ascii_case(word));
     (has(head, b"BEGIN:VCALENDAR") && has(tail, b"END:VCALENDAR")).then_some(all).ok_or(NOT_ONE)
 }
+/// The weather at a place, on a thread of its own: what goes out is in the address, and nothing else.
+pub fn weather(address: &str) -> Result<Vec<u8>, &'static str> {
+    const LITTLE: u64 = 64 << 10;
+    let mut all = vec![];
+    // Nobody else is asked, also if the service sends us on.
+    let only = |a: &str| trusted(a).filter(|u| u.host == crate::base::weather::HOST);
+    update::get(only, address, LITTLE, Duration::from_secs(15), &mut all, &mut |_| {}).map_err(|e| if e == update::SLOW { TOO_SLOW } else { NOT_REACHED })?;
+    Ok(all)
+}
 pub fn fetch(address: &str) -> Result<Vec<u8>, &'static str> {
     fetch_by(trusted, address)
 }
@@ -142,6 +151,19 @@ fn ask() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_weather_is_asked_of_one_only() {
+        assert_eq!(weather("https://example.org/v1/forecast"), Err(NOT_REACHED));
+        assert_eq!(weather("http://api.open-meteo.com/v1/forecast"), Err(NOT_REACHED));
+    }
+    #[test]
+    #[ignore = "asks the internet"]
+    fn the_service_answers_as_expected() {
+        let b = weather(&crate::base::weather::question(52.5, 13.4)).unwrap();
+        let f = crate::base::weather::read(&String::from_utf8_lossy(&b)).unwrap();
+        println!("{} bytes, {:?}, {} hours, {} days", b.len(), f.now, f.hours.len(), f.days.len());
+        assert!(f.hours.len() >= 24 && f.days.len() == 6);
+    }
     use std::io::{Read, Write};
     use std::net::TcpListener;
 

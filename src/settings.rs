@@ -77,6 +77,10 @@ pub enum Opt {
     Battery,
     Percent,
     LoadPercent,
+    Graphics,
+    Traffic,
+    Weather,
+    Degrees,
     Language,
     Listening,
     Quiet,
@@ -200,6 +204,11 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Battery => flip(&mut p.battery),
         Opt::Percent => flip(&mut p.percent),
         Opt::LoadPercent => flip(&mut p.load_percent),
+        Opt::Graphics => flip(&mut p.graphics),
+        Opt::Traffic => flip(&mut p.traffic),
+        Opt::Weather => flip(&mut p.weather),
+        // Two are offered; that of the country is only what it was made with.
+        Opt::Degrees => p.degrees = prefs::Degrees::nth(n + 1),
         Opt::Language => flip(&mut p.language),
         Opt::Listening => flip(&mut p.mic),
         Opt::Quiet => flip(&mut p.quiet),
@@ -361,6 +370,8 @@ impl Shell {
         if (p.meters, p.memory) != (was.meters, was.memory) {
             self.sys.measure(p.meters || p.memory);
         }
+        self.gauges_now();
+        self.weather_now();
         if p.screens != was.screens {
             // Somebody wants it so, also after a fall.
             self.heads_wanted();
@@ -418,8 +429,13 @@ impl Shell {
     pub fn set(&mut self, o: Opt, n: usize) {
         let was = self.prefs.clone();
         chosen(&mut self.prefs, o, n);
+        let homeless = o == Opt::Weather && self.prefs.weather && self.prefs.town.is_empty();
         self.settings.typing = false;
         self.apply(&was);
+        // Without a town there is no weather: to where one is typed.
+        if homeless && self.open == Some(crate::shell::Panel::Quick) {
+            self.quick(Page::Weather);
+        }
     }
     /// A slider is at `v`.
     pub fn slide_to(&mut self, o: Opt, v: f32) {
@@ -658,6 +674,9 @@ mod tests {
             Opt::Battery,
             Opt::Percent,
             Opt::LoadPercent,
+            Opt::Graphics,
+            Opt::Traffic,
+            Opt::Weather,
             Opt::Language,
             Opt::Listening,
             Opt::Quiet,
