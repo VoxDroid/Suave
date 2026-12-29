@@ -224,7 +224,7 @@
                 Say 'What it will not do: change or delete any file of Windows, touch other users, or ask for administrator rights.'
                 Write-Host
                 Say 'How to undo it: run this same line again and press R. That puts everything back as it was.'
-                Say 'If Suave ever fails, it gives the taskbar of Windows back by itself. In safe mode Windows does not start it.'
+                Say 'If Suave ever falls, it is started again. The taskbar of Windows is back when you remove Suave. In safe mode Windows does not start it.'
                 Write-Host
                 Say '[I]  Install Suave'
                 Say '[C]  Cancel'
