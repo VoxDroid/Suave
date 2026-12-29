@@ -7,7 +7,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Beads for your windows**: three beads in the place of minimise, maximise and close, on File Explorer and every app that leaves its
   buttons to Windows (Settings > App windows)
 - **Title bars as Suave**: frosted glass on the windows of other apps too, or Suave's colour
-- **Corners and a line** for all windows: round, small or square, with a thin line in your colour
+- **Corners and a line** for all windows: round, small or square, with a thin line in the tone
+  of Suave's glass, or in your colour while it is solid
 - **Updating without a gap**: bar and dock stay in sight and say that they are updating, while the new version takes over (from this
   version on)
 - **Windows end at a dock that is always shown** and no longer go behind it (Settings > Dock)

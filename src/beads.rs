@@ -44,6 +44,8 @@ pub struct Wish {
     pub line: bool,
     /// Title bars as Suave is: of glass, or else in its colour where Windows paints them.
     pub titles: Titles,
+    /// Suave is of glass.
+    pub glass: bool,
     pub skin: Skin,
     /// The same for a strip that is light while ours is dark, or the other way round.
     pub other: Skin,
@@ -58,6 +60,19 @@ pub enum Titles {
     Glass,
 }
 impl Wish {
+    /// The line around a window. While Suave is of glass it is the light that runs along the edge of that, between how bright it is above and
+    /// below, for Windows has one colour for all of it. Else it is our colour.
+    fn rim(&self, front: bool) -> Colour {
+        let t = &self.skin;
+        match (self.glass, self.dark, front) {
+            (true, true, true) => t.ink.mix(t.lit, 0.28),
+            (true, true, false) => t.ink.mix(t.lit, 0.76),
+            (true, false, true) => Colour::WHITE.mix(t.lit, 0.15),
+            (true, false, false) => t.lit.mix(t.chip, 0.6),
+            (false, _, true) => t.lit.mix(t.accent, 0.62),
+            (false, _, false) => t.chip,
+        }
+    }
     fn anything(&self) -> bool {
         self.beads || self.corners.is_some() || self.line || self.titles != Titles::Windows
     }
@@ -268,6 +283,10 @@ struct Cover {
     inset: (f32, f32),
     down: Option<usize>,
     last: Option<Instant>,
+    /// So often it is still told how it is to look. Some programs, as Windows Terminal and those made with Electron, have a line of their own
+    /// and say so after us whenever they come to the front.
+    told: u8,
+    zoomed: bool,
     /// Whether what the beads stand on is dark, and whether it is glass.
     dark: bool,
     glass: bool,
@@ -290,6 +309,8 @@ impl Cover {
             inset: (0.0, 0.0),
             down: None,
             last: None,
+            told: OPENS,
+            zoomed: false,
             dark: true,
             glass: false,
         })
@@ -301,7 +322,7 @@ impl Cover {
     fn dye(&mut self, w: &Wish) {
         let (t, front) = (&w.skin, self.front());
         if w.line {
-            dress::line(self.of, word(if front { t.lit.mix(t.accent, 0.62) } else { t.chip }));
+            dress::line(self.of, word(w.rim(front)));
         }
         if let Some(r) = w.corners {
             dress::corners(self.of, r);
@@ -333,6 +354,11 @@ impl Cover {
     }
     /// Stand where the buttons of its window would be, just above it and below everything that is above it.
     fn follow(&mut self) {
+        // One that fills the screen has no line and no corners, and some set their own when they are back.
+        let zoomed = unsafe { IsZoomed(self.of) }.as_bool();
+        if std::mem::replace(&mut self.zoomed, zoomed) != zoomed {
+            self.once_more();
+        }
         let Some(window) = self.window else { return };
         unsafe {
             let (of, r) = (self.of, bounds(self.of));
@@ -403,6 +429,11 @@ impl Cover {
         let on = at.and_then(|(x, y)| self.under(x, y));
         self.b.aim(on.is_some(), on, self.down);
         on
+    }
+    /// Tell its window again in a while how it is to look.
+    fn once_more(&mut self) {
+        self.told = self.told.max(AGAIN);
+        tick(SAID, Some(APART));
     }
     /// Paint what has changed. Says whether there is more to come.
     fn frame(&mut self, w: &Wish, paper: &mut Paper) -> bool {
@@ -706,6 +737,7 @@ impl Room {
             c.follow();
             c.dye(&self.wish);
             self.covers.push(c);
+            tick(SAID, Some(APART));
         }
         hear.dedup();
         for p in hear {
@@ -732,6 +764,22 @@ impl Room {
             let _ = unsafe { UnhookWinEvent(e) };
         }
     }
+    fn say_again(&mut self) {
+        // Windows says of some that they are in front, and goes back to the one before without a word.
+        let front = unsafe { GetForegroundWindow() };
+        if self.covers.iter().any(|c| c.front() != (c.of == front)) {
+            self.front(front);
+        }
+        let mut more = false;
+        for c in self.covers.iter_mut().filter(|c| c.told > 0) {
+            c.told -= 1;
+            c.dye(&self.wish);
+            more |= c.told > 0;
+        }
+        if !more {
+            tick(SAID, None);
+        }
+    }
     /// Is it there by now?
     fn look_again(&mut self) {
         let Some((h, left)) = self.soon.take() else { return tick(SOON, None) };
@@ -751,6 +799,8 @@ impl Room {
             if c.front() != on {
                 c.b.front.go(on as u8 as f32);
                 c.dye(&self.wish);
+                c.told = c.told.max(AGAIN);
+                tick(SAID, Some(APART));
             }
             // Whatever has come to the front may have changed the order.
             c.follow();
@@ -773,6 +823,12 @@ fn again(on: bool) {
     tick(OWED, on.then_some(1000));
 }
 const OWED: usize = 1;
+const SAID: usize = 3;
+/// So many times, and so many milliseconds apart.
+const AGAIN: u8 = 6;
+/// One that has just opened takes seconds until it is done with itself.
+const OPENS: u8 = 50;
+const APART: u32 = 120;
 const SOON: usize = 2;
 /// Be told every so many milliseconds, or no more.
 fn tick(what: usize, every: Option<u32>) {
@@ -807,6 +863,7 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             MISSED.store(false, SeqCst);
             with(|r| r.catch_up());
         }
+        WM_TIMER if wp.0 == SAID => _ = with(|r| r.say_again()),
         WM_TIMER if wp.0 == SOON => _ = with(|r| r.look_again()),
         // Somebody still has something of ours.
         WM_TIMER => {
@@ -851,6 +908,7 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
                 EVENT_SYSTEM_MINIMIZEEND => {
                     r.covers[n].dye(&r.wish);
                     r.covers[n].follow();
+                    r.covers[n].once_more();
                 }
                 _ => r.covers[n].follow(),
             }
@@ -965,6 +1023,7 @@ pub fn trial(args: &[String]) {
             (_, true) => Titles::Windows,
             _ => Titles::Colour,
         },
+        glass: on("BEADS_GLASS"),
         skin: skin(dark, hue, 1.0),
         other: skin(!dark, hue, 1.0),
         dark,

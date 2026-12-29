@@ -113,7 +113,7 @@ turn it off, and when Suave ends, is removed or falls over.
 | Buttons | `window-buttons` | Three beads for minimise, maximise and close, on File Explorer and on every program that leaves its buttons to Windows. A small window that can only be closed has one. They open when the pointer comes, and the lit one closes. Choosing them also turns on the two below that they were made with: *Title bars* as Suave, and the line | Windows, Beads | Windows |
 | Title bars | `title-bars` | As Suave: of frosted glass while Suave is of glass, or in its colour while it is solid. File Explorer only has the glass, and browsers keep their own | Windows, As Suave | Windows |
 | Corners | `window-corners` | How round the corners of windows with a title bar are. Windows offers these three and no others | Windows, Small, Square | Windows |
-| Line in Suave's colour | `window-line` | A thin line around windows with a title bar, lit on the one in front | on, off | off |
+| Line in Suave's colour | `window-line` | A thin line around windows with a title bar, lit on the one in front. In the tone of the light along Suave's edge while it is of glass, or in its colour while it is solid | on, off | off |
 
 What keeps its buttons: programs that paint their own, as browsers, Windows Terminal, the settings of Windows and many new apps do, dialogs
 of another window, windows that cannot be closed just now, and programs that run as administrator. Their corners and their line change all the same, except for those that run as administrator.

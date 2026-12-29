@@ -143,6 +143,7 @@ impl Shell {
                 corners,
                 line: p.window_line,
                 titles,
+                glass: self.glass.goal > 0.0,
                 skin: skin(self.dark),
                 other: skin(!self.dark),
                 dark: self.dark,
