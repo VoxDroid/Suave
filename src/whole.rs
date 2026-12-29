@@ -341,7 +341,7 @@ impl Shell {
                 self.open_calendar(day.map(Date::numbered));
             }
             agenda::ADDED => self.open_calendar(None),
-            crate::shell::items::RUNNING_LOW => self.quick(Page::Main),
+            crate::shell::items::RUNNING_LOW => self.quick(Page::Power),
             planner::LISTED => {
                 if self.open != Some(Panel::Home) {
                     self.show(Some(Panel::Home));

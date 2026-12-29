@@ -180,8 +180,8 @@ fn read_copy(file: &std::path::Path) -> (Option<Arc<Calendar>>, i64, Option<&'st
 }
 /// What came of asking an address for its calendar.
 pub struct Fetched {
-    source: Source,
-    got: Result<Arc<Calendar>, &'static str>,
+    pub(crate) source: Source,
+    pub(crate) got: Result<Arc<Calendar>, &'static str>,
 }
 /// On the disk before it takes the place of the copy there was.
 fn write_whole(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {

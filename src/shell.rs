@@ -3013,9 +3013,11 @@ impl Shell {
         if self.open == Some(Panel::Session) {
             return self.session_key(k, shift);
         }
-        if self.open != Some(Panel::Start) {
-            return;
+        if self.open == Some(Panel::Start) {
+            self.start_key(k, ctrl, shift);
         }
+    }
+    pub(crate) fn start_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
         // The keys are for the search again.
         self.deeds(None);
         let step = if self.grid { self.columns() as i32 } else { 1 };
