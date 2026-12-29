@@ -373,6 +373,11 @@ fn game() -> bool {
 fn stroke_of(vk: u16, scan: u32, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan as u16, dwFlags: flags, time: 0, dwExtraInfo: MARK } } }
 }
+/// `BLANK` pressed and released, and the release of the key that was struck.
+fn in_its_place(k: &KBDLLHOOKSTRUCT) -> [INPUT; 3] {
+    let far = if k.flags.contains(LLKHF_EXTENDED) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+    [stroke_of(BLANK, 0, Default::default()), stroke_of(BLANK, 0, KEYEVENTF_KEYUP), stroke_of(k.vkCode as u16, k.scanCode, KEYEVENTF_KEYUP | far)]
+}
 /// Is this stroke kept from Windows?
 fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
     // Past the time Windows allows a hook (300 ms), it may have been thrown out without a word.
@@ -393,8 +398,7 @@ fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
     };
     let mut keep = a.keep;
     if a.blank {
-        let far = if k.flags.contains(LLKHF_EXTENDED) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
-        let all = [stroke_of(BLANK, 0, Default::default()), stroke_of(BLANK, 0, KEYEVENTF_KEYUP), stroke_of(k.vkCode as u16, k.scanCode, KEYEVENTF_KEYUP | far)];
+        let all = in_its_place(k);
         let all = &all[..if a.after { 3 } else { 2 }];
         // These come by the hook before the call returns: nothing may be borrowed here.
         let sent = unsafe { SendInput(all, size_of::<INPUT>() as i32) } as usize;
@@ -512,20 +516,26 @@ fn chord(keys: &[VIRTUAL_KEY], held: &dyn Fn(u16) -> bool) -> Vec<(u16, bool)> {
 }
 /// Press these keys together and let them go again, for Windows to answer: our own hook lets them pass.
 pub fn press(keys: &[VIRTUAL_KEY]) {
-    let strokes = chord(keys, &held);
-    let all: Vec<INPUT> = strokes
+    let all = strokes(&chord(keys, &held));
+    let sent = unsafe { SendInput(&all, size_of::<INPUT>() as i32) } as usize;
+    if let Some(from) = still_to_let_go(sent, all.len()) {
+        unsafe { SendInput(&all[from..], size_of::<INPUT>() as i32) };
+    }
+}
+fn strokes(chord: &[(u16, bool)]) -> Vec<INPUT> {
+    chord
         .iter()
         .map(|&(vk, up)| {
             // The ones that a full keyboard has twice; without this it would be those of the number pad.
             let far = matches!(vk, LWIN | RWIN | 0xA3 | RALT | 0x21..=0x28 | 0x2D | 0x2E);
             stroke_of(vk, 0, if far { KEYEVENTF_EXTENDEDKEY } else { Default::default() } | if up { KEYEVENTF_KEYUP } else { Default::default() })
         })
-        .collect();
-    let sent = unsafe { SendInput(&all, size_of::<INPUT>() as i32) } as usize;
-    if sent > 0 && sent < all.len() {
-        // Whatever went down has to come up again. Those that never went down are not hurt by it.
-        unsafe { SendInput(&all[sent.max(all.len() / 2)..], size_of::<INPUT>() as i32) };
-    }
+        .collect()
+}
+/// Of so many strokes, downs first, Windows has taken `sent`: whatever went down has to come up again, from the one this says on.
+/// Those that never went down are not hurt by it.
+fn still_to_let_go(sent: usize, of: usize) -> Option<usize> {
+    (sent > 0 && sent < of).then(|| sent.max(of / 2))
 }
 
 #[cfg(test)]
@@ -868,6 +878,138 @@ pub(crate) mod tests {
             std::hint::black_box(m.stroke(0x42, n & 1 != 0, n, &|_| false, &|| false));
         }
         assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_key_of_ours_that_is_held_repeats_what_can_be_repeated() {
+        const UP: i32 = VK_UP.0 as i32;
+        const DOWN: i32 = VK_DOWN.0 as i32;
+        let mut d = Desk::new(Take { tile: true, ..ALL });
+        // Growing goes on for as long as it is held, going to another window does not.
+        assert_eq!(d.keys(&[W, A, UP, UP, -UP, -A, -W]), [Key::Tile(Do::Grow(Way::Up)), Key::Tile(Do::Grow(Way::Up))]);
+        assert_eq!(d.keys(&[W, DOWN, DOWN, -DOWN, -W]), [Key::Tile(Do::Go(Way::Down))]);
+        // With Shift and Alt both it is nothing of ours.
+        assert_eq!(d.keys(&[W, A, SH, DOWN, -DOWN, -SH, -A, -W]), []);
+        let t = VK_T.0 as i32;
+        assert_eq!(d.keys(&[RWIN as i32, t, t, -t, -(RWIN as i32)]), [Key::Tiling]);
+        assert_eq!(d.keys(&[RWIN as i32, -(RWIN as i32)]), [Key::Win]);
+        // In the switcher every arrow goes on, and Delete closes like W.
+        let del = VK_DELETE.0 as i32;
+        assert_eq!(
+            d.keys(&[A, T, -T, UP, UP, -UP, DOWN, -DOWN, LEFT, -LEFT, del, -del, -A]),
+            [Key::Next, Key::Step(0, -1), Key::Step(0, -1), Key::Step(0, 1), Key::Step(-1, 0), Key::Close, Key::Choose]
+        );
+        assert!(d.down.is_empty() && d.opened.is_empty());
+    }
+    #[test]
+    fn with_two_alts_the_switcher_waits_for_the_last() {
+        let mut d = Desk::new(ALL);
+        let r = RALT as i32;
+        assert_eq!(d.keys(&[A, T, -T, r, -r]), [Key::Next]);
+        assert_eq!(d.keys(&[-A]), [Key::Choose]);
+    }
+
+    /// A stroke as the hook gets it.
+    fn struck(vk: u16, flags: KBDLLHOOKSTRUCT_FLAGS, info: usize) -> KBDLLHOOKSTRUCT {
+        KBDLLHOOKSTRUCT { vkCode: vk as u32, scanCode: 0x45, flags, time: unsafe { GetTickCount() }, dwExtraInfo: info }
+    }
+    /// This thread as the one of the hook, but with no hook in: what is asked for and posted.
+    fn as_the_thread(machine: Machine) -> Arc<Mutex<Vec<Key>>> {
+        let got = Arc::new(Mutex::new(vec![]));
+        let into = got.clone();
+        LIVE.set(Some(Live { machine, post: Arc::new(move |k| into.lock().unwrap().push(k)), hook: None }));
+        got
+    }
+    fn hooked(code: i32, k: &KBDLLHOOKSTRUCT) -> isize {
+        unsafe { hook(code, WPARAM(0), LPARAM(k as *const _ as isize)) }.0
+    }
+    /// F24: no finger holds it.
+    const FAR: u16 = 0x87;
+    #[test]
+    fn the_hook_keeps_what_is_ours_and_lets_the_rest_go_by() {
+        // Nobody is here: nothing is kept.
+        LIVE.set(None);
+        assert!(!answer(&struck(FAR, LLKHF_UP, TEST)));
+        let mut m = Machine { take: ALL, ..Default::default() };
+        m.mark(FAR, true);
+        let got = as_the_thread(m);
+        let up = struck(FAR, LLKHF_UP | LLKHF_INJECTED, TEST);
+        // Not one that is meant for it, and not one that Windows asks it to pass on.
+        assert_eq!(hooked(HC_ACTION as i32, &struck(FAR, LLKHF_UP, 0)), 0);
+        assert_eq!(hooked(-1, &up), 0);
+        // The release of a key whose press Windows never saw.
+        assert_eq!(hooked(HC_ACTION as i32, &up), 1);
+        assert_eq!(hooked(HC_ACTION as i32, &up), 0);
+        assert_eq!(*got.lock().unwrap(), []);
+        // Alt has gone where the hook could not see it: said, and the key goes through.
+        super::live(|l| l.machine.tabbing = true);
+        assert!(!answer(&struck(FAR, LLKHF_INJECTED, TEST)));
+        assert_eq!(*got.lock().unwrap(), [Key::Cancel]);
+        // When Win goes down the layout in front is asked for, and what was not asked stays.
+        super::live(|l| l.machine.slash = (1, true));
+        assert!(!answer(&struck(LWIN, LLKHF_UP | LLKHF_INJECTED, TEST)));
+        assert_eq!(super::live(|l| l.machine.slash), Some((1, true)));
+        LIVE.set(None);
+    }
+    #[test]
+    fn a_hook_that_was_too_slow_asks_to_be_put_in_again() {
+        LIVE.set(None);
+        let mut m = MSG::default();
+        let mut asked = |late: u32, flags| {
+            let mut k = struck(FAR, flags, TEST);
+            k.time = k.time.wrapping_sub(late);
+            answer(&k);
+            unsafe { PeekMessageW(&mut m, Some(HWND(-1isize as _)), RENEW, RENEW, PM_REMOVE) }.as_bool()
+        };
+        assert!(asked(400, LLKHF_UP));
+        // In time, or a stroke of a program, which may say any time it likes.
+        assert!(!asked(0, LLKHF_UP));
+        assert!(!asked(400, LLKHF_UP | LLKHF_INJECTED));
+        // A time ahead of the clock is no delay.
+        assert!(!asked(u32::MAX - 5000, LLKHF_UP));
+    }
+    #[test]
+    fn another_window_in_front_ends_a_switcher_whose_alt_was_lost() {
+        let elsewhere = || unsafe { super::elsewhere(Default::default(), 0, HWND::default(), 0, 0, 0, 0) };
+        LIVE.set(None);
+        elsewhere();
+        let got = as_the_thread(Machine { take: ALL, tabbing: true, ..Default::default() });
+        elsewhere();
+        elsewhere();
+        assert_eq!(*got.lock().unwrap(), [Key::Cancel]);
+        // While somebody is at work with it, nothing is done and nothing falls over.
+        super::live(|_| assert_eq!(super::live(|_| ()), None)).unwrap();
+        LIVE.set(None);
+    }
+    fn of(i: &INPUT) -> (u16, u32, u32, usize) {
+        let k = unsafe { i.Anonymous.ki };
+        (k.wVk.0, k.wScan as u32, k.dwFlags.0, k.dwExtraInfo)
+    }
+    #[test]
+    fn a_modifier_alone_is_broken_up_by_a_key_nobody_knows() {
+        let (up, far) = (KEYEVENTF_KEYUP.0, KEYEVENTF_EXTENDEDKEY.0);
+        let all = in_its_place(&struck(LWIN, LLKHF_EXTENDED, 0)).map(|i| of(&i));
+        assert_eq!(all, [(BLANK, 0, 0, MARK), (BLANK, 0, up, MARK), (LWIN, 0x45, up | far, MARK)]);
+        assert_eq!(of(&in_its_place(&struck(LALT, Default::default(), 0))[2]), (LALT, 0x45, up, MARK));
+    }
+    #[test]
+    fn the_keys_a_keyboard_has_twice_are_not_taken_for_those_of_the_number_pad() {
+        let far = KEYEVENTF_EXTENDEDKEY.0;
+        let all: Vec<_> = strokes(&chord(&[VK_LWIN, VK_LSHIFT, VK_LEFT, VK_S], &|_| false)).iter().map(of).collect();
+        assert_eq!(all[..4], [(LWIN, 0, far, MARK), (LSHIFT, 0, 0, MARK), (LEFT as u16, 0, far, MARK), (S, 0, 0, MARK)]);
+        assert_eq!(all[4..], [(S, 0, 2, MARK), (LEFT as u16, 0, far | 2, MARK), (LSHIFT, 0, 2, MARK), (LWIN, 0, far | 2, MARK)]);
+    }
+    #[test]
+    fn what_windows_took_only_half_of_is_let_go() {
+        // Three down and three up.
+        assert_eq!([0, 1, 2, 3, 4, 5, 6].map(|sent| still_to_let_go(sent, 6)), [None, Some(3), Some(3), Some(3), Some(4), Some(5), None]);
+        assert_eq!(still_to_let_go(0, 0), None);
+    }
+    #[test]
+    fn nothing_wanted_starts_no_thread() {
+        take(Take::default(), Arc::new(|_| {}));
+        let wish = WISH.lock().unwrap();
+        assert!(!wish.alive && wish.post.is_none());
     }
 
     /// With the real Windows, for a second or two, only with keys of our own.
