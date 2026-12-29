@@ -388,7 +388,7 @@ pub struct Prefs {
     pub quiet: bool,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
     pub snap_bar: bool,
-    /// What the windows of other programs look like: their buttons, also those they paint themselves, their corners, and the line around them.
+    /// What the windows of other programs look like: their buttons, their corners, and the line around them.
     pub buttons: Buttons,
     pub corners: Corners,
     pub titles: Titles,

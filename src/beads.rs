@@ -184,6 +184,10 @@ fn by_windows(h: HWND) -> bool {
     if dress::style(h) & WS_SYSMENU.0 == 0 && dress::marked(h).1 & BUTTONS == 0 {
         return false;
     }
+    // One that cannot be closed just now says so with a dead button, and a bead would not.
+    if dress::marked(h).1 & BUTTONS == 0 && !closes(h) {
+        return false;
+    }
     // Of one that is minimised nobody can say how high its bar is; whoever has gone without its buttons before had some.
     dress::marked(h).1 & BUTTONS != 0
         || caption(h).is_some()
@@ -215,6 +219,17 @@ fn caption(h: HWND) -> Option<i32> {
         let most = GetSystemMetricsForDpi(SM_CYCAPTION, dpi as u32) + 8 * dpi / 96;
         (!IsIconic(h).as_bool() && p.y - r.top >= 20 * dpi / 96).then_some((p.y - r.top).min(most))
     }
+}
+/// Does the menu of a window have a close in it that works? A question that only knows yes and no has none, and a program that is busy can
+/// put it out of use for a while.
+fn closes(h: HWND) -> bool {
+    let menu = unsafe { GetSystemMenu(h, false) };
+    if menu.is_invalid() {
+        // One that has beads has no menu any more.
+        return true;
+    }
+    let how = unsafe { GetMenuState(menu, SC_CLOSE, MF_BYCOMMAND) };
+    how != u32::MAX && how & (MF_GRAYED | MF_DISABLED).0 == 0
 }
 /// Which buttons a window has. Where one of minimise and maximise is missing Windows shows it all the same, but dead.
 fn has(h: HWND) -> [bool; 3] {
@@ -331,6 +346,10 @@ impl Cover {
                 return self.hide();
             }
             dress::bare(of);
+            let has = has(of);
+            if has != self.b.has {
+                (self.b.has, self.fresh) = (has, true);
+            }
             let px = |v: f32| (v * k).round() as i32;
             // The edge by which it is sized stays free; in a corner of the screen the beads reach into it.
             let middle = if self.kind == Kind::Explorer { TABS } else { self.middle(k) };
@@ -481,6 +500,8 @@ struct Room {
     /// What we hear of each process; 0 is for all of them.
     ears: Vec<(u32, Vec<HWINEVENTHOOK>)>,
     paper: Paper,
+    /// One that has come to the front and cannot be seen yet, and how often it is still looked at.
+    soon: Option<(HWND, u32)>,
     /// Windows that were too busy to take back what is theirs.
     owed: Vec<HWND>,
 }
@@ -557,7 +578,7 @@ fn obey() {
     match w {
         Some(w) if w.anything() => {
             if !there {
-                ROOM.with(|r| *r.borrow_mut() = Some(Room { wish: w.clone(), covers: vec![], ears: vec![], paper: Paper::new(), owed: vec![] }));
+                ROOM.with(|r| *r.borrow_mut() = Some(Room { wish: w.clone(), covers: vec![], ears: vec![], paper: Paper::new(), soon: None, owed: vec![] }));
             }
             with(|r| r.obey(w, there));
         }
@@ -658,9 +679,11 @@ impl Room {
                 continue;
             }
             if !unsafe { IsWindowVisible(h) }.as_bool() {
-                // About to be opened. Before it is there nothing may be done to it, and that it is will be heard.
+                // About to be opened, and before it is there nothing may be done to it. That is in a moment, and nobody tells of it who is
+                // listened to already.
                 if dress::framed(h) && tested(h) {
-                    hear.push(whose(h).1);
+                    self.soon = Some((h, 60));
+                    tick(SOON, Some(10));
                 }
                 continue;
             }
@@ -709,6 +732,19 @@ impl Room {
             let _ = unsafe { UnhookWinEvent(e) };
         }
     }
+    /// Is it there by now?
+    fn look_again(&mut self) {
+        let Some((h, left)) = self.soon.take() else { return tick(SOON, None) };
+        if unsafe { IsWindowVisible(h) }.as_bool() {
+            tick(SOON, None);
+            self.scan(Some(h));
+            self.front(unsafe { GetForegroundWindow() });
+        } else if left == 0 || !unsafe { IsWindow(Some(h)) }.as_bool() {
+            tick(SOON, None);
+        } else {
+            self.soon = Some((h, left - 1));
+        }
+    }
     fn front(&mut self, h: HWND) {
         for c in &mut self.covers {
             let on = c.of == h;
@@ -734,12 +770,17 @@ impl Room {
 }
 /// Look at what is owed once a second, or no longer.
 fn again(on: bool) {
+    tick(OWED, on.then_some(1000));
+}
+const OWED: usize = 1;
+const SOON: usize = 2;
+/// Be told every so many milliseconds, or no more.
+fn tick(what: usize, every: Option<u32>) {
     let h = HWND(HOME.load(SeqCst) as _);
     unsafe {
-        if on {
-            SetTimer(Some(h), 1, 1000, None);
-        } else {
-            let _ = KillTimer(Some(h), 1);
+        match every {
+            Some(ms) => _ = SetTimer(Some(h), what, ms, None),
+            None => _ = KillTimer(Some(h), what),
         }
     }
 }
@@ -766,6 +807,7 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             MISSED.store(false, SeqCst);
             with(|r| r.catch_up());
         }
+        WM_TIMER if wp.0 == SOON => _ = with(|r| r.look_again()),
         // Somebody still has something of ours.
         WM_TIMER => {
             if with(|r| r.covers.is_empty() && !r.wish_stands()) == Some(true) {
@@ -880,6 +922,9 @@ unsafe extern "system" fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
 }
 /// What a button of Windows says to its window. Many programs listen to that, to stay beside the clock when they are closed for example.
 fn press(of: HWND, n: usize) {
+    if n == 2 && !closes(of) {
+        return;
+    }
     let what = match n {
         0 => SC_MINIMIZE,
         1 if unsafe { IsZoomed(of) }.as_bool() => SC_RESTORE,
@@ -943,7 +988,7 @@ pub fn trial(args: &[String]) {
     wear(wish.clone());
     while Instant::now() < until {
         std::thread::sleep(Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())));
-        if on("BEADS_AGAIN") || args.get(1).is_some_and(|a| a == "new") {
+        if on("BEADS_AGAIN") || !on("BEADS_ONCE") && args.get(1).is_some_and(|a| a == "new") {
             wear(wish.clone());
         }
     }

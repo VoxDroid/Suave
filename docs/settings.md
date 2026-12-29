@@ -115,8 +115,8 @@ turn it off, and when Suave ends, is removed or falls over.
 | Corners | `window-corners` | How round the corners of windows with a title bar are. Windows offers these three and no others | Windows, Small, Square | Windows |
 | Line in Suave's colour | `window-line` | A thin line around windows with a title bar, lit on the one in front | on, off | off |
 
-What keeps its buttons: programs that paint their own, as browsers, Windows Terminal, the settings of Windows and many new apps do, dialogs,
-and programs that run as administrator. Their corners and their line change all the same, except for those that run as administrator.
+What keeps its buttons: programs that paint their own, as browsers, Windows Terminal, the settings of Windows and many new apps do, dialogs
+of another window, windows that cannot be closed just now, and programs that run as administrator. Their corners and their line change all the same, except for those that run as administrator.
 
 Some of the programs that paint their own can be told to use the title bar of Windows instead, and get beads then: VS Code with
 `"window.titleBarStyle": "native"` in its settings, for example.
