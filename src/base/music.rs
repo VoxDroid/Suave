@@ -1070,4 +1070,24 @@ mod tests {
         // At the right side of the screen, below the pill: down, and leftwards into the screen.
         assert_eq!(turned(&s, &lie((10.0, 20.0), (0.0, 1.0), (-1.0, 0.0))), ((8.0, 20.0), 2, 3, vec![4, 1, 5, 2, 6, 3]));
     }
+    #[test]
+    fn loudness_of_any_number_of_pieces_from_any_number_of_bands() {
+        let l = [0.2, 0.8, 0.4, 0.6];
+        assert_eq!((level(&[], 0, 4), level(&l, 0, 0)), (0.0, 0.0));
+        // Fewer pieces than bands: the loudest of those each stands for. More: between two.
+        assert_eq!([level(&l, 0, 2), level(&l, 1, 2)], [0.8, 0.6]);
+        assert_eq!([level(&l, 0, 7), level(&l, 2, 7), level(&l, 6, 7)], [0.2, 0.8, 0.6]);
+        assert!((level(&l, 1, 7) - 0.5).abs() < 1e-6);
+        for n in 1..40 {
+            assert!((0..n).all(|k| (0.2..=0.8).contains(&level(&l, k, n))), "{n}");
+        }
+        assert_eq!((flowing(&[], 0.5), flowing(&[0.7], 0.5), together(&[], 0.0, 1.0), together(&l, 0.5, 0.5)), (0.0, 0.7, 0.0, 0.0));
+        for i in -10..30 {
+            assert!((0.0..=1.0).contains(&flowing(&l, i as f32 * 0.1)));
+        }
+    }
+    #[test]
+    fn a_strip_of_nothing_is_clear() {
+        assert_eq!(Strip::default().at(3.0, 3.0), [0.0; 4]);
+    }
 }
