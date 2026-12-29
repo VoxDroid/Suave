@@ -1,0 +1,160 @@
+//! Putting the windows of other programs somewhere, and back. Before the first move a window gets two properties: whose doing it is, and
+//! where it stood. They go with the window, and stay when we fall; so whoever cleans up can put all of them back.
+use super::window::{class, cloaked, every};
+use crate::os::dress;
+use crate::tile::Place;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const MARK: PCWSTR = w!("Suave.Place");
+const WAS: PCWSTR = w!("Suave.Place.Was");
+/// It was maximised.
+const LARGE: u32 = 1;
+
+/// Which process has moved it, and how it was.
+fn marked(h: HWND) -> (u32, u32) {
+    let v = unsafe { GetPropW(h, MARK) }.0 as usize as u64;
+    (v as u32, (v >> 32) as u32)
+}
+/// Four numbers of 16 bits each: a screen is not larger than that.
+fn pack(p: Place) -> u64 {
+    [p.x, p.y, p.w, p.h].iter().fold(0, |all, v| all << 16 | (*v).clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as u64)
+}
+fn unpack(v: u64) -> Place {
+    let n = |at: u32| (v >> at) as u16 as i16 as i32;
+    Place { x: n(48), y: n(32), w: n(16), h: n(0) }
+}
+
+fn place(r: RECT) -> Place {
+    Place { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
+}
+/// All of a window, with the wide edge by which it is sized and which nobody sees.
+fn outer(h: HWND) -> Place {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(h, &mut r) };
+    place(r)
+}
+/// What is seen of it.
+pub fn seen(h: HWND) -> Place {
+    let mut r = RECT::default();
+    match unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32) } {
+        Ok(()) => place(r),
+        Err(_) => outer(h),
+    }
+}
+/// Where it would be if it were neither maximised nor minimised.
+fn usual(h: HWND) -> Place {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        if GetWindowPlacement(h, &mut p).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return outer(h);
+        }
+    }
+    // Counted from the corner of the room that bars leave, and that may be another one when it goes back.
+    let n = place(p.rcNormalPosition);
+    Place { x: n.x + m.rcWork.left - m.rcMonitor.left, y: n.y + m.rcWork.top - m.rcMonitor.top, ..n }
+}
+
+/// Is it one that stands in the room with others: a window of a program, that can have any size, and that we may move?
+pub fn tiles(h: HWND) -> bool {
+    let style = dress::style(h);
+    let sized = WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0;
+    let owned = unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
+    dress::framed(h) && style & sized == sized && !owned && class(h) != "ApplicationManager_DesktopShellWindow" && reach(h)
+}
+/// Of a program with more rights than we have nothing can be moved.
+fn reach(h: HWND) -> bool {
+    const TRY: PCWSTR = w!("Suave.Reach");
+    marked(h).0 != 0 || unsafe { SetPropW(h, TRY, Some(HANDLE(1 as _))).map(|_| _ = RemovePropW(h, TRY)) }.is_ok()
+}
+/// Can it be seen on this desktop just now?
+pub fn there(h: HWND) -> bool {
+    unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !cloaked(h) }
+}
+/// The least that can be seen of it, as it says when somebody pulls its edge.
+pub fn least(h: HWND) -> (i32, i32) {
+    let (all, seen) = (outer(h), seen(h));
+    let edge = (all.w - seen.w, all.h - seen.h);
+    let mut m = MINMAXINFO { ptMinTrackSize: POINT { x: unsafe { GetSystemMetrics(SM_CXMINTRACK) }, y: unsafe { GetSystemMetrics(SM_CYMINTRACK) } }, ..Default::default() };
+    unsafe {
+        SendMessageTimeoutW(h, WM_GETMINMAXINFO, WPARAM(0), LPARAM(&mut m as *mut _ as isize), SMTO_ABORTIFHUNG, 80, None);
+    }
+    // One that says nonsense is not believed.
+    let sane = |v: i32, edge: i32| (v - if (0..60).contains(&edge) { edge } else { 0 }).clamp(120, 1400);
+    (sane(m.ptMinTrackSize.x, edge.0), sane(m.ptMinTrackSize.y, edge.1))
+}
+/// Put it there, so that this is what is seen of it. Its order among the others stays, and so does the keyboard.
+pub fn put(h: HWND, to: Place) -> bool {
+    unsafe {
+        if marked(h).0 == 0 {
+            let large = IsZoomed(h).as_bool();
+            let was = if large { usual(h) } else { outer(h) };
+            let mine = std::process::id() as u64 | ((large as u32 * LARGE) as u64) << 32;
+            if SetPropW(h, WAS, Some(HANDLE(pack(was) as usize as _))).is_err() || SetPropW(h, MARK, Some(HANDLE(mine as usize as _))).is_err() {
+                return false;
+            }
+        }
+        if IsZoomed(h).as_bool() {
+            // Without coming to the front.
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
+        let (all, seen) = (outer(h), seen(h));
+        let at = Place { x: to.x - (seen.x - all.x), y: to.y - (seen.y - all.y), w: to.w + all.w - seen.w, h: to.h + all.h - seen.h };
+        let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        SetWindowPos(h, None, at.x, at.y, at.w, at.h, how).is_ok()
+    }
+}
+/// Back to where it was before we came.
+pub fn back(h: HWND) {
+    let (who, how) = marked(h);
+    if who == 0 {
+        return;
+    }
+    unsafe {
+        let was = unpack(GetPropW(h, WAS).0 as usize as u64);
+        let _ = RemovePropW(h, WAS);
+        let _ = RemovePropW(h, MARK);
+        // One that is minimised or fills the screen by now goes back when it is neither; it only gets its usual place again.
+        if was.w > 0 && was.h > 0 && !IsIconic(h).as_bool() {
+            let _ = SetWindowPos(h, None, was.x, was.y, was.w, was.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        }
+        if how & LARGE != 0 {
+            let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
+        }
+    }
+}
+/// Put back whatever a Suave that is gone has moved, and with `ours` what this one has.
+pub fn sweep(ours: bool) {
+    let mine = |who: u32| who != 0 && if who == std::process::id() { ours } else { !dress::lives(who) };
+    // From the lowest up, so that the one in front stays there.
+    every().into_iter().rev().filter(|h| mine(marked(*h).0)).for_each(back);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_place_fits_into_a_property() {
+        for p in [Place { x: -1920, y: -8, w: 1936, h: 1056 }, Place { x: 0, y: 64, w: 1, h: 1 }, Place { x: 3840, y: 2160, w: 7680, h: 4320 }] {
+            assert_eq!(unpack(pack(p)), p);
+        }
+    }
+    /// On a window of our own that is never shown.
+    #[test]
+    fn it_goes_back_to_where_it_was() {
+        let h = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_OVERLAPPEDWINDOW, 120, 130, 640, 480, None, None, None, None) }.unwrap();
+        let first = outer(h);
+        assert!(put(h, Place { x: 300, y: 310, w: 500, h: 400 }) && put(h, Place { x: 20, y: 30, w: 900, h: 700 }));
+        assert_eq!(seen(h).w, 900);
+        assert_ne!(outer(h), first);
+        back(h);
+        assert_eq!((outer(h), marked(h)), (first, (0, 0)));
+        back(h);
+        assert_eq!(outer(h), first);
+        let _ = unsafe { DestroyWindow(h) };
+    }
+}

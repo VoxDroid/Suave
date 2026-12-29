@@ -23,6 +23,7 @@ mod shell;
 mod sys;
 mod theme;
 mod tile;
+mod tiles;
 #[cfg_attr(not(feature = "tour"), path = "notour.rs")]
 mod tour;
 mod view;
@@ -109,6 +110,8 @@ fn main() {
         Some("--update") => std::process::exit(os::update::command()),
         #[cfg(feature = "tour")]
         Some("--relay-look") => return relay::look(&args[1..]),
+        #[cfg(feature = "tour")]
+        Some("--tile") => return tiles::trial(&args[1..]),
         #[cfg(feature = "tour")]
         Some("--beads") => return beads::trial(&args[1..]),
         // Before anything that starts a shell: whatever this is given, nothing is started by it.

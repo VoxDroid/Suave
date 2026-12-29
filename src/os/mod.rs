@@ -19,6 +19,7 @@ pub mod net;
 pub mod paper;
 pub mod pick;
 pub mod picture;
+pub mod place;
 pub mod reg;
 pub mod session;
 pub mod snap;
