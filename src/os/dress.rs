@@ -28,22 +28,44 @@ pub fn marked(h: HWND) -> (u32, u32) {
     let v = unsafe { GetPropW(h, MARK) }.0 as usize as u64;
     (v as u32, (v >> 32) as u32 & 0xFF)
 }
-/// Before anything is changed. False where it may not be: that program runs with more rights than we have.
-fn mark(h: HWND, what: u32) -> bool {
-    let before = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
+/// What the mark says when `what` is changed as well. `said` is what Windows says of the window now, `dark` what programs are to be.
+fn marked_after(before: u32, what: u32, said: impl Fn(DWMWINDOWATTRIBUTE) -> u32, dark: impl FnOnce() -> bool) -> u32 {
     let mut all = before | what;
     for (of, how, at) in WAS {
         // Only the first time: afterwards it is ours that is there.
         if what & of != 0 && before & of == 0 {
-            all = all & !(15 << at) | (asked(h, how) & 15) << at;
+            all = all & !(15 << at) | (said(how) & 15) << at;
         }
     }
+    if all & NIGHT != 0 && before & NIGHT == 0 {
+        // One that goes along with Windows is to have what Windows is by then, and not what it was. Also one that did last time, and does
+        // not now.
+        all = (all & !ALONG) | (((all >> 16 & 15 != 0) == dark()) as u32 * ALONG);
+    }
+    all
+}
+/// What to tell Windows when one of the things with a saved value is given back.
+fn given_back(mark: u32, how: DWMWINDOWATTRIBUTE, at: u32, dark: impl FnOnce() -> bool) -> u32 {
+    if how == DWMWA_USE_IMMERSIVE_DARK_MODE && mark & ALONG != 0 {
+        dark() as u32
+    } else {
+        mark >> at & 15
+    }
+}
+/// What stays on the mark when these have been given back; 0 takes it off.
+fn left_after(mark: u32, what: u32) -> u32 {
+    if mark & 0xFF & !what == 0 {
+        0
+    } else {
+        mark & !what
+    }
+}
+/// Before anything is changed. False where it may not be: that program runs with more rights than we have.
+fn mark(h: HWND, what: u32) -> bool {
+    let before = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
+    let all = marked_after(before, what, |how| asked(h, how), || super::wishes().dark);
     if all == before && marked(h).0 == std::process::id() {
         return true;
-    }
-    if all & NIGHT != 0 && before & NIGHT == 0 {
-        // One that goes along with Windows is to have what Windows is by then, and not what it was.
-        all |= ((all >> 16 & 15 != 0) == super::wishes().dark) as u32 * ALONG;
     }
     let v = std::process::id() as u64 | (all as u64) << 32;
     unsafe { SetPropW(h, MARK, Some(HANDLE(v as usize as _))) }.is_ok()
@@ -61,6 +83,10 @@ pub fn lives(process: u32) -> bool {
         let _ = CloseHandle(p);
         there
     }
+}
+/// Is a mark of `who` for us to take back? Our own with `ours`; else only one whose maker is gone. `lives` is asked of others alone.
+pub fn mine(who: u32, me: u32, lives: impl FnOnce(u32) -> bool, ours: bool) -> bool {
+    who != 0 && if who == me { ours } else { !lives(who) }
 }
 /// Does another Suave that is still there look after this window?
 pub fn taken(h: HWND) -> bool {
@@ -166,10 +192,9 @@ pub fn back(h: HWND, what: u32) -> bool {
     }
     let v = (unsafe { GetPropW(h, MARK) }.0 as usize as u64 >> 32) as u32;
     for (_, how, at) in WAS.into_iter().filter(|w| what & w.0 != 0) {
-        let was = if how == DWMWA_USE_IMMERSIVE_DARK_MODE && v & ALONG != 0 { super::wishes().dark as u32 } else { v >> at & 15 };
-        tell(h, how, was);
+        tell(h, how, given_back(v, how, at, || super::wishes().dark));
     }
-    let left = if all & !what == 0 { 0 } else { v & !what };
+    let left = left_after(v, what);
     unsafe {
         if left == 0 {
             let _ = RemovePropW(h, MARK);
@@ -184,8 +209,7 @@ pub fn back(h: HWND, what: u32) -> bool {
 pub fn sweep(ours: bool, patience: Duration) -> bool {
     let begun = Instant::now();
     loop {
-        let mine = |who: u32| who != 0 && if who == std::process::id() { ours } else { !lives(who) };
-        let left = every().into_iter().filter(|h| mine(marked(*h).0)).filter(|h| !back(*h, u32::MAX)).count();
+        let left = every().into_iter().filter(|h| mine(marked(*h).0, std::process::id(), lives, ours)).filter(|h| !back(*h, u32::MAX)).count();
         if left == 0 || begun.elapsed() >= patience {
             return left == 0;
         }
@@ -206,6 +230,32 @@ pub fn framed(h: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whose_mark_is_taken_back() {
+        // who, is it alive, ours as well
+        let table = [(0, false, true, false), (7, true, false, false), (7, true, true, true), (8, true, true, false), (8, false, false, true), (8, false, true, true)];
+        for (who, alive, ours, want) in table {
+            assert_eq!(mine(who, 7, |_| alive, ours), want, "{who} {alive} {ours}");
+        }
+    }
+    #[test]
+    fn what_was_there_comes_back_after_part_has_been_given_back() {
+        let of = |mark: u32, how: DWMWINDOWATTRIBUTE, dark: bool| given_back(mark, how, WAS.iter().find(|w| w.1 == how).unwrap().2, || dark);
+        // A window with glass of its own kind, and dark while programs are: it goes along with Windows.
+        let said = |dark: u32| move |how| if how == DWMWA_USE_IMMERSIVE_DARK_MODE { dark } else { 2 };
+        let first = marked_after(BUTTONS, NIGHT | GLASS | COLOURS, said(1), || true);
+        assert_eq!(of(first, DWMWA_SYSTEMBACKDROP_TYPE, true), 2);
+        assert_eq!((of(first, DWMWA_USE_IMMERSIVE_DARK_MODE, true), of(first, DWMWA_USE_IMMERSIVE_DARK_MODE, false)), (1, 0));
+        // What is given back a second time is not asked anew.
+        assert_eq!(marked_after(first, GLASS, said(1), || false), first);
+        let left = left_after(first, NIGHT | GLASS | COLOURS);
+        assert_eq!(left & 0xFF, BUTTONS);
+        // Meanwhile it has chosen a light bar of its own while programs are dark: that is what comes back then.
+        let second = marked_after(left, NIGHT, said(0), || true);
+        assert_eq!((of(second, DWMWA_USE_IMMERSIVE_DARK_MODE, true), of(second, DWMWA_USE_IMMERSIVE_DARK_MODE, false)), (0, 0));
+        assert_eq!(left_after(second, u32::MAX), 0);
+        assert_eq!(left_after(second, NIGHT | BUTTONS), 0);
+    }
     /// On a window of our own, that is never shown.
     #[test]
     fn what_was_taken_comes_back() {

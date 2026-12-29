@@ -53,8 +53,9 @@ By hand, without Suave:
    you did not have it on before. Suave turns it on to get the room.
 4. In *System*, *Notifications*, turn off *Do not disturb* if it is on and you did not choose it. That is how Suave keeps the
    banners of Windows away.
-5. Delete the task `Suave` in the Task Scheduler (or the value `Suave` under the `Run` key of the registry), or it starts again
-   at the next sign-in. The program is in `%LOCALAPPDATA%\Programs\Suave`; you may delete that folder.
+5. Delete your task `Suave` in the Task Scheduler (or the value `Suave` under the `Run` key of the registry), or it starts again
+   at the next sign-in. On a computer with several users a task of that name may be another one's: leave that. The program is in
+   `%LOCALAPPDATA%\Programs\Suave`; you may delete that folder.
 
 After a power cut or a crash of the whole computer, the taskbar may still be set to hide by itself. Step 3 turns that off.
 

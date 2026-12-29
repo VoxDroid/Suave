@@ -561,25 +561,32 @@ pub fn happenings(cal: &Calendar, number: usize, from: Date, to: Date, clocks: &
             }
             _ => starts.push(i.start.wall()),
         }
-        if i.replaces.is_none() {
-            for a in &i.also {
-                let wall = local.there(*a, i.start.zone);
-                let wall = if a.min.is_none() && !whole { wall + i64::from(i.start.min.unwrap_or(0)) } else { wall };
-                if !starts.contains(&wall) {
-                    starts.push(wall);
-                }
-            }
-        }
         if (i.rule.is_some() || !i.also.is_empty()) && i.replaces.is_none() {
             let others = replaced.get(i.uid.as_str()).map(Vec::as_slice).unwrap_or_default();
+            // Times added and left out are work as well, and are counted before it is done.
+            steps -= (i.also.len() + i.except.len() + others.len()) as i64;
+            if steps < 0 {
+                break;
+            }
+            for a in &i.also {
+                let wall = local.there(*a, i.start.zone);
+                starts.push(if a.min.is_none() && !whole { wall + i64::from(i.start.min.unwrap_or(0)) } else { wall });
+            }
+            // In order, so that each is looked up and not searched for: there can be a thousand of each.
+            starts.sort_unstable();
+            starts.dedup();
+            let (mut days_gone, mut gone_at) = (vec![], vec![]);
             for gone in i.except.iter().chain(others) {
                 let wall = local.there(*gone, i.start.zone);
                 if gone.min.is_none() {
-                    starts.retain(|s| s.div_euclid(DAY) != wall.div_euclid(DAY));
+                    days_gone.push(wall.div_euclid(DAY));
                 } else {
-                    starts.retain(|s| *s != wall);
+                    gone_at.push(wall);
                 }
             }
+            days_gone.sort_unstable();
+            gone_at.sort_unstable();
+            starts.retain(|s| days_gone.binary_search(&s.div_euclid(DAY)).is_err() && gone_at.binary_search(s).is_err());
         }
         for wall in starts {
             if out.len() - before >= MOST_OUT {
@@ -669,6 +676,21 @@ pub mod tests {
         Some((a.0 * 60 + a.1, b.0 * 60 + b.1))
     }
 
+    #[test]
+    fn times_added_and_left_out_are_merged_and_counted() {
+        let event = |lines: &str| format!("BEGIN:VEVENT\n{lines}END:VEVENT\n");
+        let cal = |events: String| format!("BEGIN:VCALENDAR\n{events}END:VCALENDAR\n");
+        // Added out of order, twice, and where the rule has one already; left out by the day and by the minute.
+        let one = event("UID:a\nSUMMARY:a\nDTSTART:20270104T100000\nRRULE:FREQ=DAILY;COUNT=3\nRDATE:20270110T100000,20270108T100000,20270108T100000,20270105T100000,20270109T100000\nEXDATE:20270106T100000\nEXDATE;VALUE=DATE:20270109\n");
+        let days: Vec<u8> = of(&cal(one), d(2027, 1, 1), d(2027, 1, 31)).iter().map(|h| h.2).collect();
+        assert_eq!(days, [4, 5, 8, 10]);
+        // Many that each leave out a great many: nothing comes of them, and yet the work ends before the last event.
+        let moved: String = (0..2500).map(|n| event(&format!("UID:u\nSUMMARY:moved\nDTSTART:20200101T100000\nRECURRENCE-ID:2020010{}T100000\n", 1 + n % 9))).collect();
+        let many: String = (0..1000).map(|_| event("UID:u\nSUMMARY:x\nDTSTART:20200101T100000\nRDATE:20200102T100000\n")).collect();
+        let last = event("UID:z\nSUMMARY:last\nDTSTART:20270104T100000\n");
+        assert_eq!(of(&cal(format!("{moved}{last}")), d(2027, 1, 1), d(2027, 1, 31)).len(), 1);
+        assert_eq!(of(&cal(format!("{moved}{many}{last}")), d(2027, 1, 1), d(2027, 1, 31)), []);
+    }
     #[test]
     fn what_google_sends() {
         let cal = parse(GOOGLE.as_bytes()).unwrap();

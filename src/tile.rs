@@ -484,6 +484,27 @@ mod tests {
         whole(&s, ROOM, &small);
     }
     #[test]
+    fn only_one_that_is_clearly_wide_is_halved_side_by_side() {
+        for (w, beside) in [(1100, false), (1200, true)] {
+            let room = Room { at: Place { x: 0, y: 0, w, h: 1000 }, gap: 10 };
+            let mut s = Spiral::default();
+            assert!(s.open(1, None, room, &small) && s.open(2, Some(1), room, &small));
+            let second = s.lay(room, &small).0[1].1;
+            assert_eq!((second.x > 0, second.y > 0), (beside, !beside), "{w}");
+        }
+    }
+    #[test]
+    fn however_far_a_gap_is_pulled_each_part_keeps_a_tenth() {
+        let tiny = |_: Id| (1, 1);
+        let mut s = filled(2);
+        for (to, first, second) in [(-5000, 189, 1701), (9000, 1701, 189)] {
+            let seam = s.lay(ROOM, &tiny).1[0].clone();
+            s.pull(&seam, to);
+            let all = s.lay(ROOM, &tiny).0;
+            assert_eq!((all[0].1.w, all[1].1.w), (first, second));
+        }
+    }
+    #[test]
     fn a_gap_follows_the_hand_and_the_keys() {
         let mut s = filled(3);
         let seam = s.lay(ROOM, &small).1[0].clone();
@@ -540,6 +561,10 @@ mod tests {
             whole(&s, ROOM, &least);
             if there.len() > 1 {
                 assert!(s.fits(ROOM, &least));
+                // Drawn smaller than it can be, it would lie over its neighbour.
+                for (id, p) in s.lay(ROOM, &least).0 {
+                    assert!(p.w >= least(id).0 && p.h >= least(id).1, "{id} {p:?}");
+                }
             }
         }
     }

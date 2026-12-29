@@ -1,7 +1,7 @@
 //! The sheet of shortcuts: how large it is, which half is up, what was typed and how far it is scrolled. What is on it is in
 //! `base/shortcuts`, how it looks in `view/sheet`.
 use crate::base::field::{Field, To};
-use crate::base::shortcuts::{columns, found, words, Found, TILING};
+use crate::base::shortcuts::{columns, found, without_taken, words, Found, TILING};
 use crate::base::side::Side;
 use crate::motion::Spring;
 use crate::os::clip;
@@ -59,6 +59,10 @@ impl Shell {
         let mut found = found(words, part);
         // Of these keys nothing is taken while no window tiles.
         found.retain(|f| f.name != TILING || self.prefs.tile);
+        // And while they do, some of Windows' own are not Windows' any more.
+        if self.whole.on && self.prefs.tile {
+            without_taken(&mut found);
+        }
         let tall: Vec<f32> = found.iter().map(|f| NAME + LINE * f.lines.len() as f32).collect();
         let (at, deep) = columns(&tall, self.sheet_columns(), AFTER);
         (found.into_iter().zip(at).collect(), deep)

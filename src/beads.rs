@@ -176,14 +176,18 @@ fn kind(h: HWND, w: &Wish) -> Option<Kind> {
     if !dress::framed(h) {
         return None;
     }
+    kind_of(w, owned(h), &class(h), || by_windows(h))
+}
+/// What one with a title bar is to us. `by_windows` is only asked where it matters.
+fn kind_of(w: &Wish, owned: bool, class: &str, by_windows: impl FnOnce() -> bool) -> Option<Kind> {
     let bare = (w.corners.is_some() || w.line || w.titles != Titles::Windows).then_some(Kind::Bare);
     // A dialog belongs to a window, and is left as it is.
-    if owned(h) {
+    if owned {
         return bare;
     }
-    let what = match class(h).as_str() {
+    let what = match class {
         "CabinetWClass" => w.beads.then_some(Kind::Explorer),
-        _ if by_windows(h) => w.beads.then_some(Kind::Windows),
+        _ if by_windows() => w.beads.then_some(Kind::Windows),
         _ => None,
     };
     what.or(bare)
@@ -385,12 +389,7 @@ impl Cover {
             if (w, h) != self.size || k != self.scale {
                 (self.size, self.scale, self.fresh) = ((w, h), k, true);
             }
-            // From the right, and without a gap where one is missing.
-            let mut from = EDGE;
-            for i in [2, 1, 0] {
-                self.at[i] = ((w + right) as f32 / k - from, middle - top as f32 / k);
-                from += STEP * self.b.has[i] as u8 as f32;
-            }
+            self.at = stand((w + right) as f32 / k, middle - top as f32 / k, self.b.has);
             if !self.shown || (self.b.full.goal > 0.5) != full {
                 // Windows lets the window grow for a moment; the beads come when it is where it goes.
                 self.b.seen.set(0.0);
@@ -417,12 +416,10 @@ impl Cover {
     /// The place of ours in which a bead can be pressed, in points. In a corner of the screen it reaches into it.
     fn touch(&self) -> (f32, f32, f32, f32) {
         let (w, h) = (self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale);
-        let first = self.b.has.iter().position(|h| *h).unwrap_or(2);
-        ((self.at[first].0 - STEP / 2.0).max(0.0), 0.0, w, h)
+        touch_of((w, h), &self.at, self.b.has)
     }
     fn under(&self, x: f32, y: f32) -> Option<usize> {
-        let (l, t, r, b) = self.touch();
-        ((l..r).contains(&x) && (t..b).contains(&y)).then(|| (0..2).find(|i| self.b.has[*i] && x < self.at[*i].0 + STEP / 2.0).unwrap_or(2))
+        under(self.touch(), &self.at, self.b.has, x, y)
     }
     /// The pointer is here, or gone.
     fn aim(&mut self, at: Option<(f32, f32)>) -> Option<usize> {
@@ -465,6 +462,33 @@ impl Cover {
         let more = self.b.moving();
         self.last = more.then_some(now);
         more
+    }
+}
+/// Where the beads stand, `edge` being the right side that they are counted from: from the right, without a gap where one is missing.
+fn stand(edge: f32, y: f32, has: [bool; 3]) -> [(f32, f32); 3] {
+    let (mut at, mut from) = ([(0.0, 0.0); 3], EDGE);
+    for i in [2, 1, 0] {
+        at[i] = (edge - from, y);
+        from += STEP * has[i] as u8 as f32;
+    }
+    at
+}
+/// The part of a window of beads of this size in which one can be pressed: from the first bead that is there.
+fn touch_of(size: (f32, f32), at: &[(f32, f32); 3], has: [bool; 3]) -> (f32, f32, f32, f32) {
+    let first = has.iter().position(|h| *h).unwrap_or(2);
+    ((at[first].0 - STEP / 2.0).max(0.0), 0.0, size.0, size.1)
+}
+/// Which bead a point means: 0 minimise, 1 maximise, 2 close.
+fn under((l, t, r, b): (f32, f32, f32, f32), at: &[(f32, f32); 3], has: [bool; 3], x: f32, y: f32) -> Option<usize> {
+    ((l..r).contains(&x) && (t..b).contains(&y)).then(|| (0..2).find(|i| has[*i] && x < at[*i].0 + STEP / 2.0).unwrap_or(2))
+}
+/// What bead `n` tells its window.
+fn command(n: usize, zoomed: bool) -> u32 {
+    match n {
+        0 => SC_MINIMIZE,
+        1 if zoomed => SC_RESTORE,
+        1 => SC_MAXIMIZE,
+        _ => SC_CLOSE,
     }
 }
 fn small() -> Result<HWND> {
@@ -983,13 +1007,10 @@ fn press(of: HWND, n: usize) {
     if n == 2 && !closes(of) {
         return;
     }
-    let what = match n {
-        0 if crate::desk::fly::send(of.0 as isize) => return,
-        0 => SC_MINIMIZE,
-        1 if unsafe { IsZoomed(of) }.as_bool() => SC_RESTORE,
-        1 => SC_MAXIMIZE,
-        _ => SC_CLOSE,
-    };
+    if n == 0 && crate::desk::fly::send(of.0 as isize) {
+        return;
+    }
+    let what = command(n, unsafe { IsZoomed(of) }.as_bool());
     let _ = unsafe { PostMessageW(Some(of), WM_SYSCOMMAND, WPARAM(what as usize), LPARAM(0)) };
 }
 /// The programs that have a window with a frame that is minimised.
@@ -1053,4 +1074,58 @@ pub fn trial(args: &[String]) {
         }
     }
     off();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_click_means_the_bead_under_it() {
+        for bits in 0..4 {
+            let has = [bits & 1 != 0, bits & 2 != 0, true];
+            let at = stand(100.0, 16.0, has);
+            let touch = touch_of((100.0, 32.0), &at, has);
+            // Those that are there stand side by side from the right.
+            let there: Vec<usize> = (0..3).filter(|i| has[*i]).collect();
+            for (k, i) in there.iter().rev().enumerate() {
+                assert_eq!(at[*i].0, 100.0 - EDGE - k as f32 * STEP, "{has:?}");
+                for x in [at[*i].0 - STEP / 2.0, at[*i].0, at[*i].0 + STEP / 2.0 - 0.1] {
+                    assert_eq!(under(touch, &at, has, x, 16.0), Some(*i), "{has:?} {x}");
+                }
+            }
+            // Beside them there is nothing, and beyond the last one it is still close.
+            let left = at[there[0]].0 - STEP / 2.0;
+            assert_eq!(under(touch, &at, has, left - 0.1, 16.0), None, "{has:?}");
+            assert_eq!(under(touch, &at, has, 99.9, 0.0), Some(2));
+            assert_eq!((under(touch, &at, has, 100.0, 16.0), under(touch, &at, has, 99.0, 32.0)), (None, None));
+        }
+    }
+    #[test]
+    fn a_bead_says_what_its_button_would() {
+        let table = [(0, false, SC_MINIMIZE), (0, true, SC_MINIMIZE), (1, false, SC_MAXIMIZE), (1, true, SC_RESTORE), (2, false, SC_CLOSE), (2, true, SC_CLOSE)];
+        for (n, zoomed, want) in table {
+            assert_eq!(command(n, zoomed), want, "{n} {zoomed}");
+        }
+    }
+    #[test]
+    fn which_windows_get_beads() {
+        let skin = skin(true, 42.0, 1.0);
+        let wish = |beads, line| Wish { beads, corners: None, line, titles: Titles::Windows, glass: false, skin, other: skin, dark: true, still: false };
+        // beads wanted, a line wanted, owned, class, buttons from Windows
+        let table = [
+            (true, false, false, "CabinetWClass", false, Some(Kind::Explorer)),
+            (true, false, false, "Notepad", true, Some(Kind::Windows)),
+            (true, false, false, "Chrome", false, None),
+            (true, true, false, "Chrome", false, Some(Kind::Bare)),
+            (true, false, true, "Notepad", true, None),
+            (true, true, true, "#32770", true, Some(Kind::Bare)),
+            (true, true, true, "CabinetWClass", true, Some(Kind::Bare)),
+            (false, true, false, "Notepad", true, Some(Kind::Bare)),
+            (false, true, false, "CabinetWClass", true, Some(Kind::Bare)),
+            (false, false, false, "Notepad", true, None),
+        ];
+        for (beads, line, owned, class, by_windows, want) in table {
+            assert_eq!(kind_of(&wish(beads, line), owned, class, || by_windows), want, "{beads} {line} {owned} {class} {by_windows}");
+        }
+    }
 }

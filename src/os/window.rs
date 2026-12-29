@@ -632,26 +632,16 @@ pub fn fullscreen(id: isize) -> Option<isize> {
         return None;
     }
     unsafe {
-        // The desktop, the overview of all windows and the like come from Explorer; only its folders are windows like others.
         let (_, shell) = whose(GetShellWindow());
-        if pid == GetCurrentProcessId() || (pid == shell && class(h) != "CabinetWClass") {
+        if pid == GetCurrentProcessId() || of_desktop(pid, shell, || class(h)) {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        // Clicks go through it: something that a program lays over the screen, such as the frame rate of a game.
-        if ex.contains(WS_EX_TRANSPARENT) {
-            return None;
-        }
         let screen = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mut r = RECT::default();
         if !GetMonitorInfoW(screen, &mut i).as_bool() || GetWindowRect(h, &mut r).is_err() {
-            return None;
-        }
-        // Where nothing keeps room for itself, one that is maximised covers everything too, but keeps its frame.
-        let framed = style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME);
-        if framed && IsZoomed(h).as_bool() && i.rcWork == i.rcMonitor {
             return None;
         }
         if style.contains(WS_CAPTION) {
@@ -662,8 +652,20 @@ pub fn fullscreen(id: isize) -> Option<isize> {
             }
             r = RECT { left: at.x, top: at.y, right: at.x + r.right, bottom: at.y + r.bottom };
         }
-        contains(&r, &i.rcMonitor).then_some(screen.0 as isize)
+        is_film(style, ex, IsZoomed(h).as_bool(), &i.rcWork, &i.rcMonitor, &r).then_some(screen.0 as isize)
     }
+}
+/// Does this cover its screen as a film does? `seen`: the part below its title of one that has a title, else all of the window.
+fn is_film(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, zoomed: bool, work: &RECT, monitor: &RECT, seen: &RECT) -> bool {
+    // Clicks go through it: something that a program lays over the screen, such as the frame rate of a game.
+    let over = ex.contains(WS_EX_TRANSPARENT);
+    // Where nothing keeps room for itself, one that is maximised covers everything too, but keeps its frame.
+    let framed = style.contains(WS_CAPTION) || style.contains(WS_THICKFRAME);
+    !over && !(framed && zoomed && work == monitor) && contains(seen, monitor)
+}
+/// The desktop, the overview of all windows and the like come from Explorer; only its folders are windows like others.
+fn of_desktop(pid: u32, shell: u32, class: impl FnOnce() -> String) -> bool {
+    pid == shell && class() != "CabinetWClass"
 }
 /// Is any part of it within this box (left, top, right, bottom in pixels) of this screen? With the invisible border of Windows
 /// 10 and 11 taken off. The box is counted like the places of windows, across all screens.
@@ -759,6 +761,32 @@ mod tests {
             assert!(exists(id(h)));
             assert!(DestroyWindow(h).is_ok());
         }
+    }
+    #[test]
+    fn what_covers_a_screen_as_a_film_does() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let screen = r(1920, 0, 3840, 1080);
+        let (barred, bare) = (r(1920, 40, 3840, 1080), screen);
+        let game = WS_POPUP | WS_VISIBLE;
+        let browser = WS_CAPTION | WS_THICKFRAME;
+        let sized = WS_POPUP | WS_THICKFRAME;
+        let plain = WINDOW_EX_STYLE(0);
+        let (over, wider) = (r(1920, 0, 3840, 1080), r(1912, -8, 3848, 1088));
+        let table = [
+            ("a game without a border", game, plain, false, barred, over, true),
+            ("also while it says it is maximised", game, plain, true, bare, over, true),
+            ("a browser after F11, without its title", WS_VISIBLE, plain, false, barred, over, true),
+            ("maximised below a bar, its part below the title", browser, plain, true, barred, r(1920, 63, 3840, 1080), false),
+            ("maximised with no room kept, over the edges", browser, plain, true, bare, wider, false),
+            ("maximised without a title but with a frame", sized, plain, true, bare, over, false),
+            ("with a title, whose own part covers all", browser, plain, false, barred, over, true),
+            ("laid over the screen, clicks go through", game, WS_EX_TRANSPARENT | WS_EX_LAYERED, false, barred, over, false),
+            ("short of one side", game, plain, false, barred, r(1920, 0, 3839, 1080), false),
+        ];
+        for (what, style, ex, zoomed, work, seen, want) in table {
+            assert_eq!(is_film(style, ex, zoomed, &work, &screen, &seen), want, "{what}");
+        }
+        assert!(of_desktop(4, 4, || "Progman".into()) && !of_desktop(4, 4, || "CabinetWClass".into()) && !of_desktop(5, 4, || panic!("not asked")));
     }
     #[test]
     fn the_desktop_is_not_a_film() {
