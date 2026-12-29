@@ -4,10 +4,13 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.5.0
 
+- **A bar and a dock on every screen**, each with its own panels. Keys open things on the screen you are at. To have them on the main
+  screen only: Settings > Bar > Screens
 - **Windows tile**: they share the screen without gaps you did not ask for, evenly, and uneven only where an app cannot be that small. On
   every screen and every desktop, with <kbd>Win</kbd>+<kbd>T</kbd> (Settings > App windows)
 - **Keys for the tiles**: <kbd>Win</kbd> and an arrow goes to the next window, with <kbd>Shift</kbd> it moves there, also to the next
   screen, and with <kbd>Alt</kbd> it grows
+- **Windows of every screen glide** from desktop to desktop, not only those of the main one
 - **Windows fly into the dock** when you put them away with a click there or on their bead
 - **Everything fits on small screens**: what is in the bar makes way in good time, so islands no longer touch, and panels no longer
   reach over the edge

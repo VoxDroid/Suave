@@ -12,8 +12,8 @@
 Two things need Windows 11 24H2 or later: gliding between desktops and [all desktops at once](guide.md#all-desktops-at-once). On
 an older Windows 11, Windows does both its own way.
 
-Suave has been tested with one screen. With several, it stands on the main screen only, and while it is installed the taskbar of
-Windows is hidden on all of them.
+With several screens each gets its own bar and dock, also one that is plugged in later. A second screen takes about 25 MB more memory, of
+which 3 to 6 MB are in use while nothing moves.
 
 ## The install line
 

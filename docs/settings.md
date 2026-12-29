@@ -47,6 +47,7 @@ as made. *Glass* is frosted liquid glass with round corners. *Ink* is dark, mute
 |---|---|---|---|---|
 | Its shape | `bar-shape` | On the *Look* page. The bar as part of the frame, a strip, a piece that floats, or three of them | Frame, Straight, Floating, Islands | Frame |
 | Side | `bar-side` | Where the bar stands | Top, Bottom, Left, Right | Top |
+| Screens | `screens` | Which screens have a bar and a dock. Shown while there is more than one screen | All of them, The main one (`every`, `main`) | All of them |
 | Height | `bar-height` | How high the bar is, or how wide at a side | 36 to 56 | 44 |
 | Mark | `mark` | The mark at the left, which opens the search | on, off | on |
 | Desktops | `desktops` | The dots | on, off | on |

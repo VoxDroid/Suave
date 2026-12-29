@@ -29,8 +29,9 @@ A second, small copy starts it again. After three falls within two minutes it gi
 One line in PowerShell: see [remove](install.md#remove).
 
 **Does it work with several screens?**
-Not yet. It has been tested with one. With several, Suave stands on the main one, and while it is installed the taskbar of Windows
-is hidden on all of them.
+Yes. Each has its own bar, dock and panels, and its windows tile by themselves. What opens with a key opens on the screen you are at.
+Notifications, all desktops (<kbd>Win</kbd>+<kbd>Tab</kbd>) and the brightness slider stay with the main screen. If you want the bar on
+the main screen only, choose that in *Settings*, *Bar*, *Screens*.
 
 **Windows 10?**
 No. It needs Windows 11; some things need 24H2 or later.
