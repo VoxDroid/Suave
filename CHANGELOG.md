@@ -8,11 +8,11 @@ Each version has its own section. It becomes the text of its release, and Suave 
   the network and the programs that take the most, each with the last minute as a line. It is measured only while you look
 - **Power**: a click on the battery opens a page with how full it is, how long that lasts, how many watts go in or out, how worn each battery
   is, the batteries of Bluetooth devices, and the power modes of Windows, on mains power and on battery
+- **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
 - **Quick settings say what each button is**, and have new ones: do not disturb, resources, power, and the way to the night light of Windows
 - **An event early in the morning stays there**: "01:00-02:00" was read as 13:00-14:00, also when such an event was only edited
 - **A whole-day event whose title begins with a time**, as "10:00 call mum", no longer becomes an event at that time after a restart
 - **The root of a drive opens from the menu of a pinned app** (`D:\` reached the app as `D:"`)
-- **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
 
 ## 0.5.1
 
