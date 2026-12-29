@@ -310,4 +310,55 @@ mod tests {
         assert_eq!(all(&r, d(2027, 1, 1), d(2027, 1, 1), d(9999, 12, 31)).len(), MOST_DAYS);
         assert!(all(&r, d(2027, 1, 1), d(2027, 2, 1), d(2027, 1, 1)).is_empty());
     }
+    /// Any rule that can be written down, from a seed.
+    fn any(next: &mut impl FnMut(u64) -> u64) -> (Rule, Date) {
+        let mut r = Rule::new([Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly][next(4) as usize]);
+        r.interval = [0, 1, 1, 2, 3, 7, 400, u32::MAX][next(8) as usize];
+        r.count = (next(4) == 0).then(|| next(30) as u32);
+        let start = d(2026, 1, 1).plus(next(900) as i64);
+        r.until = (next(4) == 0).then(|| start.plus(next(900) as i64));
+        r.byday = (0..next(3)).map(|_| ([0i8, 1, 2, -1, -5, 53][next(6) as usize], next(7) as u8)).collect();
+        r.bymonthday = (0..next(3).saturating_sub(1)).map(|_| [1i8, 15, 29, 31, -1, -31][next(6) as usize]).collect();
+        r.bymonth = (0..next(3).saturating_sub(1)).map(|_| 1 + next(12) as u8).collect();
+        r.bysetpos = (0..next(3).saturating_sub(1)).map(|_| [1i16, 2, -1, -30][next(4) as usize]).collect();
+        r.wkst = next(7) as u8;
+        r.clamp = next(2) == 0;
+        (r, start)
+    }
+    #[test]
+    fn days_come_in_order_and_a_window_shows_the_same_days_as_the_whole() {
+        let mut seed = 0x9E37_79B9u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for round in 0..1500 {
+            let (rule, start) = any(&mut next);
+            let all = days(&rule, start, start, start.plus(990));
+            assert!(all.windows(2).all(|w| w[0] < w[1]), "{round} {rule:?} {start:?}");
+            assert!(all.iter().all(|x| *x >= start && rule.until.is_none_or(|u| *x <= u)), "{round} {rule:?} {start:?}");
+            assert!(rule.count.is_none_or(|c| all.len() <= c.max(1) as usize), "{round} {rule:?}");
+            // The beginning is always the first of them, unless the rule ends before it.
+            assert_eq!(all.first(), Some(&start).filter(|_| rule.until.is_none_or(|u| start <= u)), "{round} {rule:?}");
+            // What was skipped to get to a later window is not missed.
+            let from = start.plus(next(750) as i64);
+            let to = from.plus(next(200) as i64);
+            let within: Vec<Date> = all.iter().copied().filter(|x| (from..=to).contains(x)).collect();
+            assert_eq!(days(&rule, start, from, to), within, "{round} {rule:?} {start:?} {from:?} {to:?}");
+        }
+    }
+    #[test]
+    fn nothing_past_the_end_of_the_calendar() {
+        let end = d(9999, 12, 31);
+        for freq in [Freq::Daily, Freq::Weekly, Freq::Monthly, Freq::Yearly] {
+            let mut r = Rule::new(freq);
+            assert!(days(&r, d(9999, 12, 1), d(9999, 12, 1), end).iter().all(|x| *x <= end), "{freq:?}");
+            r.interval = u32::MAX;
+            assert_eq!(days(&r, d(9999, 12, 1), d(9999, 12, 1), end), [d(9999, 12, 1)], "{freq:?}");
+            assert_eq!(days(&r, end, d(1, 1, 1), end), [end], "{freq:?}");
+        }
+        assert_eq!(days(&Rule::new(Freq::Daily), end, end, d(2000, 1, 1)), []);
+    }
 }
