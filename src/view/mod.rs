@@ -14,6 +14,7 @@ mod month;
 mod music;
 mod overview;
 mod planner;
+mod power;
 mod quick;
 mod settings;
 mod shapes;
@@ -128,6 +129,11 @@ mod i {
         LOW_BATTERY 0xE851
         BATTERY 0xE83F
         PERCENT 0xE94C
+        NIGHT 0xF08C
+        SPEED 0xEC4A
+        BALANCED 0xEC49
+        LEAF 0xE8BE
+        PLUG 0xE945
     }
 }
 impl Shell {

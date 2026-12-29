@@ -4,7 +4,7 @@ use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, asked, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
+use crate::os::{apps, asked, files, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -23,6 +23,9 @@ pub enum Msg {
     Light(Option<f32>),
     /// What keeps the computer busy, while somebody looks at it.
     Vitals(Arc<vitals::Vitals>),
+    /// The batteries and the power modes, while somebody looks.
+    Power(Arc<power::Power>),
+    Night(Option<night::Night>),
     /// The wallpaper: its file, and the colour that stands for it.
     Paper(String, Option<Colour>),
     /// One of the wallpapers to choose from.
@@ -137,6 +140,8 @@ impl Msg {
             Msg::Net(n) => Msg::Net(n.clone()),
             Msg::Light(l) => Msg::Light(*l),
             Msg::Vitals(v) => Msg::Vitals(v.clone()),
+            Msg::Power(p) => Msg::Power(p.clone()),
+            Msg::Night(n) => Msg::Night(*n),
             Msg::Paper(f, c) => Msg::Paper(f.clone(), *c),
             Msg::Bands(b) => Msg::Bands(*b),
             Msg::Desks(d) => Msg::Desks(d.clone()),
@@ -461,13 +466,14 @@ const PAUSE: Duration = Duration::from_millis(60);
 pub const LEADS: u32 = 0;
 
 /// Which heads want something that costs while it goes on, a bit each: the sound that is heard, how loud each program is, the networks, what keeps the
-/// computer busy.
+/// computer busy, the batteries.
 #[derive(Default)]
-struct Wanted([Mutex<u32>; 4], Mutex<Option<Sender<()>>>);
+struct Wanted([Mutex<u32>; 5], [Mutex<Option<Sender<()>>>; 2]);
 const EAR: usize = 0;
 const VOICES: usize = 1;
 const NETS: usize = 2;
 const VITALS: usize = 3;
+const POWER: usize = 4;
 impl Wanted {
     /// This head wants it, or no longer. It goes on as long as one of them does, and `act` hears when that begins or ends. Nobody comes in
     /// between, or the last word could be the wrong one.
@@ -612,7 +618,7 @@ impl Services {
     }
     #[cfg(feature = "tour")]
     pub fn looks_closely(&self) -> bool {
-        self.wanted.1.lock().is_ok_and(|v| v.is_some())
+        self.wanted.1[0].lock().is_ok_and(|v| v.is_some())
     }
     /// For the tour: look at the real computer for a while, or no longer.
     #[cfg(feature = "tour")]
@@ -623,11 +629,31 @@ impl Services {
         // What a computer does is nobody's business on a tour, which brings its own.
         self.wanted.say(VITALS, self.number(), on && !self.discreet, |on| {
             // Whoever measures does so as long as this is held.
-            *self.wanted.1.lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| vitals::start(self.link.all().post(Msg::Vitals)));
+            *self.wanted.1[0].lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| vitals::start(self.link.all().post(Msg::Vitals)));
         });
+    }
+    pub fn watch_power(&self, on: bool) {
+        self.wanted.say(POWER, self.number(), on && !self.discreet, |on| {
+            *self.wanted.1[1].lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| power::start(self.link.all().post(Msg::Power)));
+        });
+    }
+    pub fn choose_mode(&self, mains: bool, m: power::Mode) {
+        if !self.discreet {
+            self.link.all().later("mode", move |l| {
+                power::choose(mains, m);
+                l.tell(Msg::Power(Arc::new(power::read())));
+            });
+        }
+    }
+    /// Turn the night light on or off, choose its warmth, or only ask how it is.
+    pub fn night(&self, on: Option<bool>, warmth: Option<f32>) {
+        if !self.discreet {
+            night::ask(on, warmth, self.link.all().post(Msg::Night));
+        }
     }
     /// This head goes: nothing is wanted by it any more.
     pub fn rest(&self) {
+        self.watch_power(false);
         self.watch_vitals(false);
         self.watch_sound(false);
         self.watch_net(false);

@@ -7,8 +7,8 @@ use crate::shell::reach::{in_line, Stop};
 
 /// Where the pages lie beside each other; the way they slide follows from that. Those of the settings come last, in their order.
 fn rank(p: Page) -> i32 {
-    let at = [Page::Main, Page::Load, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News].iter().position(|q| *q == p);
-    at.or_else(|| p.setting().map(|n| 7 + n)).unwrap_or(0) as i32
+    let at = [Page::Main, Page::Load, Page::Power, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News].iter().position(|q| *q == p);
+    at.or_else(|| p.setting().map(|n| 8 + n)).unwrap_or(0) as i32
 }
 const FROM: (f32, f32) = (0.0, -6.0);
 
@@ -127,10 +127,13 @@ impl Shell {
             Page::Sound => self.leaf_sound(p, x, y, w),
             Page::Tray => self.leaf_tray(p, x, y, w),
             Page::Load => self.leaf_load(p, x, y, w),
+            Page::Power => self.leaf_power(p, x, y, w),
             Page::News => self.leaf_news(p, x, y, w),
             // The list of the settings does not scroll with them.
             _ => self.leaf_settings(page, p, x, top, up) - up,
         };
+        // The line for the warmth takes its room at once and comes into it a little later.
+        let end = if page == Page::Main { end + (self.current.warming.goal - self.current.warming.x) * (SLIDE + 8.0) } else { end };
         debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5, "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
         self.leaf_end = (page, end - y + TOP + END);
     }
@@ -153,7 +156,7 @@ impl Shell {
         y + NAME
     }
     /// One thing of a list. `on`: the one that is in use.
-    fn item(&mut self, id: Option<Id>, r: Rect, glyph: char, words: (&str, &str), on: bool) {
+    pub(super) fn item(&mut self, id: Option<Id>, r: Rect, glyph: char, words: (&str, &str), on: bool) {
         let t = self.theme;
         let r = rect(r.x, r.y, r.w, LINE - 4.0);
         let (hot, down) = id.as_ref().map_or((0.0, 0.0), |i| self.feel(i));
@@ -289,6 +292,16 @@ impl Shell {
         self.g.icon(glyph, r.middle(), 19.0, t.text.mix(t.on_accent, o));
         self.spot(&id, r);
     }
+    /// The same with a word below the picture.
+    pub(super) fn word_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
+        let t = self.theme;
+        let (hot, down) = self.feel(&id);
+        let o = self.anim(&id, 2, on as u8 as f32, false);
+        self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(lerp(20.0, 16.0, o), 12.0, down), t.raised.mix(t.higher, hot).mix(t.accent, o));
+        self.g.icon(glyph, (r.cx(), r.y + r.h / 2.0 - 8.0), 18.0, t.text.mix(t.on_accent, o));
+        self.g.text(word, rect(r.x + 2.0, r.bottom() - 21.0, r.w - 4.0, 14.0), 11.0, 600, t.dim.mix(t.text, hot).mix(t.on_accent, o), Centre);
+        self.spot(&id, r);
+    }
     fn leaf_main(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let t = self.theme;
         self.part(p, 0, FROM);
@@ -312,15 +325,22 @@ impl Shell {
         y += 68.0;
 
         self.part(p, 1, FROM);
-        let c = rect(x, y, w, 52.0).split(6, 8.0);
-        self.small_tile(Id::Dark, c[0], self.dark, i::MOON);
-        self.small_tile(Id::Glass, c[1], self.prefs.material == Material::Glass, i::GLASS);
-        self.small_tile(Id::Awake, c[2], self.awake, i::AWAKE);
-        self.small_tile(Id::Pick, c[3], false, i::PICKER);
-        self.small_tile(Id::Sheet, c[4], false, i::KEYBOARD);
-        self.small_tile(Id::Go(Page::Look), c[5], false, i::GEAR);
-        self.news_dot((c[5].cx() + 12.0, c[5].cy() - 10.0));
-        y += 64.0;
+        // What is on or off, and below it the ways to more.
+        let c = rect(x, y, w, TILE).split(5, 8.0);
+        self.word_tile(Id::Dark, c[0], self.dark, i::MOON, "Dark");
+        self.word_tile(Id::Night, c[1], self.current.night.is_some_and(|n| n.on), i::NIGHT, "Night light");
+        self.word_tile(Id::Awake, c[2], self.awake, i::AWAKE, "Awake");
+        self.word_tile(Id::Set(Opt::Quiet, 0), c[3], self.prefs.quiet, i::QUIET, "Quiet");
+        self.word_tile(Id::Glass, c[4], self.prefs.material == Material::Glass, i::GLASS, "Glass");
+        y += TILE + 8.0;
+        let c = rect(x, y, w, TILE).split(5, 8.0);
+        self.word_tile(Id::Go(Page::Load), c[0], false, i::MONITOR, "Resources");
+        self.word_tile(Id::Go(Page::Power), c[1], false, i::SPEED, "Power");
+        self.word_tile(Id::Pick, c[2], false, i::PICKER, "Pick colour");
+        self.word_tile(Id::Sheet, c[3], false, i::KEYBOARD, "Shortcuts");
+        self.word_tile(Id::Go(Page::Look), c[4], false, i::GEAR, "Settings");
+        self.news_dot((c[4].cx() + 12.0, c[4].y + 13.0));
+        y += TILE + 12.0;
 
         self.part(p, 2, FROM);
         self.slider(Id::Volume, rect(x, y, w - 54.0, SLIDE), self.shown_volume.x, self.speaker());
@@ -331,6 +351,16 @@ impl Shell {
             self.part(p, 3, FROM);
             self.slider(Id::Light, rect(x, y, w, SLIDE), self.shown_light.x, i::SUN);
             y += SLIDE;
+        }
+        let out = self.current.warming.x.clamp(0.0, 1.0);
+        if out > 0.01 {
+            self.part(p, 3, FROM);
+            let was = self.g.alpha;
+            self.g.alpha = was * smooth(out * 1.6 - 0.6);
+            let v = self.anim(&Id::Warmth, 3, self.current.night.map_or(0.0, |n| n.warmth), true);
+            self.slider(Id::Warmth, rect(x, y + 8.0 * out, w, SLIDE), v, i::NIGHT);
+            self.g.alpha = was;
+            y += (SLIDE + 8.0) * out;
         }
         if self.items.battery.is_some() {
             self.part(p, 3, FROM);

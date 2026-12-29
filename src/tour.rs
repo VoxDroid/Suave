@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod heads;
+mod power;
 mod shapes;
 mod vitals;
 
@@ -5182,6 +5183,7 @@ impl Tour {
                 .into_iter()
                 .chain(shapes::shapes())
                 .chain(vitals::steps())
+                .chain(power::steps())
                 .chain(looks())
                 .chain(heads::heads())
                 .chain(tight())

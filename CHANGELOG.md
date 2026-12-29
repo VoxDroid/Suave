@@ -6,6 +6,9 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 - **Resources**: a click on the rings opens a page with the processor and each of its cores, the memory, the graphics card, the drives,
   the network and the programs that take the most, each with the last minute as a line. It is measured only while you look
+- **Power**: a click on the battery opens a page with how full it is, how long that lasts, how many watts go in or out, how worn each battery
+  is, the batteries of Bluetooth devices, and the power modes of Windows, on mains power and on battery
+- **Quick settings say what each button is**, and have new ones: do not disturb, resources, power, and the way to the night light of Windows
 - **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
 
 ## 0.5.1

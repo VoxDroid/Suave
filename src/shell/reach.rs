@@ -224,6 +224,7 @@ impl Shell {
                     self.windows_now();
                 }
             }
+            Id::Warmth => self.pull_to(id, step(self.current.night.map_or(0.0, |n| n.warmth))),
             Id::Light => self.pull_to(id, step(self.light.unwrap_or(1.0))),
             // Only louder brings back a sound that was switched off.
             Id::Mic if self.sound.mic.muted && by < 0.0 => {}

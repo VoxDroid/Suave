@@ -149,5 +149,6 @@ impl Shell {
         self.cell(b, (left + 14.0, cy), false);
         let ink = if b.percent <= battery::LOW && !b.plugged { t.warn } else { t.dim };
         self.g.text(&words, rect(left + 36.0, y, long + 2.0, crate::shell::quick::POWER), 13.0, 500, ink, Left);
+        self.spot(&Id::Battery, rect(left - 6.0, y, long + 48.0, crate::shell::quick::POWER));
     }
 }

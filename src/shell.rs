@@ -4,6 +4,7 @@ pub mod dock;
 pub mod heads;
 pub mod items;
 pub mod overview;
+pub mod power;
 pub mod reach;
 pub mod vitals;
 use crate::agenda::{self, Diary};
@@ -85,6 +86,8 @@ pub mod quick {
     /// The name of a group.
     pub const NAME: f32 = 38.0;
     pub const SLIDE: f32 = 46.0;
+    /// A picture with a word below it.
+    pub const TILE: f32 = 58.0;
     /// The line about the battery.
     pub const POWER: f32 = 32.0;
     pub const FOOT: f32 = 56.0;
@@ -134,6 +137,8 @@ pub enum Page {
     About,
     /// What keeps the computer busy.
     Load,
+    /// The battery and the power modes.
+    Power,
     // The other pages of the settings.
     Bar,
     Dock,
@@ -203,6 +208,11 @@ pub enum Id {
     Mute,
     Volume,
     Light,
+    /// The night light, and how warm it is.
+    Night,
+    Warmth,
+    /// A power mode, on mains power or on battery.
+    PowerMode(bool, crate::os::power::Mode),
     Output(usize),
     Mic,
     MicMute,
@@ -471,6 +481,7 @@ pub struct Shell {
     pub page_in: Spring,
     pub page_up: Spring,
     pub vitals: vitals::Chart,
+    pub current: power::Current,
     /// Where the light behind the pictures at the right end is.
     pub tab: Spring,
     pub level_d: Spring,
@@ -796,6 +807,7 @@ impl Shell {
             page_in: Spring::unit(1.0, 20.0),
             page_up: Spring::px(0.0, 24.0),
             vitals: vitals::Chart::new(),
+            current: power::Current::new(),
             tab: Spring::px(0.0, 30.0),
             level_d: px(0.0),
             level_until: None,
@@ -1258,6 +1270,7 @@ impl Shell {
             &self.page_in,
             &self.page_up,
             &self.vitals.flow,
+            &self.current.warming,
             &self.tab,
             &self.cover_in,
             &self.month_in,
@@ -1436,6 +1449,7 @@ impl Shell {
             &mut self.page_in,
             &mut self.page_up,
             &mut self.vitals.flow,
+            &mut self.current.warming,
             &mut self.tab,
             &mut self.cover_in,
             &mut self.month_in,
@@ -1581,7 +1595,8 @@ impl Shell {
                     let light = if self.light.is_some() { SLIDE + 8.0 } else { 0.0 };
                     let papers = if self.papers.is_empty() { 0.0 } else { 80.0 };
                     let power = if self.items.battery.is_some() { POWER } else { 0.0 };
-                    60.0 + 8.0 + 52.0 + 12.0 + SLIDE + light + power + papers + 12.0 + 46.0
+                    let warmth = self.current.warming.goal * (SLIDE + 8.0);
+                    60.0 + 8.0 + 2.0 * TILE + 8.0 + 12.0 + SLIDE + light + warmth + power + papers + 12.0 + 46.0
                 }
                 Page::Sound => {
                     let mic = if self.sound.mic.device.is_empty() { 0.0 } else { NAME + SLIDE };
@@ -1590,6 +1605,7 @@ impl Shell {
                 Page::Net => HEAD + list(self.net.networks.len().min(MOST_NETS)) + FOOT,
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
                 Page::Load => self.vitals.deep(),
+                Page::Power => self.power_deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
@@ -1812,6 +1828,7 @@ impl Shell {
             self.sys.watch_sound(false);
             self.sys.watch_net(false);
             self.sys.watch_vitals(false);
+            self.sys.watch_power(false);
         }
         self.song = None;
         self.armed = None;
@@ -1832,6 +1849,7 @@ impl Shell {
                 let _ = self.sys.light.send(light::Cmd::Look);
                 // How long the battery lasts is new with every look at it.
                 self.power_changed();
+                self.sys.night(None, None);
                 if !self.papers_asked {
                     self.papers_asked = true;
                     self.sys.choices(4);
@@ -1877,7 +1895,8 @@ impl Shell {
             self.settings_open();
         }
         self.sys.watch_sound(p == Page::Sound);
-        self.sys.watch_net(matches!(p, Page::Net | Page::Blue));
+        self.sys.watch_net(matches!(p, Page::Net | Page::Blue | Page::Power));
+        self.sys.watch_power(p == Page::Power);
         if p == Page::Load {
             self.vitals.begin();
         }
@@ -2595,6 +2614,7 @@ impl Shell {
                     Some(Id::Entry(_) | Id::EntryOff(_) | Id::Line(_) | Id::Link(_) | Id::DayTask(_) | Id::ThisDay(_) | Id::AllDays(_) | Id::KeepIt | Id::DayClose) => {
                         self.lines_wheel(part, self.diary.most)
                     }
+                    Some(Id::Warmth) => self.warmth((self.current.night.map_or(0.0, |n| n.warmth) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone) => self.planner_wheel(part, clicks),
                     Some(Id::Length(_) | Id::Minus | Id::Plus | Id::Primary) if self.open == Some(Panel::Home) => self.planner_wheel(part, clicks),
@@ -2794,6 +2814,7 @@ impl Shell {
         match *id {
             Id::Volume => self.volume(v),
             Id::Light => self.brightness(v),
+            Id::Warmth => self.warmth(v),
             Id::Seek => self.seek = Some(v),
             Id::Mic => {
                 (self.sound.mic.volume, self.sound.mic.muted) = (v, false);
@@ -3114,7 +3135,7 @@ impl Shell {
             Id::Row(row) if self.open == Some(Panel::Bar) => self.barmenu_row(row),
             Id::Row(row) => self.bud_row(row),
             Id::Tongue => self.next_tongue(),
-            Id::Battery => self.quick(Page::Main),
+            Id::Battery => self.quick(Page::Power),
             Id::Listening => self.quick(Page::Sound),
             Id::Deed(n) => self.deed(n),
             Id::Dock(id) => {
@@ -3216,6 +3237,8 @@ impl Shell {
                 self.sound.out.muted = !self.sound.out.muted;
                 let _ = self.sys.sound.send(sound::Cmd::Mute(self.sound.out.muted));
             }
+            Id::Night => self.night_click(),
+            Id::PowerMode(mains, m) => self.power_mode(mains, m),
             Id::Glass => self.set(Opt::Material, 1 - self.prefs.material.at()),
             Id::Awake => {
                 self.stay_awake(!self.awake);
@@ -3260,6 +3283,7 @@ impl Shell {
                 Page::Sound => "ms-settings:sound",
                 Page::Net => "ms-settings:network",
                 Page::Blue => "ms-settings:bluetooth",
+                Page::Power => "ms-settings:powersleep",
                 Page::News => "ms-settings:notifications",
                 Page::Notes => "ms-settings:notifications",
                 Page::About => "https://github.com/VoxDroid/Suave",
@@ -3314,7 +3338,7 @@ impl Shell {
             | Id::Primary
             | Id::Zero
             | Id::Lap => self.planner_act(&id),
-            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) | Id::Reach => {}
+            Id::Volume | Id::Light | Id::Warmth | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) | Id::Reach => {}
         }
         self.dirty = true;
     }
@@ -3735,6 +3759,8 @@ impl Shell {
                 self.settle();
             }
             Msg::Vitals(v) => self.vitals_told(v),
+            Msg::Power(p) => self.power_told(p),
+            Msg::Night(n) => self.night_told(n),
             // It is the light of the main screen.
             Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {
