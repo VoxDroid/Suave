@@ -120,4 +120,20 @@ mod tests {
         assert_eq!(words(Battery { percent: 40, charging: true, plugged: true, left: None }), "40 %, charging");
         assert_eq!(words(Battery { percent: 40, charging: false, plugged: false, left: None }), "40 %");
     }
+    #[test]
+    fn the_edges_of_what_windows_says() {
+        // A percent beyond all there is, and "no battery" beside other flags.
+        assert_eq!(of(&status(0, 0, 101, 60)), None);
+        assert_eq!(of(&status(0, 128 | 1, 50, 60)), None);
+        assert_eq!(of(&status(0, 0, 100, 0)).map(|b| (b.percent, b.left)), Some((100, None)));
+        // Whether it is on mains is not known: it is taken not to be.
+        assert_eq!(of(&status(255, 0, 50, 60)).map(|b| (b.plugged, b.left)), Some((false, Some(60))));
+        assert_eq!(of(&status(1, 8, 50, 60)).map(|b| b.left), Some(None));
+        // Two above low is still the same way down; three above begins a new one.
+        let mut w = Warned::default();
+        assert_eq!([15, 17, 15, 18, 15].map(|p| w.warn(at(p, false))), [Some(15), None, None, None, Some(15)]);
+        assert_eq!(words(Battery { percent: 100, charging: true, plugged: true, left: None }), "100 %, full");
+        assert_eq!(lasting(0), "1 min");
+        assert_eq!(lasting(u32::MAX), "1193046 h 28 min");
+    }
 }
