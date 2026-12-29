@@ -4,6 +4,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.6.0
 
+- **Resources**: a click on the rings opens a page with the processor and each of its cores, the memory, the graphics card, the drives,
+  the network and the programs that take the most, each with the last minute as a line. It is measured only while you look
 - **Alt+Tab shows the window**: a live picture of the chosen one below the icons. A quick press still changes without showing anything
 
 ## 0.5.1

@@ -4,7 +4,7 @@ use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, asked, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tongue, tray, window, Post};
+use crate::os::{apps, asked, files, jump, keys, light, media, net, paper, pick, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -21,6 +21,8 @@ pub enum Msg {
     Track(Option<media::Track>),
     Net(net::Net),
     Light(Option<f32>),
+    /// What keeps the computer busy, while somebody looks at it.
+    Vitals(Arc<vitals::Vitals>),
     /// The wallpaper: its file, and the colour that stands for it.
     Paper(String, Option<Colour>),
     /// One of the wallpapers to choose from.
@@ -134,6 +136,7 @@ impl Msg {
             Msg::Track(t) => Msg::Track(t.clone()),
             Msg::Net(n) => Msg::Net(n.clone()),
             Msg::Light(l) => Msg::Light(*l),
+            Msg::Vitals(v) => Msg::Vitals(v.clone()),
             Msg::Paper(f, c) => Msg::Paper(f.clone(), *c),
             Msg::Bands(b) => Msg::Bands(*b),
             Msg::Desks(d) => Msg::Desks(d.clone()),
@@ -457,12 +460,14 @@ const PAUSE: Duration = Duration::from_millis(60);
 /// The number of the head that leads.
 pub const LEADS: u32 = 0;
 
-/// Which heads want something that costs while it goes on, a bit each: the sound that is heard, how loud each program is, the networks.
+/// Which heads want something that costs while it goes on, a bit each: the sound that is heard, how loud each program is, the networks, what keeps the
+/// computer busy.
 #[derive(Default)]
-struct Wanted([Mutex<u32>; 3]);
+struct Wanted([Mutex<u32>; 4], Mutex<Option<Sender<()>>>);
 const EAR: usize = 0;
 const VOICES: usize = 1;
 const NETS: usize = 2;
+const VITALS: usize = 3;
 impl Wanted {
     /// This head wants it, or no longer. It goes on as long as one of them does, and `act` hears when that begins or ends. Nobody comes in
     /// between, or the last word could be the wrong one.
@@ -605,8 +610,25 @@ impl Services {
     pub fn watch_net(&self, on: bool) {
         self.wanted.say(NETS, self.number(), on, |on| _ = self.net.send(net::Cmd::Watch(on)));
     }
+    #[cfg(feature = "tour")]
+    pub fn looks_closely(&self) -> bool {
+        self.wanted.1.lock().is_ok_and(|v| v.is_some())
+    }
+    /// For the tour: look at the real computer for a while, or no longer.
+    #[cfg(feature = "tour")]
+    pub fn closely(&mut self, on: bool) {
+        self.discreet = !on;
+    }
+    pub fn watch_vitals(&self, on: bool) {
+        // What a computer does is nobody's business on a tour, which brings its own.
+        self.wanted.say(VITALS, self.number(), on && !self.discreet, |on| {
+            // Whoever measures does so as long as this is held.
+            *self.wanted.1.lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| vitals::start(self.link.all().post(Msg::Vitals)));
+        });
+    }
     /// This head goes: nothing is wanted by it any more.
     pub fn rest(&self) {
+        self.watch_vitals(false);
         self.watch_sound(false);
         self.watch_net(false);
         self.listen(false);

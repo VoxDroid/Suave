@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 mod heads;
 mod shapes;
+mod vitals;
 
 enum Do {
     Wait(u64),
@@ -5180,6 +5181,7 @@ impl Tour {
             places()
                 .into_iter()
                 .chain(shapes::shapes())
+                .chain(vitals::steps())
                 .chain(looks())
                 .chain(heads::heads())
                 .chain(tight())

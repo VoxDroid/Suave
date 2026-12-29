@@ -19,6 +19,7 @@ mod settings;
 mod shapes;
 mod sheet;
 mod start;
+mod vitals;
 mod whole;
 
 use crate::base::colour::Colour;

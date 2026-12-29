@@ -5,6 +5,7 @@ pub mod heads;
 pub mod items;
 pub mod overview;
 pub mod reach;
+pub mod vitals;
 use crate::agenda::{self, Diary};
 mod places;
 pub mod style;
@@ -131,6 +132,8 @@ pub enum Page {
     News,
     /// Which version this is, and the way to a newer one.
     About,
+    /// What keeps the computer busy.
+    Load,
     // The other pages of the settings.
     Bar,
     Dock,
@@ -467,6 +470,7 @@ pub struct Shell {
     pub page_was: Page,
     pub page_in: Spring,
     pub page_up: Spring,
+    pub vitals: vitals::Chart,
     /// Where the light behind the pictures at the right end is.
     pub tab: Spring,
     pub level_d: Spring,
@@ -791,6 +795,7 @@ impl Shell {
             page_was: Page::Main,
             page_in: Spring::unit(1.0, 20.0),
             page_up: Spring::px(0.0, 24.0),
+            vitals: vitals::Chart::new(),
             tab: Spring::px(0.0, 30.0),
             level_d: px(0.0),
             level_until: None,
@@ -1252,6 +1257,7 @@ impl Shell {
             &self.rise,
             &self.page_in,
             &self.page_up,
+            &self.vitals.flow,
             &self.tab,
             &self.cover_in,
             &self.month_in,
@@ -1429,6 +1435,7 @@ impl Shell {
             &mut self.rise,
             &mut self.page_in,
             &mut self.page_up,
+            &mut self.vitals.flow,
             &mut self.tab,
             &mut self.cover_in,
             &mut self.month_in,
@@ -1582,6 +1589,7 @@ impl Shell {
                 }
                 Page::Net => HEAD + list(self.net.networks.len().min(MOST_NETS)) + FOOT,
                 Page::Blue => HEAD + list(self.net.gadgets.len().min(MOST_NETS)) + FOOT,
+                Page::Load => self.vitals.deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
                 Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
@@ -1803,6 +1811,7 @@ impl Shell {
             // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
             self.sys.watch_sound(false);
             self.sys.watch_net(false);
+            self.sys.watch_vitals(false);
         }
         self.song = None;
         self.armed = None;
@@ -1869,6 +1878,10 @@ impl Shell {
         }
         self.sys.watch_sound(p == Page::Sound);
         self.sys.watch_net(matches!(p, Page::Net | Page::Blue));
+        if p == Page::Load {
+            self.vitals.begin();
+        }
+        self.sys.watch_vitals(p == Page::Load);
         if p == Page::News {
             self.whole.unseen = 0;
             self.whole.now = None;
@@ -3041,11 +3054,13 @@ impl Shell {
         };
         match id {
             Id::Logo => self.show(Some(Panel::Start)),
-            Id::Load => {
+            Id::Load => self.quick(Page::Load),
+            Id::More if self.page == Page::Load => {
                 window::allow();
                 os::spawn("open", || {
                     os::open(&os::tool("taskmgr.exe"));
                 });
+                self.show(None);
             }
             Id::Island => self.show(Some(Panel::Home)),
             // The page that is up is already up; clicked in the list of the settings it does not close them.
@@ -3719,6 +3734,7 @@ impl Shell {
                 self.rows_keep(|s| s.net = n);
                 self.settle();
             }
+            Msg::Vitals(v) => self.vitals_told(v),
             // It is the light of the main screen.
             Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {

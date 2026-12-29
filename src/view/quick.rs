@@ -7,8 +7,8 @@ use crate::shell::reach::{in_line, Stop};
 
 /// Where the pages lie beside each other; the way they slide follows from that. Those of the settings come last, in their order.
 fn rank(p: Page) -> i32 {
-    let at = [Page::Main, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News].iter().position(|q| *q == p);
-    at.or_else(|| p.setting().map(|n| 6 + n)).unwrap_or(0) as i32
+    let at = [Page::Main, Page::Load, Page::Tray, Page::Net, Page::Blue, Page::Sound, Page::News].iter().position(|q| *q == p);
+    at.or_else(|| p.setting().map(|n| 7 + n)).unwrap_or(0) as i32
 }
 const FROM: (f32, f32) = (0.0, -6.0);
 
@@ -126,6 +126,7 @@ impl Shell {
             Page::Blue => self.leaf_blue(p, x, y, w),
             Page::Sound => self.leaf_sound(p, x, y, w),
             Page::Tray => self.leaf_tray(p, x, y, w),
+            Page::Load => self.leaf_load(p, x, y, w),
             Page::News => self.leaf_news(p, x, y, w),
             // The list of the settings does not scroll with them.
             _ => self.leaf_settings(page, p, x, top, up) - up,

@@ -30,6 +30,7 @@ pub mod tongue;
 pub mod tray;
 pub mod update;
 pub mod verbs;
+pub mod vitals;
 pub mod ways;
 pub mod window;
 pub mod zones;
