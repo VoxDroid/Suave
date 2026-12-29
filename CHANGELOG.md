@@ -2,6 +2,13 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.7.0
+
+- **Weather in the bar**, off until you turn it on and choose a town: the sky and the warmth, and a page with the next 24 hours and six days.
+  Only where the town is goes out, to a tenth of a degree
+- **Network speed in the bar**, what comes in above and what goes out below; off as made
+- **A third ring for the graphics card**, with its percent if you like; off as made
+
 ## 0.6.0
 
 - **Resources**: a click on the rings opens a page with the processor and each of its cores, the memory, the graphics card, the drives,

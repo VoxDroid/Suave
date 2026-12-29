@@ -13,7 +13,8 @@ Yes. Started by itself, without installing, it runs beside the taskbar: see [try
 
 **Does it send anything?**
 Not by itself. It opens your browser when you ask it to search the web, and it asks github.com for a newer version when you press
-the button, or once a day if you turn that on. A calendar that you add by its address is fetched from that address.
+the button, or once a day if you turn that on. A calendar that you add by its address is fetched from that address, and the
+weather, if you turn it on and choose a town, from open-meteo.com.
 
 **Is it a theme?**
 No, and it does not paint over the taskbar. It is a program of its own that stands in place of the taskbar, the Start menu, quick settings, notifications and Alt+Tab while it runs.

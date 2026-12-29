@@ -193,6 +193,11 @@ pub(super) fn heads() -> Vec<Do> {
         // The other screen is unplugged. Both hear of it from Windows, in any order.
         Now(|s| {
             there(|b| _ = b.add_task("five, unplugged"))(s);
+            // The weather is chosen while there is one screen.
+            let was = s.prefs.clone();
+            (s.prefs.weather, s.prefs.town) = (true, "Lisbon".into());
+            s.apply(&was);
+            super::sky::tell(s, 2, 18.0);
             unplug(s, true);
         }),
         Wait(1800),
@@ -203,6 +208,7 @@ pub(super) fn heads() -> Vec<Do> {
         Until(two),
         Wait(1800),
         Check("plugged in again, it is back", |s| alike!(s, |b| (b.own_pins(), b.prefs.clone()))),
+        Check("it knows the town and the weather there", |s| s.weather.known().is_some() && alike!(s, |b| (b.weather.spot.clone(), b.weather.degrees()))),
         Check("ten times in a row", |s| {
             for _ in 0..10 {
                 unplug(s, true);

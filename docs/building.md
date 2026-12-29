@@ -79,6 +79,8 @@ pictures before you share them.
 |---|---|
 | `panels` | The bar at rest, search, a sum, the home panel, quick settings |
 | `pages` | The pages of quick settings, each as deep as it says |
+| `sky` | The third ring, network speed and the weather, all made up |
+| `keys` | Keys in every field, and messages that come seldom |
 | `vitals`, `power` | What keeps the computer busy, and the battery, both made up |
 | `music` | A made-up song: bars in the bar, the home panel, the liquid |
 | `whole` | With made-up icons and notifications: the notification area, banners and the list, the switcher |

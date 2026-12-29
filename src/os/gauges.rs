@@ -39,6 +39,9 @@ pub fn start(post: Post<Gauges>) -> Sender<()> {
             let mut g = Gauges::default();
             if graphics {
                 g.graphics = card.sample().unwrap_or(0.0);
+            } else {
+                // Asked for again later, it begins anew.
+                card = Gpu::default();
             }
             let secs = std::mem::replace(&mut at, Instant::now()).elapsed().as_secs_f64().max(0.001);
             let now = network.then(vitals::traffic);
@@ -79,8 +82,10 @@ fn cards() -> Vec<LUID> {
             pPrivateDriverData: std::ptr::from_mut(&mut kind).cast(),
             PrivateDriverDataSize: size_of::<D3DKMT_ADAPTERTYPE>() as u32,
         };
-        let software = unsafe { D3DKMTQueryAdapterInfo(&mut q) }.is_ok() && unsafe { kind.Anonymous.Value } & 4 != 0;
-        if !software {
+        // The first bit says that it can draw, the third that it is software. One that only shows, as at the end of a cable of its own, has no
+        // engine to ask about.
+        let known = unsafe { D3DKMTQueryAdapterInfo(&mut q) }.is_ok();
+        if known && unsafe { kind.Anonymous.Value } & 5 == 1 {
             all.push(a.AdapterLuid);
         }
         let _ = unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: a.hAdapter }) };
@@ -93,7 +98,8 @@ fn ran(card: LUID) -> Option<u64> {
     let mut q: Box<D3DKMT_QUERYSTATISTICS> = Box::new(unsafe { std::mem::zeroed() });
     (q.Type, q.AdapterLuid) = (D3DKMT_QUERYSTATISTICS_NODE, card);
     q.Anonymous.QueryNode = D3DKMT_QUERYSTATISTICS_QUERY_NODE { NodeId: 0 };
-    unsafe { D3DKMTQueryStatistics(&*q) }.is_ok().then(|| unsafe { q.QueryResult.NodeInformation.GlobalInformation.RunningTime } as u64)
+    // The answer is written into the same box, whatever the library says of it.
+    unsafe { D3DKMTQueryStatistics(std::ptr::from_mut(q.as_mut())) }.is_ok().then(|| unsafe { q.QueryResult.NodeInformation.GlobalInformation.RunningTime } as u64)
 }
 impl Gpu {
     /// How busy the busiest card was since the last look. None at the first look, and where Windows does not say.

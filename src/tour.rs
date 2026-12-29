@@ -5032,6 +5032,11 @@ impl Tour {
             Wait(900),
             Shot("power"),
             Now(power::show_over),
+            Now(sky::show),
+            Wait(1200),
+            Shot("weather"),
+            Now(sky::show_over),
+            Wait(400),
             Dress("iris"),
             Wait(900),
             Now(|s| {

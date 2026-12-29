@@ -12,6 +12,8 @@ asked for is asked seldom, and mostly only while it is seen:
 
 - the load of the processor, every two seconds, only while the rings are on screen;
 - what the page [*Resources*](guide.md#resources) shows, once a second while it is open: about 20 ms of work each time, on a thread that ends with the page;
+- the graphics card and the network, every two seconds, only if you put them into the bar and while it can be seen: about 3 ms of work;
+- the weather, every half hour, only if you put it into the bar: an answer of 2 KB;
 - batteries and power modes, every two seconds while their page is open;
 - radios and networks, while their page is looked at;
 - notifications, once a second while Suave shows the banners; while Windows shows them, every five seconds, or every twenty with

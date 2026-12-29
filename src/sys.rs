@@ -30,8 +30,8 @@ pub enum Msg {
     Night(Option<night::Night>),
     /// How busy the graphics card is and what goes over the network, for the bar.
     Gauges(gauges::Gauges),
-    /// The weather there, or why it is not known.
-    Weather(Spot, Result<Arc<Forecast>, &'static str>),
+    /// The weather there, when it was asked for, or why it is not known.
+    Weather(Spot, i64, Result<Arc<Forecast>, &'static str>),
     /// The wallpaper: its file, and the colour that stands for it.
     Paper(String, Option<Colour>),
     /// One of the wallpapers to choose from.
@@ -149,7 +149,7 @@ impl Msg {
             Msg::Power(p) => Msg::Power(p.clone()),
             Msg::Night(n) => Msg::Night(*n),
             Msg::Gauges(g) => Msg::Gauges(*g),
-            Msg::Weather(s, f) => Msg::Weather(s.clone(), f.clone()),
+            Msg::Weather(s, at, f) => Msg::Weather(s.clone(), *at, f.clone()),
             Msg::Paper(f, c) => Msg::Paper(f.clone(), *c),
             Msg::Bands(b) => Msg::Bands(*b),
             Msg::Desks(d) => Msg::Desks(d.clone()),
@@ -656,13 +656,10 @@ impl Services {
     }
     /// Of the graphics card and of the network, for as long as the bar can be seen.
     pub fn watch_gauges(&self, graphics: bool, network: bool, seen: bool) {
-        if self.discreet {
-            return;
-        }
-        if self.number() == LEADS {
+        if !self.discreet {
             gauges::want(graphics, network);
         }
-        self.wanted.say(GAUGES, self.number(), (graphics || network) && seen, |on| {
+        self.wanted.say(GAUGES, self.number(), (graphics || network) && seen && !self.discreet, |on| {
             *self.wanted.1[2].lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| gauges::start(self.link.all().post(Msg::Gauges)));
         });
     }
@@ -671,7 +668,7 @@ impl Services {
         self.link.later("weather", move |l| {
             let read = |b: Vec<u8>| weather::read(&String::from_utf8_lossy(&b)).map(Arc::new).ok_or("The answer cannot be read");
             let got = feeds::weather(&weather::question(at.north, at.east)).and_then(read);
-            l.tell(Msg::Weather(at, got));
+            l.tell(Msg::Weather(at, crate::shell::sky::greenwich(), got));
         });
     }
     pub fn choose_mode(&self, mains: bool, m: power::Mode) {

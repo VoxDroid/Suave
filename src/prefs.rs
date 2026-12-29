@@ -935,7 +935,7 @@ mod tests {
             graphics: true,
             traffic: true,
             weather: true,
-            town: "Manila".into(),
+            town: "Lisbon".into(),
             degrees: Degrees::Celsius,
             quiet: true,
             snap_bar: true,

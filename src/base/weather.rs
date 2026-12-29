@@ -92,6 +92,10 @@ fn numbers(part: &str, name: &str) -> Vec<Option<f64>> {
 fn sane(v: f64) -> Option<f32> {
     (-100.0..=70.0).contains(&v).then_some(v as f32)
 }
+fn sorted<T>(mut all: Vec<T>, by: impl Fn(&T) -> i64) -> Vec<T> {
+    all.sort_by_key(by);
+    all
+}
 fn kind(v: Option<f64>) -> u8 {
     // What is not known is shown as clouds.
     v.filter(|c| (0.0..=99.0).contains(c)).map_or(3, |c| c as u8)
@@ -118,12 +122,15 @@ pub fn read(json: &str) -> Option<Forecast> {
             let wet = get(&wet, k).unwrap_or(0.0).clamp(0.0, 100.0) as f32 / 100.0;
             Some(Hour { at: time(get(&at, k))?, warmth: sane(get(&warm, k)?)?, code: kind(get(&code, k)), wet, day: get(&day, k) != Some(0.0) })
         };
-        (0..at.len()).filter_map(one).collect()
+        sorted((0..at.len()).filter_map(one).collect(), |h: &Hour| h.at)
     });
     let days = part(json, "daily").map_or(vec![], |p| {
         let [at, code, high, low] = ["time", "weather_code", "temperature_2m_max", "temperature_2m_min"].map(|n| numbers(p, n));
-        let one = |k| Some(Day { at: time(get(&at, k))?, code: kind(get(&code, k)), low: sane(get(&low, k)?)?, high: sane(get(&high, k)?)? });
-        (0..at.len()).filter_map(one).collect()
+        let one = |k| {
+            let (a, b) = (sane(get(&low, k)?)?, sane(get(&high, k)?)?);
+            Some(Day { at: time(get(&at, k))?, code: kind(get(&code, k)), low: a.min(b), high: a.max(b) })
+        };
+        sorted((0..at.len()).filter_map(one).collect(), |d: &Day| d.at)
     });
     Some(Forecast { now, hours, days, ahead })
 }
@@ -227,6 +234,12 @@ pub mod tests {
                 assert!(f.hours.iter().all(|h| (-100.0..=70.0).contains(&h.warmth) && (0.0..=1.0).contains(&h.wet)));
             }
         }
+    }
+    #[test]
+    fn what_comes_in_disorder_is_put_in_order() {
+        let f = read(r#"{"current":{"temperature_2m":1},"hourly":{"time":[7200,0,3600],"temperature_2m":[3,1,2]},"daily":{"time":[86400,0],"temperature_2m_max":[1,5],"temperature_2m_min":[4,2]}}"#).unwrap();
+        assert_eq!(f.hours.iter().map(|h| h.warmth).collect::<Vec<_>>(), [1.0, 2.0, 3.0]);
+        assert_eq!(f.days.iter().map(|d| (d.low, d.high)).collect::<Vec<_>>(), [(2.0, 5.0), (1.0, 4.0)]);
     }
     #[test]
     fn only_the_place_is_asked_about_to_a_tenth() {

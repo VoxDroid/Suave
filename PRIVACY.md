@@ -10,6 +10,7 @@ By itself it sends nothing anywhere.
 | You press *Look for a new version*, run `suave.exe --update`, or have turned on *once a day* (it is off) | GitHub | Your internet address and the version of Suave, as with any download |
 | You paste the install line | GitHub | The same |
 | You have added a calendar by its address | The server of that address, by https, at most once an hour while you are there | Your internet address, the address itself, and that you use Suave and which version (also any server it sends on to). Your own events are never sent |
+| You have put the weather into the bar and chosen a town (it is off) | open-meteo.com, by https, every half hour while you are there and the bar can be seen | Your internet address, where the town is to a tenth of a degree (some ten kilometres), and that you use Suave and which version. The name of the town is looked up inside Suave and not sent |
 | You choose to search the web, or open an address | Your browser opens it | What your browser shows them. Suave itself asks nobody while you type |
 
 That is all. The network page in quick settings talks to Windows, not to the

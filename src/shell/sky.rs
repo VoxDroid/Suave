@@ -30,16 +30,48 @@ pub struct Weather {
     /// When it came, in seconds since 1970 in Greenwich.
     at: i64,
     pub failed: Option<&'static str>,
-    asking: bool,
+    /// The towns that an answer is on its way about.
+    asking: Vec<Spot>,
     /// Not before this.
     next: Option<Instant>,
+    /// What was told of the last towns, so that going back to one asks nobody.
+    kept: Vec<(Spot, i64, Arc<Forecast>)>,
     /// What is typed to find a town.
     pub town: Field,
     pub fahrenheit: bool,
 }
 impl Weather {
     pub fn new() -> Weather {
-        Weather { spot: None, now: None, at: 0, failed: None, asking: false, next: None, town: Field::default(), fahrenheit: false }
+        Weather { spot: None, now: None, at: 0, failed: None, asking: vec![], next: None, kept: vec![], town: Field::default(), fahrenheit: false }
+    }
+    /// Another town, or none. What was told of it lately still counts.
+    fn turn_to(&mut self, spot: Option<Spot>) {
+        let fresh = |at: i64| (0..EVERY.as_secs() as i64).contains(&(greenwich() - at));
+        let kept = spot.as_ref().and_then(|s| self.kept.iter().find(|k| k.0 == *s && fresh(k.1)).cloned());
+        (self.spot, self.now, self.at, self.failed) = (spot, None, 0, None);
+        let mut wait = Duration::ZERO;
+        if let Some((_, at, f)) = kept {
+            (self.now, self.at) = (Some(f), at);
+            wait = EVERY.saturating_sub(Duration::from_secs((greenwich() - at).max(0) as u64));
+        }
+        self.next = Some(Instant::now() + wait);
+    }
+    fn told(&mut self, about: Spot, at: i64, got: std::result::Result<Arc<Forecast>, &'static str>) {
+        self.asking.retain(|s| *s != about);
+        if let Ok(f) = &got {
+            self.kept.retain(|k| k.0 != about);
+            self.kept.insert(0, (about.clone(), at, f.clone()));
+            self.kept.truncate(8);
+        }
+        // About a town that was chosen before.
+        if self.spot.as_ref() != Some(&about) {
+            return;
+        }
+        self.next = Some(Instant::now() + if got.is_ok() { EVERY } else { AGAIN });
+        match got {
+            Ok(f) => (self.now, self.at, self.failed) = (Some(f), at, None),
+            Err(why) => self.failed = Some(why),
+        }
     }
     /// Unless it is too old.
     pub fn known(&self) -> Option<&Arc<Forecast>> {
@@ -62,9 +94,7 @@ impl Shell {
     pub(crate) fn weather_now(&mut self) {
         let spot = if self.prefs.weather { towns::find(&self.prefs.town) } else { None };
         if spot != self.weather.spot {
-            let w = &mut self.weather;
-            // An answer that is under way is about the town there was.
-            (w.spot, w.now, w.failed, w.asking, w.next) = (spot, None, None, false, None);
+            self.weather.turn_to(spot);
             self.dirty = true;
         }
         self.weather.fahrenheit = match self.prefs.degrees {
@@ -76,35 +106,29 @@ impl Shell {
     /// When it is time to ask, if at all.
     pub(super) fn weather_due(&self) -> Option<Instant> {
         let w = &self.weather;
-        let asks = self.leads() && !self.discreet && w.spot.is_some() && !w.asking && !self.hidden_or_unseen();
-        asks.then(|| w.next.unwrap_or(self.next_due))
+        // Behind a film on this screen the bar of another one may still be seen.
+        let seen = !self.unseen() && self.leaving.is_none() && (!self.hidden || self.many);
+        let asks = self.leads() && !self.discreet && seen && w.spot.as_ref().is_some_and(|s| !w.asking.contains(s));
+        w.next.filter(|_| asks)
     }
     pub(super) fn weather_look(&mut self) {
         let now = Instant::now();
         let Some(spot) = self.weather.spot.clone().filter(|_| self.weather_due().is_some_and(|t| t <= now)) else { return };
-        self.weather.asking = true;
+        self.weather.asking.push(spot.clone());
         self.sys.weather(spot);
     }
-    pub(super) fn weather_told(&mut self, about: Spot, got: std::result::Result<Arc<Forecast>, &'static str>) {
-        if self.weather.spot.as_ref() != Some(&about) {
-            return;
-        }
+    /// `at`: when it was asked for.
+    pub(super) fn weather_told(&mut self, about: Spot, at: i64, got: std::result::Result<Arc<Forecast>, &'static str>) {
         if self.leads() {
-            self.sys.tell_others(Msg::Weather(about, got.clone()));
+            self.sys.tell_others(Msg::Weather(about.clone(), at, got.clone()));
         }
-        let w = &mut self.weather;
-        w.asking = false;
-        w.next = Some(Instant::now() + if got.is_ok() { EVERY } else { AGAIN });
-        match got {
-            Ok(f) => (w.now, w.at, w.failed) = (Some(f), greenwich(), None),
-            Err(why) => w.failed = Some(why),
-        }
+        self.weather.told(about, at, got);
         self.dirty = true;
         self.settle();
     }
     /// For another head that has just come.
     pub(super) fn weather_said(&self) -> Option<Msg> {
-        Some(Msg::Weather(self.weather.spot.clone()?, Ok(self.weather.known()?.clone())))
+        Some(Msg::Weather(self.weather.spot.clone()?, self.weather.at, Ok(self.weather.known()?.clone())))
     }
     /// The page is opened: without a town it waits for one to be typed.
     pub(super) fn weather_page(&mut self) {
@@ -140,6 +164,30 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn going_back_to_a_town_asks_nobody() {
+        let f = Arc::new(weather::read(weather::tests::ANSWER).unwrap());
+        let (a, b) = (towns::find("Lisbon"), towns::find("Oslo"));
+        let mut w = Weather::new();
+        let soon = |w: &Weather| w.next.is_some_and(|t| t <= Instant::now());
+        w.turn_to(a.clone());
+        assert!(soon(&w) && w.known().is_none());
+        w.asking.push(a.clone().unwrap());
+        w.turn_to(b.clone());
+        // The answer about the first comes only now: it is kept, and not taken for that of the second.
+        w.told(a.clone().unwrap(), greenwich() - 60, Ok(f.clone()));
+        assert!(w.asking.is_empty() && w.known().is_none() && soon(&w));
+        w.told(b.clone().unwrap(), greenwich(), Err("Could not be reached"));
+        assert!(w.failed.is_some() && !soon(&w));
+        w.turn_to(a.clone());
+        assert!(w.known().is_some() && w.failed.is_none() && !soon(&w));
+        w.turn_to(None);
+        assert!(w.known().is_none());
+        // Kept for long, it is asked for again.
+        w.kept[0].1 -= 3600;
+        w.turn_to(a);
+        assert!(w.known().is_none() && soon(&w));
+    }
     #[test]
     fn what_is_old_is_not_said() {
         let mut w = Weather::new();

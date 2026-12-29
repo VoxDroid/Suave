@@ -985,6 +985,8 @@ impl Shell {
             s.side.set(s.side.goal);
         }
         s.items_begin();
+        s.gauges_now();
+        s.weather_now();
         win::show(show, true);
         win::show(input, true);
         s.many = os::screens().len() > 1;
@@ -1161,13 +1163,13 @@ impl Shell {
     }
     /// The figures beside the rings. Only where one of them that is seen has changed is there anything to paint.
     pub(crate) fn count(&mut self, first: usize, parts: &[f32]) {
-        let seen = [self.prefs.meters, self.prefs.memory, self.prefs.graphics];
+        let seen = [0, 1, 2].map(|k| self.ring_on(k));
         let mut news = false;
         for (k, v) in parts.iter().enumerate().map(|(k, v)| (first + k, v)) {
             let used = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
             news |= std::mem::replace(&mut self.used[k], used) != used && seen[k];
         }
-        if news && self.prefs.load_percent {
+        if news && self.figures_on() {
             (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
         }
     }
@@ -1175,8 +1177,9 @@ impl Shell {
     pub(crate) fn load(&mut self, first: usize, goals: &[f32]) {
         let lent = self.lent && self.lends();
         let mut glide = false;
-        let rings = [(&mut self.cpu, self.prefs.meters), (&mut self.memory, self.prefs.memory), (&mut self.graphics, self.prefs.graphics)];
-        for ((ring, shown), &v) in rings.into_iter().skip(first).zip(goals) {
+        let shown = [0, 1, 2].map(|k| self.ring_on(k));
+        let rings = [&mut self.cpu, &mut self.memory, &mut self.graphics];
+        for ((ring, shown), &v) in rings.into_iter().zip(shown).skip(first).zip(goals) {
             // Both are asked for at once; the one that is not in the bar costs no picture.
             if !shown {
                 ring.set(v);
@@ -1213,7 +1216,7 @@ impl Shell {
         self.load(2, &[(g.graphics * 40.0).round() / 40.0]);
         let words = |v: (f64, f64)| [v.0, v.1].map(|n| os::gauges::short(n, false));
         let new = (g.down, g.up);
-        if self.prefs.traffic && words(new) != words(self.flowing) {
+        if self.speed_on() && words(new) != words(self.flowing) {
             (self.unpainted, self.ringing) = (true, crate::gfx::TURNS + 1);
         }
         self.flowing = new;
@@ -3809,7 +3812,7 @@ impl Shell {
             Msg::Power(p) => self.power_told(p),
             Msg::Night(n) => self.night_told(n),
             Msg::Gauges(g) => self.gauges_told(g),
-            Msg::Weather(at, got) => self.weather_told(at, got),
+            Msg::Weather(about, at, got) => self.weather_told(about, at, got),
             // It is the light of the main screen.
             Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {

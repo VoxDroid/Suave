@@ -46,7 +46,8 @@ From left to right:
 | The title | The window in front |
 | Time and date | Opens the [home panel](#the-home-panel). While a timer or the stopwatch runs, its time stands here too |
 | Icons of the notification area | Once Suave is installed. Those you chose in Windows to be always visible, with the clicks and menus of their own programs. The others are behind the small arrow |
-| Two rings | How busy the processor is and how full the memory is. A click opens [Resources](#resources) |
+| The weather | If you turn it on: the sky and the warmth. A click opens [its page](#the-weather) |
+| Two rings | How busy the processor is and how full the memory is, and if you turn it on a third for the graphics card, and what goes over the network. A click opens [Resources](#resources) |
 | Network, Bluetooth, sound | Each opens its page of [quick settings](#quick-settings). The wheel on the speaker changes the volume. The Bluetooth sign is there while Bluetooth is on |
 | Bell | Your [notifications](#notifications), with a dot when something came |
 | Sliders | [Quick settings](#quick-settings) |
@@ -254,6 +255,16 @@ A click on the rings in the bar, or *Resources* in quick settings.
 
 Every box shows its last minute as a line. Suave measures once a second while the page is open and not at all otherwise, so the lines begin when
 you open it. The button below opens the Task Manager.
+
+### The weather
+
+Turn on *Weather* in [settings, *Bar*](settings.md#bar), and type a town: some 350 are known, or write two numbers, north and east, as `38.7, -9.1`.
+
+![The weather in the bar and its page, with the next hours and days](images/weather.webp)
+
+The page shows how it is now, the next 24 hours with how likely rain is as columns, and six days. <kbd>°C</kbd> and <kbd>°F</kbd> begin as they are usual in
+the country Windows is set to. The forecast comes from [Open-Meteo](https://open-meteo.com), every half hour while the bar can be seen. What goes
+out are the two numbers of the town and nothing else; see [privacy](../PRIVACY.md).
 
 ### Power
 

@@ -24,9 +24,9 @@ fn told(code: u8, warm: f32) -> Arc<Forecast> {
         .collect();
     Arc::new(f)
 }
-fn tell(s: &mut Shell, code: u8, warm: f32) {
+pub fn tell(s: &mut Shell, code: u8, warm: f32) {
     if let Some(at) = s.weather.spot.clone() {
-        s.message(Msg::Weather(at, Ok(told(code, warm))));
+        s.message(Msg::Weather(at, crate::shell::sky::greenwich(), Ok(told(code, warm))));
     }
 }
 fn change(s: &mut Shell, f: impl FnOnce(&mut crate::prefs::Prefs)) {
@@ -39,6 +39,19 @@ fn page(s: &Shell) -> bool {
 }
 fn there(s: &Shell, id: Id) -> bool {
     s.spots.iter().any(|p| p.0 == id)
+}
+
+/// For the pictures of the project page.
+pub fn show(s: &mut Shell) {
+    change(s, |p| (p.graphics, p.traffic, p.weather, p.town) = (true, true, true, "Lisbon".into()));
+    s.set(Opt::Degrees, 0);
+    s.message(Msg::Gauges(Gauges { graphics: 0.35, down: 5.3e6, up: 81_000.0 }));
+    s.quick(Page::Weather);
+    tell(s, 2, 29.4);
+}
+pub fn show_over(s: &mut Shell) {
+    change(s, |p| (p.graphics, p.traffic, p.weather, p.town) = (false, false, false, String::new()));
+    s.show(None);
 }
 
 pub fn steps() -> Vec<Do> {
@@ -88,14 +101,14 @@ pub fn steps() -> Vec<Do> {
         Wait(900),
         Check("the page without a town is as deep as it says", roomy),
         Shot("a2-no-town"),
-        Now(|s| "man".chars().for_each(|c| s.event(Ev::Char(c)))),
+        Now(|s| "lis".chars().for_each(|c| s.event(Ev::Char(c)))),
         Wait(700),
-        Check("towns are offered while one types", |s| roomy(s) && s.weather.answers().iter().any(|a| a.name == "Manila") && there(s, Id::TownPick(0))),
+        Check("towns are offered while one types", |s| roomy(s) && s.weather.answers().iter().any(|a| a.name == "Lisbon") && there(s, Id::TownPick(0))),
         Shot("a3-offered"),
-        Now(|s| "ila".chars().for_each(|c| s.event(Ev::Char(c)))),
+        Now(|s| "bon".chars().for_each(|c| s.event(Ev::Char(c)))),
         Now(|s| key(s, ENTER)),
         Wait(700),
-        Check("enter takes the first", |s| s.prefs.town == "Manila" && s.weather.spot.as_ref().is_some_and(|p| (p.north, p.east) == (14.6, 121.0)) && s.diary.typing.is_none()),
+        Check("enter takes the first", |s| s.prefs.town == "Lisbon" && s.weather.spot.as_ref().is_some_and(|p| (p.north, p.east) == (38.7, -9.1)) && s.diary.typing.is_none()),
         Check("before the answer the page says so", |s| roomy(s) && s.weather.known().is_none() && s.weather.degrees() == "\u{2013}\u{b0}"),
         Now(|s| s.set(Opt::Degrees, 0)),
         Now(|s| tell(s, 2, 29.4)),
@@ -104,12 +117,12 @@ pub fn steps() -> Vec<Do> {
         Shot("a4-weather"),
         Check("an answer about another town is none", |s| {
             let at = crate::base::towns::find("Berlin").unwrap();
-            s.message(Msg::Weather(at, Ok(told(71, -8.0))));
+            s.message(Msg::Weather(at, crate::shell::sky::greenwich(), Ok(told(71, -8.0))));
             s.weather.degrees() == "29\u{b0}"
         }),
         Check("one that did not come leaves what is known", |s| {
             let at = s.weather.spot.clone().unwrap();
-            s.message(Msg::Weather(at, Err("Could not be reached")));
+            s.message(Msg::Weather(at, crate::shell::sky::greenwich(), Err("Could not be reached")));
             s.weather.degrees() == "29\u{b0}" && s.weather.failed.is_some()
         }),
         Now(|s| lit(s, false)),

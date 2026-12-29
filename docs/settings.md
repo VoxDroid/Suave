@@ -54,11 +54,15 @@ as made. *Glass* is frosted liquid glass with round corners. *Ink* is dark, mute
 | Window title | `title` | The title of the window in front | on, off | on |
 | Processor | `meters` | The ring for the processor | on, off | on |
 | Memory | `memory` | The ring for the memory | on, off | on |
+| Graphics | `graphics` | A ring for the graphics card | on, off | off |
+| Network speed | `network-speed` | What comes in and goes out, each second | on, off | off |
+| Weather | `weather` | The sky and the warmth in a town of your choice, `weather-town`. Turning it on without a town asks for one. See [the weather](guide.md#the-weather) | on, off | off |
+| Degrees | `degrees` | On the page of the weather | `country`, `celsius`, `fahrenheit` | As in the country Windows is set to |
 | Network | `network` | Network and Bluetooth | on, off | on |
 | Sound | `sound` | The speaker | on, off | on |
 | Notifications | `bell` | The bell | on, off | on |
 | Battery | `battery` | The battery, on a computer that has one | on, off | on |
-| Usage percent | `load-percent` | How busy the processor is and how full the memory, in figures beside their rings | on, off | off |
+| Usage percent | `load-percent` | How busy the processor and the graphics card are and how full the memory, in figures beside their rings | on, off | off |
 | Percent | `percent` | Its percent beside it | on, off | off |
 | Keyboard layout | `language` | The layout in use, where there are two or more. Click for the next, right click for the list | on, off | on |
 | Who listens | `mic` | A dot while a program uses the microphone or the camera, and its name when you point at it | on, off | on |

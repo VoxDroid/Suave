@@ -106,7 +106,8 @@ line that is lit on the window in front. Off until you [turn it on](docs/setting
 ![Three ways to tile: Spiral, Main and Ribbon](docs/images/layouts.webp)
 
 **And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
-microphone or camera · processor and memory as rings, with figures if you like · a session screen that warns of unsaved work · a colour
+microphone or camera · processor, memory and graphics card as rings, with
+figures if you like · network speed and the weather in the bar · a session screen that warns of unsaved work · a colour
 picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
 
 The [guide](docs/guide.md) goes through all of it.
@@ -157,7 +158,7 @@ If something did go wrong, see [troubleshooting](docs/troubleshooting.md#the-tas
 
 By itself Suave sends nothing anywhere. Your to-do list, events and settings are small text files in `%LOCALAPPDATA%\Suave`. It goes online
 only for what you ask of it: a web search opens your browser, a calendar you added by its address is fetched from there at most once an hour,
-and github.com is asked for a newer version when you press the button, or once a day if you turn that on. GitHub then sees your internet
+the weather for a town you chose comes from open-meteo.com, and github.com is asked for a newer version when you press the button, or once a day if you turn that on. GitHub then sees your internet
 address and the version of Suave, as with any download. More in [privacy](PRIVACY.md).
 
 ## Documentation
@@ -189,7 +190,7 @@ target\release\suave.exe
 
 ## What comes next
 
-A switch for the night light, more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
+A switch for the night light, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
 If you like Suave, **a star helps others find it**.
 

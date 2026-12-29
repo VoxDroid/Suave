@@ -106,10 +106,10 @@ impl Shell {
         }
         self.part(p, 4, FROM);
         let below = self.group(if place.is_some() { "Another town" } else { "Town" }, "", x, y, w);
-        self.segment(Opt::Degrees, x + w, y - 1.0, &["\u{b0}C", "\u{b0}F"], usize::from(self.weather.fahrenheit));
+        self.segment(Opt::Degrees, x + w, y - 9.0, &["\u{b0}C", "\u{b0}F"], usize::from(self.weather.fahrenheit));
         y = below;
         let (field, typing) = (self.weather.town.clone(), self.diary.typing == Some(Typing::Town));
-        self.entry_field(Id::TownField, rect(x, y, w, FIELD), &field, typing, "Type a town, or two numbers as 14.6, 121.0");
+        self.entry_field(Id::TownField, rect(x, y, w, FIELD), &field, typing, "Type a town, or two numbers as 38.7, -9.1");
         y += FIELD;
         let answers: Vec<String> = self.weather.answers().into_iter().map(|s| s.name).collect();
         let wide = (w - 12.0) / 3.0;
@@ -148,18 +148,20 @@ impl Shell {
         self.part(p, 3, FROM);
         let days: Vec<_> = f.ahead_of(now).copied().collect();
         let (low, high) = days.iter().fold((f32::MAX, f32::MIN), |a, d| (a.0.min(d.low), a.1.max(d.high)));
-        for (n, d) in days.iter().enumerate() {
+        for d in &days {
             let cy = y + DAY / 2.0;
-            let name = if n == 0 { "Today" } else { DAYS[weekday(d.at)] };
+            let today = d.at.div_euclid(86_400) == (now + f.ahead).div_euclid(86_400);
+            let name = if today { "Today" } else { DAYS[weekday(d.at)] };
             self.g.text(name, rect(x + 4.0, y, 96.0, DAY), 13.5, 600, t.text, Left);
             self.sky(d.code, true, (x + 122.0, cy), 1.0, t.text);
             self.g.text(&warm(d.low), rect(x + 140.0, y, 44.0, DAY), 13.0, 500, t.dim, Right);
             // How this day lies among the others.
             let line = rect(x + 196.0, cy - 3.0, w - 196.0 - 52.0, 6.0);
             self.g.fill(line, 3.0, t.higher);
-            let part = |v: f32| (v - low) / (high - low).max(1.0);
+            let part = |v: f32| ((v - low) / (high - low).max(1.0)).clamp(0.0, 1.0);
             let (a, b) = (line.x + line.w * part(d.low), line.x + line.w * part(d.high));
-            self.g.fill(rect(a, line.y, (b - a).max(6.0), 6.0), 3.0, t.accent);
+            let long = (b - a).max(6.0);
+            self.g.fill(rect(a.min(line.right() - long), line.y, long, 6.0), 3.0, t.accent);
             self.g.text(&warm(d.high), rect(x + w - 48.0, y, 44.0, DAY), 13.0, 600, t.text, Right);
             y += DAY;
         }

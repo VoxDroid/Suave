@@ -144,14 +144,14 @@ mod tests {
         assert_eq!(find("Berlin").map(|s| (s.north, s.east)), Some((52.5, 13.4)));
         assert_eq!(find(" são paulo ").map(|s| s.name), Some("Sao Paulo".into()));
         assert_eq!(find("st louis").map(|s| s.name), Some("St. Louis".into()));
-        assert_eq!(find("manil").map(|s| s.name), Some("Manila".into()));
+        assert_eq!(find("lisbo").map(|s| s.name), Some("Lisbon".into()));
         assert_eq!(find("x"), None);
         assert_eq!(find("Nowhereville"), None);
     }
     #[test]
     fn two_numbers_are_a_place_too_and_only_to_a_tenth() {
-        let s = find("14.5995, 120.9842").unwrap();
-        assert_eq!((s.north, s.east, s.name.as_str()), (14.6, 121.0, "14.6, 121.0"));
+        let s = find("38.7223, -9.1393").unwrap();
+        assert_eq!((s.north, s.east, s.name.as_str()), (38.7, -9.1, "38.7, -9.1"));
         assert_eq!(find("-33.87 151.21").map(|s| (s.north, s.east)), Some((-33.9, 151.2)));
         assert_eq!(find("95, 10"), None);
         assert_eq!(find("10, 190"), None);
@@ -161,7 +161,7 @@ mod tests {
         let names = |s: &str| matching(s, 3).into_iter().map(|s| s.name).collect::<Vec<_>>();
         assert_eq!(names("cebu"), ["Cebu"]);
         assert_eq!(names("york"), ["York", "New York"].iter().filter(|n| TOWNS.iter().any(|t| t.0 == **n)).map(|n| n.to_string()).collect::<Vec<_>>());
-        assert_eq!(names("14.6 121"), ["14.6, 121.0"]);
+        assert_eq!(names("38.7 -9.1"), ["38.7, -9.1"]);
         assert!(names("").is_empty() && names("zzz").is_empty() && matching("s", 6).len() == 6);
     }
     #[test]
