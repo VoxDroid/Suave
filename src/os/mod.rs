@@ -189,6 +189,9 @@ pub fn screens() -> Vec<Screen> {
     #[cfg(feature = "tour")]
     {
         pretend(&mut all);
+        if let (true, Some(m)) = (all.len() == 1 && std::env::var_os("SUAVE_SECOND").is_some(), all.first().cloned()) {
+            all.push(Screen { id: SECOND, x: m.x + m.w, main: false, ..m });
+        }
         if ALONE.load(std::sync::atomic::Ordering::SeqCst) {
             all.truncate(1);
         }
@@ -198,6 +201,9 @@ pub fn screens() -> Vec<Screen> {
 /// For a tour: as if all other screens had been unplugged.
 #[cfg(feature = "tour")]
 pub static ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// For a tour on a computer with one screen: with `SUAVE_SECOND` there is another one beside it, that nobody sees.
+#[cfg(feature = "tour")]
+const SECOND: isize = -77;
 /// For a tour the main screen can be another one: `SUAVE_AS=1280x720x1.5` is as wide, as high and as large as that.
 #[cfg(feature = "tour")]
 fn pretend(all: &mut [Screen]) {
@@ -216,6 +222,10 @@ pub fn screen_below((x, y): (i32, i32)) -> isize {
 }
 /// The number Windows has for a screen, as in DISPLAY2. It is the same again when the screen has been off.
 pub fn screen_number(screen: isize) -> u32 {
+    #[cfg(feature = "tour")]
+    if screen == SECOND {
+        return 77;
+    }
     let mut i = MONITORINFOEXW::default();
     i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     let _ = unsafe { GetMonitorInfoW(HMONITOR(screen as *mut _), &mut i.monitorInfo) };
@@ -240,7 +250,7 @@ pub fn rate(screen: isize) -> u32 {
 /// The part of a screen that windows may fill: left, top, width, height.
 pub fn room(screen: isize) -> Option<(i32, i32, i32, i32)> {
     #[cfg(feature = "tour")]
-    if std::env::var_os("SUAVE_AS").is_some() {
+    if screen == SECOND || std::env::var_os("SUAVE_AS").is_some() {
         return screens().into_iter().find(|s| s.id == screen).map(|s| (s.x, s.y, s.w, s.h));
     }
     let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
