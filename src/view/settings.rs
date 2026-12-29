@@ -551,7 +551,8 @@ impl Shell {
         self.muted(whole, |s| _ = s.switch_line(Opt::Tile, "Tile windows", q.tile, x, from, w));
         y = self.said("They share the screen; the newest takes half of the front one", x, y + SET, w);
         let from = y;
-        self.muted(whole && q.tile, |s| _ = s.pull_line(Opt::TileGap, "Air between them", q.tile, x, from, w));
+        // Paled once, here: the line itself is not to do it again.
+        self.muted(whole && q.tile, |s| _ = s.pull_line(Opt::TileGap, "Air between them", true, x, from, w));
         y = from + SET + AIR;
         let from = y;
         self.muted(whole, |s| _ = s.choose(Opt::Buttons, "Buttons", Buttons::WORDS, x, from, w));
