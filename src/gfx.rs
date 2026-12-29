@@ -59,7 +59,10 @@ impl Kept {
 }
 
 fn whole(p: &Picture) -> bool {
-    p.w > 0 && p.bgra.len() >= (p.w * p.h * 4) as usize
+    // One without height has nothing to show, and the driver of a graphics card falls over it. The numbers are multiplied where they cannot
+    // run over.
+    const MOST: u32 = 16_384;
+    (1..=MOST).contains(&p.w) && (1..=MOST).contains(&p.h) && p.bgra.len() as u64 >= p.w as u64 * p.h as u64 * 4
 }
 
 /// One thing that is drawn. Two that are equal, in the same place of two pictures, give the same pixels.
@@ -874,7 +877,10 @@ impl Gfx {
         self.open.iter().fold(at, |a, o| a.both(&Area::over(o.edge[0], o.edge[1], o.edge[2], o.edge[3], 1.0)))
     }
     /// Draw something that stays within `within`: now, or when the picture is handed over.
+    #[cfg_attr(feature = "tour", track_caller)]
     fn emit(&mut self, op: Op, within: Rect) {
+        #[cfg(feature = "tour")]
+        sane("a box", &[(within.x, within.y), (within.w, within.h)]);
         if !self.writing {
             return self.paint(&op, self.local.M11);
         }
@@ -992,12 +998,18 @@ impl Gfx {
     /// The frame: everything but the opening, and its soft shadow on what is inside. On glass its edge catches the light. It lies
     /// under all else, and is said once in every picture.
     pub fn liquid(&mut self, opening: Vec<Bend>, own: Option<(usize, f32)>, body: Colour, pane: &Pane, glass: f32) {
+        #[cfg(feature = "tour")]
+        for b in &opening {
+            sane("the outline", &[b.from, b.c1, b.c2, b.to]);
+        }
         self.ground = Some(Ground { opening, own, body, pane: *pane, glass });
     }
     /// Closed lines, filled as one, or only drawn along.
     pub fn shape(&mut self, bends: Vec<Bend>, c: Colour, along: Option<f32>) {
         let points = bends.iter().flat_map(|b| [b.from, b.c1, b.c2, b.to]);
         let (x0, y0, x1, y1) = points.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
+        #[cfg(feature = "tour")]
+        bends.iter().for_each(|b| sane("a shape", &[b.from, b.c1, b.c2, b.to]));
         if x1 < x0 {
             return;
         }
@@ -1234,9 +1246,27 @@ impl Drop for Gfx {
     }
 }
 
+/// No picture needs a place far off the screen, or one that is no number: the driver of a graphics card may fall over it.
+#[cfg(feature = "tour")]
+#[track_caller]
+fn sane(what: &str, p: &[(f32, f32)]) {
+    if let Some(bad) = p.iter().find(|p| !p.0.is_finite() || !p.1.is_finite() || p.0.abs() > 20_000.0 || p.1.abs() > 20_000.0) {
+        println!("INSANE {what} at {bad:?}, from {}", std::panic::Location::caller());
+        std::process::exit(3);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picture_without_width_or_height_never_reaches_the_card() {
+        let p = |w, h, bytes| Picture { w, h, bgra: vec![0; bytes] };
+        assert!(whole(&p(2, 3, 24)));
+        for bad in [p(0, 3, 24), p(168, 0, 0), p(0, 0, 0), p(2, 3, 23), p(65_536, 16_384, 64), p(u32::MAX, 1, 64)] {
+            assert!(!whole(&bad), "{} {}", bad.w, bad.h);
+        }
+    }
     #[test]
     fn corners_follow_the_choice_and_circles_stay_round() {
         assert_eq!(corner(200.0, 60.0, 20.0, 1.0), 20.0);

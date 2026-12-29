@@ -451,6 +451,8 @@ pub struct Shell {
     pub last_news: Option<Toast>,
     pub last_switch: Option<(Vec<Window>, usize)>,
     pub island_w: f32,
+    /// What has stepped back in a bar that is too short.
+    pub crowd: crate::view::crowd::Crowd,
 
     pub spots: Vec<(Id, Rect)>,
     /// What can be pulled: from where to where.
@@ -728,6 +730,7 @@ impl Shell {
             last_news: None,
             last_switch: None,
             island_w: 200.0,
+            crowd: Default::default(),
             spots: vec![],
             tracks: vec![],
             hot: None,

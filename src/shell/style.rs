@@ -76,6 +76,8 @@ pub fn room(prefs: &Prefs, bar: BarShape) -> f32 {
 
 /// From the middle piece's words to its ends, the air between pieces, and how far one goes past the edge to be gone.
 const PAD: f32 = 10.0;
+/// What the middle needs beside its words: its own ends, and the air to the next piece.
+pub const MIDDLE_AIR: f32 = PAD + APART + 6.0;
 const APART: f32 = 8.0;
 const PAST: f32 = 8.0;
 /// From the end of a swelling dock to the corner: room for its foot.
@@ -244,7 +246,7 @@ impl Shell {
         self.pieces_of(self.style.first.x, self.pill_w.x, self.quick_w.x)
     }
     /// And where they are going.
-    pub(super) fn pieces_goal(&self) -> [(f32, f32); 3] {
+    pub(crate) fn pieces_goal(&self) -> [(f32, f32); 3] {
         self.pieces_of(self.style.first.goal, self.pill_w.goal, self.quick_w.goal)
     }
     fn pieces_of(&self, first: f32, middle: f32, far: f32) -> [(f32, f32); 3] {

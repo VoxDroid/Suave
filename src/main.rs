@@ -79,6 +79,8 @@ const LULL: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_secs(600);
 
 fn main() {
+    #[cfg(feature = "tour")]
+    tour::last_words();
     // Before anything else: this program may lie among downloads, and what lies beside it there is not to be loaded in place of Windows' own.
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     let args: Vec<String> = std::env::args().skip(1).collect();

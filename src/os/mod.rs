@@ -175,7 +175,17 @@ pub fn screens() -> Vec<Screen> {
         let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
     }
     all.sort_by_key(|s| !s.main);
+    #[cfg(feature = "tour")]
+    pretend(&mut all);
     all
+}
+/// For a tour the main screen can be another one: `SUAVE_AS=1280x720x1.5` is as wide, as high and as large as that.
+#[cfg(feature = "tour")]
+fn pretend(all: &mut [Screen]) {
+    let n: Vec<f32> = std::env::var("SUAVE_AS").unwrap_or_default().split('x').filter_map(|v| v.parse().ok()).collect();
+    if let ([w, h, scale], Some(s)) = (&n[..], all.first_mut()) {
+        (s.w, s.h, s.scale) = (*w as i32, *h as i32, *scale);
+    }
 }
 /// How many pictures a second a screen shows.
 pub fn rate(screen: isize) -> u32 {
@@ -195,6 +205,10 @@ pub fn rate(screen: isize) -> u32 {
 }
 /// The part of a screen that windows may fill: left, top, width, height.
 pub fn room(screen: isize) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(feature = "tour")]
+    if std::env::var_os("SUAVE_AS").is_some() {
+        return screens().into_iter().find(|s| s.id == screen).map(|s| (s.x, s.y, s.w, s.h));
+    }
     let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let known = unsafe { GetMonitorInfoW(HMONITOR(screen as *mut _), &mut i) }.as_bool();
     let r = i.rcWork;

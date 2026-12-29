@@ -1,6 +1,7 @@
 //! The bar: the mark, the desktops, the pill with the time and the music around it, and what is on at the far end. It is laid out as
 //! so far along it and so far across, and so stands at any side of the screen. An upright one has a pill of its own, with one thing
 //! above the other. Where it is three pieces, the start, the pill and the far end each come and go by themselves.
+use super::crowd::Step;
 use super::*;
 use crate::base::date::{clock, clock_parts, DAYS, MONTHS};
 use crate::base::music::{Form, BESIDE};
@@ -115,7 +116,8 @@ impl Shell {
             self.logo(begin);
             end = begin + 34.0;
         }
-        if self.prefs.desktops {
+        let desktops = self.prefs.desktops && !self.crowd.without(Step::Desktops);
+        if desktops {
             end = self.dots(if self.prefs.mark { begin + 44.0 } else { begin });
         }
 
@@ -143,7 +145,7 @@ impl Shell {
         }
         self.off_piece(0, spots);
         if isles {
-            let empty = !self.prefs.mark && !self.prefs.desktops && self.plate.w == 0.0;
+            let empty = !self.prefs.mark && !desktops && self.plate.w == 0.0;
             // The desktops have a pill of their own that ends as the mark begins; words want more air.
             let air = if self.plate.w > 0.0 { 14.0 } else { 6.0 };
             let long = if empty { 0.0 } else { (first - self.side.goal + air).round() };
@@ -168,6 +170,13 @@ impl Shell {
                 self.settle();
                 self.touch();
             }
+        }
+
+        // Is there still air on both sides of the middle?
+        let half = self.island_w / 2.0 + super::super::shell::style::MIDDLE_AIR;
+        if self.crowd.see(c - half - end, status - (c + half)) {
+            self.settle();
+            self.touch();
         }
 
         let clear = match (upright, self.prefs.title) {
@@ -273,7 +282,7 @@ impl Shell {
         let today = self.today();
         // With seconds, they and what follows them are written apart: a second that goes by is not worth a movement.
         let (now, secs, noon) = if self.prefs.seconds { clock_parts(self.now, self.clock24) } else { (clock(self.now, self.clock24), String::new(), String::new()) };
-        let date = if self.prefs.date { self.prefs.dated.write(today) } else { String::new() };
+        let date = if self.prefs.date && !self.crowd.without(Step::Date) { self.prefs.dated.write(today) } else { String::new() };
         let main = self.g.width(&now, SIZES.0, 700);
         let ticks = if secs.is_empty() { 0.0 } else { self.g.width(&secs, SIZES.0, 700) };
         let after = if noon.is_empty() { 0.0 } else { self.g.width(&noon, SIZES.0, 700) };
@@ -288,7 +297,7 @@ impl Shell {
             self.planner.faded = tick.clone();
         }
         // What begins soon stands beside the date.
-        let near = self.diary.near.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+        let near = self.diary.near.as_ref().filter(|_| !self.crowd.without(Step::Soon)).map(|n| n.0.clone()).unwrap_or_default();
         let soon = if near.is_empty() { 0.0 } else { self.g.width(&near, SIZES.1, 600).ceil() + 14.0 };
         let goal = (playing as u8 as f32 * 32.0 + a + b + soon + c_tick + 32.0).round();
         if (goal - self.island_w).abs() > 0.5 {
@@ -368,7 +377,7 @@ impl Shell {
         };
         let (hour, minute) = time.split_once(':').map_or((time.as_str(), ""), |p| p);
         let secs = secs.trim_start_matches(':');
-        let date = self.prefs.date.then(|| {
+        let date = (self.prefs.date && !self.crowd.without(Step::Date)).then(|| {
             let (day, month) = (DAYS[today.weekday()], &MONTHS[today.m as usize - 1][..3]);
             // The day and the month, or the day of the week and the day, as the date is written when it is lying.
             if self.prefs.dated == crate::prefs::Dated::Day {
@@ -584,14 +593,21 @@ impl Shell {
     }
     /// How many rings were chosen, and how wide they are together.
     fn rings_shown(&self) -> usize {
-        self.prefs.meters as usize + self.prefs.memory as usize
+        self.ring_on(0) as usize + self.ring_on(1) as usize
+    }
+    /// Is the ring of the processor there, or that of the memory?
+    pub fn ring_on(&self, n: usize) -> bool {
+        [self.prefs.meters, self.prefs.memory][n] && !self.crowd.without(Step::Rings)
+    }
+    pub fn figures_on(&self) -> bool {
+        self.prefs.load_percent && !self.crowd.without(Step::Figures)
     }
     pub(super) fn rings_wide(&self) -> f32 {
         self.rings_shown() as f32 * self.ring_step() + 4.0
     }
     /// From one ring to the next: with room for its figures beside it, or below it where the bar stands upright.
     fn ring_step(&self) -> f32 {
-        match (self.prefs.load_percent, self.bar_at.upright()) {
+        match (self.figures_on(), self.bar_at.upright()) {
             (false, _) => 30.0,
             (true, false) => 68.0,
             (true, true) => 46.0,
@@ -613,11 +629,11 @@ impl Shell {
         let (hot, _) = self.feel(&Id::Load);
         self.g.fill(self.seat(x, self.rings_wide(), self.lit(34.0)), 17.0, self.theme.raised.faint(hot));
         let [cpu, memory] = self.used;
-        let glyphs = [(self.prefs.meters, self.cpu.x, i::CHIP, cpu), (self.prefs.memory, self.memory.x, i::MEMORY, memory)];
+        let glyphs = [(self.ring_on(0), self.cpu.x, i::CHIP, cpu), (self.ring_on(1), self.memory.x, i::MEMORY, memory)];
         for (k, (_, v, glyph, percent)) in glyphs.into_iter().filter(|b| b.0).enumerate() {
             let a = x + k as f32 * self.ring_step();
             self.gauge(self.centre(a + 17.0), v, glyph);
-            if self.prefs.load_percent {
+            if self.figures_on() {
                 self.figures(a, percent);
             }
         }
@@ -659,7 +675,7 @@ impl Shell {
         }
         let speed = if glide && !self.still { RING * self.prefs.pace } else { 0.0 };
         let (x, k, accent) = (self.rings, self.g.scale, self.theme.accent);
-        let all = [(self.prefs.meters, self.cpu.goal), (self.prefs.memory, self.memory.goal)];
+        let all = [(self.ring_on(0), self.cpu.goal), (self.ring_on(1), self.memory.goal)];
         let places = [self.centre(x + 17.0), self.centre(x + 17.0 + self.ring_step())];
         let Some(arcs) = &self.g.back.arcs else { return };
         let mut seat = 0;

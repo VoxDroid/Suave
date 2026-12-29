@@ -4,6 +4,7 @@ mod bar;
 mod barmenu;
 mod calendar;
 mod carry;
+pub mod crowd;
 mod day;
 mod dock;
 mod ending;

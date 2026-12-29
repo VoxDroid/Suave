@@ -1404,6 +1404,44 @@ macro_rules! sung {
         [Now(|s| s.set(Opt::Music, $n)), Wait(300), Now(|s| s.show(Some(Panel::Home))), Wait(900), Shot($name), Now(|s| s.show(None)), Wait(500)]
     };
 }
+/// Everything that can stand in the bar at once, in each of its shapes and on two sides: nothing may touch, however small the screen is. Meant
+/// for `SUAVE_AS`.
+fn tight() -> Vec<Do> {
+    fn apart(s: &mut Shell) -> bool {
+        let [a, m, b] = s.pieces_goal();
+        let pieces = s.prefs.bar_shape != crate::prefs::BarShape::Islands || a.1 + 4.0 <= m.0 && m.1 + 4.0 <= b.0;
+        let (f, l) = s.crowd.left;
+        pieces && (f >= 0.0 && l >= 0.0 || s.crowd.all_gone())
+    }
+    let mut all = vec![
+        Round("tight"),
+        Until(|s| !s.apps.apps.is_empty()),
+        Now(|s| {
+            as_made(s);
+            s.sys.measure(false);
+            s.cpu.set(1.0);
+            s.memory.set(0.42);
+            s.used = [100, 42];
+            let p = &mut s.prefs;
+            (p.meters, p.memory, p.load_percent, p.date, p.seconds, p.title, p.desktops, p.mark) = (true, true, true, true, true, true, true, true);
+            (p.network, p.sound, p.bell, p.battery) = (true, true, true, true);
+            s.wear(true);
+        }),
+        Dress("dusk"),
+        Wait(1200),
+    ];
+    let shapes: [(fn(&mut Shell), &str, &str); 4] = [
+        (|s| _ = s.set(Opt::Shape, 0), "tight-frame", "tight-frame-music"),
+        (|s| _ = s.set(Opt::Shape, 1), "tight-straight", "tight-straight-music"),
+        (|s| _ = s.set(Opt::Shape, 2), "tight-floating", "tight-floating-music"),
+        (|s| _ = s.set(Opt::Shape, 3), "tight-islands", "tight-islands-music"),
+    ];
+    for (shape, shot, music) in shapes {
+        all.extend([Now(shape), Wait(1500), Shot(shot), Check("nothing in the bar touches", apart), Music(true), Wait(1500), Shot(music), Check("nor while music plays", apart)]);
+        all.extend([Now(|s| s.set(Opt::Side, 2)), Wait(1500), Check("nor where it stands upright", apart), Now(|s| s.set(Opt::Side, 0)), Music(false), Wait(1300)]);
+    }
+    all
+}
 /// The looks of the music: each in the bar at the top and at the left, dark and light and on glass, in the song panel, and their
 /// little pictures in the settings.
 fn looks() -> Vec<Do> {
@@ -4846,7 +4884,7 @@ impl Tour {
         }
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
-        steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()).chain(items()));
+        steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()).chain(tight()).chain(items()));
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()
@@ -4855,7 +4893,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!["show", "hum", "idle"].contains(&round), |o| o == round)
+                only.map_or(!["show", "hum", "idle", "tight"].contains(&round), |o| o == round)
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));
@@ -4899,7 +4937,19 @@ impl Tour {
                 }
                 self.due = None;
             }
-            match self.steps.next() {
+            let next = self.steps.next();
+            if std::env::var_os("SUAVE_SAY").is_some() {
+                // The last word before a fall says where it was.
+                let what = match &next {
+                    Some(Check(w, _)) => format!("check {w}"),
+                    Some(Shot(w)) => format!("shot {w}"),
+                    Some(Wait(ms)) => format!("wait {ms}"),
+                    Some(Now(_)) => "do".into(),
+                    _ => "other".into(),
+                };
+                println!("{what}: bar {:?} pieces {:?} thick {} screen {:?}", s.prefs.bar_side, s.pieces_goal(), s.bar(), (s.g.w, s.g.h));
+            }
+            match next {
                 Some(Wait(ms)) => self.until = Instant::now() + Duration::from_millis(ms),
                 Some(Until(f)) => self.due = Some((f, Instant::now() + Duration::from_secs(20))),
                 Some(Now(f)) => f(s),
@@ -5109,5 +5159,19 @@ impl Tour {
         }
         let _ = std::fs::write(self.dir.join("frames.txt"), &out);
         println!("{out}");
+    }
+}
+
+/// Say who made the call that brought us down, also where that was in somebody else's code.
+pub fn last_words() {
+    windows_core::link!("kernel32.dll" "system" fn AddVectoredExceptionHandler(first: u32, f: unsafe extern "system" fn(*const *const u32) -> i32) -> *mut core::ffi::c_void);
+    unsafe extern "system" fn fell(e: *const *const u32) -> i32 {
+        if unsafe { **e } == 0xC000_0005 {
+            println!("FELL\n{}", std::backtrace::Backtrace::force_capture());
+        }
+        0
+    }
+    if std::env::var_os("SUAVE_SAY").is_some() {
+        unsafe { AddVectoredExceptionHandler(1, fell) };
     }
 }
