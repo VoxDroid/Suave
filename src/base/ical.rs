@@ -848,4 +848,61 @@ pub mod tests {
         happenings(&cal, 1, from, from.plus(1), &mut Fake, &mut out);
         assert_eq!(out.len(), 100);
     }
+    #[test]
+    fn odd_properties_are_read_as_far_as_they_go() {
+        let p = property("SUMMARY;FLAG;X=1,\"a:b\",c;Y=:hello").unwrap();
+        assert_eq!((p.name.as_str(), p.param("FLAG"), p.param("X"), p.param("Y"), p.value), ("SUMMARY", Some(""), Some("1,\"a:b\",c"), Some(""), "hello"));
+        let many = format!("A{}:v", ";K=1".repeat(40));
+        assert_eq!(property(&many).map(|p| (p.params.len(), p.value)), Some((16, "v")));
+        for none in ["", "no colon", "A;b", "A;b=\"open:v", "A;x=1"] {
+            assert!(property(none).is_none(), "{none:?}");
+        }
+        assert_eq!((text("a\\,b\\;c\\\\d\\ne\\", 99), text("abcdef", 3), text("a\u{202e}b\tc", 99)), ("a,b;c\\d e".into(), "abc".into(), "a b c".into()));
+    }
+    #[test]
+    fn how_long_something_lasts() {
+        for (v, minutes) in [("P1D", DAY), ("+PT1H30M", 90), ("P2W", 14 * DAY), ("P1DT2H", DAY + 120), ("PT30S", 0), ("P", 0), ("P99999D", 3660 * DAY), ("PT99999999999H", -1)] {
+            assert_eq!(duration(v), (minutes >= 0).then_some(minutes), "{v}");
+        }
+        for bad in ["", "1D", "-P1D", "P1H", "PT1D", "P1", "PD", "P1X", "P1\u{e9}"] {
+            assert_eq!(duration(bad), None, "{bad}");
+        }
+    }
+    #[test]
+    fn a_rule_that_says_more_than_is_known_is_still_read_and_a_wrong_one_is_not() {
+        let r = rule("freq=weekly;BYSECOND=1;BYMINUTE=2;BYHOUR=3;X-NEW=4;WKST=SU;INTERVAL=2;", &mut vec![]).unwrap().0;
+        assert_eq!((r.freq, r.interval, r.wkst), (Freq::Weekly, 2, 6));
+        for bad in [
+            "BYDAY=MO",
+            "FREQ=HOURLY",
+            "FREQ=DAILY;BYYEARDAY=1",
+            "FREQ=DAILY;BYWEEKNO=1",
+            "FREQ=DAILY;INTERVAL=0",
+            "FREQ=DAILY;COUNT=x",
+            "FREQ=DAILY;UNTIL=soon",
+            "FREQ=DAILY;BYDAY=XX",
+            "FREQ=DAILY;BYDAY=54MO",
+            "FREQ=DAILY;BYDAY=M",
+            "FREQ=DAILY;BYMONTHDAY=0",
+            "FREQ=DAILY;BYMONTHDAY=32",
+            "FREQ=DAILY;BYMONTH=13",
+            "FREQ=DAILY;BYSETPOS=0",
+            "FREQ=DAILY;WKST=XX",
+            "FREQ=DAILY;INTERVAL",
+        ] {
+            assert!(rule(bad, &mut vec![]).is_none(), "{bad}");
+        }
+    }
+    #[test]
+    fn so_many_zones_and_no_more() {
+        let mut zones = vec![];
+        for n in 0..300 {
+            let s = stamp("20270101T100000", Some(&format!("zone{n}")), &mut zones).unwrap();
+            assert_eq!(s.zone, if n < 200 { Zone::Named(n) } else { Zone::Floating });
+        }
+        assert_eq!((zones.len(), stamp("20270101T100000", Some("zone7"), &mut zones).unwrap().zone), (200, Zone::Named(7)));
+        for bad in ["2027010", "20270101T1", "20270101T10", "20270132", "2027010aT100000", "\u{e9}\u{e9}\u{e9}\u{e9}", "20270101T\u{e9}\u{e9}"] {
+            assert!(stamp(bad, None, &mut zones).is_none(), "{bad}");
+        }
+    }
 }
