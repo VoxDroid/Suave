@@ -1401,11 +1401,14 @@ impl Shell {
 
     /// As large as was chosen, or as there is room for.
     pub fn icon(&self) -> f32 {
-        let wish = self.prefs.icons;
+        self.prefs.icons.min((self.dock_share() - self.dock_space()).floor()).max(6.0)
+    }
+    /// How much of the dock's side there is for each app in it.
+    pub fn dock_share(&self) -> f32 {
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
         let room = self.opening_of(self.dock_at).1 - 122.0;
-        wish.min((room / n - self.dock_space()).floor()).max(16.0)
+        room / n
     }
     pub fn dock_h(&self) -> f32 {
         style::deep_with(&self.prefs, self.icon())

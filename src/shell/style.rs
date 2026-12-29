@@ -203,7 +203,8 @@ impl Shell {
         let c = self.bar_at.length(self.screen()) / 2.0;
         let gap = self.side.goal;
         let room = (c - gap - self.style.first.goal).min(c - gap - self.style.status) - own / 2.0 - APART;
-        own + 2.0 * want.min(room).max(0.0)
+        let there = want.min(room);
+        own + if there < crate::base::music::LEAST + 8.0 { 0.0 } else { 2.0 * there }
     }
     /// Which of the three have to make way for what hangs on another one. Said when a panel is sent somewhere.
     pub(super) fn make_way(&mut self) {
@@ -259,7 +260,8 @@ impl Shell {
 
     /// Between two icons of the dock.
     pub fn dock_space(&self) -> f32 {
-        self.prefs.dock_space
+        // Where it is so full that the icons get small, they also move closer together.
+        self.prefs.dock_space.min((self.dock_share() / 4.0).max(1.0))
     }
     /// The air around the icons beyond what the dock was made with.
     pub fn dock_air(&self) -> f32 {

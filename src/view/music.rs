@@ -3,7 +3,7 @@
 //! or for pictures of the shell, they are painted like everything else.
 use super::*;
 use crate::base::colour::dominant;
-use crate::base::music::{compose, count, length, sinking, turned, Calm, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE};
+use crate::base::music::{compose, count, length, sinking, turned, Calm, Form, Heard, Lie, Made, Peaks, Sprite, Strip, BESIDE, LEAST};
 use crate::ear::BANDS;
 use crate::prefs::{Music, MusicColour};
 use crate::settings::Opt;
@@ -157,7 +157,10 @@ impl Shell {
             // Whole pieces only, and as many as there is room for.
             _ => length(count(free, size, k).min(count(BESIDE * k, size, k)), size, k).floor(),
         } as usize;
-        let shows = free.map(|f| fit(if one { least } else { f.1 }));
+        let shows = free.map(|f| match if one { least } else { f.1 } {
+            free if free < LEAST * k && form != Form::Aurora => 0,
+            free => fit(free),
+        });
         let long = match form {
             // The far end fades by the room there is beside the clock, filled or not.
             Form::Bars | Form::Beads | Form::Dots | Form::Blocks => (BESIDE * k).round() as usize,

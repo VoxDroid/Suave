@@ -31,6 +31,8 @@ const PITCH: [f32; 3] = [4.0, 6.0, 9.0];
 const WIDE: [f32; 3] = [2.0, 3.0, 5.0];
 /// The length of the 28 pieces of the normal size, which stand beside the clock.
 pub const BESIDE: f32 = 28.0 * PITCH[1];
+/// With less room than this beside the clock there is none: a line or two of it look like something that was forgotten there.
+pub const LEAST: f32 = 4.0 * PITCH[1];
 
 /// Premultiplied, a pixel as Windows takes it: blue in the lowest byte.
 #[derive(Clone, Debug, Default, PartialEq)]

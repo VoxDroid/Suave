@@ -90,7 +90,7 @@ impl Parts {
                 "body" => p.body = colour().unwrap_or(p.body),
                 "text" => p.text = colour().unwrap_or(p.text),
                 "accent" => p.accent = colour().unwrap_or(p.accent),
-                "scale" => p.scale = n.first().map_or(1.0, |v| (*v as f32 / 100.0).clamp(1.0, 5.0)),
+                "scale" => p.scale = n.first().map_or(1.0, |v| (*v as f32 / 100.0).clamp(0.5, 5.0)),
                 _ => {}
             }
         }

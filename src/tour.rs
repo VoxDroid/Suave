@@ -1442,6 +1442,117 @@ fn tight() -> Vec<Do> {
     }
     all
 }
+/// What touches or does not fit on the screen as everything is chosen now, in words.
+fn squeezed(s: &mut Shell) -> Vec<String> {
+    use crate::shell::Page;
+    let mut bad = vec![];
+    let (bar, dock, screen) = (s.bar_at, s.dock_at, s.screen());
+    let whole = rect(0.0, 0.0, screen.0, screen.1).inset(-0.6, -0.6);
+    let inside = |r: Rect| r.x >= whole.x && r.y >= whole.y && r.right() <= whole.right() && r.bottom() <= whole.bottom();
+    let meet = |a: Rect, b: Rect| a.x < b.right() - 0.5 && b.x < a.right() - 0.5 && a.y < b.bottom() - 0.5 && b.y < a.bottom() - 0.5;
+    let islands = s.prefs.bar_shape == crate::prefs::BarShape::Islands;
+    let [a, m, b] = s.pieces_goal();
+    // One that has made way for a panel can touch nothing.
+    let there = [0, 1, 2].map(|n| s.style.there[n].goal > 0.0);
+    if islands && (there[0] && there[1] && a.1 + 4.0 > m.0 || there[1] && there[2] && m.1 + 4.0 > b.0) {
+        bad.push(format!("islands touch: {a:?} {m:?} {b:?}"));
+    }
+    let (f, l) = s.crowd.left;
+    if f < 0.0 || l < 0.0 {
+        bad.push(format!("the bar is too full: {f:.1} {l:.1}"));
+    }
+    let body =
+        if islands { [a, m, b].map(|(from, to)| bar.rect(screen, from, to - from, 0.0, s.bar())).to_vec() } else { vec![bar.rect(screen, 0.0, bar.length(screen), 0.0, s.bar())] };
+    let (mid, long) = s.dock_body();
+    let d = dock.rect(screen, mid - long / 2.0, long, s.dock_lift_goal(), s.dock_h());
+    if !inside(d) {
+        bad.push(format!("the dock leaves the screen: {d:?}"));
+    }
+    if body.iter().any(|p| meet(*p, d)) {
+        bad.push(format!("the dock meets the bar: {d:?} {body:?}"));
+    }
+    let page = s.page;
+    for p in [Panel::Home, Panel::Start, Panel::Sheet, Panel::Session] {
+        if let Some(r) = s.panel_box(p).filter(|r| !inside(*r)) {
+            bad.push(format!("{p:?} leaves the screen: {r:?}"));
+        }
+    }
+    for p in [Page::Main, Page::Net, Page::Blue, Page::Sound, Page::Look, Page::Tray, Page::News, Page::Bar] {
+        s.page = p;
+        if let Some(r) = s.panel_box(Panel::Quick).filter(|r| !inside(*r)) {
+            bad.push(format!("Quick {p:?} leaves the screen: {r:?}"));
+        }
+    }
+    s.page = page;
+    bad
+}
+fn roomy(s: &mut Shell) -> bool {
+    let bad = squeezed(s);
+    let (shape, place) = (s.prefs.bar_shape, s.prefs.dock_side);
+    bad.iter().for_each(|b| println!("SQUEEZED {:?} {shape:?} dock {place:?} of {}, screen {:?}: {b}", s.bar_at, s.tasks.len(), s.screen()));
+    bad.is_empty()
+}
+/// Every shape of the bar with every place of the dock, with and without music, with few apps and with many, on one side of the screen.
+fn mix(name: &'static str, side: fn(&mut Shell)) -> Vec<Do> {
+    let mut all = vec![
+        Round(name),
+        Until(|s| !s.apps.apps.is_empty()),
+        Now(|s| {
+            as_made(s);
+            s.sys.measure(false);
+            s.cpu.set(1.0);
+            s.memory.set(0.42);
+            s.used = [100, 42];
+            let p = &mut s.prefs;
+            (p.meters, p.memory, p.load_percent, p.date, p.seconds, p.title, p.desktops, p.mark) = (true, true, true, true, true, true, true, true);
+            (p.network, p.sound, p.bell, p.battery) = (true, true, true, true);
+            s.wear(true);
+            lined_up(s);
+        }),
+        Now(side),
+        Wait(1200),
+    ];
+    let shapes: [(fn(&mut Shell), &str, &str); 4] = [
+        (|s| s.set(Opt::Shape, 0), "mix-frame", "mix-frame-home"),
+        (|s| s.set(Opt::Shape, 1), "mix-straight", "mix-straight-home"),
+        (|s| s.set(Opt::Shape, 2), "mix-floating", "mix-floating-home"),
+        (|s| s.set(Opt::Shape, 3), "mix-islands", "mix-islands-home"),
+    ];
+    let docks: [fn(&mut Shell); 5] =
+        [|s| s.set(Opt::DockSide, 0), |s| s.set(Opt::DockSide, 1), |s| s.set(Opt::DockSide, 2), |s| s.set(Opt::DockSide, 3), |s| s.set(Opt::DockSide, 4)];
+    for (shape, shot, home) in shapes {
+        all.push(Now(shape));
+        for dock in docks {
+            all.extend([Now(dock), Wait(650), Check("all of it fits", roomy), Music(true), Wait(450), Check("and with music", roomy), Music(false)]);
+        }
+        all.extend([
+            Music(true),
+            Wait(500),
+            Shot(shot),
+            Now(|s| s.show(Some(Panel::Home))),
+            Wait(700),
+            Shot(home),
+            Check("and with a panel open", roomy),
+            Now(|s| s.show(None)),
+            Music(false),
+        ]);
+    }
+    all.extend([
+        Now(|s| {
+            s.tasks = s.apps.apps.iter().take(24).map(|a| crate::row::App { id: a.id.clone(), windows: vec![] }).collect();
+            s.make_room(&s.tasks.clone());
+            s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>().iter().for_each(|id| s.want(id));
+            s.settle();
+        }),
+        Wait(1500),
+        Check("and with a dock full of apps", roomy),
+        Now(|s| s.set(Opt::DockSide, 0)),
+        Wait(1500),
+        Check("on another side too", roomy),
+        Shot("mix"),
+    ]);
+    all
+}
 /// The looks of the music: each in the bar at the top and at the left, dark and light and on glass, in the song panel, and their
 /// little pictures in the settings.
 fn looks() -> Vec<Do> {
@@ -1653,20 +1764,20 @@ impl Tour {
             Shot("08-sound-mid"),
             Wait(1200),
             Shot("08-sound"),
-            Check("the sound page is as deep as it says", fits),
+            Check("the sound page is as deep as it says", roomy),
             Check("back to everything", |s| s.poke(&Id::Back) && s.page == Page::Main),
             Wait(400),
-            Check("the page is as deep as it says", fits),
+            Check("the page is as deep as it says", roomy),
             Check("the gear can be clicked", |s| s.poke(&Id::Go(Page::Look))),
             Wait(600),
             Shot("08-look"),
-            Check("the settings are as deep as they say", fits),
+            Check("the settings are as deep as they say", roomy),
             Now(|s| {
                 s.poke(&Id::Status(Page::Net));
             }),
             Wait(600),
             Shot("08-net"),
-            Check("the network page is as deep as it says", fits),
+            Check("the network page is as deep as it says", roomy),
             Now(|s| s.show(None)),
             Wait(80),
             Shot("09-quick-closing"),
@@ -1722,7 +1833,7 @@ impl Tour {
             Wait(600),
             Shot("21-tray"),
             Check("they are all there but the hidden one", |s| (3..12).filter(|k| s.spots.iter().any(|p| p.0 == Id::Tray(Which::Window(*k, 0)))).eq([3, 4, 5, 6, 7, 8, 10, 11])),
-            Check("that page is as deep as it says", fits),
+            Check("that page is as deep as it says", roomy),
             Now(|s| s.show(None)),
             Wait(400),
             Part("news"),
@@ -1746,7 +1857,7 @@ impl Tour {
             Check("the bell opens the list", |s| s.poke(&Id::Status(Page::News))),
             Wait(700),
             Shot("23-news-list"),
-            Check("the list is as deep as it says", fits),
+            Check("the list is as deep as it says", roomy),
             Check("one can be put away", |s| s.poke(&Id::NoteOff(2)) && s.whole.news.len() == 3),
             Check("or all of them", |s| s.poke(&Id::Clear) && s.whole.news.is_empty()),
             Wait(400),
@@ -2388,7 +2499,7 @@ impl Tour {
             Shot("60-set-opening"),
             Wait(900),
             Shot("61-look"),
-            Check("the look is as deep as it says", fits),
+            Check("the look is as deep as it says", roomy),
             Check("all of it stands in the panel", inside_the_panel),
             Check("the panel takes clicks over its whole width", |s| s.takes(s.g.w - SETTINGS_W + 4.0, s.bar() + 200.0) && !s.takes(s.g.w - SETTINGS_W - 40.0, s.bar() + 200.0)),
             Check("the list leads to the bar", |s| s.poke(&Id::Go(Page::Bar))),
@@ -2396,24 +2507,24 @@ impl Tour {
             Shot("62-turning"),
             Wait(800),
             Shot("63-bar"),
-            Check("the bar page is as deep as it says", fits),
+            Check("the bar page is as deep as it says", roomy),
             Check("all of the bar page stands in the panel", inside_the_panel),
             Check("to the dock", |s| s.poke(&Id::Go(Page::Dock))),
             Wait(800),
             Shot("64-dock-page"),
-            Check("the dock page is as deep as it says", fits),
+            Check("the dock page is as deep as it says", roomy),
             Check("to the search", |s| s.poke(&Id::Go(Page::Search))),
             Wait(800),
             Shot("65-search-page"),
-            Check("the search page is as deep as it says", fits),
+            Check("the search page is as deep as it says", roomy),
             Check("to the notifications", |s| s.poke(&Id::Go(Page::Notes))),
             Wait(800),
             Shot("66-notes-page"),
-            Check("the notifications page is as deep as it says", fits),
+            Check("the notifications page is as deep as it says", roomy),
             Check("to the windows of other programs", |s| s.poke(&Id::Go(Page::Titles))),
             Wait(800),
             Shot("67-titles-page"),
-            Check("the page of the windows is as deep as it says", fits),
+            Check("the page of the windows is as deep as it says", roomy),
             Check("beads bring their line along", |s| {
                 let before = s.prefs.window_line;
                 set(s, Opt::Buttons, 1) && !before && s.prefs.window_line && s.prefs.buttons == crate::prefs::Buttons::Beads
@@ -2431,11 +2542,11 @@ impl Tour {
             Check("to the desktops", |s| s.poke(&Id::Go(Page::Desks))),
             Wait(800),
             Shot("67-desks-page"),
-            Check("the desktops page is as deep as it says", fits),
+            Check("the desktops page is as deep as it says", roomy),
             Check("to the page about Suave", |s| s.poke(&Id::Go(Page::About))),
             Wait(800),
             Shot("68-about-page"),
-            Check("the about page is as deep as it says", fits),
+            Check("the about page is as deep as it says", roomy),
             Check("the page that is up does not close when its name is clicked", |s| s.poke(&Id::Go(Page::About)) && s.open == Some(Panel::Quick)),
             // The look: presets, colours, glass, corners.
             Check("back to the look", |s| s.poke(&Id::Go(Page::Look))),
@@ -2622,7 +2733,7 @@ impl Tour {
             Check("an own address can be chosen", |s| set(s, Opt::Engine, 4) && s.prefs.engine == Engine::Own),
             Wait(700),
             Shot("83-own-empty"),
-            Check("the page grows for it", fits),
+            Check("the page grows for it", roomy),
             Check("and written", |s| {
                 let ok = s.poke(&Id::Own);
                 "https://search.example.org/a/rather/long/way/to/it?with=words&q=%s".chars().for_each(|c| s.event(Ev::Char(c)));
@@ -2808,7 +2919,7 @@ impl Tour {
             Shot("31-about-mid"),
             Wait(900),
             Shot("31-about"),
-            Check("the page is as deep as it says", fits),
+            Check("the page is as deep as it says", roomy),
             Check("nothing is asked by itself", |s| !s.prefs.update_daily && s.newer.step == Step::Rest),
             Check("looking can be asked for", |s| s.poke(&Id::Update) && s.newer.step == Step::Looking),
             Wait(500),
@@ -2819,7 +2930,7 @@ impl Tour {
             Shot("33-out-mid"),
             Wait(900),
             Shot("33-out"),
-            Check("a newer one makes the page deeper, as it says", fits),
+            Check("a newer one makes the page deeper, as it says", roomy),
             Check("the button updates", |s| s.poke(&Id::Update) && matches!(s.newer.step, Step::Fetching(_, 0))),
             Now(|s| told(s, Step::Fetching(release(3), 45))),
             Wait(700),
@@ -2835,11 +2946,11 @@ impl Tour {
             Now(|s| told(s, Step::Out(release(4)))),
             Wait(800),
             Shot("37-long-line"),
-            Check("a long line does not make the page deeper", fits),
+            Check("a long line does not make the page deeper", roomy),
             Now(|s| told(s, Step::Out(release(9)))),
             Wait(800),
             Shot("37-long"),
-            Check("a long list stays short", fits),
+            Check("a long list stays short", roomy),
             Now(|s| told(s, Step::Out(release(0)))),
             Wait(700),
             Shot("38-no-notes"),
@@ -4104,7 +4215,7 @@ impl Tour {
             }),
             Wait(900),
             Shot("cal-32-settings"),
-            Check("the page is as deep as it says", fits),
+            Check("the page is as deep as it says", roomy),
             Check("and inside the panel", inside_the_panel),
             Now(|s| {
                 s.page_up.go(2000.0);
@@ -4884,7 +4995,19 @@ impl Tour {
         }
         // Before the last round, which is for the pictures of the project page.
         let show = steps.iter().position(|d| matches!(d, Round("show"))).unwrap_or(steps.len());
-        steps.splice(show..show, places().into_iter().chain(shapes::shapes()).chain(looks()).chain(tight()).chain(items()));
+        steps.splice(
+            show..show,
+            places()
+                .into_iter()
+                .chain(shapes::shapes())
+                .chain(looks())
+                .chain(tight())
+                .chain(mix("mix-top", |s| s.set(Opt::Side, 0)))
+                .chain(mix("mix-bottom", |s| s.set(Opt::Side, 1)))
+                .chain(mix("mix-left", |s| s.set(Opt::Side, 2)))
+                .chain(mix("mix-right", |s| s.set(Opt::Side, 3)))
+                .chain(items()),
+        );
         let mut round = "";
         let mut steps: Vec<Do> = steps
             .into_iter()
@@ -4893,7 +5016,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!["show", "hum", "idle", "tight"].contains(&round), |o| o == round)
+                only.map_or(!(["show", "hum", "idle", "tight"].contains(&round) || round.starts_with("mix-")), |o| o == round)
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));

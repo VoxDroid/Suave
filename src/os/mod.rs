@@ -147,6 +147,12 @@ pub struct Screen {
     pub scale: f32,
     pub main: bool,
 }
+/// How large the shell is drawn on a screen: as large as Windows was told to draw everything, but never so large that its panels no longer fit
+/// beside or under the bar.
+fn fitting(w: i32, h: i32, scale: f32) -> f32 {
+    const LEAST: (f32, f32) = (900.0, 500.0);
+    scale.min(w as f32 / LEAST.0).min(h as f32 / LEAST.1).max(0.5)
+}
 /// All screens, the main one first.
 pub fn screens() -> Vec<Screen> {
     unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
@@ -162,7 +168,7 @@ pub fn screens() -> Vec<Screen> {
                     y: r.top,
                     w: r.right - r.left,
                     h: r.bottom - r.top,
-                    scale: dpi as f32 / 96.0,
+                    scale: fitting(r.right - r.left, r.bottom - r.top, dpi as f32 / 96.0),
                     main: i.dwFlags & MONITORINFOF_PRIMARY != 0,
                 };
                 (*(out.0 as *mut Vec<Screen>)).push(s);
@@ -184,7 +190,7 @@ pub fn screens() -> Vec<Screen> {
 fn pretend(all: &mut [Screen]) {
     let n: Vec<f32> = std::env::var("SUAVE_AS").unwrap_or_default().split('x').filter_map(|v| v.parse().ok()).collect();
     if let ([w, h, scale], Some(s)) = (&n[..], all.first_mut()) {
-        (s.w, s.h, s.scale) = (*w as i32, *h as i32, *scale);
+        (s.w, s.h, s.scale) = (*w as i32, *h as i32, fitting(*w as i32, *h as i32, *scale));
     }
 }
 /// How many pictures a second a screen shows.
@@ -288,5 +294,15 @@ mod tests {
     fn there_is_a_main_screen() {
         let all = screens();
         assert!(all.first().is_none_or(|s| s.main && s.w > 0 && s.scale > 0.0));
+    }
+    #[test]
+    fn on_a_small_screen_the_shell_is_drawn_smaller_and_elsewhere_as_windows_says() {
+        for (w, h, scale) in [(1920, 1080, 1.0), (1920, 1080, 2.0), (1366, 768, 1.5), (1280, 720, 1.25), (3840, 2160, 3.0), (1080, 1920, 1.0)] {
+            assert_eq!(fitting(w, h, scale), scale, "{w} {h} {scale}");
+        }
+        for (w, h, scale) in [(1920, 1080, 2.5), (1280, 720, 1.5), (800, 600, 1.0), (1024, 600, 1.25), (1080, 1920, 1.5)] {
+            let k = fitting(w, h, scale);
+            assert!(k < scale && w as f32 / k >= 899.9 && h as f32 / k >= 499.9, "{w} {h} {scale}: {k}");
+        }
     }
 }
