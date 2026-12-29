@@ -203,7 +203,8 @@ struct Hall {
     /// The one that was last in front, for each of them.
     fronts: HashMap<Hearth, Id>,
     /// Those that are maximised over their tile. Windows says nothing when they come back, unless it is asked.
-    large: HashMap<Id, HWINEVENTHOOK>,
+    /// So are those that fill a ribbon: it may be their own button that makes them larger, and smaller. With whether they are maximised.
+    large: HashMap<Id, (HWINEVENTHOOK, bool)>,
     /// What is seen while they go from one place to another. None: they just jump.
     show: Option<Show>,
     /// The next check is on its way.
@@ -421,11 +422,11 @@ impl Hall {
     }
     /// Hear when one that is maximised comes back: the others may have moved on below it.
     fn listen(&mut self) {
-        let now: Vec<Id> = self.desks.values().flat_map(|s| s.ids()).filter(|i| zoomed(*i)).collect();
+        let now: Vec<Id> = self.desks.values().flat_map(|s| s.ids().into_iter().filter(|i| zoomed(*i) || s.filled(*i))).collect();
         self.large.retain(|i, ear| {
             let still = now.contains(i);
             if !still {
-                let _ = unsafe { UnhookWinEvent(*ear) };
+                let _ = unsafe { UnhookWinEvent(ear.0) };
             }
             still
         });
@@ -433,7 +434,7 @@ impl Hall {
             self.large.entry(i).or_insert_with(|| unsafe {
                 let mut pid = 0;
                 let thread = GetWindowThreadProcessId(hwnd(i), Some(&mut pid));
-                SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(told), pid, thread, WINEVENT_OUTOFCONTEXT)
+                (SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(told), pid, thread, WINEVENT_OUTOFCONTEXT), zoomed(i))
             });
         }
     }
@@ -459,7 +460,7 @@ impl Hall {
     fn send(&mut self, i: Id, to: Place, on: Hearth) -> bool {
         if let Some(ear) = self.large.remove(&i) {
             // It is we who make it smaller, and not somebody who wants it so.
-            let _ = unsafe { UnhookWinEvent(ear) };
+            let _ = unsafe { UnhookWinEvent(ear.0) };
         }
         let times = self.asked.get(&i).filter(|a| a.to == to).map_or(0, |a| a.times);
         self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
@@ -513,6 +514,7 @@ impl Hall {
             self.send(i, p, k);
         }
         self.tuck(&laid);
+        self.listen();
     }
     /// Those that wait stand behind those that are seen.
     fn tuck(&self, laid: &Laid) {
@@ -799,9 +801,15 @@ impl Hall {
             }
             EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => self.crowd = Instant::now() + Duration::from_millis(CROWD as u64),
             // Only of those that were maximised, and only when they no longer are.
-            EVENT_OBJECT_LOCATIONCHANGE if !self.large.contains_key(&i) || zoomed(i) => return,
-            // Somebody has made it smaller again by its own button.
-            EVENT_OBJECT_LOCATIONCHANGE => self.desks.values_mut().for_each(|s| _ = s.fill(i, false)),
+            EVENT_OBJECT_LOCATIONCHANGE => {
+                let is = zoomed(i);
+                let Some(was) = self.large.get_mut(&i).map(|l| std::mem::replace(&mut l.1, is)) else { return };
+                if is || !was {
+                    return;
+                }
+                // Somebody has made it smaller again by its own button.
+                self.desks.values_mut().for_each(|s| _ = s.fill(i, false));
+            }
             // Menus, tips and the like come and go all the time.
             EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED..=EVENT_OBJECT_UNCLOAKED if !self.knows(i) && !dress::framed(h) => return,
             _ => {}
@@ -930,7 +938,7 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
         }
         HOME.store(0, SeqCst);
         let hall = HALL.with(|h| h.borrow_mut().take());
-        ears.into_iter().chain(hall.into_iter().flat_map(|h| h.large.into_values())).for_each(|e| _ = UnhookWinEvent(e));
+        ears.into_iter().chain(hall.into_iter().flat_map(|h| h.large.into_values().map(|l| l.0))).for_each(|e| _ = UnhookWinEvent(e));
         PLACED.lock().unwrap_or_else(|e| e.into_inner()).clear();
         place::sweep(true);
         let _ = DestroyWindow(window);

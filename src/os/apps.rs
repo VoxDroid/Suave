@@ -1202,7 +1202,13 @@ mod tests {
                 while hear.recv_timeout(Duration::from_millis(150)).is_ok() {}
                 first
             };
+            // On a busy computer the one that watches may begin late, and what came before that is no news.
             std::thread::sleep(Duration::from_millis(100));
+            assert!((0..20).any(|n| {
+                let made = is_key || std::fs::create_dir_all(&place).is_ok();
+                made && write(10 + n) && hear.recv_timeout(Duration::from_millis(500)).is_ok()
+            }));
+            while hear.recv_timeout(Duration::from_millis(150)).is_ok() {}
             for round in 0..2 {
                 assert!(is_key || std::fs::create_dir_all(&place).is_ok());
                 assert!(write(1) && told(), "{path} came, {round}");
