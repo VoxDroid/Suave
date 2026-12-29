@@ -911,9 +911,9 @@ mod tests {
     fn what_is_no_sample_of_a_known_kind_is_silence() {
         let f = Format { rate: 48_000, channels: 1, width: 5, float: false };
         assert_eq!(f.mono(&[1; 10]).collect::<Vec<_>>(), [0.0, 0.0]);
-        let mut x = WAVEFORMATEXTENSIBLE::default();
-        x.Format =
+        let format =
             WAVEFORMATEX { wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16, nChannels: 2, nSamplesPerSec: 48_000, nAvgBytesPerSec: 0, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 22 };
+        let mut x = WAVEFORMATEXTENSIBLE { Format: format, ..Default::default() };
         let read = |x: &WAVEFORMATEXTENSIBLE| unsafe { Format::read(std::ptr::from_ref(x).cast()) };
         // Another kind of sound, such as what goes to a receiver undecoded.
         x.SubFormat = windows::core::GUID::from_u128(0x92);
