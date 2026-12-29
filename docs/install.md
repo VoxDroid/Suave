@@ -13,7 +13,8 @@ Two things need Windows 11 24H2 or later: gliding between desktops and [all desk
 an older Windows 11, Windows does both its own way.
 
 With several screens each gets its own bar and dock, also one that is plugged in later. A second screen takes about 25 MB more memory, of
-which 3 to 6 MB are in use while nothing moves.
+which 3 to 6 MB are in use while nothing moves. While Suave updates itself, only the main screen keeps its bar in sight; on the others it is
+gone for a moment, and windows there move.
 
 ## The install line
 
