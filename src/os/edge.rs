@@ -433,4 +433,54 @@ mod tests {
             assert!(DestroyWindow(h).is_ok());
         }
     }
+    /// No room is asked for here: there is no wish, only the thread that would see to it.
+    #[test]
+    fn giving_back_what_nobody_holds_is_done_and_the_thread_goes() {
+        let before = plan().asked;
+        drop(Edge { ticket: u64::MAX });
+        give_all();
+        assert!(plan().asked >= before + 2);
+        assert!(settle(Duration::from_secs(5)));
+        let until = Instant::now() + Duration::from_secs(5);
+        while plan().running && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        let p = plan();
+        assert!(!p.running && p.thread == 0 && p.wishes.is_empty() && p.done == p.asked);
+    }
+    #[test]
+    fn only_a_screen_that_is_there_is_known() {
+        assert!(info(0).is_none());
+        assert!(screens().first().is_none_or(|s| info(s.id).is_some_and(|i| i.rcMonitor.right - i.rcMonitor.left > 0)));
+    }
+    /// What the loop of the thread gets: a wish that has changed, or news for one of its windows.
+    #[test]
+    fn news_of_explorer_and_changed_wishes_are_told_apart() {
+        let mut m = MSG::default();
+        let _ = unsafe { PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE) };
+        assert!(!heard(&[]));
+        let Some(h) = window() else { return };
+        let mut told = || {
+            let mut all = vec![];
+            while unsafe { PeekMessageW(&mut m, Some(HWND(-1isize as _)), NEWS, NEWS, PM_REMOVE) }.as_bool() {
+                all.push(m.wParam.0);
+            }
+            all
+        };
+        unsafe {
+            // Only that bars have moved is passed on, with the window it was said to.
+            SendMessageW(h, NEWS, Some(WPARAM(ABN_FULLSCREENAPP as usize)), None);
+            assert_eq!(told(), []);
+            SendMessageW(h, NEWS, Some(WPARAM(ABN_POSCHANGED as usize)), None);
+            assert_eq!(told(), [h.0 as usize]);
+            let us = GetCurrentThreadId();
+            // News for a window that holds nothing any more is nothing to do; a changed wish is.
+            PostThreadMessageW(us, NEWS, WPARAM(h.0 as usize), LPARAM(0)).unwrap();
+            assert!(!heard(&[]));
+            PostThreadMessageW(us, CHANGED, WPARAM(0), LPARAM(0)).unwrap();
+            PostThreadMessageW(us, WM_NULL, WPARAM(0), LPARAM(0)).unwrap();
+            assert!(heard(&[]) && !heard(&[]));
+            DestroyWindow(h).unwrap();
+        }
+    }
 }

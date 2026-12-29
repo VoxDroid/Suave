@@ -132,7 +132,9 @@ pub fn home() -> PathBuf {
 }
 /// Now, in seconds since 1970, as the clock on the wall counts them.
 pub fn now() -> i64 {
-    let t = unsafe { GetLocalTime() };
+    since_1970(&unsafe { GetLocalTime() })
+}
+fn since_1970(t: &SYSTEMTIME) -> i64 {
     // Days since 1970: years begin in March here, so that the leap day is the last of the year.
     let (y, m) = if t.wMonth > 2 { (t.wYear as i64, t.wMonth as i64 - 3) } else { (t.wYear as i64 - 1, t.wMonth as i64 + 9) };
     let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + t.wDay as i64 - 719_469;
@@ -346,5 +348,64 @@ mod tests {
             let k = fitting(w, h, scale);
             assert!(k < scale && w as f32 / k >= 899.9 && h as f32 / k >= 499.9, "{w} {h} {scale}: {k}");
         }
+    }
+    #[test]
+    fn days_are_counted_over_leap_days_and_centuries() {
+        let at = |y, m, d| since_1970(&SYSTEMTIME { wYear: y, wMonth: m, wDay: d, ..Default::default() }) / 86_400;
+        for (y, m, d, days) in [(1970, 1, 1, 0), (1970, 3, 1, 59), (1972, 2, 29, 789), (1999, 12, 31, 10_956), (2000, 2, 29, 11_016), (2000, 3, 1, 11_017), (2026, 12, 29, 20_816)]
+        {
+            assert_eq!(at(y, m, d), days, "{y}-{m}-{d}");
+        }
+        // 2100 is no leap year, 2000 and 2400 are.
+        assert_eq!((at(2100, 3, 1) - at(2100, 2, 28), at(2400, 3, 1) - at(2400, 2, 28)), (1, 2));
+        let t = SYSTEMTIME { wYear: 1970, wMonth: 1, wDay: 2, wHour: 3, wMinute: 4, wSecond: 5, ..Default::default() };
+        assert_eq!(since_1970(&t), 86_400 + 3 * 3600 + 4 * 60 + 5);
+        // The clock on the wall is never a day from the one of the world.
+        let world = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        assert!((now() - world).abs() < 86_400);
+    }
+    #[test]
+    fn what_windows_hands_over_as_text_is_read_up_to_its_end() {
+        assert_eq!(text(&[b'a' as u16, 0xDC00, 0, b'b' as u16]), "a\u{fffd}");
+        assert_eq!((text(&[]), text(&[0]), text(&[b'x' as u16])), (String::new(), String::new(), "x".to_owned()));
+        assert_eq!(owned(PWSTR::null()), "");
+        let made = unsafe { windows::Win32::UI::Shell::SHStrDupW(windows::core::w!("made by Windows")) }.unwrap();
+        assert_eq!(owned(made), "made by Windows");
+        assert_eq!(id(hwnd(-7)), -7);
+    }
+    #[test]
+    fn a_screen_that_is_not_there_has_no_number_and_the_usual_rate() {
+        assert_eq!((screen_number(0), rate(0), room(0)), (0, 60, None));
+        let Some(s) = screens().into_iter().next() else { return };
+        assert!(screen_number(s.id) >= 1 && rate(s.id) > 1);
+        assert_eq!(screen_below((s.x + s.w / 2, s.y + s.h / 2)), s.id);
+        // Somewhere far off it is the nearest one, not none.
+        assert!(screens().iter().any(|o| o.id == screen_below((-100_000, -100_000))));
+        assert!(room(s.id).is_some_and(|(_, _, w, h)| w > 0 && h > 0 && w <= s.w && h <= s.h));
+    }
+    #[test]
+    fn a_thread_of_ours_may_use_com_and_its_steps_can_be_traced() {
+        let (say, hear) = std::sync::mpsc::channel();
+        spawn("test", move || {
+            let com = unsafe {
+                windows::Win32::System::Com::CoCreateInstance::<_, windows::Win32::UI::Shell::IShellLinkW>(
+                    &windows::Win32::UI::Shell::ShellLink,
+                    None,
+                    windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+                )
+            };
+            say.send((std::thread::current().name().map(str::to_owned), com.is_ok())).unwrap();
+        });
+        assert_eq!(hear.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), (Some("test".to_owned()), true));
+        let file = std::env::temp_dir().join(format!("suave-test-trace-{}", std::process::id()));
+        trace("not asked for");
+        std::env::set_var("SUAVE_TRACE", &file);
+        trace("a step of the test");
+        std::env::remove_var("SUAVE_TRACE");
+        let said = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        let line = said.lines().find(|l| l.ends_with("a step of the test")).unwrap_or_else(|| panic!("{said}"));
+        assert!(line.split_whitespace().next().and_then(|ms| ms.parse::<f64>().ok()).is_some_and(|ms| ms >= 0.0), "{line}");
+        assert!(line.contains(&format!("ms  {} ", std::process::id())) && !said.contains("not asked for"));
     }
 }

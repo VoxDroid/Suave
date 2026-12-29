@@ -42,6 +42,20 @@ impl Step {
     }
 }
 
+/// Is it time to draw again how far the download is? Often enough to be seen to move, and no oftener.
+fn moved(last: &mut u8, p: u8) -> bool {
+    let tell = p >= *last + 4 || p == 100 && *last != 100;
+    if tell {
+        *last = p;
+    }
+    tell
+}
+/// Does the look of the day, which found `new`, have anything to say over `now`?
+fn news(now: &Step, new: &Step) -> bool {
+    let version = |s: &Step| s.release().map(|r| r.version);
+    !now.busy() && version(now) != version(new)
+}
+
 pub struct Newer {
     pub step: Step,
     /// Only the installed copy updates itself. One that is only looked at says where the new one is.
@@ -88,9 +102,7 @@ impl Shell {
             let tell = |step| link.tell(Msg::Update(step, false));
             let mut last = 0;
             let fetched = update::fetch(&Source::github(), release.version, update::own(), &mut |p| {
-                // Often enough to be seen to move, and no oftener.
-                if p >= last + 4 || p == 100 && last != 100 {
-                    last = p;
+                if moved(&mut last, p) {
                     tell(Step::Fetching(release.clone(), p));
                 }
             });
@@ -135,12 +147,61 @@ impl Shell {
     /// `quiet`: from the look of the day, which does not cut into what somebody is doing, and does not take away the notes of
     /// the same version, which it may not have.
     pub fn on_newer(&mut self, step: Step, quiet: bool) {
-        let version = |s: &Step| s.release().map(|r| r.version);
-        if quiet && (self.newer.step.busy() || version(&self.newer.step) == version(&step)) {
+        if quiet && !news(&self.newer.step, &step) {
             return;
         }
         self.newer.step = step;
         self.settle();
         self.touch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::release::Version;
+    fn release(patch: u32) -> Release {
+        Release { version: Version([1, 0, patch]), notes: vec![] }
+    }
+    fn every() -> [Step; 9] {
+        let r = release(1);
+        [
+            Step::Rest,
+            Step::Looking,
+            Step::Newest,
+            Step::Out(r.clone()),
+            Step::Fetching(r.clone(), 3),
+            Step::Starting(r.clone()),
+            Step::Failed(Some(r), "no"),
+            Step::Failed(None, "no"),
+            Step::Out(release(2)),
+        ]
+    }
+    #[test]
+    fn only_what_is_under_way_is_busy_and_the_newer_one_is_known_from_then_on() {
+        assert_eq!(every().map(|s| s.busy()), [false, true, false, false, true, true, false, false, false]);
+        assert_eq!(every().map(|s| s.release().map(|r| r.version.0[2])), [None, None, None, Some(1), Some(1), Some(1), Some(1), None, Some(2)]);
+    }
+    #[test]
+    fn the_look_of_the_day_does_not_cut_in_nor_say_the_same_again() {
+        let found = Step::Out(release(1));
+        // Not while something is under way, and not over the same version, whose notes are there.
+        assert_eq!(every().map(|now| news(&now, &found)), [true, false, true, false, false, false, false, true, true]);
+    }
+    #[test]
+    fn a_download_is_drawn_in_steps_and_its_end_always() {
+        let mut last = 0;
+        let told: Vec<u8> = (0..=100).filter(|p| moved(&mut last, *p)).collect();
+        assert_eq!(told, (1..=25).map(|k| k * 4).collect::<Vec<u8>>());
+        // The same again says nothing, and a jump to the end is told once.
+        assert!(!moved(&mut last, 100));
+        let mut last = 98;
+        assert!(!moved(&mut last, 99) && moved(&mut last, 100) && !moved(&mut last, 100));
+    }
+    #[test]
+    fn only_the_installed_copy_updates_itself_and_it_does_not_look_at_once() {
+        let n = Newer::default();
+        assert!(n.step == Step::Rest && !n.installed);
+        assert!(n.next > Instant::now() + AFTER_START / 2);
     }
 }

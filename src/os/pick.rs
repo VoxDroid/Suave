@@ -508,4 +508,34 @@ mod tests {
             assert_eq!(begun.join().unwrap(), expect);
         }
     }
+    #[test]
+    fn what_ends_the_loupe_is_not_forgotten_over_what_comes_after() {
+        // What reaches the window over the screens, on a thread of its own.
+        std::thread::spawn(|| {
+            let say = |m: u32, w: usize| {
+                let answer = unsafe { over(HWND::default(), m, WPARAM(w), LPARAM(0)) };
+                (TOLD.get(), answer.0)
+            };
+            // The wheel does nothing, and a click there gives nothing the keyboard.
+            assert!(say(WM_MOUSEWHEEL, 0) == (Told::Nothing, 0));
+            assert!(say(WM_MOUSEACTIVATE, 0) == (Told::Nothing, MA_NOACTIVATE as isize));
+            assert!(say(WM_KEYDOWN, VK_SPACE.0 as usize).0 == Told::Nothing);
+            assert!(say(WM_MOUSEMOVE, 0).0 == Told::Moved);
+            for m in [WM_RBUTTONUP, WM_MBUTTONUP, WM_HOTKEY, WM_CLOSE, WM_DISPLAYCHANGE, WM_LBUTTONUP] {
+                TOLD.set(Told::Moved);
+                let ends = if m == WM_LBUTTONUP { Told::Picked } else { Told::Left };
+                assert!(say(m, 0).0 == ends && say(WM_TIMER, 0).0 == ends && say(WM_LBUTTONUP, 0).0 == ends, "{m}");
+            }
+            TOLD.set(Told::Nothing);
+            assert!(say(WM_KEYDOWN, VK_ESCAPE.0 as usize).0 == Told::Left);
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
+    fn a_second_loupe_is_not_let_loose() {
+        PICKING.store(true, SeqCst);
+        assert!(!start(colours(), std::sync::Arc::new(|_| panic!("none was started"))));
+        PICKING.store(false, SeqCst);
+    }
 }

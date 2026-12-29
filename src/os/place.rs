@@ -382,4 +382,93 @@ mod tests {
         let _ = alive.wait();
         let _ = unsafe { (DestroyWindow(orphan), DestroyWindow(theirs), DestroyWindow(ours)) };
     }
+    /// Says what it was told to as the least it can be.
+    unsafe extern "system" fn small_at_least(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> windows::Win32::Foundation::LRESULT {
+        unsafe {
+            if m != WM_GETMINMAXINFO {
+                return DefWindowProcW(h, m, w, l);
+            }
+            let told = GetWindowLongPtrW(h, GWLP_USERDATA);
+            if told != 0 {
+                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: told as i32, y: told as i32 };
+            }
+            windows::Win32::Foundation::LRESULT(0)
+        }
+    }
+    fn quiet() -> HWND {
+        unsafe {
+            let class = w!("Suave.Test.Least");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(small_at_least), lpszClassName: class, ..Default::default() });
+            CreateWindowExW(WS_EX_NOACTIVATE, class, None, WS_POPUP, 100, 100, 300, 200, None, None, None, None).unwrap()
+        }
+    }
+    #[test]
+    fn what_a_window_says_is_the_least_of_it_is_believed_within_reason() {
+        let h = quiet();
+        assert!(answers(h));
+        let says = |v: isize| {
+            unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, v) };
+            least(h)
+        };
+        // Its unseen edge, if it has one, is not counted.
+        let (w, t) = says(700);
+        assert!((640..=700).contains(&w) && (640..=700).contains(&t), "{w} {t}");
+        assert_eq!((says(1), says(-5000), says(100_000)), ((120, 120), (120, 120), (1400, 1400)));
+        // One that says nothing gets the least Windows lets any window be.
+        let (w, t) = says(0);
+        assert!((120..=1400).contains(&w) && (120..=1400).contains(&t), "{w} {t}");
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert!(!answers(h));
+    }
+    #[test]
+    fn a_window_of_our_own_never_stands_among_the_others() {
+        let h = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, None, None, None, None) }.unwrap();
+        assert!(!tiles(h) && !there(h) && fresh(h));
+        assert!(put(h, Place { x: 40, y: 50, w: 400, h: 300 }));
+        assert!(!fresh(h));
+        back(h);
+        assert!(fresh(h));
+        let _ = unsafe { DestroyWindow(h) };
+    }
+    #[test]
+    fn a_window_is_put_behind_another_without_being_shown() {
+        let (a, b) = (quiet(), quiet());
+        let lies_above = |one: HWND, other: HWND| {
+            let mut h = one;
+            while let Ok(next) = unsafe { GetWindow(h, GW_HWNDNEXT) } {
+                if next == other {
+                    return true;
+                }
+                h = next;
+            }
+            false
+        };
+        under(a, b);
+        assert!(lies_above(b, a) && !lies_above(a, b));
+        under(b, a);
+        assert!(lies_above(a, b) && !lies_above(b, a));
+        // Before all others where Windows lets one that is not in front do that. Never shown by it.
+        over(b);
+        assert!(!there(a) && !there(b));
+        let _ = unsafe { (DestroyWindow(a), DestroyWindow(b)) };
+    }
+    #[test]
+    fn what_stood_on_a_screen_that_is_gone_comes_to_one_that_is_there() {
+        let Some(s) = crate::os::screens().into_iter().next() else { return };
+        let here = Place { x: s.x + 10, y: s.y + 10, w: 200, h: 100 };
+        assert_eq!(on_a_screen(here), here);
+        for gone in [Place { x: -30_000, y: -30_000, w: 400, h: 300 }, Place { x: 30_000, y: 30_000, w: 30_000, h: 30_000 }] {
+            let p = on_a_screen(gone);
+            assert!(unsafe { !MonitorFromRect(&corners(p), MONITOR_DEFAULTTONULL).is_invalid() }, "{p:?}");
+            assert!(p.w <= gone.w && p.h <= gone.h && p.w > 0 && p.h > 0, "{p:?}");
+        }
+        let (x, y) = corner(here);
+        assert!(x >= 0 && y >= 0);
+    }
+    #[test]
+    fn a_number_too_large_for_a_property_stays_at_the_edge() {
+        let p = unpack(pack(Place { x: i32::MIN, y: -40_000, w: 40_000, h: i32::MAX }));
+        assert_eq!(p, Place { x: -32768, y: -32768, w: 32767, h: 32767 });
+        assert_eq!(place(corners(Place { x: -5, y: 6, w: 7, h: 8 })), Place { x: -5, y: 6, w: 7, h: 8 });
+    }
 }

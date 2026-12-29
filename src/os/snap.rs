@@ -24,23 +24,13 @@ fn switch() -> Switch {
 /// Put it away, or give it back as it was. Giving back is done when this returns, for it may be the last thing we do. Asked to put it
 /// away once more it does nothing: whoever has turned it on again in the settings of Windows meanwhile is to have it.
 pub fn away(yes: bool) {
-    if !yes && STAYS.load(SeqCst) {
-        return;
-    }
-    if WISH.swap(yes, SeqCst) && yes {
+    if !asked(yes, &STAYS, &WISH) {
         return;
     }
     let act = move || {
         let changed = {
             let _turn = TURN.lock();
-            let s = switch();
-            let was = s.now();
-            match WISH.load(SeqCst) {
-                true if was != Some(0) => _ = s.put_away(),
-                true => (),
-                false => s.bring_back(),
-            }
-            s.now() != was
+            turn(&switch(), WISH.load(SeqCst))
         };
         if changed {
             // Whoever keeps the switch in mind looks at it again. Words can only be sent along by waiting for each window, and one that
@@ -56,6 +46,20 @@ pub fn away(yes: bool) {
         let _ = std::thread::Builder::new().name("snap".into()).spawn(act).map(|t| t.join());
     }
 }
+/// Is there anything to do about this wish? It is noted.
+fn asked(yes: bool, stays: &AtomicBool, wish: &AtomicBool) -> bool {
+    !(!yes && stays.load(SeqCst)) && !(wish.swap(yes, SeqCst) && yes)
+}
+/// Turn the switch the way that is wished, and say whether that has changed anything.
+fn turn(s: &Switch, away: bool) -> bool {
+    let was = s.now();
+    match away {
+        true if was != Some(0) => _ = s.put_away(),
+        true => (),
+        false => s.bring_back(),
+    }
+    s.now() != was
+}
 /// The session ends. `back`: Suave starts again with the next one, so it stays as it is, and is not given back any more by whoever still cleans
 /// up. Quitting and removing give it back also later, for what it was is written down.
 pub fn session_ends(back: bool) {
@@ -68,4 +72,39 @@ pub fn session_ends(back: bool) {
 /// Is there still something of ours in the settings of Windows?
 pub fn ours() -> bool {
     switch().was().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::os::reg::{self, Root};
+
+    #[test]
+    fn it_is_asked_once_and_not_given_back_while_we_stay() {
+        let (stays, wish) = (AtomicBool::new(false), AtomicBool::new(false));
+        // Put away once, and not again: whoever turned it on since keeps it. Given back as often as it is said.
+        assert_eq!([true, true, false, false, true].map(|yes| asked(yes, &stays, &wish)), [true, false, true, true, true]);
+        stays.store(true, SeqCst);
+        // The wish stays as it was: it is still away.
+        assert_eq!([false, true].map(|yes| asked(yes, &stays, &wish)), [false, false]);
+    }
+    #[test]
+    fn the_switch_goes_away_and_comes_back_and_says_when_it_has_moved() {
+        // A key and a note of our own.
+        let own = format!("Suave.Test.snap.{}", std::process::id());
+        let (key, folder) = (format!(r"Software\{own}"), std::env::temp_dir().join(&own));
+        let s = Switch::of(folder.join("snapbar").to_str().unwrap(), &key, "V");
+        assert!(!turn(&s, false));
+        assert!(turn(&s, true));
+        assert_eq!((s.now(), s.was()), (Some(0), Some(None)));
+        assert!(!turn(&s, true));
+        assert!(turn(&s, false));
+        assert_eq!((s.now(), s.was()), (None, None));
+        // Off already, by the person: nothing of ours, and nothing moves.
+        reg::set_number(&key, "V", 0).unwrap();
+        assert!(!turn(&s, true) && !turn(&s, false));
+        assert_eq!((reg::number(Root::User, &key, "V"), s.was()), (Some(0), None));
+        reg::remove_tree(&key);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }

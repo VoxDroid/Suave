@@ -829,6 +829,131 @@ mod tests {
         two.tell(Msg::Leave);
         assert!(a.try_recv().is_err());
     }
+    /// Services of which every thread is a line that the test holds: nothing is asked of Windows.
+    struct Lines {
+        heard: Receiver<Msg>,
+        sound: Receiver<sound::Cmd>,
+        net: Receiver<net::Cmd>,
+        icons: Receiver<(String, i32, Link)>,
+        questions: Receiver<(u64, String, Link)>,
+        services: Services,
+    }
+    fn lines(discreet: bool) -> Lines {
+        let (link, heard) = Link::new(0);
+        let ((sound, sounds), (net, nets), (icons, iconed), (questions, asked)) = (channel(), channel(), channel(), channel());
+        let shared = Shared { heads: link.heads.clone(), sound, media: channel().0, net, light: channel().0, toast: channel().0, icons, questions, wanted: Default::default() };
+        Lines { heard, sound: sounds, net: nets, icons: iconed, questions: asked, services: Services::beside(&shared, link, discreet) }
+    }
+    #[test]
+    fn what_costs_is_watched_from_the_first_who_looks_to_the_last() {
+        let one = lines(true);
+        let (link, _other) = one.services.heads().join(3, 0);
+        let two = Services::beside(&one.services.shared(), link, true);
+        assert_eq!((one.services.number(), two.number()), (LEADS, 3));
+        let said = || (one.sound.try_iter().map(|c| matches!(c, sound::Cmd::Watch(true))).collect::<Vec<_>>(), one.net.try_iter().count());
+        one.services.watch_sound(true);
+        two.watch_sound(true);
+        one.services.watch_net(true);
+        assert_eq!(said(), (vec![true], 1));
+        one.services.rest();
+        assert_eq!(said(), (vec![], 1));
+        two.rest();
+        assert_eq!(said(), (vec![false], 0));
+    }
+    #[test]
+    fn what_is_asked_goes_to_those_who_answer_with_the_way_back() {
+        let t = lines(true);
+        let s = &t.services;
+        s.icon("an app", 32);
+        s.find(7, "word");
+        let (id, px, back) = t.icons.try_recv().unwrap();
+        assert_eq!((id.as_str(), px, back.to), ("an app", 32, Some(LEADS)));
+        let (n, q, back) = t.questions.try_recv().unwrap();
+        assert_eq!((n, q.as_str(), back.to), (7, "word", Some(LEADS)));
+        s.small()(9);
+        s.shift()((4, vec![], channel().0));
+        s.lead(Msg::Loud);
+        assert!(matches!(t.heard.try_recv(), Ok(Msg::Small(9))));
+        assert!(matches!(t.heard.try_recv(), Ok(Msg::Shift(4, _, _))));
+        assert!(matches!(t.heard.try_recv(), Ok(Msg::Loud)));
+        assert!(!s.measuring());
+        s.measure(true);
+        assert!(s.measuring());
+        s.later_message("test", || Msg::Above);
+        assert!(matches!(t.heard.recv_timeout(Duration::from_secs(5)), Ok(Msg::Above)));
+    }
+    #[test]
+    fn on_a_tour_nothing_is_listened_to_nor_asked_of_anybody() {
+        let t = lines(true);
+        let s = &t.services;
+        s.listen(true);
+        assert_eq!(*s.wanted.0[EAR].lock().unwrap(), 0);
+        s.asked();
+        s.jumps("an app");
+        s.update(|link| link.tell(Msg::Above));
+        assert!(t.heard.recv_timeout(Duration::from_millis(30)).is_err());
+    }
+    #[test]
+    fn what_others_are_to_know_reaches_them_and_not_us() {
+        let t = lines(true);
+        let (_, two) = t.services.heads().join(2, 0);
+        let (_, three) = t.services.heads().join(3, 0);
+        assert!(t.services.heads().many());
+        t.services.tell_others(Msg::Hush);
+        t.services.heads().each(Msg::Joined);
+        for (screen, line) in [(2, two), (3, three)] {
+            assert!(matches!(line.try_recv(), Ok(Msg::Hush)));
+            assert!(matches!(line.try_recv(), Ok(Msg::Joined(n)) if n == screen));
+        }
+        assert!(t.heard.try_recv().is_err());
+        t.services.heads().leave(2);
+        t.services.heads().leave(3);
+        assert!(!t.services.heads().many());
+        // A head that has come anew takes the place of the old one.
+        let (_, old) = t.services.heads().join(2, 0);
+        let (_, new) = t.services.heads().join(2, 0);
+        assert!(t.services.heads().one(2, Msg::Seen));
+        assert!(old.try_recv().is_err() && matches!(new.try_recv(), Ok(Msg::Seen)));
+        assert_eq!(t.services.heads().there(), [LEADS, 2]);
+    }
+    #[test]
+    fn what_only_one_has_asked_for_is_not_told_twice() {
+        for m in [
+            Msg::Windows(window::Change::Front),
+            Msg::Light(None),
+            Msg::Paper("a".into(), None),
+            Msg::Tray(vec![]),
+            Msg::Pins(vec![]),
+            Msg::Desk(2, 1),
+            Msg::Awake(true),
+            Msg::Loud,
+            Msg::Write(channel().0),
+            Msg::Leave,
+        ] {
+            assert!(m.twin().is_some_and(|t| std::mem::discriminant(&t) == std::mem::discriminant(&m)));
+        }
+        for m in [Msg::Files(1, vec![]), Msg::Small(1), Msg::Go(1), Msg::Ask(Ask::List), Msg::Above, Msg::Tiled(true), Msg::Unwritten, Msg::Listed(1, None)] {
+            assert!(m.twin().is_none());
+        }
+    }
+    #[test]
+    fn only_a_file_that_can_be_read_as_a_whole_is_read() {
+        let dir = std::env::temp_dir().join(format!("suave-test-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f");
+        std::fs::write(&file, "1234").unwrap();
+        assert_eq!((read_text(&file, 4).as_deref(), read_text(&file, 3)), (Some("1234"), None));
+        std::fs::write(&file, [0xFF, 0xFE, 0]).unwrap();
+        assert_eq!(read_text(&file, 100), None);
+        // A folder is there, and is no file.
+        assert_eq!(read_text(&dir, 100), None);
+        // Nor is such a file written over.
+        let w = Writings::new();
+        assert!(!w.put_over(&file, w.next(), "text"));
+        w.put_lines(&file, w.next(), "line");
+        assert_eq!(std::fs::read(&file).unwrap(), [0xFF, 0xFE, 0]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     /// As with calendars.txt, where every line is a calendar.
     #[test]
     fn lines_somebody_else_has_added_stay() {
