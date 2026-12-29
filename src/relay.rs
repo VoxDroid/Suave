@@ -75,7 +75,11 @@ impl Parts {
             let mut all = line.split_whitespace();
             let name = all.next().unwrap_or_default();
             let n: Vec<i32> = all.map_while(|v| v.parse().ok()).collect();
-            let area = || <[i32; 4]>::try_from(&n[..]).ok().map(|[x, y, w, h]| (x, y, w, h)).filter(|a| (1..=16_384).contains(&a.2) && (1..=16_384).contains(&a.3));
+            // Far beyond any screen is nonsense as well, and would overflow where the parts are laid over each other.
+            let near = |v: i32| (-1_000_000..=1_000_000).contains(&v);
+            let area = || {
+                <[i32; 4]>::try_from(&n[..]).ok().map(|[x, y, w, h]| (x, y, w, h)).filter(|a| near(a.0) && near(a.1) && (1..=16_384).contains(&a.2) && (1..=16_384).contains(&a.3))
+            };
             let colour = || <[i32; 3]>::try_from(&n[..]).ok().map(|c| c.map(|v| v.clamp(0, 255) as f32 / 255.0)).map(|[r, g, b]| Colour { r, g, b, a: 1.0 });
             match name {
                 "bar" => p.bar = area(),
@@ -111,11 +115,18 @@ fn file() -> PathBuf {
 /// The one that runs says where its parts are, and will leave without giving anything back. False if that cannot be written down: then
 /// it leaves as always.
 pub fn hand_over(p: &Parts) -> bool {
-    std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(file(), p.words())).is_ok()
+    hand_over_in(&os::home(), p)
+}
+fn hand_over_in(home: &std::path::Path, p: &Parts) -> bool {
+    std::fs::create_dir_all(home).and_then(|_| std::fs::write(home.join("handover"), p.words())).is_ok()
 }
 /// Is somebody taking over just now? Whoever cleans up leaves everything alone then.
 pub fn under_way() -> bool {
-    let age = std::fs::metadata(file()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    fresh(&file())
+}
+/// Written a moment ago: a note that was left behind long since says nothing.
+fn fresh(note: &std::path::Path) -> bool {
+    let age = std::fs::metadata(note).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     age.is_some_and(|a| a < Duration::from_secs(20))
 }
 
@@ -230,18 +241,22 @@ fn guess() -> Option<Parts> {
     let s = os::screens().into_iter().next()?;
     let (x, y, w, h) = os::room(s.id)?;
     let prefs = crate::prefs::Prefs::load();
-    let side = prefs.bar_side.side();
+    let frame = if prefs.bar_shape.floats() { prefs.frame } else { 0.0 };
+    guessed(&s, (x, y, w, h), prefs.bar_side.side(), prefs.bar_height + 2.0 * frame)
+}
+/// The bar of one that says nothing, `high` points thick: only where the room that windows are left, x, y, w, h, lacks just that much.
+fn guessed(s: &Screen, (x, y, w, h): Area, side: Side, high: f32) -> Option<Parts> {
     let lacks = match side {
         Side::Top => y - s.y,
         Side::Bottom => s.y + s.h - y - h,
         Side::Left => x - s.x,
         Side::Right => s.x + s.w - x - w,
     };
-    let px = ((prefs.bar_height + if prefs.bar_shape.floats() { 2.0 * prefs.frame } else { 0.0 }) * s.scale) as i32;
+    let px = (high * s.scale) as i32;
     if (lacks - px).abs() > 1 {
         return None;
     }
-    let bar = strip(&s, side, px);
+    let bar = strip(s, side, px);
     let long = (170.0 * s.scale) as i32;
     let pill = if side.upright() { (bar.0, bar.1 + bar.3 / 2 - long / 2, bar.2, long) } else { (bar.0 + bar.2 / 2 - long / 2, bar.1, long, bar.3) };
     // At the bottom it gives the room to the taskbar before it goes. Ours would only come on top of that.
@@ -546,6 +561,223 @@ mod tests {
             scale: 1.25,
         };
         assert_eq!(Parts::read(&p.words()), p);
+    }
+    /// A file of another program's making: numbers at the ends of what they can be, far too many lines and words.
+    #[test]
+    fn what_cannot_be_on_a_screen_is_left_out() {
+        let p = Parts::read("bar -2147483648 0 10 10\npill 0 2147483647 10 10\ndock 0 0 16385 1\nedge 1000001 0 5 5\nedge 0 0 0 5\nedge 1 2 3 4 5\nedge 1 2 3\n");
+        assert_eq!((p.bar, p.pill, p.dock, p.more.len()), (None, None, None, 0));
+        // The furthest that still counts, and a screen to the left of and above the main one.
+        let p = Parts::read("bar -1000000 1000000 16384 1\ndock -3840 -2160 3840 90 and more\n");
+        assert_eq!((p.bar, p.dock), (Some((-1_000_000, 1_000_000, 16_384, 1)), Some((-3840, -2160, 3840, 90))));
+        let p = Parts::read(&("edge 0 0 1 1\n".repeat(30) + &"room 0 5\n".repeat(9) + &"room 2 2001\nbar 0 0 1 1\n"));
+        assert_eq!((p.more.len(), p.room.len(), p.bar), (7, 4, None), "only the first 40 lines are read");
+        let p = Parts::read(&("room 0 5\n".repeat(9) + "room 2 2001\nroom 3 0\nbody 999 -5 0\ntext 1 2\nscale 1\nbar 99999999999 0 1 1"));
+        assert_eq!(p.room, vec![(Side::ALL[0], 5); 4]);
+        assert_eq!((p.body, p.text, p.scale, p.bar), (Colour { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }, grey(0.94), 0.5, None));
+    }
+    fn folder(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("Suave.Test.relay.{name}.{}", std::process::id()))
+    }
+    #[test]
+    fn a_note_is_left_and_counts_only_while_it_is_new() {
+        let home = folder("note");
+        let _ = std::fs::remove_dir_all(&home);
+        let note = home.join("handover");
+        assert!(!fresh(&note), "there is none");
+        let p = Parts { bar: Some((0, 0, 800, 40)), ..Parts::read("body 28 18 16\ntext 244 234 232\naccent 255 179 159") };
+        assert!(hand_over_in(&home.join("."), &p));
+        assert_eq!(Parts::read(&std::fs::read_to_string(&note).expect("written")), p);
+        assert!(fresh(&note));
+        let aged = |s| {
+            let then = std::time::SystemTime::now() - Duration::from_secs(s);
+            std::fs::File::options().write(true).open(&note).and_then(|f| f.set_modified(then)).expect("aged");
+            fresh(&note)
+        };
+        assert!(aged(10));
+        assert!(!aged(30));
+        // Where no folder can be made it cannot be written down, and whoever asks leaves as always.
+        assert!(!hand_over_in(&note, &p));
+        std::fs::remove_dir_all(&home).expect("removed");
+    }
+    #[test]
+    fn the_new_one_is_heard_by_whoever_stands_in() {
+        let name = format!("Local\\Suave.Test.heir.{}", std::process::id());
+        // Only a name of ours is taken, and it is asked for once.
+        std::env::set_var(ENV, "Global\\Somebody");
+        assert!(Heir::find().is_none());
+        assert!(std::env::var_os(ENV).is_none());
+        std::env::set_var(ENV, &name);
+        let heir = Heir::find().expect("a name of ours");
+        assert!(Heir::find().is_none());
+        let event = |what: &str| unsafe { CreateEventW(None, true, false, &HSTRING::from(format!("{name}.{what}"))) }.expect("event");
+        let (room, seen) = (event("room"), event("seen"));
+        let is = |e: HANDLE| unsafe { WaitForSingleObject(e, 0) } == WAIT_OBJECT_0;
+        heir.takes_room();
+        assert_eq!((is(room), is(seen)), (true, false));
+        heir.seen();
+        assert!(is(seen));
+        // With nobody waiting it is said into the air.
+        Heir { name: format!("{name}.gone") }.seen();
+        unsafe {
+            let _ = CloseHandle(room);
+            let _ = CloseHandle(seen);
+        }
+    }
+    #[test]
+    fn a_bar_is_guessed_only_where_just_its_room_is_missing() {
+        let s = Screen { id: 0, x: -1920, y: 100, w: 1920, h: 1080, scale: 1.5, main: true };
+        // 36 points are 54 pixels.
+        let (x, y, w, h) = (s.x, s.y, s.w, s.h);
+        for (side, room, bar) in [
+            (Side::Top, (x, y + 54, w, h - 54), (x, y, w, 54)),
+            (Side::Bottom, (x, y, w, h - 55), (x, y + h - 54, w, 54)),
+            (Side::Left, (x + 53, y, w - 53, h), (x, y, 54, h)),
+            (Side::Right, (x, y, w - 54, h), (x + w - 54, y, 54, h)),
+        ] {
+            let p = guessed(&s, room, side, 36.0).expect("a bar");
+            assert_eq!((p.bar, p.scale), (Some(bar), 1.5), "{side:?}");
+            // At the bottom the taskbar gets the room back before the old one goes.
+            assert_eq!(p.room, if side == Side::Bottom { vec![] } else { vec![(side, 54)] });
+            let pill = p.pill.expect("a middle");
+            let long = if side.upright() { pill.3 } else { pill.2 };
+            assert_eq!(long, 255);
+            assert_eq!((pill.0 + pill.2 / 2 - (bar.0 + bar.2 / 2)).abs().max((pill.1 + pill.3 / 2 - (bar.1 + bar.3 / 2)).abs()), 0, "{side:?}");
+            // More or less room than that is something else.
+            for high in [20.0, 60.0] {
+                assert!(guessed(&s, room, side, high).is_none(), "{side:?} {high}");
+            }
+        }
+        assert!(guessed(&s, (x, y, w, h), Side::Top, 36.0).is_none());
+    }
+    /// A picture in memory, with no window: what would be laid over the screen.
+    fn made(at: Area, colour: u32) -> Picture {
+        let (_, _, w, h) = at;
+        unsafe {
+            let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+            let mut px = std::ptr::null_mut();
+            let dc = CreateCompatibleDC(None);
+            let bits = CreateDIBSection(None, &BITMAPINFO { bmiHeader: head, ..Default::default() }, DIB_RGB_COLORS, &mut px, None, 0).expect("bits");
+            SelectObject(dc, bits.into());
+            let px = px as *mut u32;
+            std::slice::from_raw_parts_mut(px, (w * h) as usize).fill(colour);
+            Picture { window: HWND::default(), at, dc, bits, px, was: vec![colour; (w * h) as usize], shown: false, sheet: Sheet::default() }
+        }
+    }
+    impl Picture {
+        fn point(&self, x: i32, y: i32) -> u32 {
+            unsafe { *self.px.add((y * self.at.2 + x) as usize) }
+        }
+        fn count(&self, what: impl Fn(u32) -> bool) -> usize {
+            unsafe { std::slice::from_raw_parts(self.px, (self.at.2 * self.at.3) as usize) }.iter().filter(|p| what(**p)).count()
+        }
+    }
+    #[test]
+    fn what_is_going_on_is_said_where_the_time_was_and_nowhere_else() {
+        const WAS: u32 = 0xFF20_6040;
+        let p = Parts::read("body 0 0 0\ntext 0 255 0\naccent 255 0 0\nscale 100");
+        let red = |c: u32| (c >> 16 & 255) > 90 && (c >> 8 & 255) < 40 && (c & 255) < 40;
+        let green = |c: u32| (c >> 8 & 255) > 150 && (c >> 16 & 255) < 90 && (c & 255) < 90;
+        // Lying and wide: a capsule with three beads and the word.
+        let mut bar = made((100, 20, 400, 40), WAS);
+        bar.say((200, 20, 200, 40), &p, 1.0);
+        assert_eq!(bar.point(200, 4), 0xFF00_0000, "the body of the capsule");
+        assert_eq!((bar.point(10, 20), bar.point(390, 20)), (WAS, WAS), "outside the middle all stays");
+        assert!(bar.count(red) > 20, "beads: {}", bar.count(red));
+        assert!(bar.count(green) > 10, "the word: {}", bar.count(green));
+        assert_eq!(bar.count(|c| c >> 24 != 255), 0, "nothing shines through");
+        // Too narrow for the word, and upright: beads only.
+        for (at, pill) in [((0, 0, 100, 40), (0, 0, 100, 40)), ((0, 0, 40, 400), (0, 110, 40, 180))] {
+            let mut one = made(at, WAS);
+            one.say(pill, &p, 1.0);
+            assert!(one.count(red) > 20 && one.count(green) == 0, "{at:?}");
+        }
+        // At the very beginning nothing of it is there yet.
+        let mut early = made((0, 0, 400, 40), WAS);
+        early.say((100, 0, 200, 40), &p, 0.0);
+        assert_eq!(early.count(red), 0);
+        // A middle that reaches beyond the bar, or lies far off it, stays inside what there is.
+        for pill in [(-500, -500, 9000, 9000), (1_000_000, 1_000_000, 200, 40), (-1_000_000, -1_000_000, 1, 1)] {
+            let mut small = made((1_000_000, -1_000_000, 60, 20), WAS);
+            small.say(pill, &p, 1.0);
+        }
+    }
+    /// The whole of showing, for a picture that has no window: each time it is what was there, with the words anew.
+    #[test]
+    fn each_picture_is_drawn_anew_from_what_was_there() {
+        const WAS: u32 = 0xFF20_6040;
+        let p = Parts { pill: Some((0, 0, 100, 40)), ..Parts::read("") };
+        let mut one = made((0, 0, 100, 40), WAS);
+        unsafe { *one.px = 0 };
+        one.show(false, &p, 0.0, 1.0);
+        assert_eq!((one.point(0, 0), one.shown), (WAS, true));
+        // Once shown, one without words is left as it is.
+        unsafe { *one.px = 1 };
+        one.show(false, &p, 0.0, 0.5);
+        assert_eq!(one.point(0, 0), 1);
+        one.show(true, &p, 1.0, 1.0);
+        assert_eq!(one.point(0, 0), WAS);
+        assert_ne!(one.point(50, 8), WAS, "the words");
+    }
+    #[test]
+    fn a_piece_of_no_size_is_no_picture() {
+        assert!(Picture::of((0, 0, 0, 10)).is_none());
+        assert!(Picture::of((0, 0, 10, 0)).is_none());
+        // Where the screen can be read at all, it is taken whole, opaque, and nothing is shown yet.
+        if let Some(p) = Picture::of((0, 0, 4, 3)) {
+            assert_eq!((p.was.len(), p.shown), (12, false));
+            assert!(p.was.iter().all(|c| c >> 24 == 255));
+            assert!(!unsafe { IsWindowVisible(p.window) }.as_bool());
+        }
+    }
+    /// With nothing to show no window is made. It tells that it is there, waits for the new one to be seen, and goes.
+    #[test]
+    fn the_picture_goes_when_the_new_one_is_seen() {
+        std::thread::spawn(|| {
+            let event = || unsafe { CreateEventW(None, true, false, None) }.expect("event");
+            let events = Events { room: event(), seen: event() };
+            let seen = events.seen.0 as isize;
+            let (ready, up) = std::sync::mpsc::channel();
+            let over = AtomicBool::new(false);
+            let begun = Instant::now();
+            let new = std::thread::spawn(move || {
+                up.recv_timeout(Duration::from_secs(5)).expect("told that it is there");
+                unsafe { SetEvent(HANDLE(seen as _)) }.expect("seen");
+            });
+            // A window that stays, so that no room is taken.
+            let ours = unsafe { GetDesktopWindow() }.0 as isize;
+            stand_in(Parts::read(""), ours, events, &over, &ready);
+            new.join().expect("the new one");
+            assert!(begun.elapsed() < MOST);
+        })
+        .join()
+        .expect("it went");
+    }
+    #[test]
+    fn the_helper_waits_for_the_installer_to_end() {
+        use std::process::{Command, Stdio};
+        // Without the number of a process there is nothing to wait for and nothing to do.
+        for args in [&[][..], &["x".to_string()], &["-1".to_string()]] {
+            helper(args, || panic!("asked"));
+        }
+        // One that ends when nothing more is written to it.
+        let mut installer = Command::new(os::tool("findstr.exe")).arg("x").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("findstr");
+        let input = installer.stdin.take();
+        let args = [installer.id().to_string(), "nonsense".to_string()];
+        let asked = Arc::new(AtomicBool::new(false));
+        let was = asked.clone();
+        let waits = std::thread::spawn(move || {
+            helper(&args, || {
+                was.store(true, SeqCst);
+                true
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!asked.load(SeqCst), "it did not wait");
+        drop(input);
+        waits.join().expect("done");
+        assert!(asked.load(SeqCst), "somebody has to be looked for");
+        let _ = installer.wait();
     }
     #[test]
     fn nonsense_is_left_out() {
