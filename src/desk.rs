@@ -144,6 +144,8 @@ pub struct Seen {
     pub desk: Option<usize>,
     /// What is seen of it, without the invisible edges that are there to be grabbed.
     pub at: RECT,
+    /// Clicks go through it: a layer another program has laid over everything. It is seen, and nobody means it.
+    pub through: bool,
     /// The radius of its corners, and whether it throws a shadow.
     pub round: f32,
     pub shade: bool,
@@ -216,7 +218,10 @@ impl Shell {
                 return None;
             }
             // A dialog is where its owner is.
-            let desk = self.public.GetWindowDesktopId(GetAncestor(h, GA_ROOTOWNER)).ok().and_then(|d| ids.iter().position(|i| *i == d));
+            // Who has never had a second desktop has none that Windows has written down, and is on the first.
+            let desk = if ids.is_empty() { Some(0) } else { self.public.GetWindowDesktopId(GetAncestor(h, GA_ROOTOWNER)).ok().and_then(|d| ids.iter().position(|i| *i == d)) };
+            let both = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+            let through = GetWindowLongW(h, GWL_EXSTYLE) as u32 & both == both;
             let hidden = cloak != 0;
             // Hidden although its desktop is shown, or although it has none: an app that sleeps.
             if hidden && desk.is_none_or(|d| d == now) {
@@ -224,7 +229,7 @@ impl Shell {
             }
             let full = IsZoomed(h).as_bool();
             let round = if framed && !full && !IsWindowArranged(h).as_bool() { 8.0 * GetDpiForWindow(h) as f32 / 96.0 } else { 0.0 };
-            Some(Seen { h: id(h), desk: desk.filter(|d| hidden || *d == now), at, round, shade: framed && !full, active: h == front })
+            Some(Seen { h: id(h), desk: desk.filter(|d| hidden || *d == now), at, through, round, shade: framed && !full, active: h == front })
         }
     }
     fn switch(&self, to: usize, staged: bool) -> Result<()> {
@@ -589,7 +594,7 @@ impl Kit {
             let size = DwmQueryThumbnailSourceSize(Live(DwmRegisterThumbnail(self.win, paper)?).0)?;
             let main = main_screen();
             let at = pictured(at, main, (size.cx, size.cy)).filter(|p| covers(p, area)).ok_or(E_BOUNDS)?;
-            Ok(Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false })
+            Ok(Seen { h: id(paper), desk: None, at, through: false, round: 0.0, shade: false, active: false })
         }
     }
     /// What is behind everything on this screen: the live picture of it, or else `still`, one that was painted of it.

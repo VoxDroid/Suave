@@ -2297,6 +2297,26 @@ impl Shell {
             self.down = None;
         }
     }
+    /// What stands in a row of a list that comes from Windows and may be another one with the next word of it.
+    fn in_row(&self, id: Option<&Id>) -> Option<String> {
+        match *id? {
+            Id::Join(i) => self.net.networks.get(i).map(|n| n.name.clone()),
+            Id::Output(i) => self.sound.out.devices.get(i).map(|o| o.id.clone()),
+            Id::AppMute(i) => self.sound.voices.get(i).map(|v| v.exe.clone()),
+            _ => None,
+        }
+    }
+    /// The rows change. Whatever is held or chosen by the keys there is let go if it is something else by now.
+    fn rows_keep(&mut self, change: impl FnOnce(&mut Shell)) {
+        let (held, chosen) = (self.in_row(self.down.as_ref()), self.in_row(self.reach.as_ref()));
+        change(self);
+        if held.is_some() && held != self.in_row(self.down.as_ref()) {
+            self.down = None;
+        }
+        if chosen.is_some() && chosen != self.in_row(self.reach.as_ref()) {
+            self.by_key = false;
+        }
+    }
     /// Best first.
     fn rank(&mut self, q: &str) {
         let mut out = vec![];
@@ -3522,7 +3542,7 @@ impl Shell {
                 }
                 let louder = (s.out.volume - self.sound.out.volume).abs() > 0.004 || s.out.muted != self.sound.out.muted;
                 let first = self.sound.out.device.is_empty();
-                self.sound = s;
+                self.rows_keep(|x| x.sound = s);
                 self.shown_volume.go(self.sound.out.volume);
                 if first {
                     self.shown_volume.set(self.sound.out.volume);
@@ -3696,7 +3716,7 @@ impl Shell {
                 self.settle();
             }
             Msg::Net(n) => {
-                self.net = n;
+                self.rows_keep(|s| s.net = n);
                 self.settle();
             }
             // It is the light of the main screen.

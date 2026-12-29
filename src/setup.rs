@@ -266,7 +266,14 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     if moving {
         say("  Copying Suave to its place ...");
         // On the disk before the old one goes: after a power cut there has to be one that starts.
-        let sync = |_| std::fs::OpenOptions::new().write(true).open(&new).and_then(|f| f.sync_all());
+        let sync = |_| {
+            // A copy is read-only where the one it is made from was.
+            let mut may = std::fs::metadata(&new)?.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            may.set_readonly(false);
+            std::fs::set_permissions(&new, may)?;
+            std::fs::OpenOptions::new().write(true).open(&new).and_then(|f| f.sync_all())
+        };
         let copied = p.exe.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::copy(from, &new)).and_then(sync);
         if let Err(e) = copied {
             tidy(p, was_there);

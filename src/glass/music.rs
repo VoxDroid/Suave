@@ -182,6 +182,8 @@ impl Canvas {
         for (k, s) in pieces.iter().enumerate().take(self.both.len()) {
             // What cannot be seen need not be told where it is.
             let seen = (s.seen * veil * 100.0).round().clamp(0.0, 100.0) / 100.0;
+            // Where there is no room at all there is nothing to divide by.
+            let seen = if seen.is_finite() { seen } else { 0.0 };
             if seen > 0.0 {
                 let both = &self.both[k];
                 let old = both.told.replace((s.cut, s.round));

@@ -387,6 +387,15 @@ pub fn load() -> Catalogue {
         if apps.iter().any(|a| same(&a.id, &id)) || loose.iter().any(|l| same(&l.pin, &id)) {
             continue;
         }
+        if remote(&id) {
+            // A server that is away is not to keep all the apps waiting.
+            let exe = if is_exe(&id) { id.clone() } else { String::new() };
+            if exe.is_empty() {
+                titles.push((id.clone(), super::stem(&id).to_owned()));
+            }
+            loose.push(Loose { pin: id, app: String::new(), exe });
+            continue;
+        }
         match describe(&apps, &id) {
             Some((l, title)) => {
                 loose.push(l);

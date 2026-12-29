@@ -401,12 +401,14 @@ impl Writings {
     }
     /// For a list of which each line stands for itself: what somebody else has put into the file since then stays in it.
     fn put_lines(&self, file: &std::path::Path, n: u32, text: &str) {
-        let mut text = text.to_owned();
+        let ours = text;
+        let (mut text, before) = (text.to_owned(), self.disk.lock().map(|d| d.clone()).unwrap_or_default());
         for _ in 0..3 {
             if self.put_over(file, n, &text) {
-                return;
+                // Whoever has asked does not know the lines that were added: until they have been read they count as somebody else's.
+                return self.says(ours);
             }
-            let (Some(now), base) = self.look(file, AGENDA_MOST) else { return };
+            let (Some(now), base) = self.look(file, AGENDA_MOST) else { break };
             for l in now.lines().filter(|l| !l.trim().is_empty() && !base.lines().any(|b| b == *l)) {
                 if !text.lines().any(|t| t == l) {
                     if !text.is_empty() && !text.ends_with('\n') {
@@ -418,6 +420,7 @@ impl Writings {
             }
             self.says(&now);
         }
+        self.says(&before);
     }
     /// Read it while nothing is being written.
     fn look(&self, file: &std::path::Path, most: u64) -> (Option<String>, String) {
@@ -791,6 +794,10 @@ mod tests {
         std::fs::write(&file, "a\nb\nby hand\n").unwrap();
         w.put_lines(&file, w.next(), "a\nc");
         assert!(w.settled());
+        assert_eq!(says(), "a\nc\nby hand\n");
+        // It stays there also with the next change, for nobody here has read it.
+        w.put_lines(&file, w.next(), "a\n");
+        w.put_lines(&file, w.next(), "a\nc\n");
         assert_eq!(says(), "a\nc\nby hand\n");
         // While somebody holds it nothing is lost, and nothing is said to be written that is not.
         let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 1).open(&file).unwrap();

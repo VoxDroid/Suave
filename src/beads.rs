@@ -655,7 +655,8 @@ fn obey() {
 impl Room {
     fn obey(&mut self, w: Wish, again: bool) {
         let was = std::mem::replace(&mut self.wish, w);
-        if !again {
+        // They may have been let go, though some of what was changed could not be given back yet.
+        if !again || !self.ears.iter().any(|e| e.0 == 0) {
             self.listen(0, &[(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER)]);
         }
         let w = self.wish.clone();
@@ -991,6 +992,8 @@ unsafe extern "system" fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     mine(&mut |c| _ = c.aim(None));
                 }
             }
+            // Whoever wants to end all windows of ours does not mean this one: the other window would be left without any buttons.
+            WM_CLOSE => {}
             // The press was taken from us: nothing comes of it.
             WM_CAPTURECHANGED => mine(&mut |c| {
                 if lp.0 != h.0 as isize && c.down.take().is_some() {

@@ -146,7 +146,7 @@ fn made_up(s: &Shell, desks: usize) -> Vec<Win> {
     let (w, h) = (s.g.w, s.g.h);
     let win = |n: isize, desk: usize, name: &str, title: &str, x: f32, y: f32, wide: f32, tall: f32| -> Win {
         let at: Rect = rect((x * w).round(), (y * h).round(), (wide * w).round(), (tall * h).round());
-        Win { h: n, desk: Some(desk), at, title: title.into(), app: app(name) }
+        Win { h: n, desk: Some(desk), at, through: false, title: title.into(), app: app(name) }
     };
     let mut all = vec![
         win(3, 0, "Calculator", "Calculator", 0.66, 0.46, 0.2, 0.46),
@@ -2673,6 +2673,25 @@ impl Tour {
             Wait(800),
             Shot("64-dock-page"),
             Check("the dock page is as deep as it says", roomy),
+            Check("it can be drawn with every side and shape of bar and dock", |s| {
+                let was = s.prefs.clone();
+                let mut drawn = true;
+                for (bar, side, shape, long) in (0..4).flat_map(|b| (0..5).flat_map(move |d| (0..4).flat_map(move |s| (0..2).map(move |l| (b, d, s, l))))) {
+                    let now = s.prefs.clone();
+                    s.prefs.bar_side = crate::prefs::Place::nth(bar);
+                    s.prefs.dock_side = crate::prefs::DockPlace::nth(side);
+                    s.prefs.dock_shape = crate::prefs::DockShape::nth(shape);
+                    s.prefs.dock_long = long == 1;
+                    s.apply(&now);
+                    s.rest();
+                    drawn &= s.draw().is_ok();
+                }
+                let now = std::mem::replace(&mut s.prefs, was);
+                s.apply(&now);
+                s.rest();
+                drawn
+            }),
+            Wait(900),
             Check("to the search", |s| s.poke(&Id::Go(Page::Search))),
             Wait(800),
             Shot("65-search-page"),
@@ -3539,7 +3558,8 @@ impl Tour {
                 file(s, "- [ ] by hand\n- [x] done\n");
                 s.add_task("early");
             }),
-            Wait(300),
+            Until(|s| s.planner.loaded),
+            Wait(100),
             Check("what was added before the file was read goes after what is in it", |s| !s.planner.kept || listed(s) == ["by hand", "early", "x done"]),
             Wait(900),
             Check("and is written down", |s| !s.planner.kept || on_disk() == "- [ ] by hand\n- [ ] early\n- [x] done\n"),

@@ -279,10 +279,18 @@ pub fn tool(name: &str) -> String {
         _ => format!(r"{system}\{name}"),
     }
 }
+/// The folder in which it begins, as from Explorer: a file in its own, for it may look for others beside it. All else with the person, and not where
+/// we happen to have been started.
+fn begins_in(what: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(what);
+    let own = if path.is_absolute() && path.extension().is_some() { path.parent() } else { None };
+    own.map(Into::into).or_else(|| std::env::var_os("USERPROFILE").map(Into::into)).unwrap_or_default()
+}
 /// Open a file, a folder, an address or a page of the settings with whatever is meant for it.
 pub fn open(what: &str) -> bool {
     apps::refresh_variables();
-    let done = unsafe { ShellExecuteW(None, None, &HSTRING::from(what), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let begins = HSTRING::from(begins_in(what).as_path());
+    let done = unsafe { ShellExecuteW(None, None, &HSTRING::from(what), PCWSTR::null(), &begins, SW_SHOWNORMAL) };
     // By an old custom everything up to 32 is an error.
     done.0 as usize > 32
 }
@@ -298,6 +306,14 @@ pub fn earn_focus() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_begins_in_its_own_folder() {
+        let home = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        assert_eq!(begins_in(r"C:\A b\build\clean.bat"), std::path::PathBuf::from(r"C:\A b\build"));
+        for other in ["ms-settings:about", "https://example.org/a.html", "taskmgr.exe", r"C:\Some folder", ""] {
+            assert_eq!(begins_in(other), home, "{other}");
+        }
+    }
     #[test]
     fn tools_of_windows_are_known_by_their_whole_path() {
         for name in ["taskmgr.exe", "explorer.exe", "powershell.exe", "devmgmt.msc", "diskmgmt.msc"] {

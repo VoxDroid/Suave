@@ -43,9 +43,9 @@ const LATER: i64 = 600;
 const MISSED: i64 = 7 * 86_400;
 /// A calendar at an address is asked for at most this often, in seconds.
 pub const FETCH_EVERY: i64 = 3600;
-/// Has it been fetched not long ago? One that lies ahead is from a clock that was wrong, and says nothing.
-fn lately(now: i64, last: i64) -> bool {
-    (0..FETCH_EVERY).contains(&(now - last))
+/// When it was fetched, or that was tried, if it is not long ago. A time that lies ahead is from a clock that was wrong, and says nothing.
+fn lately(now: i64, f: &Feed) -> Option<i64> {
+    [f.fetched, f.tried].into_iter().filter(|t| (0..FETCH_EVERY).contains(&(now - t))).max()
 }
 pub const MOST_FEEDS: usize = 8;
 /// How many colours there are for calendars of others.
@@ -413,7 +413,15 @@ impl Shell {
 
     /// The box of the calendar and of the pages beside it.
     pub fn page_box(&self) -> (f32, f32) {
-        SIZES[self.prefs.month_size.at()]
+        let of = |s: MonthSize| SIZES[s.at()];
+        let (size, small) = (of(self.prefs.month_size), of(MonthSize::Compact));
+        // Beside an upright bar there is less room for it. Where the large one does not fit it is the usual one.
+        let wide = HOME_W + (size.0 - small.0) + (size.1 - small.1) + if self.bar_at.upright() { self.bar_goal() } else { 0.0 };
+        if wide <= self.g.w {
+            size
+        } else {
+            small
+        }
     }
     /// How far the home panel is moved down for the clock of another zone.
     pub fn zone_room(&self) -> f32 {
@@ -770,7 +778,7 @@ impl Shell {
         let now = epoch();
         for k in 0..self.diary.feeds.len() {
             let f = &mut self.diary.feeds[k];
-            if f.hidden || f.fetching || !matches!(f.source, Source::Web(_)) || lately(now, f.fetched.max(f.tried)) {
+            if f.hidden || f.fetching || !matches!(f.source, Source::Web(_)) || lately(now, f).is_some() {
                 continue;
             }
             (f.fetching, f.tried) = (true, now);
@@ -908,7 +916,7 @@ impl Shell {
         if (usual.is_some() || self.prefs.next_event) && !self.discreet {
             let now = epoch();
             for f in d.feeds.iter().filter(|f| !f.hidden && !f.fetching && matches!(f.source, Source::Web(_))) {
-                next = next.min(self.now + if lately(now, f.fetched.max(f.tried)) { (FETCH_EVERY - (now - f.fetched.max(f.tried))).max(60) } else { 60 });
+                next = next.min(self.now + lately(now, f).map_or(60, |t| (FETCH_EVERY - (now - t)).max(60)));
             }
         }
         d.next_due = Some(next);

@@ -383,7 +383,7 @@ impl Shell {
             let app = self.apps.owner(&about.app, &about.exe);
             self.want(&app);
             let at = rect((s.at.left - x) as f32 / k, (s.at.top - y) as f32 / k, (s.at.right - s.at.left) as f32 / k, (s.at.bottom - s.at.top) as f32 / k);
-            wins.push(Win { h: s.h, desk: s.desk, at, title: about.title, app });
+            wins.push(Win { h: s.h, desk: s.desk, at, through: s.through, title: about.title, app });
         }
         // A new title is no reason to put the pictures anew, and some programs have one ten times a second.
         let same = o.ready && (o.desks, o.now) == (v.count, v.now) && o.seen == pictures && o.wins.iter().map(|w| (w.h, w.desk)).eq(wins.iter().map(|w| (w.h, w.desk)));
@@ -599,7 +599,7 @@ impl Shell {
         let (switched, chosen, to) = o.leaving.as_ref().map_or((false, false, o.now), |l| (l.switched, l.window.is_some(), l.to));
         let real = o.real;
         // The one in front there, if that is another desktop.
-        let there = o.wins.iter().find(|w| w.desk == Some(to)).map(|w| w.h);
+        let there = o.wins.iter().find(|w| w.desk == Some(to) && !w.through).map(|w| w.h);
         drop(o);
         if real {
             let ours = !chosen && window::front() == self.input;

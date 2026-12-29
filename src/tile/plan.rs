@@ -250,7 +250,13 @@ impl Plan {
     /// The first one so that nothing is empty at the end: if all from here on are seen, those before them may be as well.
     fn start(&self, from: usize, room: Room, least: Least) -> usize {
         let mut from = from.min(self.row.len().saturating_sub(1));
-        while from > 0 && self.until(from - 1, room, least) == self.row.len() {
+        while from > 0 {
+            // One that fills the screen is an end as well: nobody shares it with that.
+            let end = self.until(from, room, least);
+            let ends = self.row.get(end).is_none_or(|r| self.filled(r.0));
+            if !ends || self.until(from - 1, room, least) != end {
+                break;
+            }
             from -= 1;
         }
         from
@@ -781,6 +787,14 @@ mod tests {
             p.show(go, ROOM, &small);
             assert_eq!(seen(&p), want, "{go}");
             whole(&p, ROOM, &small);
+        }
+        // Going back from it, those before it share the screen as they did.
+        let mut q = filled(Kind::Ribbon, 4, ROOM);
+        assert!(q.fill(3, true));
+        for (go, want) in [(3, vec![3]), (2, vec![1, 2]), (1, vec![1, 2]), (3, vec![3]), (4, vec![4])] {
+            q.show(go, ROOM, &small);
+            assert_eq!(seen(&q), want, "{go}");
+            whole(&q, ROOM, &small);
         }
         p.show(2, ROOM, &small);
         assert_eq!(of(&p, 2, ROOM), ROOM.at);

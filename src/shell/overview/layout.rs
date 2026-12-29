@@ -24,6 +24,8 @@ pub struct Win {
     pub desk: Option<usize>,
     /// Where it is on the screen.
     pub at: Rect,
+    /// Clicks go through it.
+    pub through: bool,
     pub title: String,
     /// Whose it is, for its picture.
     pub app: String,
@@ -128,7 +130,7 @@ pub fn zones(cells: &[Rect], plus: Rect, screen: f32, wins: &[Win], on: Over) ->
     let mut all: Vec<(Zone, Rect)> = cells.iter().enumerate().map(|(i, c)| (Zone::Desk(i), Rect { h: c.h + LABEL, ..*c })).collect();
     for (i, c) in cells.iter().enumerate() {
         // The list has the front one first.
-        for w in wins.iter().rev().filter(|w| w.on(i)) {
+        for w in wins.iter().rev().filter(|w| w.on(i) && !w.through) {
             let r = within(small(*c, screen, w.at), *c);
             if r.w > 0.0 && r.h > 0.0 {
                 all.push((Zone::Window(w.h, i), r));
@@ -186,7 +188,7 @@ pub fn step(n: usize, cols: usize, from: usize, across: i32, down: i32) -> usize
 }
 /// The next window of a desktop after `at`, front to back and around.
 pub fn cycle(wins: &[Win], desk: usize, at: Option<isize>, by: i32) -> Option<isize> {
-    let all: Vec<isize> = wins.iter().filter(|w| w.on(desk)).map(|w| w.h).collect();
+    let all: Vec<isize> = wins.iter().filter(|w| w.on(desk) && !w.through).map(|w| w.h).collect();
     let n = all.len() as i32;
     let next = match all.iter().position(|h| Some(*h) == at) {
         Some(i) => (i as i32 + by).rem_euclid(n.max(1)),
