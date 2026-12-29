@@ -164,16 +164,19 @@ pub fn answer(args: &[String]) -> Option<i32> {
         },
         _ => return None,
     };
-    // Started by the updater there is no console, so whoever waits for us reads there why it did not work.
-    let said = said();
-    match &done {
+    Some(tell(&done, &said()))
+}
+/// Says how it went, and returns the code to end with. Started by the updater there is no console, so whoever waits for us reads
+/// in `said` why it did not work.
+fn tell(done: &Result<(), String>, said: &Path) -> i32 {
+    match done {
         Err(e) => {
             say(&format!("  {e}"));
-            let _ = std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(said, e));
+            let _ = said.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(said, e));
         }
         Ok(()) => _ = std::fs::remove_file(said),
     }
-    Some(i32::from(done.is_err()))
+    i32::from(done.is_err())
 }
 /// Why the last installation did not work.
 fn said() -> PathBuf {
@@ -185,7 +188,10 @@ pub fn forget_why() {
 }
 /// The first line of it, short enough for the About page.
 pub fn why_not() -> Option<String> {
-    let all = std::fs::read_to_string(said()).ok()?;
+    first_line(&said())
+}
+fn first_line(said: &Path) -> Option<String> {
+    let all = std::fs::read_to_string(said).ok()?;
     let first = all.lines().map(str::trim).find(|l| !l.is_empty())?;
     Some(first.chars().take(120).collect())
 }
@@ -200,7 +206,10 @@ pub(crate) fn say(line: &str) {
 
 /// Is this Windows older than 11?
 pub fn too_old() -> bool {
-    let build = reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
+    before_11(reg::text(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber"))
+}
+/// Where Windows does not say, it is not held against it.
+fn before_11(build: Option<String>) -> bool {
     build.and_then(|b| b.parse().ok()).is_some_and(|b: u32| b < 22000)
 }
 /// Only one at a time installs or removes: two of them would take the file from under each other, and none might be left.
@@ -523,7 +532,10 @@ fn right_person() -> Result<(), String> {
         }
         s
     };
-    let me = std::env::var("USERNAME").unwrap_or_default();
+    same_person(&here, &std::env::var("USERNAME").unwrap_or_default())
+}
+/// `here` is signed in, `me` is whose window this is. An empty one says nothing.
+fn same_person(here: &str, me: &str) -> Result<(), String> {
     if here.is_empty() || me.is_empty() || here.to_lowercase() == me.to_lowercase() {
         return Ok(());
     }
@@ -957,6 +969,175 @@ mod tests {
     fn windows_knows_who_we_are() {
         // S-1-5-21-... for accounts of this computer or a domain, S-1-12-1-... for those of work or school in the cloud.
         assert!(me().unwrap().starts_with("S-1-"));
+    }
+    #[test]
+    fn one_that_cannot_be_copied_changes_nothing() {
+        let _one = alone();
+        let t = Trial::new("no-copy");
+        let e = install_from(&t.from("none.exe"), &t.places).unwrap_err();
+        assert!(e.contains("could not be copied"), "{e}");
+        assert!(done().is_empty() && !t.places.exe.parent().unwrap().exists() && t.run().is_none());
+        // Over one that is there, it stays and is not even ended.
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        done();
+        assert!(install_from(&t.from("none.exe"), &t.places).is_err());
+        assert_eq!((done().len(), t.there().as_deref(), t.run().is_some()), (0, Some("one"), true));
+        t.clean();
+    }
+    /// Held open so that nobody can move or delete it.
+    fn held(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(1).open(file).unwrap()
+    }
+    #[test]
+    fn one_that_cannot_be_put_in_its_place_leaves_the_old_one_running() {
+        let _one = alone();
+        let t = Trial::new("no-move");
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        done();
+        let hold = held(&t.places.exe);
+        let e = install_from(&t.from("two.exe"), &t.places).unwrap_err();
+        drop(hold);
+        assert!(e.contains("could not be put in its place") && e.contains("as it was"), "{e}");
+        assert_eq!(done(), ["stop", "stop", "start"]);
+        assert_eq!(t.there().as_deref(), Some("one"));
+        t.clean();
+    }
+    #[test]
+    fn when_the_old_one_does_not_start_either_the_taskbar_comes_back() {
+        let _one = alone();
+        let t = Trial::new("both-broken");
+        create_dir_all(t.places.exe.parent().unwrap()).unwrap();
+        write(&t.places.exe, "broken").unwrap();
+        let e = install_from(&t.from("broken.exe"), &t.places).unwrap_err();
+        assert!(e.contains("does not start now either"), "{e}");
+        // The guard is ended before the taskbar is given back, and it stays for the next sign-in.
+        assert_eq!(done(), ["stop", "start", "stop", "start", "stop", "restore"]);
+        assert!(t.places.exe.exists() && t.run().is_some());
+    }
+    #[test]
+    fn where_windows_lets_nothing_start_at_sign_in_it_is_taken_back() {
+        let _one = alone();
+        let mut t = Trial::new("no-run");
+        // No key has a name this long.
+        t.places.run = format!(r"{}\{}", t.key, "x".repeat(300));
+        let e = install_from(&t.from("one.exe"), &t.places).unwrap_err();
+        assert!(e.contains("start when you sign in") && e.ends_with("as it was before."), "{e}");
+        assert_eq!(done(), ["stop", "stop", "restore"]);
+        assert!(!t.places.exe.parent().unwrap().exists());
+        // What could not be undone is said, all of it.
+        t.places.untask = |_| Err("the task stays".into());
+        t.places.restore = || Err("busy".into());
+        let e = install_from(&t.from("one.exe"), &t.places).unwrap_err();
+        assert!(e.contains("\n  the task stays\n  busy") && !e.contains("as it was"), "{e}");
+    }
+    #[test]
+    fn what_cannot_be_deleted_is_named() {
+        let _one = alone();
+        let t = Trial::new("left");
+        install_from(&t.from("one.exe"), &t.places).unwrap();
+        let (exe, settings) = (held(&t.places.exe), held(&t.from("home").join("settings")));
+        let e = uninstall_from(&t.places, false).unwrap_err();
+        drop((exe, settings));
+        assert!(e.contains("This file could not be deleted") && e.contains("settings, to-do list and calendar"), "{e}");
+        // All that could be done has been.
+        assert!(t.run().is_none() && !t.menu());
+        uninstall_from(&t.places, false).unwrap();
+        assert!(!t.places.exe.exists() && !t.from("home").exists());
+        done();
+    }
+    #[test]
+    fn why_it_did_not_work_is_kept_until_it_does() {
+        let t = Trial::new("why");
+        let said = t.from("new").join("setup-said");
+        assert_eq!(first_line(&said), None);
+        assert_eq!(tell(&Err("\n   \n  It does not start.  \n  Everything is as it was before.".into()), &said), 1);
+        assert_eq!(first_line(&said).as_deref(), Some("It does not start."));
+        // Short enough for the About page, counted in letters.
+        tell(&Err("ü".repeat(500)), &said);
+        assert_eq!(first_line(&said), Some("ü".repeat(120)));
+        write(&said, " \n\n").unwrap();
+        assert_eq!(first_line(&said), None);
+        assert_eq!(tell(&Ok(()), &said), 0);
+        assert!(!said.exists());
+    }
+    #[test]
+    fn other_arguments_are_not_for_the_installer() {
+        let args = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        for s in ["", "suave.exe", "suave.exe --whole", "suave.exe --Install", "suave.exe install --uninstall"] {
+            assert_eq!(answer(&args(s)), None, "{s}");
+        }
+    }
+    #[test]
+    fn only_windows_10_and_older_are_too_old() {
+        let old = |b: &str| before_11(Some(b.into()));
+        assert!(old("19045") && old("21999") && !old("22000") && !old("26100"));
+        assert!(!old("") && !old("not a number") && !before_11(None));
+    }
+    #[test]
+    fn nobody_is_installed_for_somebody_else() {
+        for (here, me) in [("Ann", "ann"), ("JÖRG", "jörg"), ("", "Ann"), ("Ann", "")] {
+            assert_eq!(same_person(here, me), Ok(()), "{here} {me}");
+        }
+        let e = same_person("Ann", "Admin").unwrap_err();
+        assert!(e.contains("belongs to Admin, but Ann is signed in"), "{e}");
+    }
+    #[test]
+    fn the_installed_copy_is_the_one_in_its_place() {
+        assert!(place().ends_with(r"Programs\Suave\suave.exe"));
+        assert!(!installed() && !is_installed_one(0));
+        let t = Trial::new("same");
+        let one = t.from("one.exe");
+        assert!(same(&one, &t.from("home").join("..").join("ONE.exe")));
+        assert!(!same(&one, &t.from("two.exe")));
+        // Of files that are not there only the text is compared.
+        assert!(same(&t.from("None.exe"), &t.from("none.exe")) && !same(&one, &t.from("none.exe")));
+    }
+    #[test]
+    fn what_holds_the_name_of_the_turn_otherwise_does_not_stop_anybody() {
+        const NAME: PCWSTR = w!("Local\\Suave.Test.NotAMutex");
+        let other = unsafe { Owned::new(windows::Win32::System::Threading::CreateEventW(None, true, false, NAME).unwrap()) };
+        assert!(Turn::take(NAME).is_ok_and(|t| t.is_none()));
+        drop(other);
+        assert!(Turn::take(NAME).is_ok_and(|t| t.is_some()));
+    }
+    #[test]
+    fn neither_we_nor_programs_from_elsewhere_count_as_running_copies() {
+        let t = Trial::new("running");
+        assert!(running(&t.folder).is_empty());
+        assert!(!running(std::env::current_exe().unwrap().parent().unwrap()).contains(&std::process::id()));
+        const CLASS: PCWSTR = w!("Suave.Test.Owned");
+        unsafe {
+            unsafe extern "system" fn dull(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+                unsafe { DefWindowProcW(h, m, w, l) }
+            }
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(dull), lpszClassName: CLASS, ..Default::default() });
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, CLASS, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            assert!(owners(CLASS).is_empty());
+            DestroyWindow(h).unwrap();
+        }
+    }
+    #[test]
+    fn a_program_that_ends_at_once_does_not_stand() {
+        // With administrator rights it would be Explorer that is asked, which may open a window.
+        if !with_rights() {
+            assert!(start(Path::new(r"C:\nowhere at all\suave.exe")).is_err());
+            assert!(start(Path::new(&os::tool("where.exe"))).is_err());
+        }
+    }
+    /// With the real Task Scheduler, but only asking it.
+    #[test]
+    fn a_task_that_is_not_there_is_neither_found_nor_missed() {
+        let _one = alone();
+        let mut t = Trial::new("no-task");
+        let name = format!("SuaveTest-none-{}", std::process::id());
+        if let Ok(folder) = tasks() {
+            assert!(!is_there(&folder, &name, &t.places.exe));
+        }
+        t.places.task = Some(name);
+        reg::set_text(&t.places.run, NAME, "x").unwrap();
+        assert_eq!(not_at_sign_in(&t.places), Ok(()));
+        assert_eq!(t.run(), None);
     }
     /// With the real Task Scheduler: a task that would do nothing, for a moment.
     #[test]
