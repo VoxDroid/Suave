@@ -282,4 +282,30 @@ mod tests {
         println!("set: {:?}, all of it {:?}", began_set.elapsed(), began.elapsed());
         assert_eq!(Screen::find().unwrap().level, now);
     }
+    #[test]
+    fn a_value_that_is_no_number_reaches_no_screen() {
+        let (tx, rx) = channel();
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            tx.send(Cmd::Set(v)).unwrap();
+        }
+        drop(tx);
+        let posts = std::sync::Mutex::new(vec![]);
+        run(rx, &|v| posts.lock().unwrap().push(v));
+        // Nobody was asked, so there is nothing to tell.
+        assert!(posts.into_inner().unwrap().is_empty());
+    }
+    /// A panel and a monitor that are not there: nothing is spoken to.
+    #[test]
+    fn a_screen_that_does_not_answer_keeps_what_it_had() {
+        let panel = |levels: Vec<u8>| Panel { device: HANDLE::default(), levels };
+        assert_eq!(panel(vec![0, 50, 100]).read(), None);
+        assert_eq!(panel(vec![0, 50, 100]).write(0.5), None);
+        assert_eq!(panel(vec![]).write(0.5), None);
+        // A level above all there is is none.
+        assert_eq!(nearest(&[101, 255], 1.0), None);
+        assert_eq!(nearest(&[0, 100, 255], 2.55), Some(100));
+        let mut screen = Screen { kind: Kind::Panel(panel(vec![0, 100])), level: 0.3 };
+        assert!(!screen.set(1.0));
+        assert_eq!(screen.level, 0.3);
+    }
 }
