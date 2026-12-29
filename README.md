@@ -178,8 +178,7 @@ target\release\suave.exe
 
 ## What comes next
 
-More things for the bar, other languages, and window buttons that match Suave. After that: more than one screen, and names for screen
-readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
+Tiling and more than one screen. After that: more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
 If you like Suave, **a star helps others find it**.
 
