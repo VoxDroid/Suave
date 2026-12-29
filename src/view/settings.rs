@@ -50,7 +50,8 @@ impl Shell {
         let body = match page {
             Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
             Page::Bar => {
-                2.0 * SET
+                // One more where there is a choice of screens.
+                (2.0 + self.many as u8 as f32) * SET
                     + NAME
                     + self.bar_chips().len().div_ceil(3) as f32 * CHIP_PITCH
                     + NAME
