@@ -639,14 +639,7 @@ fn once(key: &str, word: &str) -> Option<f32> {
 impl Prefs {
     /// Every line on its own, so that one mistake does not cost all the others.
     fn read(s: &str) -> Self {
-        let mut p = Self::default().onto(s, None);
-        // Before 0.4 there was no dock at the bar's side: chosen or not, it stood across from it. There it stays.
-        let old = flat::read(s).is_some_and(|all| all.iter().all(|a| a.0 != "dock-room"));
-        let bar = p.bar_side.side();
-        if old && p.dock_side.side(bar) == bar {
-            p.dock_side = DockPlace::Across;
-        }
-        p
+        Self::default().onto(s, None)
     }
     /// What `s` says, laid onto these. `only`: nothing but these keys.
     fn onto(&self, s: &str, only: Option<&[&str]>) -> Self {
@@ -781,14 +774,12 @@ fn write(f: PathBuf, s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Before 0.4 it stood across all the same. Whoever has chosen both for one side gets that now.
     #[test]
-    fn a_dock_of_before_stays_where_it_was() {
-        let both = "bar-side = \"bottom\"\ndock-side = \"bottom\"\n";
-        assert_eq!(Prefs::read(both).dock_side, DockPlace::Across);
-        let now = Prefs::read(&format!("{both}dock-room = true\n"));
-        assert_eq!((now.bar_side, now.dock_side), (Place::Bottom, DockPlace::Bottom));
-        assert_eq!(Prefs::read(&now.text()).dock_side, DockPlace::Bottom);
-        assert_eq!(Prefs::read("dock-side = \"left\"\n").dock_side, DockPlace::Left);
+    fn a_dock_can_be_at_the_side_of_the_bar() {
+        let p = Prefs::read("bar-side = \"bottom\"\ndock-side = \"bottom\"\n");
+        assert_eq!((p.bar_side, p.dock_side), (Place::Bottom, DockPlace::Bottom));
+        assert_eq!(p.dock_side.side(p.bar_side.side()), p.bar_side.side());
     }
     fn odd() -> Prefs {
         Prefs {
