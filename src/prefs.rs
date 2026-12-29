@@ -1083,4 +1083,48 @@ mod tests {
         let all: Vec<String> = Dated::ALL.iter().map(|s| s.write(d)).collect();
         assert_eq!(all, ["Mon 5 Jan", "5 Jan", "Monday 5", "5/1", "1/5", "2026-01-05"]);
     }
+    #[test]
+    fn a_value_of_another_kind_leaves_the_setting_as_it_was() {
+        let p = Prefs::read("date = 1\nmarks = 'x'\nhue = 'red'\nown = 3\nsecond-zone = true\ncolumns = true\n");
+        assert_eq!(p, Prefs::default());
+        assert!(Prefs::read("hue = 70000").hue.is_none() && Prefs::read("columns = -1").columns == Prefs::default().columns);
+        assert_eq!((Prefs::read("date = false").text().contains("date = false"), Prefs::default().text().contains("hue")), (true, false));
+    }
+    #[test]
+    fn after_a_fall_nothing_of_drivers_or_windows_is_left_on() {
+        let p = odd();
+        let c = p.careful();
+        assert_eq!((c.material, c.music, c.screens, c.glide, c.tile, c.window_line), (Material::Solid, Music::Off, Screens::Main, false, false, false));
+        let d = Prefs::default();
+        assert_eq!((c.buttons, c.corners, c.titles, c.dock_body), (d.buttons, d.corners, d.titles, d.dock_body));
+        // All else is as somebody chose it.
+        assert_eq!((c.hue, c.clear, c.own, c.zone, c.icons), (p.hue, p.clear, p.own.clone(), p.zone.clone(), p.icons));
+    }
+    #[test]
+    fn what_is_too_long_to_be_meant_is_dropped() {
+        let p = Prefs::read(&format!("own = '{}'", "a".repeat(OWN_LONGEST + 1)));
+        assert_eq!(p.own, "");
+        assert_eq!(Prefs::read(&format!("own = '{}'", "a".repeat(OWN_LONGEST))).own.len(), OWN_LONGEST);
+        for long in ["second-zone", "second-zone-name"] {
+            let p = Prefs::read(&format!("second-zone = 'x'\nsecond-zone-name = 'y'\n{long} = '{}'", "z".repeat(ZONE_LONGEST + 1)));
+            assert_eq!((p.zone.as_str(), p.zone_name.as_str()), ("", ""), "{long}");
+        }
+    }
+    #[test]
+    fn any_bytes_in_the_file_make_settings_that_can_be_worn_and_written() {
+        let parts =
+            ["=", " ", "\n", "[", "]", "\"", "'", "#", "-", ".", "true", "1", "99999999999999999999", "nan", "inf", "pace", "frame", "hue", "columns", "own", "dock", "é", "\u{0}"];
+        let mut s = 11u64;
+        let mut n = |m: usize| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s % m as u64) as usize
+        };
+        for _ in 0..3000 {
+            let text: String = (0..n(24)).map(|_| parts[n(parts.len())]).collect();
+            let p = Prefs::read(&text);
+            assert_eq!(Prefs::read(&p.text()), p, "{text:?}");
+        }
+    }
 }
