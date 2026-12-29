@@ -8,6 +8,7 @@ pub mod consent;
 pub mod drag;
 pub mod dress;
 pub mod edge;
+pub mod falls;
 pub mod feeds;
 pub mod files;
 pub mod gauges;
@@ -133,7 +134,16 @@ pub fn home() -> PathBuf {
 }
 /// Now, in seconds since 1970, as the clock on the wall counts them.
 pub fn now() -> i64 {
-    since_1970(&unsafe { GetLocalTime() })
+    let t = since_1970(&unsafe { GetLocalTime() });
+    #[cfg(feature = "tour")]
+    let t = t + pretended(t);
+    t
+}
+/// For a tour: with `SUAVE_CLOCK=86390` the clock stands so many seconds after midnight when it begins, here ten seconds before the next one.
+#[cfg(feature = "tour")]
+fn pretended(t: i64) -> i64 {
+    static BY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BY.get_or_init(|| std::env::var("SUAVE_CLOCK").ok().and_then(|v| v.parse::<i64>().ok()).map_or(0, |v| v - t.rem_euclid(86_400)))
 }
 fn since_1970(t: &SYSTEMTIME) -> i64 {
     // Days since 1970: years begin in March here, so that the leap day is the last of the year.

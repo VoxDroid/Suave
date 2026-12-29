@@ -170,6 +170,7 @@ Open an [issue](https://github.com/VoxDroid/Suave/issues) and put in:
 - the version of Windows (<kbd>Win</kbd>+<kbd>R</kbd>, `winver`);
 - the graphics card, and the screens with their size, scaling and refresh rate;
 - what you did, what you expected and what happened, and whether it happens again;
+- if Suave has ended by itself: `falls.txt` in `%LOCALAPPDATA%\Suave`. It says when that was and what is known of why, and nothing else;
 - `suave.toml`, if a setting may play a part. Read it first: an address of your own search engine may hold something private.
 
 Do not attach `todo.txt`, and look at screenshots before you post them. A security problem is reported in private; see

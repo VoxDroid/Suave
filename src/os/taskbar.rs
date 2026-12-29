@@ -766,6 +766,9 @@ pub fn guard(args: &[String]) {
             }
             code = OVER as u32;
         }
+        if ![AGAIN as u32, OVER as u32, ENDED_BY_WINDOWS].contains(&code) {
+            super::falls::note(&super::falls::named(code));
+        }
         let next = next(code, &mut falls, &mut ends, unsafe { GetTickCount64() });
         if next.careful && !stands() {
             give_up();

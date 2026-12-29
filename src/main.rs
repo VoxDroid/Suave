@@ -87,6 +87,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let said = |a: &str| args.iter().any(|b| b == a);
     os::trace("main");
+    // On a tour what it has to say goes to whoever watches.
+    if !args.iter().any(|a| a == "--tour") {
+        os::falls::listen();
+    }
     if args.first().is_some_and(|a| a == taskbar::GUARD) {
         return taskbar::guard(&args[1..]);
     }
@@ -112,6 +116,7 @@ fn main() {
                 unsafe { MessageBoxW(None, &HSTRING::from(format!("{e}{why}")), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND) };
             }
             if setup::installed() {
+                os::falls::note(&e);
                 taskbar::wait_for_guard();
             }
             std::process::exit(taskbar::FAILED);

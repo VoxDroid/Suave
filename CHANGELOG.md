@@ -10,6 +10,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Resources and Power** no longer measure while the screen is off
 - **Settings that cannot be read** are kept as `suave.toml.bad` also if the file is still held when something is changed
 - **Escape** closes quick settings at once after the page of the weather
+- **If Suave falls, it writes down when and why** in `falls.txt`, on your computer only, so that a fault can be found
 
 ## 0.7.0
 

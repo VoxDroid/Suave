@@ -27,6 +27,8 @@ Suave keeps a few small files in `%LOCALAPPDATA%\Suave`, among them:
 - `calendars.txt`: the calendars you have added. An address can be a secret, for
   whoever has it can read that calendar, so Suave never shows it whole; beside it
   lies a copy of what each of them said last
+- `falls.txt`: when Suave has ended unexpectedly, and what is known of why. Written
+  so that a fault can be found; you may add it to a report yourself
 - small links to things you have dragged into the dock
 - notes about how your taskbar and notifications were before, so that they can
   be put back

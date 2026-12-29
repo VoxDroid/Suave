@@ -114,6 +114,7 @@ cargo run --release --features tour -- --tour C:\temp\suave-show show C:\temp\wa
 | `SUAVE_HOME` | The folder for everything Suave writes down, in place of `%LOCALAPPDATA%\Suave`. Use an empty one to try things. The tour keeps its to-do list and its saved look only in such a folder |
 | `SUAVE_UNSEEN` | The windows are put far off the screen, for a tour that nobody watches |
 | `SUAVE_SECOND` | In a build with the tour: a second screen beside the only one there is, made up. For the round `heads`, with `SUAVE_HEADS` and `SUAVE_HOME` |
+| `SUAVE_CLOCK` | In a build with the tour: how many seconds after midnight its clock stands at the start; 86390 is ten seconds before the next midnight |
 | `SUAVE_EXACT` | In a build with the tour: every picture is painted a second time as a whole and the two are compared |
 | `SUAVE_TRACE` | A file: each step of the start is added to it with the milliseconds since the process began |
 
