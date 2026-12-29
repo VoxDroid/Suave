@@ -30,7 +30,7 @@ pub struct Crowd {
 }
 impl Crowd {
     /// Has everything gone that can?
-    #[cfg(any(test, feature = "tour"))]
+    #[cfg(feature = "tour")]
     pub fn all_gone(&self) -> bool {
         LAST.iter().chain(&FIRST).all(|s| self.without(*s))
     }
