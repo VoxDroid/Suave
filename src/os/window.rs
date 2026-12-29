@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::core::{s, w, BOOL, HSTRING, PWSTR};
-use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation, ProcessWow64Information};
+use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation, ProcessWow64Information, PROCESSINFOCLASS};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
@@ -166,6 +166,26 @@ pub(crate) fn whose(h: HWND) -> (u32, u32) {
     let mut pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     (thread, pid)
+}
+/// The process that speaks for a window. Of an old console window Windows says that it belongs to the program that runs in it, but another
+/// one shows it and tells what becomes of it.
+pub(crate) fn speaker(h: HWND) -> u32 {
+    let named = whose(h).1;
+    if class(h) != "ConsoleWindowClass" {
+        return named;
+    }
+    const HOST: PROCESSINFOCLASS = PROCESSINFOCLASS(49);
+    let mut host = 0usize;
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, named) else { return named };
+        let _ = NtQueryInformationProcess(p, HOST, &mut host as *mut _ as _, size_of::<usize>() as u32, std::ptr::null_mut());
+        let _ = CloseHandle(p);
+    }
+    // The lowest two bits say something else.
+    match host as u32 & !3 {
+        0 => named,
+        host => host,
+    }
 }
 /// All windows, from top to bottom.
 pub(crate) fn every() -> Vec<HWND> {
