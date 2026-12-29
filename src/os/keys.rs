@@ -54,6 +54,8 @@ pub enum Key {
     Mute,
     /// Only while windows tile.
     Tile(Do),
+    /// Win+T: windows tile, or not.
+    Tiling,
 }
 /// Which of them to take; the others go to Windows untouched.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -283,6 +285,7 @@ impl Machine {
             VK_A => Key::Quick,
             VK_N => Key::News,
             VK_X => Key::Menu,
+            VK_T => Key::Tiling,
             VIRTUAL_KEY(n @ 0x31..=0x39) => Key::App(n as usize - 0x31),
             _ => return None,
         };

@@ -3,9 +3,9 @@
 //!
 //! Windows tells of every window that comes, goes or is moved. After each of these all of them are looked at once, so nothing depends on
 //! having heard everything, or in the right order.
-use crate::desk::shift::Move;
 #[cfg(feature = "tour")]
 use crate::desk::shift::Shift;
+use crate::desk::{self, shift::Move};
 use crate::os::dress;
 use crate::os::place::{self, answers, back, least, put, seen, there};
 use crate::os::window::{self, every};
@@ -105,23 +105,39 @@ fn news() {
     }
 }
 
+/// The screen whose windows tile: the main one.
+fn screen() -> Option<os::Screen> {
+    let all = os::screens();
+    // Tried out, it can be another, where nobody works.
+    let other = if cfg!(feature = "tour") { std::env::var("TILE_SCREEN").ok().and_then(|v| v.parse().ok()) } else { None };
+    all.into_iter().nth(other.unwrap_or(0))
+}
 /// So many milliseconds after the last word of Windows everything is looked at: a program that opens says a lot at once.
 const LULL: u32 = 12;
+/// When windows go down or come up it is often all of them, one after the other.
+const CROWD: u32 = 90;
 /// And this much later once more, whether everybody stands where it was put.
 const AFTER: u32 = 160;
 const LOOK: usize = 1;
 const CHECK: usize = 2;
 
+/// The desktop of somebody who has only one, and whose Windows has no number for it.
+const ONLY: u128 = 1;
+
 struct Hall {
     wish: Wish,
     desks: HashMap<u128, Spiral>,
     manager: Option<IVirtualDesktopManager>,
+    /// How the others stood around those that are away for a while, minimised for example: so they come back to their place.
+    away: HashMap<Id, Spiral>,
     /// The least each can be: as it says, and as it has shown.
     least: HashMap<Id, (i32, i32)>,
     /// What each made of the last place it was given, where that is not what it is: it is not asked for the same again.
     took: HashMap<Id, (Place, Place)>,
     /// Those for whom there was no room.
     float: HashSet<Id>,
+    /// Until then more may go down or come up.
+    crowd: Instant,
     /// Somebody is pulling this one just now.
     held: Option<Id>,
     front: Option<Id>,
@@ -134,8 +150,16 @@ struct Hall {
 thread_local! {
     static HALL: RefCell<Option<Hall>> = const { RefCell::new(None) };
 }
+/// Asking other programs, Windows may call us again in the middle of it. What that was about must not be lost: everything is looked at once
+/// more when we are done.
 fn with<T>(f: impl FnOnce(&mut Hall) -> T) -> Option<T> {
-    HALL.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut().map(f)))
+    HALL.with(|h| match h.try_borrow_mut() {
+        Ok(mut h) => h.as_mut().map(f),
+        Err(_) => {
+            again();
+            None
+        }
+    })
 }
 
 impl Hall {
@@ -144,13 +168,13 @@ impl Hall {
     }
     /// The windows that take part, from top to bottom: those on the main screen.
     fn here(&self) -> Vec<HWND> {
-        let Some(main) = os::screens().into_iter().next() else { return vec![] };
+        let Some(main) = screen() else { return vec![] };
         let on = |h: &HWND| unsafe { MonitorFromWindow(*h, MONITOR_DEFAULTTONEAREST) }.0 as isize == main.id;
         every().into_iter().filter(|h| tested(*h) && there(*h) && on(h) && place::tiles(*h)).collect()
     }
     /// What bars leave of the main screen, less the air at its edge.
     fn room(&self) -> Option<Room> {
-        let s = os::screens().into_iter().next()?;
+        let s = screen()?;
         let (x, y, w, h) = os::room(s.id)?;
         let gap = (self.wish.gap * s.scale).round() as i32;
         Some(Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap })
@@ -160,15 +184,18 @@ impl Hall {
         let Some(room) = self.room() else { return };
         let here = self.here();
         let mut now = None;
-        let mut on: HashMap<Id, u128> = HashMap::new();
+        let mut on: HashMap<Id, Option<u128>> = HashMap::new();
         for h in &here {
-            if let Some(d) = self.desk(*h) {
-                now = now.or(Some(d));
-                on.insert(id(*h), d);
-            }
+            let d = self.desk(*h);
+            now = now.or(d);
+            on.insert(id(*h), d);
         }
+        // One that has only just opened belongs to no desktop yet: it is seen, so it is on the one that is.
+        let now = now.or_else(desk::shown).or((!here.is_empty()).then_some(ONLY));
+        let on: HashMap<Id, u128> = on.into_iter().filter_map(|(i, d)| Some((i, d.or(now)?))).collect();
         // Gone, minimised, or on another desktop by now.
         for (d, s) in &mut self.desks {
+            let was = s.clone();
             for i in s.ids() {
                 let there = match on.get(&i) {
                     Some(o) => o == d,
@@ -178,14 +205,17 @@ impl Hall {
                 };
                 if !there {
                     s.close(i);
+                    self.away.insert(i, was.clone());
                 }
             }
         }
         let lives = |i: &Id| unsafe { IsWindow(Some(hwnd(*i))) }.as_bool();
         self.float.retain(lives);
+        self.away.retain(|i, _| lives(i));
         self.least.retain(|i, _| lives(i));
         self.took.retain(|i, _| lives(i));
         let Some(now) = now else { return };
+        let mut grown = vec![];
         // New ones, the lowest first: the one in front is the last to come, as if they had been opened one after the other.
         for h in here.iter().rev() {
             let i = id(*h);
@@ -193,15 +223,39 @@ impl Hall {
                 self.least.entry(i).or_insert_with(|| least(*h));
                 let front = self.front.filter(|f| *f != i);
                 let all = &self.least;
-                if !self.desks.entry(now).or_default().open(i, front, room, &|i| all.get(&i).copied().unwrap_or((120, 120))) {
-                    self.float.insert(i);
-                    continue;
+                let need = |i: Id| all.get(&i).copied().unwrap_or((120, 120));
+                let s = self.desks.entry(now).or_default();
+                // Back to its place, if the others still stand as they did around it.
+                let kept = self.away.remove(&i).map(|was| {
+                    let ids = s.ids();
+                    (was.only(|o| ids.contains(&o)), was.only(|o| o == i || ids.contains(&o)))
+                });
+                match kept {
+                    Some((before, with)) if before == *s && with.has(i) && with.fits(room, &need) => *s = with,
+                    _ if s.open(i, front, room, &need) => {}
+                    _ => {
+                        self.float.insert(i);
+                        continue;
+                    }
+                }
+                // One that opens as large as the screen would lie over all the others.
+                if unsafe { IsZoomed(*h) }.as_bool() && place::fresh(*h) {
+                    grown.push(i);
                 }
                 self.front = Some(i);
             }
         }
         self.tries = 0;
+        for i in grown {
+            if let Some(p) = self.places(now, room).into_iter().find(|p| p.0 == i) {
+                put(hwnd(i), p.1);
+            }
+        }
         self.settle(now, room);
+    }
+    fn places(&self, desk: u128, room: Room) -> Vec<(Id, Place)> {
+        let all = &self.least;
+        self.desks.get(&desk).map(|s| s.lay(room, &|i| all.get(&i).copied().unwrap_or((120, 120))).0).unwrap_or_default()
     }
     fn settle(&mut self, desk: u128, room: Room) {
         let all = &self.least;
@@ -236,7 +290,7 @@ impl Hall {
     }
     /// The desktop that is seen, going by what stands on it.
     fn now(&self) -> Option<u128> {
-        self.here().into_iter().find_map(|h| self.desk(h))
+        self.here().into_iter().find_map(|h| self.desk(h)).or_else(desk::shown).or(Some(ONLY))
     }
     fn obey(&mut self, what: Do) {
         let front = id(unsafe { GetForegroundWindow() });
@@ -384,17 +438,20 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 LRESULT(0)
             }
             NEWS => {
-                let what = {
-                    let mut o = ORDER.lock().unwrap_or_else(|e| e.into_inner());
-                    (o.0, std::mem::take(&mut o.1))
-                };
-                with(|a| {
+                let done = with(|a| {
+                    let what = {
+                        let mut o = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+                        (o.0, std::mem::take(&mut o.1))
+                    };
                     if let Some(w) = what.0.filter(|w| *w != a.wish) {
                         a.wish = w;
                         a.look();
                     }
                     what.1.into_iter().for_each(|d| a.obey(d));
                 });
+                if done.is_none() {
+                    let _ = PostMessageW(Some(h), NEWS, WPARAM(0), LPARAM(0));
+                }
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -428,7 +485,12 @@ unsafe extern "system" fn told(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32
             }
             _ => {}
         }
-        unsafe { SetTimer(Some(a.window), LOOK, LULL, None) };
+        let crowd = matches!(what, EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND);
+        if crowd {
+            a.crowd = Instant::now() + Duration::from_millis(CROWD as u64);
+        }
+        let left = a.crowd.saturating_duration_since(Instant::now()).as_millis() as u32;
+        unsafe { SetTimer(Some(a.window), LOOK, LULL.max(left), None) };
     });
 }
 
@@ -456,8 +518,21 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
         HOME.store(window.0 as isize, SeqCst);
         let _ = CoIncrementMTAUsage();
         let manager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).ok();
-        let hall =
-            Hall { wish, desks: HashMap::new(), manager, least: HashMap::new(), took: HashMap::new(), float: HashSet::new(), held: None, front: None, show, tries: 0, window };
+        let hall = Hall {
+            wish,
+            desks: HashMap::new(),
+            manager,
+            away: HashMap::new(),
+            least: HashMap::new(),
+            took: HashMap::new(),
+            float: HashSet::new(),
+            crowd: Instant::now(),
+            held: None,
+            front: None,
+            show,
+            tries: 0,
+            window,
+        };
         HALL.with(|h| *h.borrow_mut() = Some(hall));
         let how = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         let ears = [
@@ -553,7 +628,7 @@ fn gpu() -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
 }
 #[cfg(feature = "tour")]
 fn stage() -> Option<Shift> {
-    let s = os::screens().into_iter().next()?;
+    let s = screen()?;
     Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu()?).inspect_err(|e| println!("no stage: {e}")).ok()
 }
 

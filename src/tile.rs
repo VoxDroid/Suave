@@ -41,8 +41,8 @@ impl Way {
 /// The least a window can be, width and height.
 pub type Least<'a> = &'a dyn Fn(Id) -> (i32, i32);
 
-/// This much wider than high, and a new one goes beside it. A little more than square: words need width.
-const WIDE: f32 = 1.25;
+/// This much wider than high, and a new one goes beside it, else below: of one that is nearly square, two columns would be too narrow for words.
+const WIDE: f32 = 1.15;
 /// No part gets less than this of what is shared, however far a gap is pulled.
 const PART: f32 = 0.1;
 
@@ -203,17 +203,19 @@ impl Spiral {
         let mut places = self.lay(room, least).0;
         // The one in front first, then by size.
         places.sort_by_key(|(id, p)| (Some(*id) != front, -(p.w as i64 * p.h as i64)));
-        // At first only such a half that nobody else has to give anything for it.
-        for alone in [true, false] {
+        // Even halves, if there are any to be had; then uneven ones that nobody else has to give anything for; then whatever there is.
+        for alone in [Some(true), Some(false), None] {
             for (id, p) in &places {
                 let level = p.w as f32 > p.h as f32 * WIDE;
                 for level in [level, !level] {
                     let mut tried = self.clone();
                     tried.split(*id, new, if level { Way::Right } else { Way::Down });
-                    let holds = !alone || {
-                        let two = Node::Two { level, part: 0.5, a: Node::One(*id).into(), b: Node::One(new).into() }.need(room.gap, least);
-                        two.0 <= p.w && two.1 <= p.h
-                    };
+                    let holds = alone.is_none_or(|even| {
+                        let (a, b) = (least(*id), least(new));
+                        let (one, both) = if level { (a.0.max(b.0), a.0 + b.0) } else { (a.1.max(b.1), a.1 + b.1) };
+                        let (long, across) = if level { (p.w, a.1.max(b.1) <= p.h) } else { (p.h, a.0.max(b.0) <= p.w) };
+                        across && if even { 2 * one } else { both } + room.gap <= long
+                    });
                     if holds && tried.fits(room, least) {
                         *self = tried;
                         return true;
@@ -228,6 +230,12 @@ impl Spiral {
             let (a, b) = if way.first() { (new, id) } else { (id, new) };
             *n = Node::Two { level: way.level(), part: 0.5, a: Node::One(a).into(), b: Node::One(b).into() };
         }
+    }
+    /// As this one is, but only with those that are there.
+    pub fn only(&self, there: impl Fn(Id) -> bool) -> Spiral {
+        let mut s = self.clone();
+        self.ids().into_iter().filter(|i| !there(*i)).for_each(|i| s.close(i));
+        s
     }
     pub fn close(&mut self, id: Id) {
         self.root = self.root.take().and_then(|r| r.without(id));
@@ -338,7 +346,7 @@ mod tests {
         let s = filled(4);
         assert_eq!(of(&s, 1), Place { x: 10, y: 64, w: 945, h: 940 });
         assert_eq!(of(&s, 2), Place { x: 965, y: 64, w: 945, h: 465 });
-        // The lower half is wide, so the next goes beside again.
+        // The lower half is wider than high, so the next goes beside again.
         assert_eq!(of(&s, 3), Place { x: 965, y: 539, w: 468, h: 465 });
         assert_eq!(of(&s, 4), Place { x: 1443, y: 539, w: 467, h: 465 });
         whole(&s, ROOM, &small);
@@ -407,6 +415,50 @@ mod tests {
             assert_eq!(was.iter().find(|p| p.0 == id), now.iter().find(|p| p.0 == id));
         }
         whole(&s, ROOM, &least);
+    }
+    #[test]
+    fn halves_are_even_as_long_as_they_can_be() {
+        // Spotify needs 800 by 600: beside another in the left half it would not fit, but in one of its own it does.
+        let least = |id: Id| if id == 9 { (800, 600) } else { (300, 200) };
+        let mut s = Spiral::default();
+        for id in [1, 2, 3] {
+            assert!(s.open(id, Some(id - 1), ROOM, &least));
+        }
+        assert!(s.open(9, Some(1), ROOM, &least));
+        let all = s.lay(ROOM, &least).0;
+        let of = |id: Id| all.iter().find(|p| p.0 == id).unwrap().1;
+        // There is no even half for it any more; it gets what it needs, and the others stay as they were.
+        assert_eq!((of(9).w, of(9).h, of(1).h), (945, 600, 330));
+        assert_eq!((of(2), of(3)), (Place { x: 965, y: 64, w: 945, h: 465 }, Place { x: 965, y: 539, w: 945, h: 465 }));
+        // Where another can give an even half, it goes there and not into the one in front.
+        let mut s = Spiral::default();
+        for id in [1, 2] {
+            assert!(s.open(id, Some(id - 1), ROOM, &least));
+        }
+        let tall = |id: Id| if id == 1 { (300, 520) } else { (300, 200) };
+        assert!(s.open(3, Some(1), ROOM, &tall));
+        let all = s.lay(ROOM, &tall).0;
+        let of = |id: Id| all.iter().find(|p| p.0 == id).unwrap().1;
+        assert_eq!((of(1).w - of(3).w).abs() <= 1 && of(1).h == of(3).h, true, "{all:?}");
+        whole(&s, ROOM, &tall);
+    }
+    #[test]
+    fn who_comes_back_finds_the_place_kept() {
+        let s = filled(5);
+        // All went away, and come back one by one, in any order.
+        let mut there = vec![];
+        for id in [3, 1, 5, 2, 4] {
+            there.push(id);
+            let now = s.only(|i| there.contains(&i));
+            let mut ids = now.ids();
+            ids.sort();
+            let mut want = there.clone();
+            want.sort();
+            assert_eq!(ids, want);
+            whole(&now, ROOM, &small);
+        }
+        assert_eq!(s.only(|_| true), s);
+        assert_eq!(s.only(|_| false), Spiral::default());
     }
     #[test]
     fn going_from_one_to_the_next() {

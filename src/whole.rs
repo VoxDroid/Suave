@@ -389,6 +389,11 @@ impl Shell {
                 self.go_to_desk((now as i32 + by).clamp(0, n as i32 - 1) as usize);
             }
             Key::Tile(what) => crate::tiles::tell(what),
+            Key::Tiling => {
+                let was = self.prefs.clone();
+                self.prefs.tile = !was.tile;
+                self.apply(&was);
+            }
             Key::Next => self.switch(1),
             Key::Back => self.switch(-1),
             Key::Step(x, _) => self.switch(x),

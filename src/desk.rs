@@ -867,6 +867,11 @@ pub fn names(n: usize) -> Vec<String> {
     };
     (0..n).map(|i| all.get(i).and_then(given).unwrap_or_else(|| format!("Desktop {}", i + 1))).collect()
 }
+/// Which desktop is shown, by its own number, from the registry. None for somebody who never had a second one.
+pub fn shown() -> Option<u128> {
+    let (all, now) = noted();
+    all.get(now).map(|g| g.to_u128())
+}
 /// How many desktops there are and which one is shown, from the registry. Costs next to nothing.
 pub fn noted_now() -> (usize, usize) {
     let (all, now) = noted();

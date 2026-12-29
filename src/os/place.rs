@@ -107,6 +107,10 @@ pub fn least(h: HWND) -> (i32, i32) {
     let sane = |v: i32, edge: i32| (v - if (0..60).contains(&edge) { edge } else { 0 }).clamp(120, 1400);
     (sane(m.ptMinTrackSize.x, edge.0), sane(m.ptMinTrackSize.y, edge.1))
 }
+/// Has it never been moved by us?
+pub fn fresh(h: HWND) -> bool {
+    marked(h).0 == 0
+}
 /// Put it there, so that this is what is seen of it. Its order among the others stays, and so does the keyboard.
 pub fn put(h: HWND, to: Place) -> bool {
     unsafe {

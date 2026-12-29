@@ -49,6 +49,7 @@ pub const SUAVE: &[Group] = &[
             ("Win Shift 1-9", "One more window of it"),
             ("Win Ctrl LeftRight", "The desktop beside this one"),
             ("Win Tab", "All desktops at once"),
+            ("Win T", "Windows tile, or stand freely"),
         ],
     ),
     everywhere(
@@ -596,7 +597,8 @@ mod tests {
             Some(Key::Close) => Key::Louder,
             Some(Key::Louder) => Key::Quieter,
             Some(Key::Quieter) => Key::Mute,
-            Some(Key::Mute) => Key::Tile(Do::Go(Way::Left)),
+            Some(Key::Mute) => Key::Tiling,
+            Some(Key::Tiling) => Key::Tile(Do::Go(Way::Left)),
             Some(Key::Tile(Do::Go(_))) => Key::Tile(Do::Move(Way::Up)),
             Some(Key::Tile(Do::Move(_))) => Key::Tile(Do::Grow(Way::Right)),
             Some(Key::Tile(Do::Grow(_))) => Key::Tile(Do::Float),
