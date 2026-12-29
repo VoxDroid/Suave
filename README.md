@@ -92,6 +92,9 @@ glass, round or tight. Six looks are one click away, and you can save your own.
 | ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![All desktops side by side](docs/images/desktops.webp) |
 | **A dock that does what a taskbar does.** Live windows, recent files, pins you pull into place, and files you drop on an app to open them. | **All desktops at once.** Go to one, pull a window to another, add or remove. The windows glide; the wallpaper and the bar stand still. |
 
+**The windows of other programs can match**: three beads for the buttons that Windows paints, glass or coloured title bars, corners, and a thin
+line that is lit on the window in front. Off until you [turn it on](docs/settings.md#app-windows).
+
 **And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
 microphone or camera · processor and memory as rings, with figures if you like · a session screen that warns of unsaved work · a colour
 picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
