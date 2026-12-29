@@ -61,7 +61,8 @@ If the new program does not start, everything is put back as it was, the older v
 | Room on the screen | It asks Explorer for the strip at the top, as any program may |
 | Pins | The first time, the pins of your taskbar are copied into Suave's own list. Those of Windows stay as they are |
 
-A second, small copy of the program, the guard, watches the first one. No file of Windows is changed or deleted, and nothing is
+A second, small copy of the program, the guard, watches the first one, and the first one watches the guard: whichever ends is started
+again. `--quit` does not end an installed Suave; [removing it](#remove) does. No file of Windows is changed or deleted, and nothing is
 loaded into other programs.
 
 Suave does not appear in the list of installed apps in the settings of Windows. Remove it with the lines [below](#remove).

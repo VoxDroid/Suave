@@ -18,10 +18,6 @@
 
 ## The taskbar of Windows came back
 
-**With a message that Suave stopped working.** Suave fell over three times within two minutes, and the guard gave you Windows
-back. To try again, press <kbd>Win</kbd>+<kbd>R</kbd> and enter the path the message shows, or sign out and in. If it happens
-again, please [report it](#a-report).
-
 **After signing in, without a message.** Suave did not start. In safe mode Windows never starts it. Otherwise open the Task
 Scheduler and look for the task `Suave`, or run the [install line](install.md#the-install-line) again and choose to repair it.
 
@@ -35,19 +31,19 @@ With no taskbar you can still press <kbd>Win</kbd>+<kbd>R</kbd>, type `powershel
 
 Try in this order.
 
-1. If Suave is running, end it: `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit`
-2. Remove it, which puts everything back from what it wrote down:
+1. Remove Suave, if it is still there. As long as it is installed the taskbar stays away, on purpose.
+   This line does it, which puts everything back from what it wrote down:
 
    ```powershell
    irm https://raw.githubusercontent.com/VoxDroid/Suave/main/uninstall.ps1 | iex
    ```
 
-3. Sign out and in again, and run that line once more.
+2. Sign out and in again, and run that line once more.
 
 By hand, without Suave:
 
-1. Make sure no `Suave` process is left in the Task Manager. The guard is the small one of the two: end it first, or it starts the
-   other again.
+1. Give `suave.exe` in `%LOCALAPPDATA%\Programs\Suave` another name, and then end both `Suave` processes in the Task Manager. Under its
+   own name each of the two would start the other again.
 2. In the Task Manager, restart *Windows Explorer*. A new Explorer shows its taskbar.
 3. In the settings of Windows, *Personalization*, *Taskbar*, *Taskbar behaviors*, turn off *Automatically hide the taskbar*, if
    you did not have it on before. Suave turns it on to get the room.
@@ -62,15 +58,18 @@ After a power cut or a crash of the whole computer, the taskbar may still be set
 ## The bar is gone
 
 - **A window fills the screen**, such as a film or a game. Suave steps out of the way and comes back when it leaves.
-- **Suave has ended.** The guard starts it again within a second after a fall. If nothing is there, start it:
+- **Suave has ended.** It is started again at once, whatever has ended it. If nothing is there, start it:
 
   ```powershell
   & "$env:LOCALAPPDATA\Programs\Suave\suave.exe"
   ```
 
-- **It is there but stuck.** End the larger of the two `Suave` processes in the Task Manager; the guard starts it again.
-- **It should end.** `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit` ends it and gives the taskbar back until you next
-  sign in. There is no button for this in Suave, so that nobody leaves it by accident.
+- **It is there but stuck.** Start it anew: `& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --restart`, or end the larger of the two `Suave`
+  processes in the Task Manager.
+- **It says that it has fallen several times.** After three falls within ten minutes it leaves out glass, tiles, the beads and the other
+  screens, until it starts anew. Your settings are kept. After six it asks whether to remove it, and goes on trying either way. Please
+  [report it](#a-report).
+- **It should end.** While it is installed it stays. [Remove it](install.md#remove) with `--keep`, and your settings wait for you.
 
 ## The dock does not show
 

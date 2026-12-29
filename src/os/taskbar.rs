@@ -5,7 +5,7 @@
 //! way to make Explorer give their room to other windows. The windows are hidden, so that nothing is left at the edge. And they are made
 //! fully transparent, because Explorer slides them out for half a second first, and shows them again whenever it sees a reason.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{mpsc, Mutex, PoisonError};
 use std::thread::{sleep, JoinHandle};
 use std::time::{Duration, Instant};
@@ -486,24 +486,90 @@ static BYE: AtomicIsize = AtomicIsize::new(0);
 
 /// With this a copy ends that was started by the guard and found another one running.
 pub const SURPLUS: i32 = 77;
+/// With this one that is to be started once more, because somebody has asked for it.
+pub const AGAIN: i32 = 78;
+/// And with this one that could not start.
+pub const FAILED: i32 = 3;
+/// The first word of a copy that only starts another one and ends, with the number of that one. So neither of the two belongs to the other, and
+/// whoever ends one "with everything it has started" ends only that one.
+pub const APART: &str = "--apart";
+/// Start with as little as possible: something of what was chosen may be why it has fallen.
+pub const CAREFUL: &str = "--careful";
 
-/// Start the guard for our process, a copy of this program that only sleeps and waits for us (below 1 MB of private memory if possible).
-/// If we end without having said goodbye, it starts us again at once. After the third time within two minutes it gives the
-/// taskbar back with `restore`, shows one plain message box that says what happened and how to try again, and ends.
+/// Start this program, belonging to nobody.
+fn start_apart(exe: &Path, args: &str) -> Option<Owned<HANDLE>> {
+    let between = start(exe, &format!("{APART} {args}"))?;
+    let mut pid = 0;
+    unsafe {
+        if WaitForSingleObject(*between, 10_000) != WAIT_OBJECT_0 || GetExitCodeProcess(*between, &mut pid).is_err() || pid == 0 {
+            return None;
+        }
+        let rights = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE;
+        OpenProcess(rights, false, pid).ok().map(|h| Owned::new(h))
+    }
+}
+/// What the copy in between does. Says with what to end.
+pub fn apart(args: &[String]) -> i32 {
+    let Ok(exe) = std::env::current_exe() else { return 0 };
+    let line = args.iter().map(|a| if a.starts_with("--") { a.clone() } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ");
+    start(&exe, &line).map_or(0, |h| unsafe { GetProcessId(*h) } as i32)
+}
+/// Held by the guard for as long as it lives. When that is let go, by whatever end it has come to, somebody else gets it, and knows.
+fn guarded(exe: &Path) -> Option<Owned<HANDLE>> {
+    let name = HSTRING::from(farewell(exe).to_string().replace("goodbye", "guard"));
+    unsafe { CreateMutexW(None, false, &name).ok().map(|h| Owned::new(h)) }
+}
+fn got(w: WAIT_EVENT, n: u32) -> bool {
+    w.0 == WAIT_OBJECT_0.0 + n || w.0 == WAIT_ABANDONED_0.0 + n
+}
+
+/// See to it that there is a guard for our process, for as long as we live: a copy of this program that only sleeps and waits for us (below
+/// 1 MB of private memory). If we end without having said goodbye, it starts us again at once; and if it ends, we start it again.
 pub fn watch_over() {
     let Ok(exe) = std::env::current_exe() else { return };
     let Ok(bye) = (unsafe { CreateEventW(None, true, false, &farewell(&exe)) }) else { return };
     // One before us may just be on its way out.
     let _ = unsafe { ResetEvent(bye) };
-    if BYE.swap(bye.0 as isize, Relaxed) != 0 || std::env::args().nth(1).is_some_and(|a| a == WATCHED) {
+    if BYE.swap(bye.0 as isize, Relaxed) != 0 {
         return;
     }
-    let args: String = std::env::args().skip(1).map(|a| format!(" \"{a}\"")).collect();
-    if let Some(guard) = start(&exe, &format!("{GUARD} {}{args}", std::process::id())) {
-        // Should we end before it has opened its eyes, these two are still there to be found.
-        for ours in [bye, unsafe { GetCurrentProcess() }] {
-            let mut theirs = HANDLE::default();
-            let _ = unsafe { DuplicateHandle(GetCurrentProcess(), ours, *guard, &mut theirs, 0, false, DUPLICATE_SAME_ACCESS) };
+    let bye = bye.0 as isize;
+    let _ = std::thread::Builder::new().name("guard".into()).stack_size(128 << 10).spawn(move || keep_guard(&exe, HANDLE(bye as _)));
+}
+fn keep_guard(exe: &Path, bye: HANDLE) {
+    let Some(post) = guarded(exe) else { return };
+    let ours = |a: &String| ![WATCHED, CAREFUL].contains(&a.as_str());
+    let args: String = std::env::args().skip(1).filter(ours).map(|a| format!(" \"{a}\"")).collect();
+    let mut missed = 0;
+    loop {
+        // Asleep until one of the two happens.
+        if !got(unsafe { WaitForMultipleObjects(&[bye, *post], false, INFINITE) }, 1) {
+            return;
+        }
+        // It is ours now, so there is no guard. Let go of again for the next one.
+        let _ = unsafe { ReleaseMutex(*post) };
+        if unsafe { WaitForSingleObject(bye, 0) } == WAIT_OBJECT_0 {
+            return;
+        }
+        if let Some(guard) = start_apart(exe, &format!("{GUARD} {}{args}", std::process::id())) {
+            // Should we end before it has opened its eyes, these two are still there to be found.
+            for handle in [bye, unsafe { GetCurrentProcess() }] {
+                let mut theirs = HANDLE::default();
+                let _ = unsafe { DuplicateHandle(GetCurrentProcess(), handle, *guard, &mut theirs, 0, false, DUPLICATE_SAME_ACCESS) };
+            }
+        }
+        // Until it has it. One that cannot be started is tried again, and not all the time.
+        let there = (0..100).any(|_| {
+            sleep(Duration::from_millis(30));
+            let free = got(unsafe { WaitForSingleObject(*post, 0) }, 0);
+            if free {
+                let _ = unsafe { ReleaseMutex(*post) };
+            }
+            !free
+        });
+        missed = if there { 0 } else { missed + 1 };
+        if missed > 0 {
+            sleep(Duration::from_secs(10 * missed.min(30)));
         }
     }
 }
@@ -514,11 +580,25 @@ pub fn goodbye() {
         let _ = unsafe { SetEvent(bye) };
     }
 }
-/// Is this one too many? `falls`: when it happened before, in milliseconds.
-fn enough(falls: &mut Vec<u64>, now: u64) -> bool {
-    falls.retain(|t| now.saturating_sub(*t) < 120_000);
-    falls.push(now);
-    falls.len() >= 3
+/// How it is started again.
+#[derive(PartialEq, Debug)]
+struct Next {
+    after: Duration,
+    careful: bool,
+    /// Not even that helps: the person is asked.
+    ask: bool,
+}
+/// It has ended with this. `falls`: when it fell before, in milliseconds.
+fn next(code: u32, falls: &mut Vec<u64>, now: u64) -> Next {
+    // By the Task Manager, by "taskkill" and by PowerShell: that says nothing about how it is. Nor does being asked to begin anew.
+    const ENDED: [u32; 4] = [1, u32::MAX, 0xC000_013A, AGAIN as u32];
+    falls.retain(|t| now.saturating_sub(*t) < 600_000);
+    if !ENDED.contains(&code) {
+        falls.push(now);
+    }
+    let n = if ENDED.contains(&code) { 0 } else { falls.len() };
+    let after = Duration::from_secs([0, 0, 0, 1, 2, 5, 10, 30][n.min(7)]);
+    Next { after, careful: falls.len() >= 3 && code != AGAIN as u32, ask: n == 6 }
 }
 /// Whom to watch, and with what to start it again. `GUARD` itself may be there or not.
 fn orders(args: &[String]) -> Option<(u32, String)> {
@@ -527,17 +607,21 @@ fn orders(args: &[String]) -> Option<(u32, String)> {
     // As it was started before, or it might take itself for one that is only looked at and leave us without any taskbar.
     Some((pid, args[at + 1..].iter().fold(WATCHED.to_owned(), |all, a| format!("{all} \"{a}\""))))
 }
-/// The main function of the guard.
+/// The main function of the guard. The taskbar of Windows does not come back by it: that is for whoever removes Suave.
 pub fn guard(args: &[String]) {
     let Some((pid, again)) = orders(args) else { return };
     let Ok(exe) = std::env::current_exe() else { return };
     let Ok(bye) = (unsafe { CreateEventW(None, true, false, &farewell(&exe)) }) else { return };
     let bye = unsafe { Owned::new(bye) };
+    // One is enough. Whoever has started us looks for a moment whether it is still free.
+    let Some(post) = guarded(&exe).filter(|p| got(unsafe { WaitForSingleObject(**p, 2000) }, 0)) else { return };
     let mut ours = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Owned::new(h)) };
     // What it took to start is not needed for sleeping.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
     let mut falls = vec![];
     loop {
+        // One that is gone before we could look has fallen.
+        let mut code = u32::MAX - 1;
         if let Some(p) = &ours {
             if unsafe { WaitForMultipleObjects(&[*bye, **p], false, INFINITE) } != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
                 // Said goodbye. Should a window have been too busy to take its buttons back, there is still somebody to give them.
@@ -546,44 +630,85 @@ pub fn guard(args: &[String]) {
                     super::place::sweep(false);
                     super::dress::sweep(false, Duration::from_secs(60));
                 }
-                return;
+                break;
             }
-            let mut code = 0;
-            if unsafe { GetExitCodeProcess(**p, &mut code) }.is_ok() && code == SURPLUS as u32 {
+            let _ = unsafe { GetExitCodeProcess(**p, &mut code) };
+            if code == SURPLUS as u32 {
                 // That one has a guard of its own.
-                return;
+                break;
             }
-        } else if unsafe { WaitForSingleObject(*bye, 0) } == WAIT_OBJECT_0 {
-            return;
+        }
+        if unsafe { WaitForSingleObject(*bye, 0) } == WAIT_OBJECT_0 {
+            break;
         }
         // Windows ends everybody when the person signs out.
         if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
-            // It did not get to it itself. The note stays: should Explorer write its state once more, we still know the one before.
-            super::toast::banners(true);
-            super::snap::session_ends(crate::setup::installed());
-            if let Some(n) = Note::read() {
-                leave_word(n.state);
+            // It did not get to it itself.
+            session_ends();
+            break;
+        }
+        let next = next(code, &mut falls, unsafe { GetTickCount64() });
+        if next.ask {
+            let exe = exe.clone();
+            let _ = std::thread::Builder::new().spawn(move || offer(&exe));
+        }
+        // Somebody may remove it in the meantime.
+        if unsafe { WaitForSingleObject(*bye, next.after.as_millis() as u32) } == WAIT_OBJECT_0 {
+            break;
+        }
+        ours = start_apart(&exe, &if next.careful { format!("{again} {CAREFUL}") } else { again.clone() });
+    }
+    drop(post);
+}
+/// It falls whatever is done. It goes on trying, and the person can have done with it.
+fn offer(exe: &Path) {
+    let text = "Suave keeps falling, also with everything left out that it can do without. It goes on trying to start.\n\n\
+                Remove Suave now, and have the taskbar and the Start menu of Windows back? Your settings are kept.";
+    let how = MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST;
+    if unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Suave"), how) } == IDYES {
+        let _ = start_apart(exe, "--uninstall --keep");
+    }
+}
+/// `--stand-in <file>`: something that has a guard as Suave has one, and nothing to be seen. It writes its number and how it was started into the
+/// file, and ends as a second one beside it says. For trying out who comes back from what.
+#[cfg(feature = "tour")]
+pub fn stand_in(file: &str) -> ! {
+    watch_over();
+    let line = format!("{} {}\n", std::process::id(), std::env::args().skip(1).collect::<Vec<_>>().join(" "));
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    let order = format!("{file}.do");
+    loop {
+        sleep(Duration::from_millis(20));
+        if let Ok(o) = std::fs::read_to_string(&order) {
+            let _ = std::fs::remove_file(&order);
+            if o.trim() == "bye" {
+                goodbye();
+                std::process::exit(0);
             }
-            return;
+            std::process::exit(o.trim().parse().unwrap_or(0));
         }
-        ours = if enough(&mut falls, unsafe { GetTickCount64() }) { None } else { start(&exe, &again) };
-        if ours.is_none() {
-            super::toast::banners(true);
-            super::snap::away(false);
-            super::place::sweep(false);
-            super::dress::sweep(false, Duration::from_secs(5));
-            // An Explorer that is busy for a whole minute has other worries, and so has the person.
-            let back = (0..5).any(|_| restore());
-            let text = format!(
-                "Suave stopped working several times in a row, so the taskbar and the Start menu of Windows are back.{}\n\n\
-                 To try again now, press Win+R and enter:\n{}\n\n\
-                 Otherwise Suave tries again when you sign in the next time. The line that installed it can also update or remove it.",
-                if back { "" } else { " Should they still be missing, sign out and in again." },
-                exe.display()
-            );
-            unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) };
-            return;
-        }
+    }
+}
+/// Nothing is given back any more: we are there again in a moment, or with the next session.
+static STAYS: AtomicBool = AtomicBool::new(false);
+pub fn stays() -> bool {
+    STAYS.load(Relaxed)
+}
+pub fn stay() {
+    STAYS.store(true, Relaxed);
+}
+/// The person signs out. Suave is there again with the next session, so the taskbar and the snap bar stay as they are, and Explorer does not
+/// show them for a moment then. Where it is not installed they are given back.
+pub fn session_ends() {
+    super::toast::banners(true);
+    let back = crate::setup::installed();
+    super::snap::session_ends(back);
+    if back {
+        return stay();
+    }
+    // The note stays: should Explorer write its state once more, we still know the one before.
+    if let Some(n) = Note::read() {
+        leave_word(n.state);
     }
 }
 
@@ -591,11 +716,24 @@ pub fn guard(args: &[String]) {
 mod tests {
     use super::*;
     #[test]
-    fn three_falls_within_two_minutes_are_enough() {
+    fn whoever_ends_it_gets_it_back_at_once_and_one_that_falls_comes_back_with_care() {
+        const FELL: u32 = 0xC000_0409;
+        let soon = |careful| Next { after: Duration::ZERO, careful, ask: false };
+        // The Task Manager, as often as somebody likes.
         let mut f = vec![];
-        assert!(!enough(&mut f, 1000) && !enough(&mut f, 60_000) && enough(&mut f, 120_999));
-        let mut f = vec![];
-        assert!(!enough(&mut f, 1000) && !enough(&mut f, 60_000) && !enough(&mut f, 121_000) && enough(&mut f, 130_000));
+        (0..50).for_each(|k| assert_eq!(next(1, &mut f, k * 100), soon(false)));
+        assert!(f.is_empty());
+        let all: Vec<Next> = (0..8).map(|k| next(FELL, &mut f, 10_000 + k * 1000)).collect();
+        assert_eq!(all.iter().map(|n| n.after.as_secs()).collect::<Vec<_>>(), [0, 0, 1, 2, 5, 10, 30, 30]);
+        assert_eq!(all.iter().map(|n| n.careful).collect::<Vec<_>>(), [false, false, true, true, true, true, true, true]);
+        // Asked once, and it goes on all the same.
+        assert_eq!(all.iter().filter(|n| n.ask).count(), 1);
+        // Ended by hand while it was careful, it stays so. Asked to begin anew, it does so with everything.
+        assert_eq!((next(1, &mut f, 20_000), next(AGAIN as u32, &mut f, 20_000)), (soon(true), soon(false)));
+        // Ten minutes later it is forgotten.
+        assert_eq!(next(FELL, &mut f, 700_000), soon(false));
+        // One that could not start at all is one that fell.
+        assert_eq!(next(FAILED as u32, &mut vec![699_000, 699_500], 700_000).after, Duration::from_secs(1));
     }
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_owned).collect()

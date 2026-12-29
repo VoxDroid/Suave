@@ -7,7 +7,7 @@ use crate::setup::LEAVE;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
-use windows::core::{w, Error, Result, BOOL, GUID, PCWSTR};
+use windows::core::{w, Error, Owned, Result, BOOL, GUID, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR};
@@ -62,6 +62,8 @@ pub enum Ev {
     /// Another copy was started and asks us to show ourselves.
     Show,
     Quit,
+    /// Somebody wants us to begin anew.
+    Restart,
     /// A newer version is about to take our place, and asks where everything is.
     HandOver,
     /// The session ends; there is no time for a farewell.
@@ -81,6 +83,7 @@ const WAKE: u32 = WM_APP + 0x51;
 const SHOW: u32 = WAKE + 1;
 const QUIT: u32 = WAKE + 2;
 const PIN: u32 = WAKE + 3;
+const RESTART: u32 = WAKE + 4;
 /// Tells whether the display is on (GUID_CONSOLE_DISPLAY_STATE).
 const DISPLAY: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 /// These tell of the battery: whether the cable is in, and how full it is.
@@ -163,7 +166,10 @@ impl Desk {
             WM_SYSCOMMAND if [SC_CLOSE, SC_KEYMENU].contains(&(w as u32 & 0xFFF0)) => return Some(0),
             WM_CLOSE | WAKE => return Some(0),
             SHOW => Ev::Show,
+            // An installed one is the shell, and only goes when it is removed.
+            QUIT if crate::setup::installed() => return Some(0),
             QUIT => Ev::Quit,
+            RESTART if ears => Ev::Restart,
             PIN if ears => Ev::Pin,
             WM_ENDSESSION if w != 0 => Ev::End,
             // These go to every window we have; one of them is enough.
@@ -226,13 +232,18 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         // Windows may end us as soon as we have answered this, so what would outlive us is given back here.
         WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.leads && d.ears == me) => {
             // Also with the taskbar in its place: being quiet puts the banners away as well.
-            toast::banners(true);
-            // Somebody may only want us to close, to put a newer file in our place.
             let over = l.0 as u32 & ENDSESSION_CLOSEAPP == 0;
-            crate::os::snap::session_ends(over && crate::setup::installed());
-            if taskbar::hidden() {
-                taskbar::restore();
+            if over && crate::setup::installed() {
+                taskbar::session_ends();
                 taskbar::goodbye();
+            } else {
+                // Somebody only wants us to close, to put a newer file in our place; or we do not come back with the next session.
+                toast::banners(true);
+                crate::os::snap::away(false);
+                if taskbar::hidden() {
+                    taskbar::restore();
+                    taskbar::goodbye();
+                }
             }
         }
         WM_ACTIVATE => DESK.with_borrow_mut(|d| d.say(Ev::Active(w.0 as u16 != WA_INACTIVE as u16))),
@@ -471,6 +482,17 @@ pub fn other() -> Option<isize> {
 /// Tell the running copy to look for what was left to be pinned. False if it takes no word from us.
 pub fn tell_pin(ears: isize) -> bool {
     unsafe { PostMessageW(Some(hwnd(ears)), PIN, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+/// Have the running copy begin anew: asked first, and ended if it does not answer. Its guard starts it. False if it cannot be reached.
+pub fn restart_other(ears: isize) -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd(ears), Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return false };
+        let p = Owned::new(p);
+        let _ = PostMessageW(Some(hwnd(ears)), RESTART, WPARAM(0), LPARAM(0));
+        WaitForSingleObject(*p, 4000) == WAIT_OBJECT_0 || TerminateProcess(*p, 1).is_ok()
+    }
 }
 pub fn ask_other(ears: isize, to_quit: bool) {
     unsafe {

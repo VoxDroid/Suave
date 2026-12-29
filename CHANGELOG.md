@@ -13,6 +13,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
   screen, and with <kbd>Alt</kbd> it grows
 - **Windows of every screen glide** from desktop to desktop, not only those of the main one
 - **Windows fly into the dock** when you put them away with a click there or on their bead
+- **Suave stays**: ended in the Task Manager, it is back at once, and so is its guard. After several falls it comes back with less instead
+  of leaving you with the old taskbar. That one returns only when you remove Suave. New: `suave.exe --restart`
 - **Everything fits on small screens**: what is in the bar makes way in good time, so islands no longer touch, and panels no longer
   reach over the edge
 

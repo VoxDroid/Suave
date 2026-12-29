@@ -49,7 +49,8 @@ const HELP: &str = "suave [what]
   --uninstall [--keep]
                   give them back and remove Suave, its settings, the to-do list and the calendar; --keep leaves those
   --update        fetch the newest version from GitHub and put it in the place of the installed one
-  --quit          end the copy that runs
+  --restart       end the copy that runs, and start it again
+  --quit          end the copy that runs, unless it is installed
   --pin <path>    pin a program, a shortcut, a folder or a file to the dock
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
@@ -89,6 +90,13 @@ fn main() {
     if args.first().is_some_and(|a| a == taskbar::GUARD) {
         return taskbar::guard(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == taskbar::APART) {
+        std::process::exit(taskbar::apart(&args[1..]));
+    }
+    #[cfg(feature = "tour")]
+    if let Some(file) = args.iter().position(|a| a == "--stand-in").and_then(|i| args.get(i + 1)) {
+        taskbar::stand_in(file);
+    }
     if args.first().is_some_and(|a| a == "--relay") {
         // Before it would belong to a console, for it has to outlive that.
         return relay::helper(&args[1..], setup::runs);
@@ -103,7 +111,7 @@ fn main() {
                 let why = if setup::too_old() { "\n\nSuave needs Windows 11." } else { "" };
                 unsafe { MessageBoxW(None, &HSTRING::from(format!("{e}{why}")), w!("Suave"), MB_ICONWARNING | MB_SETFOREGROUND) };
             }
-            std::process::exit(1);
+            std::process::exit(taskbar::FAILED);
         }
     };
     match args.first().map(String::as_str) {
@@ -132,6 +140,17 @@ fn main() {
             if let Some(other) = win::other() {
                 if said(taskbar::WATCHED) {
                     std::process::exit(taskbar::SURPLUS);
+                }
+                if said("--restart") {
+                    if !win::restart_other(other) {
+                        eprintln!("Suave cannot be reached.");
+                        std::process::exit(1);
+                    }
+                    return;
+                }
+                if said("--quit") && setup::is_installed_one(other) {
+                    eprintln!("Suave is the shell of this computer and stays. To start it anew: suave.exe --restart . To remove it: suave.exe --uninstall");
+                    std::process::exit(1);
                 }
                 return win::ask_other(other, said("--quit"));
             }
@@ -304,6 +323,12 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     s.heads_gone();
     post.try_iter().for_each(|m| s.message(m));
     s.close();
+    if s.anew {
+        // Our guard sees by this that it was wanted.
+        unsafe {
+            let _ = TerminateProcess(GetCurrentProcess(), taskbar::AGAIN as u32);
+        }
+    }
     taskbar::goodbye();
     // All is written down and given back. Taking everything apart in order can keep a busy graphics driver occupied for seconds, and
     // whoever updates us is waiting for this file.

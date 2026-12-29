@@ -23,7 +23,8 @@ No. No file of Windows is changed or deleted, and nothing is loaded into other p
 account and puts them back.
 
 **What if it crashes?**
-A second, small copy starts it again. After three falls within two minutes it gives you the taskbar of Windows back.
+A second, small copy starts it again at once. After three falls within ten minutes it comes back without glass, tiles and other
+screens, and it goes on trying. The taskbar of Windows does not return by itself; if nothing helps, Suave asks whether to remove it.
 
 **How do I get rid of it?**
 One line in PowerShell: see [remove](install.md#remove).
@@ -65,7 +66,8 @@ effects and transparency settings of Windows are followed.
 Its own words are English only.
 
 **Why is there no button to quit?**
-While it is installed it is your shell, and leaving it by accident would leave you without one. `suave.exe --quit` ends it.
+While it is installed it is your shell, and there is nothing else to go to. Whoever ends it, for instance in the Task Manager, gets it
+back at once. `suave.exe --restart` starts it anew, and [removing it](install.md#remove) is the way out.
 
 **Why Rust?**
 What it gives is one native program of about 2 MB that needs no runtime installed beside it.

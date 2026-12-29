@@ -134,8 +134,8 @@ Measured on one computer: a Ryzen 5 5600G with a GeForce RTX 5060 Ti and one scr
 ## Your taskbar always comes back
 
 - What it was like is **written down before** it is hidden.
-- A second, tiny copy of Suave only **watches**. If Suave falls over, it is back within a second. The third time within two minutes, you
-  get the taskbar of Windows back instead.
+- A second, tiny copy of Suave only **watches**, and the two start each other again, whoever ends one of them. If Suave keeps falling, it
+  comes back with less, and goes on trying. The taskbar of Windows returns only when you remove Suave
 - **No system files are changed**, and nothing is loaded into other programs.
 - While Suave shows your notifications, the settings of Windows say that "do not disturb" is on, which keeps Windows' own banners away. It
   is as you had it as soon as Suave ends.

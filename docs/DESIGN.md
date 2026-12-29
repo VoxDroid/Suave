@@ -7,7 +7,7 @@ What the parts are, the rules that hold them together, and the reasons that cann
 ## Rules
 
 1. **Windows can always be had back.** The program may die on any line. Whatever it takes from Windows is written down first, and there is
-   always somebody else who can return it: the guard, the installer, or Explorer itself.
+   always somebody else who can return it: the installer, or Explorer itself. Nobody does so unasked: an installed Suave comes back instead.
 2. **Nothing runs while nothing happens.** The thread that draws sleeps until something is reported. The few things that have to be asked for
    are asked seldom: the load of the processor only while its rings are on screen, networks only while their page is, and whether a
    notification has come by the time of the file Windows keeps them in, once a second while Suave shows the banners and less often
@@ -179,7 +179,9 @@ a path.
 - **Notifications** are read with the permission Windows asks for. Banners of Windows are switched off only while Suave shows its own.
 - **Keys**: a hook decides about each stroke in well under a millisecond. Modifiers are never kept from Windows. The list of shortcuts
   (`base/shortcuts`) is held to the hook by tests: a new key without a line fails them, and so does a line the hook would not answer.
-- **The guard** is the same program with one argument. It loads nothing but what it needs to sleep.
+- **The guard** is the same program with one argument. It loads nothing but what it needs to sleep. Suave and the guard watch each other:
+  the guard waits for the end of the process, Suave for a mutex the guard holds. Neither has started the other directly, so ending one
+  with its whole tree leaves the other. The guard never gives the taskbar back: that is for the installer alone.
 
 ## The windows of other programs
 

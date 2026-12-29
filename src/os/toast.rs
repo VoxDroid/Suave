@@ -498,8 +498,8 @@ enum Banners {
 /// notifications, so that there is always somebody who shows them. `true` puts everything back as it was, at once and from any
 /// process: the earlier value is on disk under `os::home()` before anything is changed, and never overwritten with our own.
 ///
-/// Whoever cleans up after a Suave that did not end by itself has to call `banners(true)`, just as `taskbar::restore`: the guard
-/// when it gives up, and the installer before it removes `os::home()`.
+/// Whoever cleans up after a Suave that did not end by itself has to call `banners(true)`, just as `taskbar::restore`: the
+/// installer, before it removes `os::home()`.
 pub fn banners(on: bool) {
     let _turn = turn();
     WISH.store(!on, Relaxed);

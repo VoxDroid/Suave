@@ -27,8 +27,8 @@ target\release\suave.exe
 
 The C runtime is linked into the program (`.cargo/config.toml`), so that it starts on a new Windows.
 
-Only one Suave runs at a time. If the installed one is running, a build you start just opens its search. End it first with
-`--quit`, or use the tour, which takes nothing away from a running copy.
+Only one Suave runs at a time. If the installed one is running, a build you start just opens its search. Use the
+tour, which takes nothing away from a running copy, or remove the installed one first with `--uninstall --keep`.
 
 ## The command line
 
@@ -39,7 +39,8 @@ suave [what]
   --uninstall [--keep]
                   give them back and remove Suave, its settings and the to-do list; --keep leaves those two
   --update        fetch the newest version from GitHub and put it in the place of the installed one
-  --quit          end the copy that runs
+  --restart       end the copy that runs, and start it again
+  --quit          end the copy that runs, unless it is installed
   --over          start without making room for the bar
   --whole         take the place of the taskbar for as long as it runs
   --version

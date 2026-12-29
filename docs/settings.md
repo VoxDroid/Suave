@@ -214,13 +214,12 @@ dock = "always"
 seconds = true
 ```
 
-End Suave before you edit it by hand: it reads the file when it starts, and writes the whole file again when a setting changes,
-without your comments. To end the installed one, and to start it again:
+Suave reads the file when it starts, and writes the whole file again when a setting changes, without your comments. So change nothing in
+its settings while you edit, and start it anew right after:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --quit
-# edit the file
-& "$env:LOCALAPPDATA\Programs\Suave\suave.exe"
+# edit the file, then
+& "$env:LOCALAPPDATA\Programs\Suave\suave.exe" --restart
 ```
 
 **What happens to wrong lines**

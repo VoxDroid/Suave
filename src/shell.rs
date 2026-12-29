@@ -409,6 +409,10 @@ pub struct Shell {
     /// What is applied comes from another head, which knows it.
     pub(crate) echo: bool,
     pub quit: bool,
+    /// And to be started again at once.
+    pub anew: bool,
+    /// What was chosen, while we run with less than that because we have fallen.
+    real: Option<Prefs>,
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
     /// The shapes of the bar and the dock that are drawn now.
@@ -674,7 +678,12 @@ impl Shell {
         os::trace("windows");
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
         os::trace("graphics");
-        let prefs = beside.as_ref().map_or_else(Prefs::load, |b| b.prefs.clone());
+        let mut prefs = beside.as_ref().map_or_else(Prefs::load, |b| b.prefs.clone());
+        let careful = beside.is_none() && !discreet && std::env::args().any(|a| a == taskbar::CAREFUL);
+        let real = careful.then(|| prefs.clone());
+        if careful {
+            prefs = prefs.careful();
+        }
         let windows_dark = os::wishes().dark;
         let dark = match prefs.mode {
             Mode::System => windows_dark,
@@ -736,6 +745,8 @@ impl Shell {
             agreed: prefs.clone(),
             echo: false,
             quit: false,
+            anew: false,
+            real,
             leaving: None,
             save_at: None,
             discreet,
@@ -931,6 +942,9 @@ impl Shell {
         win::show(show, true);
         win::show(input, true);
         s.many = os::screens().len() > 1;
+        if careful {
+            s.say("Suave", "suave:careful", "Suave has fallen several times", "It runs without glass, tiles and other screens until it starts anew", 20);
+        }
         // The others need not be waited for: this one is to be seen first.
         s.number = os::screen_number(s.monitor.id);
         s.heads_begin();
@@ -1144,7 +1158,7 @@ impl Shell {
     /// A tour changes what it likes, and nothing of it is written down.
     fn save(&self) {
         if !self.discreet && self.leads() {
-            self.prefs.save();
+            self.real.as_ref().unwrap_or(&self.prefs).save();
         }
     }
     /// The line of the song waves while it can be seen.
@@ -1862,6 +1876,9 @@ impl Shell {
     pub fn kept_chosen(&mut self) {
         if !self.echo {
             let base = std::mem::replace(&mut self.agreed, self.prefs.clone());
+            if let Some(real) = &mut self.real {
+                real.follow(&base, &self.prefs);
+            }
             self.sys.tell_others(Msg::Prefs(Box::new((base, self.prefs.clone()))));
         }
         self.save_at = Some(Instant::now() + Duration::from_millis(600));
@@ -2610,6 +2627,11 @@ impl Shell {
                 self.hear();
             }
             Ev::Quit => self.leave(),
+            Ev::Restart => {
+                // As it stands, without a word to anybody: in a moment we are there again.
+                taskbar::stay();
+                (self.quit, self.anew) = (true, true);
+            }
             Ev::HandOver => self.hand_over(),
             Ev::End => self.quit = true,
             Ev::Carried(_) | Ev::Over(..) | Ev::Out | Ev::Dropped(..) | Ev::Pin => {}
@@ -3811,6 +3833,10 @@ impl Shell {
         self.planner_close();
         self.diary_close();
         self.sys.listen(false);
+        if taskbar::stays() {
+            // The session ends, or we begin anew: everything stays as it is.
+            return;
+        }
         self.items_end();
         // Not where whoever asked for it has never come: then everything is given back as always.
         if self.handed && crate::relay::under_way() {

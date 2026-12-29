@@ -451,6 +451,23 @@ macro_rules! settings {
                     _ => {}
                 }
             }
+            /// The same with nothing that somebody else's driver or window has a part in: for one that has fallen, nobody knows why.
+            pub fn careful(&self) -> Prefs {
+                let d = Prefs::default();
+                Prefs {
+                    material: Material::Solid,
+                    music: Music::Off,
+                    screens: Screens::Main,
+                    glide: false,
+                    tile: false,
+                    window_line: false,
+                    buttons: d.buttons,
+                    corners: d.corners,
+                    titles: d.titles,
+                    dock_body: d.dock_body,
+                    ..self.clone()
+                }
+            }
             /// Take over what somebody has changed, who began from `base`. All else stays as it is here.
             pub fn follow(&mut self, base: &Prefs, new: &Prefs) {
                 $(if new.$name != base.$name {

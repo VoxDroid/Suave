@@ -485,12 +485,19 @@ pub fn helper(args: &[String], there: impl Fn() -> bool) {
             }
         }
     }
-    let begun = Instant::now();
-    while begun.elapsed() < Duration::from_secs(6) {
-        if there() {
-            return;
+    let comes = || {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(6) {
+            if there() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
-        std::thread::sleep(Duration::from_millis(200));
+        false
+    };
+    // The one that is installed is started once more. Only where there is none that starts does Windows get back what is its own.
+    if comes() || crate::setup::start_installed() && comes() {
+        return;
     }
     let _ = std::fs::remove_file(file());
     os::toast::banners(true);

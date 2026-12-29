@@ -126,6 +126,16 @@ fn same(a: &Path, b: &Path) -> bool {
 pub fn installed() -> bool {
     std::env::current_exe().is_ok_and(|e| same(&e, &place()))
 }
+/// Start the installed copy. False if there is none.
+pub fn start_installed() -> bool {
+    place().is_file() && taskbar::start(&place(), "").is_some()
+}
+/// Does this window belong to the installed copy?
+pub fn is_installed_one(ears: isize) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(ears as _), Some(&mut pid)) };
+    taskbar::program(pid).is_some_and(|p| same(&p, &place()))
+}
 /// `--install`, `--uninstall` and `--uninstall --keep`: does it and says with what code to end. None for all other arguments.
 pub fn answer(args: &[String]) -> Option<i32> {
     let done = match args.get(1)?.as_str() {
