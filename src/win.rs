@@ -313,6 +313,22 @@ pub fn hotkey(ears: isize) {
     }
 }
 
+/// The two windows of the head on this screen, or zeros: the one that shows, and the one that feels.
+pub fn on_screen(screen: isize) -> (isize, isize) {
+    let (mut found, mut last) = ((0, 0), None);
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, last, FACE, None) {
+            last = Some(h);
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == GetCurrentProcessId() && crate::os::screen_of(id(h)) == screen {
+                let shows = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0;
+                *(if shows { &mut found.0 } else { &mut found.1 }) = id(h);
+            }
+        }
+    }
+    found
+}
 /// A window can either let every click through or none, but we want both: clicks belong to us only where something is drawn.
 /// So there are two of the same size, the face that shows and never feels, and the skin that feels and never shows.
 pub fn pair(at: (i32, i32, i32, i32)) -> Result<(isize, isize)> {

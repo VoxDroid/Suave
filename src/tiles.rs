@@ -770,15 +770,15 @@ pub fn trial(args: &[String]) {
         let (tx, rx) = channel::<(isize, Vec<Move>, Sender<bool>)>();
         std::thread::spawn(move || {
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-            let mut stages: HashMap<isize, Shift> = HashMap::new();
+            let mut stages: HashMap<isize, (Shift, Still)> = HashMap::new();
             let mut last = Instant::now();
             loop {
-                let new = if stages.values().any(|s| s.up()) { rx.try_recv().ok() } else { rx.recv().ok() };
+                let new = if stages.values().any(|s| s.0.up()) { rx.try_recv().ok() } else { rx.recv().ok() };
                 if let Some((on, moves, up)) = new {
                     if let (false, Some(s)) = (stages.contains_key(&on), stage(on)) {
                         stages.insert(on, s);
                     }
-                    let done = stages.get_mut(&on).is_some_and(|s| s.go(&moves, 0));
+                    let done = stages.get_mut(&on).is_some_and(|(s, still)| s.go(&moves, 0, still.as_ref()));
                     for _ in 0..2 {
                         let _ = unsafe { DwmFlush() };
                     }
@@ -787,7 +787,7 @@ pub fn trial(args: &[String]) {
                 }
                 let dt = last.elapsed().as_secs_f32().min(0.034);
                 last = Instant::now();
-                stages.values_mut().for_each(|s| _ = s.step(dt));
+                stages.values_mut().for_each(|s| _ = s.0.step(dt));
                 let _ = unsafe { DwmFlush() };
             }
         });
@@ -811,9 +811,13 @@ fn gpu() -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
     gpu
 }
 #[cfg(feature = "tour")]
-fn stage(on: isize) -> Option<Shift> {
+type Still = Option<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>;
+#[cfg(feature = "tour")]
+fn stage(on: isize) -> Option<(Shift, Still)> {
     let s = os::screens().into_iter().find(|s| s.id == on)?;
-    Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu()?).inspect_err(|e| println!("no stage: {e}")).ok()
+    let gpu = gpu()?;
+    let still = desk::still(&gpu, &crate::os::paper::render_at((s.x, s.y), s.w as u32, s.h as u32));
+    Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0, &gpu).inspect_err(|e| println!("no stage: {e}")).ok().map(|s| (s, still))
 }
 
 /// `--fly <window> <x> <y>`: minimise this window and let it fly there, as a click in the dock does. For trying it out.

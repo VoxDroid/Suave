@@ -519,6 +519,26 @@ fn main_screen() -> RECT {
     let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut m) };
     m.rcMonitor
 }
+/// A picture on the graphics card, to be put behind windows that glide.
+pub fn still(gpu: &ID3D11Device, p: &crate::os::picture::Picture) -> Option<ID3D11Texture2D> {
+    if p.w == 0 || p.h == 0 || p.bgra.len() as u64 != p.w as u64 * p.h as u64 * 4 {
+        return None;
+    }
+    let d = D3D11_TEXTURE2D_DESC {
+        Width: p.w,
+        Height: p.h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        ..Default::default()
+    };
+    let what = D3D11_SUBRESOURCE_DATA { pSysMem: p.bgra.as_ptr() as _, SysMemPitch: p.w * 4, ..Default::default() };
+    let mut made = None;
+    unsafe { gpu.CreateTexture2D(&d, Some(&what), Some(&mut made)) }.ok()?;
+    made
+}
 /// Which part of the backdrop a picture of this size shows: all of it, or the main screen.
 fn pictured(all: RECT, main: RECT, size: (i32, i32)) -> Option<RECT> {
     [all, main].into_iter().find(|r| (r.right - r.left, r.bottom - r.top) == size)
@@ -570,6 +590,28 @@ impl Kit {
             let main = main_screen();
             let at = pictured(at, main, (size.cx, size.cy)).filter(|p| covers(p, area)).ok_or(E_BOUNDS)?;
             Ok(Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false })
+        }
+    }
+    /// What is behind everything on this screen: the live picture of it, or else `still`, one that was painted of it.
+    fn behind(&self, area: &RECT, still: Option<&ID3D11Texture2D>, live: &mut Vec<Live>) -> Result<IDCompositionVisual2> {
+        if let Ok(b) = self.backdrop(area) {
+            return self.card(&b, (area.left, area.top), live);
+        }
+        let still = still.ok_or(E_BOUNDS)?;
+        unsafe {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            still.GetDesc(&mut d);
+            if (d.Width as i32, d.Height as i32) != (area.right - area.left, area.bottom - area.top) {
+                return Err(E_BOUNDS.into());
+            }
+            let s = self.dev.CreateSurface(d.Width, d.Height, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE)?;
+            let mut at = POINT::default();
+            let page: ID3D11Texture2D = s.BeginDraw(None, &mut at)?;
+            still.GetDevice()?.GetImmediateContext()?.CopySubresourceRegion(&page, 0, at.x as u32, at.y as u32, 0, still, 0, None);
+            s.EndDraw()?;
+            let v = self.dev.CreateVisual()?;
+            v.SetContent(&s)?;
+            Ok(v)
         }
     }
     /// Right below this window.
@@ -683,6 +725,8 @@ fn round_off(c: &IDCompositionRectangleClip, w: f32, h: f32, r: f32) -> Result<(
 /// stands still on it and the windows of every desktop hang on one long strip that is pulled past.
 pub struct Slide {
     below: isize,
+    /// What is behind the windows, where Windows has no live picture of it.
+    behind: Option<ID3D11Texture2D>,
     area: RECT,
     pitch: f32,
     strip: Option<IDCompositionVisual2>,
@@ -706,6 +750,7 @@ impl Slide {
         let (x, y, w, h) = area;
         Ok(Slide {
             below,
+            behind: None,
             area: RECT { left: x, top: y, right: x + w, bottom: y + h },
             pitch: w as f32 + GAP * scale,
             strip: None,
@@ -731,11 +776,29 @@ impl Slide {
             self.to = to;
             self.reply = Some((desks.change(to, true), Instant::now()));
         }
+        self.glide(to, rests);
+        true
+    }
+    /// The same on another screen, whose windows go along: the one above has the desktops changed, and nobody else. To be called before it.
+    pub fn along(&mut self, to: usize, desks: &Desks, below: isize, behind: Option<&ID3D11Texture2D>) -> bool {
+        let rests = !self.up;
+        if rests {
+            (self.below, self.behind) = (below, behind.cloned());
+            if !self.raise(to, desks) {
+                return false;
+            }
+        }
+        if rests || to != self.to {
+            self.to = to;
+            self.glide(to, rests);
+        }
+        true
+    }
+    fn glide(&mut self, to: usize, rests: bool) {
         // Whoever comes back while it fades finds everything as it was.
         self.alpha = 1.0;
         // The switch is on its way by now. Without a curve the stage only lands sooner.
         let _ = self.pull(to, if rests { LEAD } else { 0.0 });
-        true
     }
     /// Where the camera is by now.
     fn look(&self) -> Spring {
@@ -849,7 +912,7 @@ impl Slide {
     fn build(&mut self, v: &View) -> Result<()> {
         unsafe {
             let from = (self.area.left, self.area.top);
-            let back = self.kit.card(&self.kit.backdrop(&self.area)?, from, &mut self.live)?;
+            let back = self.kit.behind(&self.area, self.behind.as_ref(), &mut self.live)?;
             self.kit.root.AddVisual(&back, false, None)?;
             let strip = self.kit.dev.CreateVisual()?;
             strip.SetOffsetX2(-self.camera.x)?;
@@ -929,10 +992,22 @@ mod tests {
         let d = Desks::connect().expect("Windows did not answer");
         let all = crate::os::screens();
         println!("{} screens", all.len());
-        let s = &all[0];
-        let mut slide = Slide::new((s.x, s.y, s.w, s.h), s.scale, 0, &gpu.unwrap()).unwrap();
-        let v = d.look(slide.area, 0).recv_timeout(Duration::from_secs(5)).expect("no answer");
-        slide.build(&v).expect("the stage");
+        let gpu = gpu.unwrap();
+        for (n, s) in all.iter().enumerate() {
+            let mut slide = Slide::new((s.x, s.y, s.w, s.h), s.scale, 0, &gpu).unwrap();
+            let v = d.look(slide.area, 0).recv_timeout(Duration::from_secs(5)).expect("no answer");
+            if n > 0 {
+                assert!(slide.build(&v).is_err(), "without its wallpaper the bare windows would be seen");
+                slide.lower();
+                let begun = Instant::now();
+                let p = crate::os::paper::render_at((s.x, s.y), s.w as u32, s.h as u32);
+                println!("its wallpaper is painted in {:.0} ms", begun.elapsed().as_secs_f32() * 1000.0);
+                slide.behind = still(&gpu, &p);
+            }
+            let begun = Instant::now();
+            slide.build(&v).expect("the stage");
+            println!("screen {n}: {} windows, built in {:.1} ms", v.windows.len(), begun.elapsed().as_secs_f32() * 1000.0);
+        }
     }
     /// Only asks. How long the glide waits for what is on the desktops: too long, and Windows slides the whole screen instead.
     #[test]

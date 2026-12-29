@@ -73,6 +73,8 @@ pub enum Msg {
     Joined(u32),
     /// The colour of the wallpaper, and how much of one it is.
     Tone(f32, f32),
+    /// The wallpaper of another screen, as large as that.
+    Still(isize, Picture),
     /// Go to this desktop. Only the one that leads can do it nicely.
     Go(usize),
     /// To the one that leads, from this head: how does it stand?
@@ -637,6 +639,11 @@ impl Services {
             let p = paper::render(160, 90);
             l.tell(Msg::Paper(paper::file().unwrap_or_default(), dominant(&p.bgra)));
         });
+    }
+    /// Paint the wallpaper of this screen.
+    pub fn still(&self, s: &crate::os::Screen) {
+        let (id, at, w, h) = (s.id, (s.x, s.y), s.w as u32, s.h as u32);
+        self.link.later("paper", move |l| l.tell(Msg::Still(id, paper::render_at(at, w, h))));
     }
     pub fn set_paper(&self, file: &str) {
         let file = file.to_owned();

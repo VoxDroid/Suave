@@ -387,6 +387,8 @@ pub struct Shell {
     switching: Option<u32>,
     /// When to see which screens want one.
     heads_at: Option<Instant>,
+    /// When to paint the wallpapers of the other screens.
+    stills_at: Option<Instant>,
     /// The settings as every head knows them.
     agreed: Prefs,
     /// Whom to tell everything once more, and when.
@@ -502,6 +504,9 @@ pub struct Shell {
     pub desks: (usize, usize),
     links: Option<Desks>,
     slide: Option<Slide>,
+    /// The same on the other screens, and what is behind their windows: Windows gives a live picture of the main one's wallpaper only.
+    along: Vec<(isize, Slide)>,
+    stills: Vec<(isize, windows::Win32::Graphics::Direct3D11::ID3D11Texture2D)>,
     /// Windows on their way to their tiles, and who waits to hear that this can be seen: after so many pictures more.
     pub(crate) shifts: Vec<(isize, Shift)>,
     /// Windows that fly into the dock, and those that wait until their picture stands in their place: after so many pictures more.
@@ -707,6 +712,7 @@ impl Shell {
             switching: None,
             heads_at: None,
             greeted: None,
+            stills_at: None,
             agreed: prefs.clone(),
             echo: false,
             quit: false,
@@ -791,6 +797,8 @@ impl Shell {
             desks,
             links: None,
             slide: None,
+            along: vec![],
+            stills: vec![],
             shifts: vec![],
             fly: None,
             falling: vec![],
@@ -929,6 +937,7 @@ impl Shell {
             .chain(self.starting.as_ref().map(|a| a.1))
             .chain(self.renew)
             .chain(self.heads_at)
+            .chain(self.stills_at)
             .chain(self.greeted.map(|g| g.1))
             .chain(self.recheck)
             .chain(self.save_at)
@@ -1012,6 +1021,11 @@ impl Shell {
         if self.heads_at.is_some_and(|t| t <= now) {
             self.heads_at = None;
             self.heads_now();
+            self.stills_at = Some(now + Duration::from_millis(800));
+        }
+        if self.stills_at.is_some_and(|t| t <= now) {
+            self.stills_at = None;
+            self.stills_now();
         }
         if self.hand_back.is_some_and(|t| t <= now) {
             self.hand_back = None;
@@ -1210,6 +1224,7 @@ impl Shell {
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
             || self.shifts.iter().any(|s| s.1.up())
+            || self.along.iter().any(|s| s.1.heading().is_some())
             || self.fly.as_ref().is_some_and(|f| f.up())
             || !self.falling.is_empty()
             || self.over_moving()
@@ -1326,6 +1341,13 @@ impl Shell {
             *left = left.saturating_sub(1);
             !done
         });
+        if let Some(to) = self.slide.as_ref().and_then(|s| s.heading()) {
+            // If Windows did not go along, all of them go back.
+            if let Some(d) = &self.links {
+                self.along.iter_mut().filter(|s| s.1.heading().is_some_and(|h| h != to)).for_each(|s| _ = s.1.along(to, d, 0, None));
+            }
+        }
+        self.along.iter_mut().for_each(|s| _ = s.1.step(dt));
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
         if landed {
             // Only now may we step aside for a film over there.
@@ -1962,12 +1984,16 @@ impl Shell {
             let new = screen.and_then(|s| Shift::new((s.x, s.y, s.w, s.h), s.scale, 19.0 * self.prefs.pace, self.g.device()).ok());
             self.shifts.extend(new.map(|s| (on, s)));
         }
-        let gone = !busy && self.shifts.iter_mut().any(|s| s.0 == on && s.1.go(moves, self.show));
+        let (face, skin) = if on == self.monitor.id { (self.show, self.input) } else { win::on_screen(on) };
+        let still = self.stills.iter().find(|t| t.0 == on).map(|t| &t.1);
+        let gone = !busy && self.shifts.iter_mut().any(|s| s.0 == on && s.1.go(moves, face, still));
         if gone {
             if let Some(f) = self.fly.as_ref().filter(|f| f.up()) {
                 f.raise(self.show);
             }
-            win::raise(self.input);
+            if skin != 0 {
+                win::raise(skin);
+            }
             self.shifting.push((up, 2));
         } else {
             // Then they just jump.
@@ -2013,6 +2039,32 @@ impl Shell {
         self.dirty = true;
         Some(())
     }
+    /// The windows of the other screens go along. Before those of the main one, which has the desktops changed.
+    fn glide_along(&mut self, to: usize) {
+        let Some(d) = self.links.clone().filter(|_| self.many) else { return };
+        for s in os::screens().into_iter().skip(1) {
+            let Some(still) = self.stills.iter().find(|t| t.0 == s.id).map(|t| t.1.clone()) else { continue };
+            if !self.along.iter().any(|a| a.0 == s.id) {
+                let made = Slide::new((s.x, s.y, s.w, s.h), s.scale, 0, self.g.device()).ok();
+                self.along.extend(made.map(|m| (s.id, m)));
+            }
+            let (face, skin) = win::on_screen(s.id);
+            if let Some(a) = self.along.iter_mut().find(|a| a.0 == s.id) {
+                a.1.along(to, &d, face, Some(&still));
+            }
+            if skin != 0 {
+                win::raise(skin);
+            }
+        }
+    }
+    /// Have the wallpapers of the other screens at hand, where something may glide over them.
+    pub(crate) fn stills_now(&mut self) {
+        if self.leads() && self.many && (self.prefs.glide || self.prefs.tile) && !self.still {
+            os::screens().iter().skip(1).for_each(|s| self.sys.still(s));
+        } else {
+            self.stills.clear();
+        }
+    }
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
         if !self.leads() {
@@ -2038,6 +2090,9 @@ impl Shell {
         }
         if self.prefs.glide && self.slide.is_none() && self.links.is_some() {
             self.slide = Slide::new(self.stage, self.monitor.scale, self.show, self.g.device()).ok();
+        }
+        if self.prefs.glide && self.slide.is_some() {
+            self.glide_along(to);
         }
         let gliding = match (&mut self.slide, &self.links) {
             (Some(s), Some(d)) if self.prefs.glide => s.go(to, d),
@@ -3410,6 +3465,11 @@ impl Shell {
                 (self.hue, self.strength) = (hue, strength);
                 self.recolour();
             }
+            Msg::Still(screen, p) => {
+                self.stills.retain(|s| s.0 != screen && os::screens().iter().any(|o| o.id == s.0));
+                self.stills.extend(desk::still(self.g.device(), &p).map(|t| (screen, t)));
+                return;
+            }
             Msg::Go(to) => self.go_to_desk(to),
             Msg::Leave if self.leads() => self.leave(),
             Msg::Leave => self.going(),
@@ -3497,6 +3557,8 @@ impl Shell {
                 self.settle();
             }
             Msg::Paper(name, c) => {
+                // Windows takes a moment to have it on all screens.
+                self.stills_at = self.leads().then(|| Instant::now() + Duration::from_millis(1500));
                 self.told.1 = true;
                 self.paper = name;
                 let (h, s) = c.map_or((self.hue, 0.25), |c| (hue(c), 1.0));
@@ -3599,6 +3661,8 @@ impl Shell {
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;
+        self.along.clear();
+        self.stills.clear();
         self.shifts.clear();
         self.fly = None;
         self.over = None;

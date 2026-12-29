@@ -370,6 +370,9 @@ impl Shell {
         } else if p.tile_gap != was.tile_gap {
             self.tiles_now();
         }
+        if (p.glide, p.tile) != (was.glide, was.tile) {
+            self.stills_now();
+        }
         if p.glide != was.glide {
             // The keys for it are ours or not.
             self.begin_whole();

@@ -86,12 +86,12 @@ impl Shift {
     }
     /// Show everything as it is, and begin to move these. Only when this has come back, and one more picture has been shown, may the windows
     /// themselves be moved. `below`: the window that stays in front of it, 0 for none. False if there is no stage to be had.
-    pub fn go(&mut self, moves: &[Move], below: isize) -> bool {
+    pub fn go(&mut self, moves: &[Move], below: isize, behind: Option<&ID3D11Texture2D>) -> bool {
         if self.up && moves.iter().any(|m| !self.cards.iter().any(|c| c.h == m.h)) {
             // One has come since then that is not on it.
             self.lower();
         }
-        if !self.up && self.raise(below).is_err() {
+        if !self.up && self.raise(below, behind).is_err() {
             self.lower();
             return false;
         }
@@ -105,10 +105,9 @@ impl Shift {
         }
         self.put().is_ok()
     }
-    fn raise(&mut self, below: isize) -> Result<()> {
+    fn raise(&mut self, below: isize, behind: Option<&ID3D11Texture2D>) -> Result<()> {
         unsafe {
-            let from = (self.area.left, self.area.top);
-            let back = self.kit.card(&self.kit.backdrop(&self.area)?, from, &mut self.paper)?;
+            let back = self.kit.behind(&self.area, behind, &mut self.paper)?;
             self.kit.root.AddVisual(&back, false, None)?;
         }
         let front = id(unsafe { GetForegroundWindow() });

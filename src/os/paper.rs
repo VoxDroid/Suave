@@ -29,19 +29,19 @@ fn screens(d: &IDesktopWallpaper) -> Vec<(HSTRING, RECT)> {
     };
     (0..count).filter_map(one).collect()
 }
-/// The box of the main screen and the box around all of them.
-fn layout(screens: &[(HSTRING, RECT)]) -> (RECT, RECT) {
-    let main = screens.iter().map(|s| s.1).find(|r| r.left == 0 && r.top == 0).unwrap_or_else(|| {
+/// The box of the screen with this corner and the box around all of them. The main one has its corner where Windows counts from.
+fn layout(screens: &[(HSTRING, RECT)], at: (i32, i32)) -> (RECT, RECT) {
+    let main = screens.iter().map(|s| s.1).find(|r| (r.left, r.top) == at).unwrap_or_else(|| {
         let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         RECT { left: 0, top: 0, right: w.max(1), bottom: h.max(1) }
     });
     let all = screens.iter().fold(main, |a, (_, r)| RECT { left: a.left.min(r.left), top: a.top.min(r.top), right: a.right.max(r.right), bottom: a.bottom.max(r.bottom) });
     (main, all)
 }
-/// What Windows says is shown on the main screen, whether that file is still there or not. Empty for a plain colour.
-fn named(d: Option<&IDesktopWallpaper>) -> String {
+/// What Windows says is shown on the screen with this corner, whether that file is still there or not. Empty for a plain colour.
+fn named(d: Option<&IDesktopWallpaper>, at: (i32, i32)) -> String {
     if let Some(d) = d {
-        let main = screens(d).into_iter().find(|(_, r)| r.left == 0 && r.top == 0);
+        let main = screens(d).into_iter().find(|(_, r)| (r.left, r.top) == at);
         let shown = match &main {
             Some((path, _)) => unsafe { d.GetWallpaper(path) },
             None => unsafe { d.GetWallpaper(PCWSTR::null()) },
@@ -63,7 +63,7 @@ fn named(d: Option<&IDesktopWallpaper>) -> String {
 pub fn file() -> Option<String> {
     let _com = Com::new();
     let d = desktop();
-    Some(named(d.as_ref())).filter(|f| !f.is_empty() && Path::new(f).is_file())
+    Some(named(d.as_ref(), (0, 0))).filter(|f| !f.is_empty() && Path::new(f).is_file())
 }
 
 /// The plain colour, as a pixel.
@@ -213,6 +213,10 @@ fn lay(path: &str, how: How, (w, h): (u32, u32), main: RECT, all: RECT, colour: 
 /// The wallpaper as large as asked, filling the area as Windows does it (respecting fill, fit, centre, tile, stretch, span well
 /// enough), or the plain colour.
 pub fn render(w: u32, h: u32) -> Picture {
+    render_at((0, 0), w, h)
+}
+/// The same of another screen: the one with its corner here.
+pub fn render_at(at: (i32, i32), w: u32, h: u32) -> Picture {
     let empty = || Picture { w: 0, h: 0, bgra: Vec::new() };
     if w == 0 || h == 0 || w > 16_384 || h > 16_384 {
         return empty();
@@ -220,11 +224,11 @@ pub fn render(w: u32, h: u32) -> Picture {
     let _com = Com::new();
     let d = desktop();
     let colour = colour(d.as_ref());
-    let name = named(d.as_ref());
+    let name = named(d.as_ref(), at);
     let mut made = None;
     if !name.is_empty() {
         let how = how(d.as_ref());
-        let (main, all) = layout(&d.as_ref().map(screens).unwrap_or_default());
+        let (main, all) = layout(&d.as_ref().map(screens).unwrap_or_default(), at);
         made = lay(&name, how, (w, h), main, all, colour);
         if made.is_none() {
             // The original is gone or unreadable; Windows still shows the copy it made of it.
