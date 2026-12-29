@@ -17,8 +17,9 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -430,7 +431,7 @@ fn ask<T>(shell: &mut Option<Shell>, f: impl Fn(&Shell) -> Result<T>) -> Option<
 type Shared = unsafe extern "system" fn(on: HWND, of: HWND, flags: u32, how: *const DWM_THUMBNAIL_PROPERTIES, tree: Raw, picture: *mut Raw, handle: *mut isize) -> HRESULT;
 const SHARED: usize = 147;
 fn shared() -> Option<Shared> {
-    let found = unsafe { GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(SHARED as *const u8)) };
+    let found = unsafe { GetProcAddress(LoadLibraryExW(w!("dwmapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, PCSTR(SHARED as *const u8)) };
     found.map(|f| unsafe { std::mem::transmute(f) })
 }
 
@@ -509,6 +510,19 @@ struct Kit {
     shades: Option<[IDCompositionSurface; 2]>,
     reach: f32,
 }
+/// The main screen, whose corner is where Windows counts from.
+fn main_screen() -> RECT {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut m) };
+    m.rcMonitor
+}
+/// Which part of the backdrop a picture of this size shows: all of it, or the main screen.
+fn pictured(all: RECT, main: RECT, size: (i32, i32)) -> Option<RECT> {
+    [all, main].into_iter().find(|r| (r.right - r.left, r.bottom - r.top) == size)
+}
+fn covers(r: &RECT, it: &RECT) -> bool {
+    r.left <= it.left && r.top <= it.top && r.right >= it.right && r.bottom >= it.bottom
+}
 impl Kit {
     /// `area` in pixels: left, top, width, height. The window is not shown yet.
     fn new(area: (i32, i32, i32, i32), scale: f32, gpu: &ID3D11Device, shadows: bool) -> Result<Kit> {
@@ -542,6 +556,19 @@ impl Kit {
             Ok(Kit { win, shared, dev, _target, root, shades, reach: (REACH * scale).round() })
         }
     }
+    /// The wallpaper and the icons on it, where there is a picture of them for all of `area`. The window they are in reaches over all screens,
+    /// but with more than one of them its picture is only that of the main one.
+    fn backdrop(&self, area: &RECT) -> Result<Seen> {
+        unsafe {
+            let paper = FindWindowW(w!("Progman"), None)?;
+            let mut at = RECT::default();
+            GetWindowRect(paper, &mut at)?;
+            let size = DwmQueryThumbnailSourceSize(Live(DwmRegisterThumbnail(self.win, paper)?).0)?;
+            let main = main_screen();
+            let at = pictured(at, main, (size.cx, size.cy)).filter(|p| covers(p, area)).ok_or(E_BOUNDS)?;
+            Ok(Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false })
+        }
+    }
     /// Right below this window.
     fn show(&self, below: isize) {
         unsafe {
@@ -558,9 +585,12 @@ impl Kit {
             if (size.cx, size.cy) != (w.at.right - w.at.left, w.at.bottom - w.at.top) {
                 return Err(E_BOUNDS.into());
             }
-            // The picture also has the invisible edges around it, and is cut to what is seen.
-            let mut all = RECT::default();
-            GetWindowRect(hwnd(w.h), &mut all)?;
+            // The picture also has the invisible edges around it, and is cut to what is seen. Only the backdrop has none, and may be larger than
+            // its picture.
+            let mut all = w.at;
+            if !is_backdrop(hwnd(w.h)) {
+                GetWindowRect(hwnd(w.h), &mut all)?;
+            }
             let seen = RECT { right: all.right - all.left, bottom: all.bottom - all.top, ..Default::default() };
             let mut p = DWM_THUMBNAIL_PROPERTIES { fVisible: TRUE, opacity: u8::MAX, rcSource: seen, rcDestination: seen, ..Default::default() };
             p.dwFlags = ENABLE_3D | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_RECTSOURCE | DWM_TNP_RECTDESTINATION;
@@ -815,11 +845,8 @@ impl Slide {
     }
     fn build(&mut self, v: &View) -> Result<()> {
         unsafe {
-            let paper = FindWindowW(w!("Progman"), None)?;
-            let mut at = RECT::default();
-            GetWindowRect(paper, &mut at)?;
             let from = (self.area.left, self.area.top);
-            let back = self.kit.card(&Seen { h: id(paper), desk: None, at, round: 0.0, shade: false, active: false }, from, &mut self.live)?;
+            let back = self.kit.card(&self.kit.backdrop(&self.area)?, from, &mut self.live)?;
             self.kit.root.AddVisual(&back, false, None)?;
             let strip = self.kit.dev.CreateVisual()?;
             strip.SetOffsetX2(-self.camera.x)?;
@@ -880,6 +907,38 @@ mod tests {
     fn this_windows_answers_about_its_desktops() {
         let d = Desks::connect().expect("Windows did not answer");
         println!("{} desktops, now on {}", d.count(), d.current());
+    }
+    /// Builds the stage of the main screen without ever showing it. Where that fails, Windows slides the whole screen, our bar and all.
+    #[test]
+    #[ignore]
+    fn the_stage_can_be_built_on_these_screens() {
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+        use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
+        let _ = unsafe { windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let mut gpu = None;
+        unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }
+            .unwrap();
+        let d = Desks::connect().expect("Windows did not answer");
+        let all = crate::os::screens();
+        println!("{} screens", all.len());
+        let s = &all[0];
+        let mut slide = Slide::new((s.x, s.y, s.w, s.h), s.scale, 0, &gpu.unwrap()).unwrap();
+        let v = d.look(slide.area, 0).recv_timeout(Duration::from_secs(5)).expect("no answer");
+        slide.build(&v).expect("the stage");
+    }
+    #[test]
+    fn with_a_second_screen_the_backdrop_is_that_of_the_main_one() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let main = r(0, 0, 1920, 1080);
+        assert_eq!(pictured(main, main, (1920, 1080)), Some(main));
+        for all in [r(0, 0, 3840, 1080), r(-1920, 0, 1920, 1080), r(0, -1080, 1920, 1080)] {
+            assert_eq!(pictured(all, main, (1920, 1080)), Some(main));
+            let size = (all.right - all.left, all.bottom - all.top);
+            assert_eq!(pictured(all, main, size), Some(all));
+            // A sign with an icon, where there is no picture.
+            assert_eq!(pictured(all, main, (300, 200)), None);
+        }
+        assert!(covers(&main, &main) && !covers(&main, &r(1920, 0, 3840, 1080)));
     }
     #[test]
     fn a_desktop_keeps_its_name() {

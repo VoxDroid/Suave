@@ -2,6 +2,11 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.4.2
+
+- **Suave's glide between desktops works with a second screen**: with one connected, Windows slid the whole screen instead, bar and all.
+  The overview shows the wallpaper again there too
+
 ## 0.4.1
 
 - **Beads stay on old console windows**: those of `cmd` and others in the old console stood still when the window was moved

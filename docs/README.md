@@ -1,6 +1,6 @@
 # Suave documentation
 
-Pages about Suave 0.4.1. New here: [install it](install.md), then take
+Pages about Suave 0.4.2. New here: [install it](install.md), then take
 [your first five minutes](guide.md#your-first-five-minutes) with it.
 
 ## Using it

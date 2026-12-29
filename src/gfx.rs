@@ -59,7 +59,10 @@ impl Kept {
 }
 
 fn whole(p: &Picture) -> bool {
-    p.w > 0 && p.bgra.len() >= (p.w * p.h * 4) as usize
+    // One without height has nothing to show, and the driver of a graphics card falls over it. The numbers are multiplied where they cannot
+    // run over.
+    const MOST: u32 = 16_384;
+    (1..=MOST).contains(&p.w) && (1..=MOST).contains(&p.h) && p.bgra.len() as u64 >= p.w as u64 * p.h as u64 * 4
 }
 
 /// One thing that is drawn. Two that are equal, in the same place of two pictures, give the same pixels.
@@ -1237,6 +1240,14 @@ impl Drop for Gfx {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picture_without_width_or_height_never_reaches_the_card() {
+        let p = |w, h, bytes| Picture { w, h, bgra: vec![0; bytes] };
+        assert!(whole(&p(2, 3, 24)));
+        for bad in [p(0, 3, 24), p(168, 0, 0), p(0, 0, 0), p(2, 3, 23), p(65_536, 16_384, 64), p(u32::MAX, 1, 64)] {
+            assert!(!whole(&bad), "{} {}", bad.w, bad.h);
+        }
+    }
     #[test]
     fn corners_follow_the_choice_and_circles_stay_round() {
         assert_eq!(corner(200.0, 60.0, 20.0, 1.0), 20.0);
