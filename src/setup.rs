@@ -87,7 +87,7 @@ impl Places {
 fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
-    os::dress::sweep(false, Duration::from_secs(3));
+    let dressed = !os::dress::sweep(false, Duration::from_secs(3));
     if !taskbar::restore() {
         return Err("The taskbar of Windows does not answer. Please sign out and in again, and then repeat this.".into());
     }
@@ -98,6 +98,9 @@ fn give_back() -> Result<(), String> {
     }
     if os::snap::ours() {
         return Err("Windows does not let its bar of snap layouts be turned on again. Please repeat this.".into());
+    }
+    if dressed && !os::dress::sweep(false, Duration::ZERO) {
+        return Err("A window that fills the screen or does not answer still has no buttons. Please leave the full screen or close it, and then repeat this.".into());
     }
     Ok(())
 }

@@ -2530,8 +2530,15 @@ impl Shell {
         let more = [bar.ends().0, bar.ends().1, bar.across()]
             .into_iter()
             .filter(|_| frame > 0.5 && !self.hidden)
-            .filter_map(|side| px(side.rect(screen, 0.0, side.length(screen), 0.0, frame + 34.0 * self.prefs.round)))
-            .collect();
+            .filter_map(|side| px(side.rect(screen, 0.0, side.length(screen), 0.0, frame)));
+        // Only there is it deeper, and no more of the windows beside it is to stand still.
+        let corner = frame + 34.0 * self.prefs.round;
+        let corners = [(bar, self.bar_goal()), (bar.across(), 0.0)]
+            .into_iter()
+            .flat_map(|(side, out)| [0.0, long - corner].map(|a| (side, out, a)))
+            .filter(|_| frame > 0.5 && !self.hidden)
+            .filter_map(|(side, out, a)| px(side.rect(screen, a, corner, out, corner)));
+        let more = more.chain(corners).collect();
         let room = [self.strips[0], self.strips_dock[0]].into_iter().filter(|s| s.1 > 0).collect();
         let t = self.theme;
         let parts = crate::relay::Parts {

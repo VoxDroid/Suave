@@ -95,7 +95,7 @@ impl Parts {
             }
         }
         p.room.truncate(4);
-        p.more.truncate(4);
+        p.more.truncate(7);
         p
     }
 }
@@ -225,16 +225,28 @@ impl Drop for Relay {
         }
     }
 }
-/// An older one does not answer. What windows may not cover at the edge of the screen is its bar.
+/// An older one does not answer. Its bar is where the settings say, if windows leave just that much room there; nothing else is known of it.
 fn guess() -> Option<Parts> {
     let s = os::screens().into_iter().next()?;
     let (x, y, w, h) = os::room(s.id)?;
-    let lacks = [(Side::Top, y - s.y), (Side::Bottom, s.y + s.h - y - h), (Side::Left, x - s.x), (Side::Right, s.x + s.w - x - w)];
-    let (side, px) = lacks.into_iter().filter(|l| (20..=300).contains(&l.1)).max_by_key(|l| l.1)?;
+    let prefs = crate::prefs::Prefs::load();
+    let side = prefs.bar_side.side();
+    let lacks = match side {
+        Side::Top => y - s.y,
+        Side::Bottom => s.y + s.h - y - h,
+        Side::Left => x - s.x,
+        Side::Right => s.x + s.w - x - w,
+    };
+    let px = ((prefs.bar_height + if prefs.bar_shape.floats() { 2.0 * prefs.frame } else { 0.0 }) * s.scale) as i32;
+    if (lacks - px).abs() > 1 {
+        return None;
+    }
     let bar = strip(&s, side, px);
     let long = (170.0 * s.scale) as i32;
     let pill = if side.upright() { (bar.0, bar.1 + bar.3 / 2 - long / 2, bar.2, long) } else { (bar.0 + bar.2 / 2 - long / 2, bar.1, long, bar.3) };
-    Some(Parts { bar: Some(bar), pill: Some(pill), room: vec![(side, px)], scale: s.scale, ..Parts::read("") })
+    // At the bottom it gives the room to the taskbar before it goes. Ours would only come on top of that.
+    let room = if side == Side::Bottom { vec![] } else { vec![(side, px)] };
+    Some(Parts { bar: Some(bar), pill: Some(pill), room, scale: s.scale, ..Parts::read("") })
 }
 fn strip(s: &Screen, side: Side, px: i32) -> Area {
     match side {
