@@ -4,6 +4,7 @@ pub mod dock;
 pub mod heads;
 pub mod items;
 pub mod overview;
+pub mod reach;
 use crate::agenda::{self, Diary};
 mod places;
 pub mod style;
@@ -296,6 +297,8 @@ pub enum Id {
     Tongue,
     Battery,
     Listening,
+    /// The ring around what the keys are on.
+    Reach,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -494,6 +497,12 @@ pub struct Shell {
     /// What can be pulled: from where to where.
     pub tracks: Vec<(Id, f32, f32)>,
     pub hot: Option<Id>,
+    /// What can be clicked in quick settings, for the keyboard; where that is, and whether it was used last and not the pointer.
+    pub stops: Vec<reach::Stop>,
+    pub reach: Option<Id>,
+    pub by_key: bool,
+    /// What the page beside the names of the settings has, before what is scrolled away was cut off.
+    pub rolled: Vec<(Id, Rect)>,
     pub down: Option<Id>,
     pub anims: HashMap<(Id, u8), Spring>,
     pub swaps: HashMap<&'static str, Swap>,
@@ -802,6 +811,10 @@ impl Shell {
             spots: vec![],
             tracks: vec![],
             hot: None,
+            stops: vec![],
+            reach: None,
+            by_key: false,
+            rolled: vec![],
             down: None,
             anims: HashMap::new(),
             swaps: HashMap::new(),
@@ -1762,6 +1775,8 @@ impl Shell {
             self.diary.typing = None;
         }
         self.open = p;
+        // Nobody has used a key in it yet.
+        (self.by_key, self.reach) = (false, None);
         self.seek = None;
         self.settings.typing = false;
         self.deeds(None);
@@ -2414,6 +2429,7 @@ impl Shell {
                     return self.pointer(Some(at(x, y)));
                 }
                 self.pointer(Some(at(x, y)));
+                self.reach_off();
                 self.down = self.hot.clone();
                 self.dirty = true;
                 win::hold(self.input);
@@ -2484,6 +2500,12 @@ impl Shell {
                             self.launch(&id);
                         }
                         (Button::Middle, Id::Card(h) | Id::CardClose(h)) => self.close_one(h),
+                        (Button::Middle, Id::Switch(i)) => {
+                            if let Some(s) = &mut self.whole.switch {
+                                s.at = i;
+                            }
+                            self.on_key(Key::Close);
+                        }
                         (Button::Right, Id::Hit(i)) => match self.hits.get(i).map(|h| h.what.clone()) {
                             Some(What::App(app)) => {
                                 self.sel = Some(i);
@@ -2717,8 +2739,11 @@ impl Shell {
         }
         let (Some(id), Some((x, _))) = (self.down.clone(), self.mouse) else { return };
         let Some((_, a, b)) = self.tracks.iter().find(|t| t.0 == id).cloned() else { return };
-        let v = ((x - a) / (b - a).max(1.0)).clamp(0.0, 1.0);
-        match id {
+        self.pull_to(&id, ((x - a) / (b - a).max(1.0)).clamp(0.0, 1.0));
+    }
+    /// Something that can be pulled now stands there, from 0 to 1.
+    fn pull_to(&mut self, id: &Id, v: f32) {
+        match *id {
             Id::Volume => self.volume(v),
             Id::Light => self.brightness(v),
             Id::Seek => self.seek = Some(v),
@@ -2909,11 +2934,8 @@ impl Shell {
         if self.open == Some(Panel::Sheet) {
             return self.sheet_key(k, ctrl, shift);
         }
-        if self.open == Some(Panel::Quick) && self.settings.typing {
-            return self.address_key(k, ctrl, shift);
-        }
-        if self.open == Some(Panel::Quick) && self.page == Page::Calendar {
-            return self.calendar_field(None, Some((k, ctrl, shift)));
+        if self.open == Some(Panel::Quick) {
+            return self.reach_key(k, ctrl, shift);
         }
         if self.open == Some(Panel::Home) {
             return self.planner_key(k, ctrl, shift);
@@ -3021,8 +3043,10 @@ impl Shell {
             Id::Switch(i) => {
                 if let Some(s) = &mut self.whole.switch {
                     s.at = i;
+                    let id = s.all.get(i).map(|w| w.id);
+                    self.on_key(Key::Choose);
+                    self.whole.clicked = id;
                 }
-                self.on_key(Key::Choose);
             }
             Id::Back => self.quick(Page::Main),
             Id::Sheet => self.show(Some(Panel::Sheet)),
@@ -3239,7 +3263,7 @@ impl Shell {
             | Id::Primary
             | Id::Zero
             | Id::Lap => self.planner_act(&id),
-            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) => {}
+            Id::Volume | Id::Light | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) | Id::Reach => {}
         }
         self.dirty = true;
     }

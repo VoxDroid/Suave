@@ -204,7 +204,7 @@ impl Machine {
         let key = self.meaning(vk, held).filter(|k| matches!(k, Key::Next | Key::Back | Key::Step(..) | Key::Choose | Key::Cancel | Key::Close) || again || !game());
         if again {
             // Kept until it is released, even if Win is up by now: otherwise the S of Win+S would be typed into the search field.
-            let more = key.filter(|k| matches!(k, Key::Next | Key::Back | Key::Step(..) | Key::Louder | Key::Quieter));
+            let more = key.filter(|k| matches!(k, Key::Next | Key::Back | Key::Step(..) | Key::Louder | Key::Quieter | Key::Tile(Do::Grow(_))));
             return Answer { keep: true, post: [lost, more], ..Default::default() };
         }
         self.mark(vk, key.is_some());

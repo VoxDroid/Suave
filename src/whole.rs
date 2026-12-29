@@ -54,6 +54,8 @@ pub struct Whole {
     /// A program that was here before us and never said how it wants to hear of clicks, and until when to say so.
     pub deaf: Option<(String, Instant)>,
     pub switch: Option<Switch>,
+    /// The window that was clicked there, until Alt is let go.
+    pub clicked: Option<isize>,
 }
 impl Whole {
     /// When something here has to happen by itself.
@@ -439,6 +441,11 @@ impl Shell {
                 let was = self.prefs.clone();
                 self.prefs.tile = !was.tile;
                 self.apply(&was);
+                let (title, body) = match self.prefs.tile {
+                    true => ("Windows tile", format!("{}. Win+T lets them stand freely", crate::prefs::Layout::WORDS[self.prefs.tile_layout.at()])),
+                    false => ("Windows stand freely", "Win+T tiles them again".into()),
+                };
+                self.say("Suave", "suave:tiles", title, &body, 3);
             }
             Key::Next => self.switch(1),
             Key::Back => self.switch(-1),
@@ -450,6 +457,9 @@ impl Shell {
                     }
                     self.settle();
                     self.look_soon(60);
+                } else if let Some(id) = self.whole.clicked.take().filter(|id| window::lead(window::front()) != *id) {
+                    // Clicked while Alt was still held, and it did not come.
+                    window::show(id);
                 }
             }
             Key::Cancel => {
@@ -491,6 +501,7 @@ impl Shell {
         self.over_drop();
         self.bud_close();
         if self.whole.switch.is_none() {
+            self.whole.clicked = None;
             let all = self.stack();
             if all.is_empty() {
                 return;

@@ -12,11 +12,13 @@ Each version has its own section. It becomes the text of its release, and Suave 
   glides along. While you drag a window, a pane shows where it will land
 - **Windows' snap bar stays away** while windows tile. Also under a bar at the top, where it still came down after every sign-in
 - **Keys for the tiles**: <kbd>Win</kbd> and an arrow goes to the next window, with <kbd>Shift</kbd> it moves there, also to the next
-  screen, and with <kbd>Alt</kbd> it grows
+  screen, and with <kbd>Alt</kbd> it grows as long as you hold it
 - **Windows of every screen glide** from desktop to desktop, not only those of the main one
 - **Windows fly into the dock** when you put them away with a click there or on their bead
 - **Suave stays**: ended in the Task Manager, it is back at once, and so is its guard. After several falls it comes back with less instead
   of leaving you with the old taskbar. That one returns only when you remove Suave. New: `suave.exe --restart`
+- **Quick settings and the settings by the keyboard**: <kbd>Tab</kbd> or arrows, <kbd>Enter</kbd>, and <kbd>←</kbd> <kbd>→</kbd> for sliders
+- **Alt+Tab by the mouse**: the window under the pointer is lit, a click takes it, and the middle button closes it
 - **Everything fits on small screens**: what is in the bar makes way in good time, so islands no longer touch, and panels no longer
   reach over the edge
 

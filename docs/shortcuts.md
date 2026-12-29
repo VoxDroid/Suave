@@ -24,6 +24,16 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>/</kbd> | This list |
 | <kbd>Esc</kbd> | Close what is open |
 
+## In quick settings and the settings
+
+| Keys | What they do |
+|---|---|
+| <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd>, arrows | Go from one thing to the next |
+| <kbd>Enter</kbd> or <kbd>Space</kbd> | What a click does |
+| <kbd>←</kbd> <kbd>→</kbd> on a slider | Move it |
+| <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd>, <kbd>End</kbd> | Scroll, or go to the first or the last thing |
+| <kbd>Backspace</kbd> | Back to the first page |
+
 ## Dock and desktops
 
 | Keys | What they do |
@@ -40,7 +50,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 |---|---|
 | <kbd>Win</kbd>+arrow | Go to the window on that side, also on the next screen |
 | <kbd>Win</kbd>+<kbd>Shift</kbd>+arrow | Change places with it, or go on to the next screen |
-| <kbd>Win</kbd>+<kbd>Alt</kbd>+arrow | Make it larger or smaller |
+| <kbd>Win</kbd>+<kbd>Alt</kbd>+arrow | Make it larger or smaller, as long as you hold it |
 | <kbd>Win</kbd>+<kbd>F</kbd> | Let it float, or give it a tile again |
 | <kbd>Win</kbd>+<kbd>M</kbd> | Fill the screen, or go back to its tile |
 | <kbd>Win</kbd>+<kbd>W</kbd> | Close it |

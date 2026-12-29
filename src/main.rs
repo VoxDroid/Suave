@@ -59,7 +59,7 @@ const HELP: &str = "suave [what]
 const TOUR: &str = "
   --tour <folder> [round]
                   show everything, or one round of it (panels, pages, music, whole, motion, film, hands, sheet, overview,
-                  settings, update, dock, home, place, drop, looks, calendar, items, and when asked for: hum, idle), save pictures, time
+                  settings, reach, update, dock, home, place, drop, looks, calendar, items, and when asked for: hum, idle), save pictures, time
                   every frame, and end
   --tour <folder> show <folder of wallpapers>
                   the pictures for the project page: nothing in them is from this computer";

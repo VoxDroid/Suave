@@ -57,9 +57,9 @@ know: choose *More info*, then *Run anyway*. This line ends it, with the folder 
 | | |
 |---|---|
 | **Windows** | Windows 11 on an Intel or AMD processor (x64). All desktops at once and the gliding between them need 24H2 or later |
-| **Screens** | Tested with one. With several, Suave stands on the main one, and the taskbar is hidden on all of them |
+| **Screens** | Each has a bar and a dock of its own. Tested with two |
 | **Signing** | Suave is not signed yet, so Smart App Control blocks it where that is turned on |
-| **Not there yet** | Tiling, names for screen readers, languages other than English, and the tasks programs put into their taskbar list |
+| **Not there yet** | Names for screen readers, languages other than English, and the tasks programs put into their taskbar list |
 
 [Install, update and remove](docs/install.md) says what each line does, what is changed and how to check the download.
 
@@ -95,6 +95,9 @@ glass, round or tight. Six looks are one click away, and you can save your own.
 **The windows of other programs can match**: three beads for the buttons that Windows paints, glass or coloured title bars, corners, and a thin
 line that is lit on the window in front. Off until you [turn it on](docs/settings.md#app-windows).
 
+**Windows can tile**, on every screen and every desktop: as a spiral, with one large beside the others, or on a ribbon that glides along.
+<kbd>Win</kbd>+<kbd>T</kbd> turns it on, and off again.
+
 **And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
 microphone or camera · processor and memory as rings, with figures if you like · a session screen that warns of unsaved work · a colour
 picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
@@ -112,6 +115,7 @@ The [guide](docs/guide.md) goes through all of it.
 | <kbd>Win</kbd>+<kbd>/</kbd> | Every shortcut, of Suave and of Windows; type to find one. Also in quick settings |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The next desktop |
 | <kbd>Win</kbd>+<kbd>Tab</kbd>, or a right click on the desktops | All desktops at once: arrows, <kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Del</kbd>, <kbd>Esc</kbd>; typing searches |
+| <kbd>Win</kbd>+<kbd>T</kbd> | Windows tile, or stand freely. While they tile, <kbd>Win</kbd>+arrows go from one to the next |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, then arrows, <kbd>Del</kbd>, <kbd>Esc</kbd> | Choose a window, close it, or change nothing |
 
 If another program has <kbd>Alt</kbd>+<kbd>Space</kbd>, it is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>. While Suave only runs beside the
@@ -178,7 +182,7 @@ target\release\suave.exe
 
 ## What comes next
 
-Tiling and more than one screen. After that: a panel for the battery with details and the power modes, more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
+A panel for the battery with details and the power modes, one for what the processor, memory, drives and network are doing, night light, more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
 If you like Suave, **a star helps others find it**.
 

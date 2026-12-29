@@ -773,7 +773,7 @@ mod tests {
         let least = |id: Id| (90 + (id as i32 * 37) % 260, 60 + (id as i32 * 53) % 200);
         for (kind, room) in [(Kind::Main, ROOM), (Kind::Main, TALL), (Kind::Ribbon, ROOM), (Kind::Ribbon, TALL), (Kind::Spiral, ROOM)] {
             let (mut p, mut there) = (Plan::new(kind), vec![]);
-            for new in 1..3000isize {
+            for new in 1..if cfg!(debug_assertions) { 700 } else { 3000 } {
                 let one = |d: u32| there.get(d as usize % there.len().max(1)).copied();
                 let (a, b) = (one(dice(97)), one(dice(89)));
                 let way = [Way::Left, Way::Right, Way::Up, Way::Down][dice(4) as usize];

@@ -177,6 +177,45 @@ fn point(s: &mut Shell, z: Zone) {
 fn key(s: &mut Shell, k: u16) {
     s.event(Ev::Key(k));
 }
+const BACK: u16 = 0x08;
+const END: u16 = 0x23;
+/// The window that somebody has clicked, or how many there were.
+static CHOSEN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+use std::sync::atomic::Ordering::Relaxed;
+fn middle_of(s: &Shell, id: &Id) -> Option<(i32, i32)> {
+    let r = s.spots.iter().rev().find(|s| s.0 == *id)?.1;
+    Some(((r.cx() * s.monitor.scale) as i32, ((r.y + r.h * 0.4) * s.monitor.scale) as i32))
+}
+/// Would Windows give us a click there? Only where our windows really are, and not far outside.
+fn over_us(s: &Shell, id: &Id) -> bool {
+    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::WindowFromPoint};
+    middle_of(s, id).is_some_and(|(x, y)| {
+        let h = unsafe { WindowFromPoint(POINT { x: s.stage.0 + x, y: s.stage.1 + y }) }.0 as isize;
+        if h != s.input {
+            println!("at {x} {y} there is {h:x}, a {:?}, and not {:x}", crate::os::window::class(windows::Win32::Foundation::HWND(h as _)), s.input);
+        }
+        h == s.input
+    })
+}
+/// The message Windows sends for a button, by the way it takes.
+fn click_for_real(s: &Shell, id: &Id, what: u32) {
+    use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::PostMessageW};
+    if let Some((x, y)) = middle_of(s, id) {
+        let _ = unsafe { PostMessageW(Some(HWND(s.input as _)), what, WPARAM(0), LPARAM((y << 16 | x & 0xFFFF) as isize)) };
+    }
+}
+/// Tab until the ring stands on one like this.
+fn until_on(s: &mut Shell, like: impl Fn(&Id) -> bool) -> bool {
+    (0..=s.stops.len()).any(|_| {
+        key(s, TAB);
+        s.reach.as_ref().is_some_and(&like)
+    })
+}
+/// Does the ring stand where it can be seen?
+fn ring_in_sight(s: &mut Shell) -> bool {
+    let (top, end) = s.sight();
+    s.stops.iter().find(|p| Some(&p.id) == s.reach.as_ref()).is_some_and(|p| !p.rolls || p.at.y >= top - 0.5 && p.at.bottom() <= end + 0.5)
+}
 const ENTER: u16 = 0x0D;
 /// Type into whatever takes letters.
 fn write(s: &mut Shell, words: &str) {
@@ -2153,6 +2192,49 @@ impl Tour {
             Wait(900),
             Check("enough pictures were compared", |s| s.g.exact.compared > 250),
             // Nothing at all for a while: how much does that cost?
+            Round("tab"),
+            Wait(1500),
+            Part("tab"),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(60),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(900),
+            Check("the windows are there to choose from", |s| s.whole.switch.as_ref().is_some_and(|w| w.all.len() >= 3)),
+            Shot("80-switcher"),
+            Check("over each of them the mouse is ours", |s| (0..s.whole.switch.as_ref().map_or(0, |w| w.all.len())).all(|k| over_us(s, &Id::Switch(k)))),
+            Now(|s| {
+                let k = s.whole.switch.as_ref().map_or(0, |w| w.all.len()) - 1;
+                CHOSEN.store(s.whole.switch.as_ref().map_or(0, |w| w.all[k].id), Relaxed);
+                click_for_real(s, &Id::Switch(k), 0x0201);
+            }),
+            Wait(150),
+            Now(|s| click_for_real(s, &Id::Switch(s.whole.switch.as_ref().map_or(1, |w| w.all.len()) - 1), 0x0202)),
+            Wait(700),
+            Check("a click ends the choice", |s| s.whole.switch.is_none()),
+            Check("and takes that window", |s| s.stack().first().is_some_and(|w| w.id == CHOSEN.load(Relaxed))),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(60),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(700),
+            Now(|s| {
+                let k = s.whole.switch.as_ref().map_or(0, |w| w.at);
+                CHOSEN.store(s.whole.switch.as_ref().map_or(0, |w| w.all[k].id), Relaxed);
+                s.on_key(Key::Choose);
+            }),
+            Wait(700),
+            Check("the keys take one as well", |s| s.stack().first().is_some_and(|w| w.id == CHOSEN.load(Relaxed))),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(60),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(700),
+            Now(|s| CHOSEN.store(s.whole.switch.as_ref().map_or(0, |w| w.all.len() as isize), Relaxed)),
+            Now(|s| click_for_real(s, &Id::Switch(1), 0x0207)),
+            Wait(80),
+            Now(|s| click_for_real(s, &Id::Switch(1), 0x0208)),
+            Wait(300),
+            Check("the middle button closes one and the others stay", |s| s.whole.switch.as_ref().is_some_and(|w| w.all.len() as isize == CHOSEN.load(Relaxed) - 1)),
+            Now(|s| s.on_key(Key::Cancel)),
+            Wait(400),
             Round("idle"),
             // As in earnest: Windows shows what it can show by itself.
             Now(|s| s.humming_only = true),
@@ -2478,6 +2560,81 @@ impl Tour {
             Check("asked again it goes away", |s| s.over.is_none()),
             Now(|s| s.wear(true)),
             Wait(600),
+            Round("reach"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.staged = true;
+                s.wins.clear();
+                s.tasks.clear();
+                s.slots.clear();
+                s.sys.measure(false);
+                as_made(s);
+                lit(s, true);
+            }),
+            Dress("dusk"),
+            Wait(1200),
+            Part("reach"),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Check("before a key there is no ring", |s| !s.by_key && s.reach.is_none() && s.stops.len() > 10),
+            Now(|s| key(s, TAB)),
+            Wait(300),
+            Check("the first key shows where one is", |s| s.by_key && s.reach.is_some() && s.reach == s.stops.first().map(|s| s.id.clone())),
+            Shot("70-ring"),
+            Now(|s| key(s, RIGHT)),
+            Check("right goes to the words beside it", |s| matches!(s.reach, Some(Id::Go(Page::Net)))),
+            Now(|s| key(s, DOWN)),
+            Check("down goes down", |s| s.reach.is_some() && !matches!(s.reach, Some(Id::Go(Page::Net)))),
+            Check("tab comes to everything and round again", |s| {
+                let begun = s.reach.clone();
+                let mut seen = 0;
+                for _ in 0..s.stops.len() {
+                    key(s, TAB);
+                    seen += 1;
+                    if s.reach == begun {
+                        break;
+                    }
+                }
+                seen == s.stops.len() && s.reach == begun
+            }),
+            Check("it comes to the gear", |s| until_on(s, |id| *id == Id::Go(Page::Look))),
+            Now(|s| key(s, ENTER)),
+            Wait(900),
+            Check("enter does what a click does, and the list goes on from there", |s| s.page == Page::Look && s.reach == Some(Id::Go(Page::Look))),
+            Now(|s| key(s, DOWN)),
+            Now(|s| key(s, ENTER)),
+            Wait(900),
+            Check("the next page of the list", |s| s.page == Page::Bar && s.reach == Some(Id::Go(Page::Bar))),
+            Now(|s| key(s, RIGHT)),
+            Wait(300),
+            Check("right leads into the page", |s| s.stops.iter().any(|p| Some(&p.id) == s.reach.as_ref() && p.rolls)),
+            Shot("71-in-the-page"),
+            Now(|s| key(s, END)),
+            Wait(700),
+            Check("the last thing is brought into sight", ring_in_sight),
+            Shot("72-the-end"),
+            Now(|s| key(s, LEFT)),
+            Now(|s| key(s, HOME_KEY)),
+            Wait(600),
+            Check("it comes to a slider", |s| s.poke(&Id::Go(Page::Look)) && !s.by_key),
+            Wait(900),
+            Check("a slider is reached", |s| until_on(s, |id| matches!(id, Id::Slide(_)))),
+            Wait(700),
+            Check("and is in sight", ring_in_sight),
+            Shot("73-slider"),
+            Check("right moves it, and left moves it back", |s| {
+                let was = s.prefs.clone();
+                key(s, RIGHT);
+                let there = s.prefs != was;
+                key(s, LEFT);
+                there && s.prefs == was
+            }),
+            Now(|s| key(s, BACK)),
+            Wait(900),
+            Check("backspace leads back, to the gear", |s| s.page == Page::Main && s.reach == Some(Id::Go(Page::Look))),
+            Now(|s| key(s, ESCAPE)),
+            Wait(600),
+            Check("and escape closes it", |s| s.open.is_none() && !s.by_key),
             Round("settings"),
             Until(|s| !s.apps.apps.is_empty()),
             Now(|s| {
@@ -5020,7 +5177,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!(["show", "hum", "idle", "tight", "heads"].contains(&round) || round.starts_with("mix-")), |o| o == round)
+                only.map_or(!(["show", "hum", "idle", "tight", "heads", "tab"].contains(&round) || round.starts_with("mix-")), |o| o == round)
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));

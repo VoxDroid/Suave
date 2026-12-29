@@ -215,6 +215,11 @@ impl Shell {
         self.g.fill(rect(left + at_x * cell + 4.0, b.y + 16.0, cell - 8.0, cell - 8.0), cell * 0.27, t.held);
         for (k, w) in all.iter().enumerate() {
             let app = self.apps.owner(&w.app, &w.exe);
+            // What a click would take.
+            let (hot, down) = self.feel(&Id::Switch(k));
+            let hot = if self.whole.switch.is_some() { hot * (at_x - k as f32).abs().min(1.0) } else { 0.0 };
+            let cell_ = rect(left + k as f32 * cell + 4.0, b.y + 16.0, cell - 8.0, cell - 8.0).inset(down * 1.5, down * 1.5);
+            self.g.fill(cell_, cell * 0.27, t.raised.faint(hot));
             let c = (left + (k as f32 + 0.5) * cell, b.y + 12.0 + cell / 2.0);
             let s = cell * 0.61;
             let (a, still) = (self.g.alpha, if w.minimised { 0.5 } else { 1.0 });

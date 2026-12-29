@@ -44,6 +44,8 @@ const PAGES: [(char, &str); 9] = [
     (i::ABOUT, "About"),
 ];
 
+/// Suave's own, which no font has.
+const MARK: char = '\u{1}';
 impl Shell {
     /// How long a page of the settings is, the list beside it counted.
     pub fn settings_h(&self, page: Page) -> f32 {
@@ -141,6 +143,7 @@ impl Shell {
             Page::About => self.leaf_about(p, x, top, w),
             _ => self.set_look(p, x, top, w),
         };
+        self.rolled = self.spots[spots..].to_vec();
         if up > 0.5 {
             self.g.unclip();
             for s in self.spots.iter_mut().skip(spots) {
@@ -200,6 +203,10 @@ impl Shell {
     }
     /// Choices side by side, `n` in a row. What is on is filled and has a mark.
     pub(super) fn chips(&mut self, all: &[(Id, &str, bool)], n: usize, x: f32, y: f32, w: f32) -> f32 {
+        self.chips_with(all, &[], n, x, y, w)
+    }
+    /// With `faces` each has its picture, and its colour says whether it is on.
+    fn chips_with(&mut self, all: &[(Id, &str, bool)], faces: &[char], n: usize, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
         let wide = (w - 6.0 * (n - 1) as f32) / n as f32;
         for (k, (id, words, on)) in all.iter().enumerate() {
@@ -208,6 +215,18 @@ impl Shell {
             let o = self.anim(id, 2, *on as u8 as f32, false);
             self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(CHIP / 2.0, 12.0, o.max(down)), t.raised.mix(t.higher, hot).mix(t.held, o));
             let ink = t.text.mix(t.on_held, o);
+            if let Some(face) = faces.get(k) {
+                let c = (r.x + 18.0, r.cy());
+                let pale = t.dim.mix(t.on_held, o);
+                if *face == MARK {
+                    self.g.mark(rect(c.0 - 7.5, c.1 - 7.5, 15.0, 15.0), pale);
+                } else {
+                    self.g.icon(*face, c, 14.0, pale);
+                }
+                self.g.text(words, rect(r.x + 33.0, r.y, r.w - 38.0, r.h), 13.0, 600, ink, Left);
+                self.spot(id, r);
+                continue;
+            }
             // The words make way for the mark.
             let long = self.g.width(words, 13.0, 600).min(r.w - 36.0);
             let left = r.cx() - long / 2.0 + 9.0 * o;
@@ -357,30 +376,30 @@ impl Shell {
     }
 
     /// What can stand in the bar. The battery and the keyboard layout only where there is one, or a choice of them.
-    fn bar_chips(&self) -> Vec<(Opt, &'static str, bool)> {
+    fn bar_chips(&self) -> Vec<(Opt, &'static str, bool, char)> {
         let q = &self.prefs;
         let mut all = vec![
-            (Opt::Mark, "Mark", q.mark),
-            (Opt::Desktops, "Desktops", q.desktops),
-            (Opt::Title, "Window title", q.title),
-            (Opt::Meters, "Processor", q.meters),
-            (Opt::Memory, "Memory", q.memory),
+            (Opt::Mark, "Mark", q.mark, MARK),
+            (Opt::Desktops, "Desktops", q.desktops, i::DESKS),
+            (Opt::Title, "Window title", q.title, i::TITLES),
+            (Opt::Meters, "Processor", q.meters, i::CHIP),
+            (Opt::Memory, "Memory", q.memory, i::MEMORY),
         ];
         if q.meters || q.memory {
-            all.push((Opt::LoadPercent, "Usage percent", q.load_percent));
+            all.push((Opt::LoadPercent, "Usage percent", q.load_percent, i::PERCENT));
         }
         all.extend([
-            (Opt::Network, "Network", q.network),
-            (Opt::Sound, "Sound", q.sound),
-            (Opt::Bell, "Notifications", q.bell),
-            (Opt::Date, "Date", q.date),
-            (Opt::Listening, "Mic or camera", q.mic),
+            (Opt::Network, "Network", q.network, if self.net.wifi.is_none() { i::CABLE } else { i::WIFI[3] }),
+            (Opt::Sound, "Sound", q.sound, i::VOLUME[2]),
+            (Opt::Bell, "Notifications", q.bell, i::BELL),
+            (Opt::Date, "Date", q.date, i::CALENDAR),
+            (Opt::Listening, "Mic or camera", q.mic, i::MIC),
         ]);
         if self.items.tongues.len() > 1 {
-            all.push((Opt::Language, "Language", q.language));
+            all.push((Opt::Language, "Language", q.language, i::KEYBOARD));
         }
         if self.items.battery.is_some() {
-            all.extend([(Opt::Battery, "Battery", q.battery), (Opt::Percent, "Battery percent", q.percent)]);
+            all.extend([(Opt::Battery, "Battery", q.battery, i::BATTERY), (Opt::Percent, "Battery percent", q.percent, i::PERCENT)]);
         }
         all
     }
@@ -394,8 +413,10 @@ impl Shell {
         // An upright bar is as wide as a lying one is high.
         y = self.pull_line(Opt::Height, if q.bar_side.side().upright() { "Width" } else { "Height" }, true, x, y, w);
         y = self.group("In the bar", "", x, y, w);
-        let shown: Vec<_> = self.bar_chips().into_iter().map(|(o, words, on)| (Id::Set(o, 0), words, on)).collect();
-        y = self.chips(&shown, 3, x, y, w);
+        let chips = self.bar_chips();
+        let shown: Vec<_> = chips.iter().map(|(o, words, on, _)| (Id::Set(*o, 0), *words, *on)).collect();
+        let faces: Vec<char> = chips.iter().map(|c| c.3).collect();
+        y = self.chips_with(&shown, &faces, 3, x, y, w);
         self.part(p, 2, FROM);
         y = self.group("Time and date", "", x, y, w);
         y = self.choose(Opt::Clock, "Clock", Clock::WORDS, x, y, w);

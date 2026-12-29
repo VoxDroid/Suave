@@ -125,6 +125,8 @@ mod i {
         DISK 0xEDA2
         SCREEN 0xE7F4
         LOW_BATTERY 0xE851
+        BATTERY 0xE83F
+        PERCENT 0xE94C
     }
 }
 impl Shell {
@@ -412,7 +414,7 @@ impl Shell {
     }
     /// How far from the top of its box what is in a panel begins: `near` below a bar at the top, `far` above one at the bottom, and
     /// between the two beside an upright one.
-    fn pad(&self, near: f32, far: f32) -> f32 {
+    pub(crate) fn pad(&self, near: f32, far: f32) -> f32 {
         match self.bar_at {
             Side::Top => near,
             Side::Bottom => far,

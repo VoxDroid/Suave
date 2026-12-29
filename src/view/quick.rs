@@ -3,6 +3,7 @@ use super::*;
 use crate::prefs::Material;
 use crate::settings::Opt;
 use crate::shell::quick::*;
+use crate::shell::reach::{in_line, Stop};
 
 /// Where the pages lie beside each other; the way they slide follows from that. Those of the settings come last, in their order.
 fn rank(p: Page) -> i32 {
@@ -20,7 +21,7 @@ impl Shell {
         let at = self.page_at(self.page);
         let right = at.right();
         // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife.
-        let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h());
+        let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h() - self.page_up.x);
         let soft = if self.bar_at == Side::Top { (to_go * 1.5).clamp(0.0, 40.0) } else { 0.0 };
         self.g.clip_soft(self.end_hanging(4.0), 34.0, soft);
         // By the narrowest there is: what is wider is uncovered as the panel widens, and is not made small first.
@@ -56,6 +57,16 @@ impl Shell {
             self.leaf(self.page, p, up);
         }
         self.veil = (1.0, 0.0);
+        if self.open == Some(Panel::Quick) {
+            // Before anything is cut off, for the keys go on from there.
+            let settings = self.page.setting().is_some();
+            let whole = |id: &Id, r: Rect| self.rolled.iter().find(|s| settings && s.0 == *id).map_or(r, |s| s.1);
+            let rolls = |id: &Id| !settings || self.rolled.iter().any(|s| s.0 == *id);
+            let stops = self.spots[spots..].iter().map(|(id, r)| Stop { id: id.clone(), at: whole(id, *r), rolls: rolls(id) });
+            let stops = in_line(stops);
+            self.stops_are(stops);
+            self.ring_now(p, up);
+        }
         self.whole();
         self.g.unclip();
         if self.open != Some(Panel::Quick) {
@@ -66,6 +77,37 @@ impl Shell {
         for s in self.spots.iter_mut().skip(spots) {
             let (top, end) = (s.1.y.max(seen.y), s.1.bottom().min(seen.bottom()));
             (s.1.y, s.1.h) = (top, (end - top).max(0.0));
+        }
+    }
+    /// Where the keys are.
+    fn ring_now(&mut self, p: f32, up: f32) {
+        let on = self.reach.as_ref().filter(|_| self.reaches() && p > 0.9).and_then(|r| self.stops.iter().find(|s| s.id == *r)).cloned();
+        let shown = self.anim(&Id::Reach, 0, on.is_some() as u8 as f32, true);
+        let Some(s) = on else { return };
+        // Kept as a place on the page, so that it goes along when that is scrolled.
+        let up = if s.rolls { up } else { 0.0 };
+        let r = s.at.inset(-3.0, -3.0);
+        let new = shown < 0.02;
+        let [x, y, w, h] = [(1, r.x), (2, r.y + up), (3, r.w), (4, r.h)].map(|(n, v)| {
+            if new {
+                // It does not come flying from where it was the last time.
+                self.anims.remove(&(Id::Reach, n));
+            }
+            self.anim(&Id::Reach, n, v / 1000.0, true) * 1000.0
+        });
+        let cut = s.rolls && self.page.setting().is_some() && up > 0.5;
+        if cut {
+            let (top, end) = self.sight();
+            self.g.clip(rect(x - 8.0, top, w + 16.0, end - top), 0.0);
+        }
+        self.whole();
+        let ink = self.theme.text;
+        // A dark line below it, or a light one: it is seen on whatever has the same colour as well.
+        let at = rect(x, y - up, w, h);
+        self.g.ring(at, (h / 2.0).min(23.0), 5.0, self.theme.body.faint(shown));
+        self.g.ring(at, (h / 2.0).min(23.0), 2.0, ink.faint(shown));
+        if cut {
+            self.g.unclip();
         }
     }
     /// Where a page comes to stand.

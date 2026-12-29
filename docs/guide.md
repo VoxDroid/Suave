@@ -222,6 +222,10 @@ Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</k
 | **Lock, sleep, restart** | Sleep and restart ask for a second click |
 | **Power** | The [session screen](#the-session-screen) |
 
+By the keyboard: <kbd>Tab</kbd> or the arrows go from one thing to the next, and a ring shows where you are. <kbd>Enter</kbd> or <kbd>Space</kbd>
+does what a click does, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Backspace</kbd> goes back to the first page. The settings work
+the same way.
+
 The pages:
 
 - **Wi-Fi**: up to six networks. Click a known or open one to join, the joined one to leave. A network that needs a password is

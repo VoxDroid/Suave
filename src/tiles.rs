@@ -520,7 +520,8 @@ impl Hall {
             unsafe { SetTimer(Some(self.window), CHECK, AFTER, None) };
         }
     }
-    fn obey(&mut self, what: Do) {
+    /// `goes`: the windows are to follow at once.
+    fn obey(&mut self, what: Do, goes: bool) {
         let h = in_front();
         let front = id(h);
         match what {
@@ -598,7 +599,9 @@ impl Hall {
             }
             Do::Grow(way) if placed => {
                 self.desks.get_mut(&k).into_iter().for_each(|s| s.grow(front, way, step, f.room, &need));
-                self.settle(k, f);
+                if goes {
+                    self.settle(k, f);
+                }
             }
             Do::Float if placed => {
                 self.desks.get_mut(&k).into_iter().for_each(|s| s.close(front));
@@ -807,7 +810,11 @@ unsafe extern "system" fn home(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                             a.look();
                         }
                     }
-                    orders.into_iter().for_each(|d| a.obey(d));
+                    // Held keys come faster than windows can follow: of several steps of one kind they only go to the last.
+                    for (n, d) in orders.iter().enumerate() {
+                        let more = matches!(d, Do::Grow(_)) && matches!(orders.get(n + 1), Some(Do::Grow(_)));
+                        a.obey(*d, !more);
+                    }
                 });
             }
             WM_TIMER => {
