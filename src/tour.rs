@@ -5023,7 +5023,13 @@ impl Tour {
             }),
             Wait(700),
             Shot("look"),
-            Now(|s| s.show(None)),
+            Now(vitals::show),
+            Wait(900),
+            Shot("resources"),
+            Now(power::show),
+            Wait(900),
+            Shot("power"),
+            Now(power::show_over),
             Dress("iris"),
             Wait(900),
             Now(|s| {
@@ -5203,7 +5209,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!(["show", "hum", "idle", "tight", "heads", "tab"].contains(&round) || round.starts_with("mix-")), |o| o == round)
+                only.map_or(!(["show", "hum", "idle", "tight", "heads", "tab", "glimpse"].contains(&round) || round.starts_with("mix-")), |o| o == round)
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));

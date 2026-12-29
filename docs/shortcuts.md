@@ -76,7 +76,7 @@ windows that wait beside the screen, and bring them in.
 
 | Keys | What they do |
 |---|---|
-| <kbd>Alt</kbd>+<kbd>Tab</kbd> | Choose the next window |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | Choose the next window, with a live picture of it |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Choose the one before |
 
 While choosing a window:

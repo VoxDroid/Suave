@@ -41,7 +41,7 @@ No. It needs Windows 11; some things need 24H2 or later.
 There is no build for them, and the install script refuses.
 
 **Does it show the battery level?**
-Yes, on a computer that has one, at the end of the bar. *Battery percent* in [settings, *Bar*](settings.md#bar) adds the figure.
+Yes, on a computer that has one, at the end of the bar. A click on it shows [how long it lasts, how worn it is and the power modes](guide.md#power). *Battery percent* in [settings, *Bar*](settings.md#bar) adds the figure.
 
 **Can the bar stand somewhere else than at the top?**
 At any side, and so can the dock. The bar can be part of the frame, a straight strip, a floating piece or three islands: see

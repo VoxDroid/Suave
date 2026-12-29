@@ -79,6 +79,7 @@ pictures before you share them.
 |---|---|
 | `panels` | The bar at rest, search, a sum, the home panel, quick settings |
 | `pages` | The pages of quick settings, each as deep as it says |
+| `vitals`, `power` | What keeps the computer busy, and the battery, both made up |
 | `music` | A made-up song: bars in the bar, the home panel, the liquid |
 | `whole` | With made-up icons and notifications: the notification area, banners and the list, the switcher |
 | `motion` | Panels changed in the middle of a movement, the dock, painting only what differs |
@@ -94,6 +95,7 @@ pictures before you share them.
 | `dock` | Pictures of windows, the menu, pulling an icon, attention, pinning from search |
 | `home` | Month, to do, timer, stopwatch, the session screen, the loupe |
 | `hum` | Only when asked for: music and nothing else, for what it costs |
+| `glimpse` | Only when asked for: the live picture in the switcher, with two windows whose names begin with "Live " |
 | `idle` | Only when asked for: nothing at all, for what rest costs |
 | `show` | Only when asked for: the pictures for the project page |
 

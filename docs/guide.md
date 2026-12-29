@@ -46,7 +46,7 @@ From left to right:
 | The title | The window in front |
 | Time and date | Opens the [home panel](#the-home-panel). While a timer or the stopwatch runs, its time stands here too |
 | Icons of the notification area | Once Suave is installed. Those you chose in Windows to be always visible, with the clicks and menus of their own programs. The others are behind the small arrow |
-| Two rings | How busy the processor is and how full the memory is. A click opens the Task Manager |
+| Two rings | How busy the processor is and how full the memory is. A click opens [Resources](#resources) |
 | Network, Bluetooth, sound | Each opens its page of [quick settings](#quick-settings). The wheel on the speaker changes the volume. The Bluetooth sign is there while Bluetooth is on |
 | Bell | Your [notifications](#notifications), with a dot when something came |
 | Sliders | [Quick settings](#quick-settings) |
@@ -210,17 +210,21 @@ Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</k
 |---|---|
 | **Wi-Fi or network** | The round picture switches Wi-Fi; the rest of the tile opens the page |
 | **Bluetooth** | The same for Bluetooth |
-| **Moon** | Dark or light, for Windows and its programs too |
+| **Dark** | Dark or light, for Windows and its programs too |
+| **Night light** | Opens the page of the night light in the settings of Windows |
+| **Awake** | While this is on, the screen does not go dark and the computer does not go to sleep by itself |
+| **Quiet** | Do not disturb: notifications wait in their list and show no banner |
 | **Glass** | Solid or glass |
-| **Cup** | Keep awake: while this is on, the screen does not go dark and the computer does not go to sleep by itself |
-| **Dropper** | [Colour picker](#the-colour-picker) |
-| **Keyboard** | All [shortcuts](shortcuts.md) on one sheet |
-| **Gear** | [Settings](settings.md) |
+| **Resources** | [What keeps the computer busy](#resources) |
+| **Power** | [The battery and the power modes](#power) |
+| **Pick colour** | [Colour picker](#the-colour-picker) |
+| **Shortcuts** | All [shortcuts](shortcuts.md) on one sheet |
+| **Settings** | [Settings](settings.md) |
 | **Volume** | A slider; the arrow beside it opens the sound page |
 | **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
 | **Wallpapers** | Up to four: the present one, earlier ones and some of those on the computer. A click makes it the wallpaper of Windows |
 | **Lock, sleep, restart** | Sleep and restart ask for a second click |
-| **Power** | The [session screen](#the-session-screen) |
+| **The last button** | The [session screen](#the-session-screen) |
 
 By the keyboard: <kbd>Tab</kbd> or the arrows go from one thing to the next, and a ring shows where you are. <kbd>Enter</kbd> or <kbd>Space</kbd>
 does what a click does, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Backspace</kbd> goes back to the first page. The settings work
@@ -235,6 +239,32 @@ The pages:
 - **Sound**: outputs, volume and mute, the microphone, and a volume for up to five programs that make a sound.
 - **Running in the background**: the icons of the notification area that are not in the bar. If one does not answer, the page
   says which program to start again.
+
+### Resources
+
+A click on the rings in the bar, or *Resources* in quick settings.
+
+![Resources, and the page about power](images/resources.webp)
+
+- **Processor**: how busy it is, how fast it runs just now, and each thread as a small column.
+- **Memory**, and each **graphics card** with the memory it uses. A second card shows as soon as something uses it.
+- **Drives**: how busy each is, and what it reads and writes, or how much is free on it while it rests. Drives on the network are left out.
+- **Network**: what comes in and goes out, over all adapters. What goes through a VPN is not counted twice.
+- **Programs**: the six that take the most of the processor and the memory. All processes of one name count as one.
+
+Every box shows its last minute as a line. Suave measures once a second while the page is open and not at all otherwise, so the lines begin when
+you open it. The button below opens the Task Manager.
+
+### Power
+
+A click on the battery in the bar, or *Power* in quick settings.
+
+- **The battery**: how full it is, how long that lasts or how long until it is full, and how many watts go in or out.
+- **Each battery on its own**: what it holds, its *health*, which is how much of what it held when it was new still fits in, and how often it has been
+  filled. Not every battery says all of that.
+- **Power mode**: *Efficient*, *Balanced* or *Fast*, the three modes of Windows, one for mains power and one for the battery. An older Windows 11
+  does not offer them to other programs; then they are missing here. A computer without a battery has the mode alone.
+- **Devices** that are connected by Bluetooth and say how full they are.
 
 The volume keys change the volume in steps of 2 %, and the level shows at the right edge.
 

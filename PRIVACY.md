@@ -53,6 +53,9 @@ following is written to a file or sent anywhere, except where it says so.
 - **Who uses the microphone or the camera.** Windows keeps that list for its own
   privacy settings. Suave reads it to show a dot and the name of the program, and
   never listens or looks itself.
+- **What keeps the computer busy.** While the page *Resources* is open: which programs
+  run, how much of the processor and the memory each takes, and how much goes through
+  the network and the drives, not what. It is forgotten when the page closes.
 - **The clipboard.** Read when you paste into a field of Suave, written when you
   copy, choose a result or pick a colour.
 - **The screen.** The colour picker reads the few pixels around the pointer while

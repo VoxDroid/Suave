@@ -11,6 +11,8 @@ The thread that draws sleeps until something is reported: a key, a window that c
 asked for is asked seldom, and mostly only while it is seen:
 
 - the load of the processor, every two seconds, only while the rings are on screen;
+- what the page [*Resources*](guide.md#resources) shows, once a second while it is open: about 20 ms of work each time, on a thread that ends with the page;
+- batteries and power modes, every two seconds while their page is open;
 - radios and networks, while their page is looked at;
 - notifications, once a second while Suave shows the banners; while Windows shows them, every five seconds, or every twenty with
   nobody at the computer. Only the time of the database's file is looked at until it changes;

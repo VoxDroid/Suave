@@ -21,7 +21,7 @@ fn second(k: usize, threads: usize, cards: usize, drives: usize, top: usize) -> 
         free: (390 + 100 * n as u64) * GB,
         size: 1900 * GB,
     };
-    let names = ["Firefox", "Code", "Spotify", "Blender", "Suave", "Explorer", "One more"];
+    let names = ["Browser", "Editor", "Music player", "Mail", "Suave", "File Explorer", "One more"];
     let program = |n: usize| Program { exe: format!(r"C:\made up\{}.exe", names[n]), name: names[n].into(), busy: 0.12 / (n + 1) as f32, memory: (1400 >> n) << 20 };
     Arc::new(Vitals {
         busy: wave(k, 0.3),
@@ -41,6 +41,13 @@ fn minute(s: &mut Shell, threads: usize, cards: usize, drives: usize, top: usize
 }
 fn page(s: &Shell) -> bool {
     s.open == Some(Panel::Quick) && s.page == Page::Load
+}
+
+/// For the pictures of the project page.
+pub fn show(s: &mut Shell) {
+    s.show(None);
+    s.quick(Page::Load);
+    minute(s, 16, 1, 2, 6);
 }
 
 pub fn steps() -> Vec<Do> {

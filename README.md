@@ -86,11 +86,16 @@ glass, round or tight. Six looks are one click away, and you can save your own.
 | ![A day with three events and a month, with the song below](docs/images/month.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
 | **A calendar to work with.** Choose a day, type "dentist 15:00" and get reminded. Other calendars can be read along. | **To do, timer and stopwatch.** Type to add, tick it off. A running timer counts in the bar. |
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
-| **Quick settings.** Network, Bluetooth, dark mode, keep awake, brightness, wallpapers, and a volume of its own for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your choices for single apps still count. |
+| **Quick settings.** Network, Bluetooth, dark mode, keep awake, do not disturb, brightness, wallpapers, and a volume of its own for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your choices for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
 | **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake, knows initials, and takes `timer 10` or `todo buy milk`. | **Settings that show what they do.** Every change is seen at once, and one button brings back how it was made. |
 | ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![All desktops side by side](docs/images/desktops.webp) |
 | **A dock that does what a taskbar does.** Live windows, recent files, pins you pull into place, and files you drop on an app to open them. | **All desktops at once.** Go to one, pull a window to another, add or remove. The windows glide; the wallpaper and the bar stand still. |
+
+![Two pages of quick settings: what the processor, memory, graphics, drives and network are doing, and the battery with its power modes](docs/images/resources.webp)
+
+**What keeps the computer busy** is one click away: processor, memory, graphics, drives, network and the programs that take the most, each with
+its last minute. The battery has a page too, with watts, wear and the power modes of Windows. Both ask only while you look.
 
 **The windows of other programs can match**: three beads for the buttons that Windows paints, glass or coloured title bars, corners, and a thin
 line that is lit on the window in front. Off until you [turn it on](docs/settings.md#app-windows).
@@ -184,7 +189,7 @@ target\release\suave.exe
 
 ## What comes next
 
-A panel for the battery with details and the power modes, one for what the processor, memory, drives and network are doing, night light, more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
+A switch for the night light, more things for the bar, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
 If you like Suave, **a star helps others find it**.
 

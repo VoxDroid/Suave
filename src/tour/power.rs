@@ -23,6 +23,20 @@ fn night(s: &Shell) -> Option<bool> {
     s.current.night.map(|n| n.on)
 }
 
+/// For the pictures of the project page.
+pub fn show(s: &mut Shell) {
+    s.quick(Page::Power);
+    s.on_battery(battery(64, false, Some(11_520)));
+    s.message(power(vec![cell(33_200, -8400)], false));
+    s.net.gadgets = vec![Gadget { name: "Headphones".into(), connected: true, battery: Some(70) }];
+    s.settle();
+}
+pub fn show_over(s: &mut Shell) {
+    s.on_battery(None);
+    s.net.gadgets.clear();
+    s.show(None);
+}
+
 pub fn steps() -> Vec<Do> {
     vec![
         Round("power"),
