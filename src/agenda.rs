@@ -17,7 +17,7 @@ use crate::os::{self, clip};
 use crate::planner::MONTH;
 use crate::prefs::{Dated, FirstDay, MonthSize};
 use crate::shell::{Id, Page, Panel, Shell, HOME_H, HOME_W};
-use crate::sys::{self, Msg};
+use crate::sys::{self, Ask, Msg};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -220,6 +220,14 @@ pub enum Typing {
     Zone,
 }
 
+/// How everything stands, for the heads of other screens.
+#[derive(Clone)]
+pub struct Told {
+    book: String,
+    feeds: String,
+    copies: Vec<(Source, Option<Arc<Calendar>>, i64, Option<&'static str>)>,
+    until: i64,
+}
 pub struct Diary {
     /// Its files are read and written. Not on a tour, which brings its own.
     pub kept: bool,
@@ -227,6 +235,8 @@ pub struct Diary {
     /// How often in a row it could not be written.
     tries: u32,
     pub loaded: bool,
+    /// What the one that leads has said last, for another head: it is to that one what the file is to the other.
+    known: String,
     /// agenda.txt, or the list of calendars, could not be read just now: then it is not written over.
     pub unread: bool,
     list_unread: bool,
@@ -296,6 +306,7 @@ impl Diary {
     pub fn new(kept: bool) -> Diary {
         Diary {
             kept,
+            known: String::new(),
             book: Book::default(),
             tries: 0,
             loaded: false,
@@ -438,6 +449,13 @@ impl Shell {
 
     /// Read what is on the disk; `due`: so that a reminder can be said.
     pub fn diary_look(&mut self, due: bool) {
+        if !self.leads() {
+            // The files are read and written by one only.
+            if self.diary.kept {
+                self.sys.lead(Msg::Ask(Ask::Diary));
+            }
+            return;
+        }
         if !self.diary.kept {
             if due {
                 self.remind(false);
@@ -530,6 +548,7 @@ impl Shell {
             self.plan();
         }
         self.near_now(true);
+        self.diary_share();
         // Read for a reminder or the pill, with nobody looking: what was read goes again at once.
         if self.open.is_none() {
             self.diary_rest();
@@ -558,6 +577,11 @@ impl Shell {
         if self.diary.unread {
             return self.diary_look(false);
         }
+        if !self.leads() {
+            let text = self.diary.book.written();
+            let base = std::mem::replace(&mut self.diary.known, text.clone());
+            return self.sys.lead(Msg::Book(base, text));
+        }
         if self.diary.kept && self.diary.loaded {
             if sys::agenda_settled() {
                 self.diary.tries = 0;
@@ -578,6 +602,12 @@ impl Shell {
     }
     /// Before the end, at once, if something waits to be written.
     pub fn diary_close(&mut self) {
+        if !self.leads() {
+            if self.diary.loaded && self.diary.save_at.take().is_some() {
+                self.diary_write();
+            }
+            return;
+        }
         let d = &mut self.diary;
         if d.kept && d.loaded && !d.unread && (d.save_at.is_some() || !sys::agenda_settled()) {
             // What somebody else has put into it meanwhile is not lost for that.
@@ -596,12 +626,15 @@ impl Shell {
     fn write_feeds(&mut self) {
         if self.diary.kept && self.diary.list_loaded && !self.diary.list_unread {
             let text = written_feeds(&self.diary.feeds, &self.diary.others_listed);
+            if !self.leads() {
+                return self.sys.lead(Msg::Feeds(text));
+            }
             self.sys.write_calendars(text);
         }
     }
     /// How far reminders have been seen to is written down, so that after a sleep or a restart only the missed ones are said.
     fn keep_told(&mut self) {
-        if self.diary.kept {
+        if self.diary.kept && self.leads() {
             let told = self.diary.told;
             os::spawn("reminded", move || {
                 let _ = std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(marker_file(), told.to_string()));
@@ -617,14 +650,98 @@ impl Shell {
         self.diary_save_soon();
         self.plan();
         self.near_now(true);
+        self.diary_share();
         self.touch();
+    }
+
+    // ---------------------------------------------------------------- the heads of other screens
+
+    /// Tell the others how everything stands now.
+    fn diary_share(&self) {
+        let d = &self.diary;
+        if self.leads() && d.kept && d.loaded && self.sys.heads().many() {
+            let copies = d.feeds.iter().map(|f| (f.source.clone(), f.cal.clone(), f.fetched, f.failed)).collect();
+            let told = Told { book: d.book.written(), feeds: written_feeds(&d.feeds, &d.others_listed), copies, until: d.told };
+            self.sys.tell_others(Msg::Agenda(Box::new(told)));
+        }
+    }
+    /// Another head wants to know.
+    pub fn diary_asked(&mut self) {
+        if self.diary.asking || self.diary.save_at.is_some() {
+            // What there is, and the calendars of others with the next look, which is soon.
+            self.diary_share();
+            self.diary.next_due = Some(self.now + 1);
+        } else {
+            self.diary_look(false);
+        }
+    }
+    /// The one that leads says how everything stands. What is new here, and has not been heard there yet, stays and is said again.
+    pub fn diary_told(&mut self, t: Told) {
+        let d = &mut self.diary;
+        (d.unread, d.list_unread, d.list_loaded) = (false, false, true);
+        if !std::mem::replace(&mut d.loaded, true) || t.book != d.known {
+            let more = d.book.take_over(&d.known, &t.book);
+            d.known = t.book;
+            // The keys are other ones now.
+            (d.grab, d.editing, d.asked, d.undo) = (None, None, None, None);
+            if more {
+                d.save_at = Some(Instant::now() + WRITE_AFTER);
+            }
+        }
+        let (mut feeds, others) = read_feeds(&t.feeds);
+        d.others_listed = others;
+        for f in &mut feeds {
+            let old = d.feeds.iter().find(|o| o.source == f.source);
+            if let Some((_, cal, when, wrong)) = t.copies.iter().find(|c| c.0 == f.source) {
+                (f.cal, f.fetched, f.failed) = (cal.clone().or_else(|| old.and_then(|o| o.cal.clone())), *when, *wrong);
+            }
+        }
+        d.feeds = feeds;
+        d.told = d.told.max(t.until);
+        d.stale();
+        self.gather_coming();
+        self.near_now(true);
+        if self.open.is_none() {
+            self.diary_rest();
+        }
+        self.settle();
+        self.touch();
+    }
+    /// Another head has changed one's own events, starting from `base`.
+    pub fn diary_given(&mut self, base: &str, text: &str) {
+        self.diary.book.take_over(base, text);
+        self.diary_changed();
+    }
+    /// Another head has changed the list of calendars.
+    pub fn feeds_given(&mut self, text: &str) {
+        let (mut feeds, others) = read_feeds(text);
+        let d = &mut self.diary;
+        let mut file = false;
+        for f in &mut feeds {
+            match d.feeds.iter().find(|o| o.source == f.source) {
+                Some(old) => (f.fetching, f.tried, f.failed, f.cal, f.fetched) = (old.fetching, old.tried, old.failed, old.cal.clone(), old.fetched),
+                None => file |= matches!(f.source, Source::File(_)),
+            }
+        }
+        if feeds.len() > d.feeds.len() {
+            // What it held before it was added is not told as missed.
+            d.told = d.told.max(self.now);
+            self.keep_told();
+        }
+        (self.diary.feeds, self.diary.others_listed) = (feeds, others);
+        self.feeds_changed();
+        if file {
+            // Once the list is on the disk.
+            self.diary.next_due = Some(self.now + 1);
+        }
+        self.diary_fetch();
     }
 
     // ---------------------------------------------------------------- calendars of others
 
     /// Ask the addresses whose copies are old. Only while the computer is awake and somebody is there.
     pub(crate) fn diary_fetch(&mut self) {
-        if self.discreet || self.unseen() {
+        if self.discreet || self.unseen() || !self.leads() {
             return;
         }
         let now = epoch();
@@ -666,6 +783,7 @@ impl Shell {
         self.gather_coming();
         self.plan();
         self.near_now(true);
+        self.diary_share();
         if self.open.is_none() {
             self.diary_rest();
         }
@@ -702,6 +820,7 @@ impl Shell {
         self.diary.told = self.diary.told.max(self.now);
         self.keep_told();
         self.write_feeds();
+        self.diary_share();
         self.diary.stale();
         if file {
             // Once the list is on the disk.
@@ -726,6 +845,7 @@ impl Shell {
     }
     fn feeds_changed(&mut self) {
         self.write_feeds();
+        self.diary_share();
         self.diary.stale();
         // The numbers of those behind it have moved.
         self.diary.coming.clear();
@@ -740,6 +860,11 @@ impl Shell {
 
     /// When to be woken for this next.
     pub fn plan(&mut self) {
+        if !self.leads() {
+            // One reminds, and that is enough.
+            self.diary.next_due = None;
+            return;
+        }
         let (today, usual) = (self.today(), self.prefs.reminders.minutes());
         let d = &mut self.diary;
         if d.book.len() == 0 && d.feeds.is_empty() && d.later.is_empty() {
@@ -772,6 +897,9 @@ impl Shell {
     }
     /// Say what has become due since the last time.
     fn remind(&mut self, quiet: bool) {
+        if !self.leads() {
+            return;
+        }
         let (today, usual, now) = (self.today(), self.prefs.reminders.minutes(), self.now);
         if self.unseen() {
             // Said when somebody is there again.
@@ -862,6 +990,7 @@ impl Shell {
         self.diary.unheard.truncate(12);
         self.whole.news.insert(0, t);
         self.whole.unseen += 1;
+        self.share_news();
         self.settle();
         self.touch();
     }

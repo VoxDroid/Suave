@@ -12,7 +12,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::*;
@@ -89,6 +89,8 @@ const FULL: GUID = GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1);
 /// The class of everything that can be seen, and of the one window that only listens.
 const FACE: PCWSTR = w!("Suave.Face");
 const EARS: PCWSTR = w!("Suave.Ears");
+/// The same for the head of another screen. Another copy looks for the one above, and must find the one that leads.
+const MORE: PCWSTR = w!("Suave.Ears.Beside");
 
 #[derive(Default)]
 struct Desk {
@@ -103,6 +105,8 @@ struct Desk {
     /// What the installer sends to have us go.
     leave: u32,
     hand_over: u32,
+    /// Is this the thread that gives the taskbar back?
+    leads: bool,
 }
 thread_local!(static DESK: RefCell<Desk> = RefCell::default());
 
@@ -220,7 +224,7 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return LRESULT(0);
         }
         // Windows may end us as soon as we have answered this, so what would outlive us is given back here.
-        WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.ears) == me => {
+        WM_ENDSESSION if w.0 != 0 && DESK.with_borrow(|d| d.leads && d.ears == me) => {
             // Also with the taskbar in its place: being quiet puts the banners away as well.
             toast::banners(true);
             crate::os::snap::away(false);
@@ -260,18 +264,36 @@ pub fn begin() -> Result<isize> {
     let _ = unsafe { OleInitialize(None) };
     let arrow = unsafe { LoadCursorW(None, IDC_ARROW)? };
     let icon = unsafe { LoadIconW(Some(module()?), PCWSTR(1 as _)) }.unwrap_or_default();
-    for name in [FACE, EARS] {
+    for name in [FACE, EARS, MORE] {
         let class = WNDCLASSW { lpfnWndProc: Some(told), hInstance: module()?, hCursor: arrow, hIcon: icon, lpszClassName: name, ..Default::default() };
         if unsafe { RegisterClassW(&class) } == 0 {
             return Err(Error::from_thread());
         }
     }
-    let ears = id(window(EARS, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Suave"), (0, 0, 0, 0))?);
+    listen(true)
+}
+/// On the thread of another head, once: its own line, and its own window that listens.
+pub fn begin_beside() -> Result<isize> {
+    let _ = unsafe { OleInitialize(None) };
+    listen(false)
+}
+/// At the end of such a thread, when all its windows are gone.
+pub fn end() {
+    unsafe {
+        OleUninitialize();
+        windows::Win32::System::WinRT::RoUninitialize();
+    }
+}
+fn listen(leads: bool) -> Result<isize> {
+    let ears = id(window(if leads { EARS } else { MORE }, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Suave"), (0, 0, 0, 0))?);
     DESK.with_borrow_mut(|d| {
-        d.ears = ears;
+        (d.ears, d.leads) = (ears, leads);
         d.reborn = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-        d.leave = unsafe { RegisterWindowMessageW(LEAVE) };
-        d.hand_over = unsafe { RegisterWindowMessageW(crate::relay::HAND_OVER) };
+        if leads {
+            // Only this one is asked to go or to make room; the others hear it from it.
+            d.leave = unsafe { RegisterWindowMessageW(LEAVE) };
+            d.hand_over = unsafe { RegisterWindowMessageW(crate::relay::HAND_OVER) };
+        }
     });
     // Not essential: without them we draw for nobody at times.
     unsafe {
@@ -364,6 +386,12 @@ pub fn held(k: VIRTUAL_KEY) -> bool {
 /// Is this key down this very moment? `held` goes by the messages that have been read, and a click on us brings none about keys.
 pub fn down_now(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(i32::from(k.0)) }.is_negative()
+}
+/// Where the pointer is, on all screens.
+pub fn pointer() -> (i32, i32) {
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    (p.x, p.y)
 }
 /// Take the keyboard.
 pub fn focus(h: isize) {

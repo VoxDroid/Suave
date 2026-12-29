@@ -291,6 +291,7 @@ enum Ask {
 
 /// The desktops of Windows. All questions go to a thread of their own, so a desktop process that hangs or starts
 /// again never stops the caller.
+#[derive(Clone)]
 pub struct Desks {
     ask: Sender<Ask>,
 }

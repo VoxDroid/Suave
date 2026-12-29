@@ -5,7 +5,7 @@ use crate::base::colour::Colour;
 use crate::base::damage::{differ, Area};
 use crate::base::rect::Rect;
 use crate::liquid::{figures, Bend};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use windows::core::*;
 use windows::Foundation::{IPropertyValue, PropertyValue, TimeSpan};
@@ -134,13 +134,25 @@ pub fn plain() -> Option<Plain> {
 
 thread_local! {
     /// The compositor needs one on its thread, and a thread can only have one.
-    static QUEUE: OnceCell<DispatcherQueueController> = const { OnceCell::new() };
+    static QUEUE: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
+}
+/// Before a thread ends that has drawn: its queue is closed while there is still somebody to do so.
+pub fn end() {
+    let Some(q) = QUEUE.take() else { return };
+    let begun = std::time::Instant::now();
+    if let Ok(done) = q.ShutdownQueueAsync() {
+        while done.Status().is_ok_and(|s| s.0 == 0) && begun.elapsed() < std::time::Duration::from_millis(300) {
+            crate::win::pump();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
 }
 fn queue() -> Result<()> {
     QUEUE.with(|q| {
-        if q.get().is_none() {
+        let mut q = q.borrow_mut();
+        if q.is_none() {
             let how = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
-            let _ = q.set(unsafe { CreateDispatcherQueueController(how)? });
+            *q = Some(unsafe { CreateDispatcherQueueController(how)? });
         }
         Ok(())
     })

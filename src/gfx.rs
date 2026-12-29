@@ -757,7 +757,8 @@ impl Gfx {
     }
     /// Nothing will move for a while: give back what is only kept to be quick again. It is some megabytes, and the first picture
     /// afterwards takes a millisecond or two longer at most.
-    pub fn rest(&mut self) {
+    /// `all`: also what the program as a whole has in memory.
+    pub fn rest(&mut self, all: bool) {
         // Every line of text that was ever shown is kept laid out, and each takes some kilobytes. Laying out the few of a picture
         // again is quickly done.
         self.texts.clear();
@@ -772,7 +773,9 @@ impl Gfx {
             }
             // Most of what is in memory was only needed to start, or by a panel. Others can have the room; what is needed again comes
             // back by itself, and quickly.
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            if all {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
         }
     }
     /// What was drawn last, for looking at it.

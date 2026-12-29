@@ -1,0 +1,136 @@
+//! Two screens, each with a head: whether the second one knows everything, whether what is done there arrives here and the other way round,
+//! and whether it goes and comes back. With SUAVE_HEADS, and SUAVE_HOME in an empty folder.
+use super::*;
+use crate::base::date::Date;
+
+/// Ask another head something, and wait for the answer. None: there is none, or it does not answer.
+fn beside<T: Send + 'static>(s: &Shell, f: impl FnOnce(&mut Shell) -> T + Send + 'static) -> Option<T> {
+    let n = s.sys.heads().there().into_iter().find(|n| *n != 0)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.sys.heads().one(n, Msg::Do(Box::new(move |s| _ = tx.send(f(s)))));
+    rx.recv_timeout(Duration::from_secs(3)).ok()
+}
+fn there(f: fn(&mut Shell)) -> impl Fn(&mut Shell) {
+    move |s| _ = beside(s, f)
+}
+fn two(s: &Shell) -> bool {
+    s.sys.heads().there().len() == 2
+}
+fn tasks(s: &mut Shell) -> Vec<String> {
+    let mut all: Vec<String> = s.planner.list.tasks.iter().map(|t| t.text.clone()).collect();
+    all.sort();
+    all
+}
+fn events(s: &mut Shell) -> Vec<String> {
+    let mut all: Vec<String> = s.diary.book.entries().map(|e| e.title.clone()).collect();
+    all.sort();
+    all
+}
+fn event(s: &mut Shell, title: &str) {
+    s.choose_day(Date::of(s.now).plus(3));
+    s.add_event(title);
+}
+fn file(name: &str, all: &[String]) -> bool {
+    std::fs::read_to_string(crate::os::home().join(name)).is_ok_and(|t| all.iter().all(|k| t.contains(k.as_str())))
+}
+/// Is this the same on both?
+macro_rules! alike {
+    ($s:ident, |$b:ident| $what:expr) => {{
+        let here = {
+            let $b: &mut Shell = $s;
+            $what
+        };
+        beside($s, |$b: &mut Shell| $what) == Some(here)
+    }};
+}
+pub(super) fn heads() -> Vec<Do> {
+    vec![
+        Round("heads"),
+        Until(|s| !s.apps.apps.is_empty() && two(s)),
+        Now(|s| {
+            as_made(s);
+            lined_up(s);
+        }),
+        Wait(1500),
+        Check("the other screen has a head", |s| two(s)),
+        Check("it is as large as its screen, and stands on it", |s| {
+            let other = crate::os::screens().into_iter().nth(1);
+            other.is_some_and(|o| beside(s, |b| (b.g.w, b.g.h, b.monitor.id)).is_some_and(|b| b == (o.w as f32 / o.scale, o.h as f32 / o.scale, o.id)))
+        }),
+        Check("only one of us leads", |s| s.leads() && beside(s, |b| b.leads()) == Some(false)),
+        Check("it knows the apps and the pins", |s| alike!(s, |b| (b.apps.apps.len(), b.own_pins()))),
+        Check("and the colour of the wallpaper", |s| alike!(s, |b| (b.hue, b.dark))),
+        Now(|s| there(|b| b.set(Opt::Seconds, 0))(s)),
+        Wait(400),
+        Check("a setting changed there counts here", |s| s.prefs.seconds && alike!(s, |b| b.prefs.clone())),
+        Now(|s| s.set(Opt::Shape, 3)),
+        Wait(900),
+        Check("and the other way round", |s| alike!(s, |b| b.prefs.clone())),
+        Now(|s| there(|b| b.slide_to(Opt::Vivid, 0.8))(s)),
+        Now(|s| s.slide_to(Opt::Clear, 0.3)),
+        Wait(1200),
+        Check("two changed at the same moment end up alike", |s| alike!(s, |b| b.prefs.clone())),
+        Now(|s| {
+            there(|b| {
+                let last = b.apps.apps.last().map(|a| a.id.clone()).unwrap_or_default();
+                b.pin(&last, true);
+            })(s)
+        }),
+        Wait(400),
+        Check("a pin made there is here as well", |s| s.apps.apps.last().is_some_and(|a| s.pinned(&a.id)) && alike!(s, |b| b.own_pins())),
+        // Nothing of the lists may be lost.
+        Now(|s| _ = s.add_task("one, here")),
+        Wait(900),
+        Now(|s| there(|b| b.show(Some(Panel::Home)))(s)),
+        Wait(900),
+        Check("what is to be done is known there", |s| beside(s, tasks) == Some(vec!["one, here".into()])),
+        Now(|s| {
+            s.sys.heads().one(s.sys.heads().there()[1], Msg::Do(Box::new(|b| _ = b.add_task("two, there"))));
+            s.add_task("three, here at the same moment");
+        }),
+        Wait(2000),
+        Check("what was added on both at once is on both", |s| tasks(s).len() == 3 && alike!(s, |b| tasks(b))),
+        Check("and in the file", |s| file("todo.txt", &tasks(s))),
+        Now(|s| {
+            s.sys.heads().one(s.sys.heads().there()[1], Msg::Do(Box::new(|b| event(b, "tea there"))));
+            event(s, "lunch here");
+        }),
+        Wait(2600),
+        Check("so are one's own events", |s| events(s) == ["lunch here", "tea there"] && alike!(s, |b| events(b))),
+        Check("and they are in their file", |s| file("agenda.txt", &events(s))),
+        Now(|s| there(|b| b.start_timer(90))(s)),
+        Wait(500),
+        Check("a timer started there runs here", |s| s.planner.timer.is_some_and(|t| t.running()) && alike!(s, |b| b.planner.timer)),
+        Now(|s| {
+            s.planner.timer = None;
+            s.touch();
+        }),
+        Wait(500),
+        Check("and taken away here it is gone there", |s| beside(s, |b| b.planner.timer.is_none()) == Some(true)),
+        Now(|s| there(|b| b.show(None))(s)),
+        Wait(500),
+        Now(|s| _ = s.sys.heads().one(s.sys.heads().there()[1], Msg::Key(crate::os::keys::Key::Quick))),
+        Wait(900),
+        Check("a key for that screen opens it there, and not here", |s| s.open.is_none() && beside(s, |b| b.open) == Some(Some(Panel::Quick))),
+        Now(|s| there(|b| b.show(None))(s)),
+        Now(|s| {
+            there(|b| _ = b.add_task("four, on the way out"))(s);
+            s.set(Opt::Screens, 1);
+        }),
+        Wait(1800),
+        Check("told so, it goes", |s| s.sys.heads().there() == [0]),
+        Check("and what was said there last is not lost", |s| tasks(s).iter().any(|t| t == "four, on the way out")),
+        Now(|s| s.set(Opt::Screens, 0)),
+        Until(two),
+        Wait(2000),
+        Check("and it comes back as if it had never been away", |s| alike!(s, |b| (b.apps.apps.len(), b.own_pins(), b.prefs.clone(), b.bar_in.x > 0.9))),
+        Shot("heads-main"),
+        Now(|s| there(|b| b.show(Some(Panel::Home)))(s)),
+        Wait(1200),
+        Now(|s| {
+            let dir = std::env::args().skip_while(|a| a != "--tour").nth(1).unwrap_or_default();
+            beside(s, move |b| b.copy().is_ok_and(|p| crate::os::picture::save(&std::path::Path::new(&dir).join("heads-second.png"), &p).is_ok()));
+        }),
+        Check("both are still there", |s| two(s)),
+    ]
+}

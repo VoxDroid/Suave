@@ -540,6 +540,13 @@ pub fn front() -> isize {
     let h = unsafe { GetForegroundWindow() };
     id(if class_is_ghost(h) { twin(h, false) } else { h })
 }
+/// Is it a window of a program with a frame, or one that fills a screen: something somebody works in, and not the desktop?
+pub fn worked_in(id: isize) -> bool {
+    crate::os::dress::framed(hwnd(id)) || fullscreen(id).is_some()
+}
+pub fn own(id: isize) -> bool {
+    id != 0 && whose(hwnd(id)).1 == std::process::id()
+}
 /// The window a dialog belongs to, in the way the list knows it: the nearest one above it that has a place there, or itself.
 pub fn lead(one: isize) -> isize {
     let mut h = hwnd(one);

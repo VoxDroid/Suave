@@ -121,7 +121,7 @@ impl Shell {
     }
     /// The look of the day, if it was chosen. The shell wakes every minute for its clock, which is often enough for this.
     pub fn newer_tick(&mut self, now: Instant) {
-        if !self.prefs.update_daily || now < self.newer.next || self.newer.step.busy() {
+        if !self.leads() || !self.prefs.update_daily || now < self.newer.next || self.newer.step.busy() {
             return;
         }
         self.newer.next = now + AGAIN;

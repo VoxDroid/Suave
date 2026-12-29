@@ -63,22 +63,162 @@ pub enum Msg {
     Openers(Vec<String>, Vec<String>),
     /// The keyboard layouts, with their names.
     Tongues(Vec<tongue::Tongue>),
+    /// Another head has changed settings: from these to those.
+    Prefs(Box<(crate::prefs::Prefs, crate::prefs::Prefs)>),
+    /// Another head has pinned something, or put the pins in another order.
+    Pins(Vec<String>),
+    /// This screen is gone, or everybody goes.
+    Leave,
+    /// The head of this screen is there, and knows nothing yet.
+    Joined(u32),
+    /// The colour of the wallpaper, and how much of one it is.
+    Tone(f32, f32),
+    /// Go to this desktop. Only the one that leads can do it nicely.
+    Go(usize),
+    /// To the one that leads, from this head: how does it stand?
+    Ask(Ask),
+    /// The same, and it has changed something, which began from the first text and is the second now: the to-do list, one's own events.
+    List(String, String),
+    Book(String, String),
+    /// The list of calendars, changed.
+    Feeds(String),
+    /// From the one that leads: the calendar as it stands.
+    Agenda(Box<crate::agenda::Told>),
+    /// The timer and the stopwatch, changed; and the timer has been heard.
+    Clocks(Option<crate::base::clockwork::Timer>, crate::base::clockwork::Stopwatch),
+    Hush,
+    /// A notification is put away, or all of them; and those there are have been seen.
+    Away(Option<Box<toast::Toast>>),
+    Seen,
+    /// The computer is to stay awake, or no longer.
+    Awake(bool),
+    /// For the tour: look at another head, or have it do something.
+    #[cfg(feature = "tour")]
+    Do(Box<dyn FnOnce(&mut crate::shell::Shell) + Send>),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    List,
+    Diary,
+}
+impl Msg {
+    /// The same for another head. None for what is only for the one that asked, or that leads.
+    fn twin(&self) -> Option<Msg> {
+        Some(match self {
+            Msg::Windows(c) => Msg::Windows(*c),
+            Msg::Apps(c) => Msg::Apps(c.clone()),
+            Msg::Sound(s) => Msg::Sound(s.clone()),
+            Msg::Track(t) => Msg::Track(t.clone()),
+            Msg::Net(n) => Msg::Net(n.clone()),
+            Msg::Light(l) => Msg::Light(*l),
+            Msg::Paper(f, c) => Msg::Paper(f.clone(), *c),
+            Msg::Bands(b) => Msg::Bands(*b),
+            Msg::Desks(d) => Msg::Desks(d.clone()),
+            Msg::Tray(v) => Msg::Tray(v.clone()),
+            Msg::Toast(e) => Msg::Toast(e.clone()),
+            Msg::Prefs(p) => Msg::Prefs(p.clone()),
+            Msg::Pins(p) => Msg::Pins(p.clone()),
+            Msg::Leave => Msg::Leave,
+            Msg::Notes(t) => Msg::Notes(t.clone()),
+            Msg::Agenda(t) => Msg::Agenda(t.clone()),
+            Msg::Clocks(t, w) => Msg::Clocks(*t, w.clone()),
+            Msg::Hush => Msg::Hush,
+            Msg::Seen => Msg::Seen,
+            Msg::Awake(on) => Msg::Awake(*on),
+            _ => return None,
+        })
+    }
 }
 
-/// The way back to the thread that draws.
+/// One who draws, on a thread of its own: its screen, by the number Windows has for it, and the way to it. The first is the one of the main
+/// screen. It leads: whatever there may be only one of is done by it.
 #[derive(Clone)]
-pub struct Link {
+struct Head {
+    screen: u32,
     to: Sender<Msg>,
     ears: isize,
 }
-impl Link {
-    pub fn new(ears: isize) -> (Link, Receiver<Msg>) {
-        let (to, from) = channel();
-        (Link { to, ears }, from)
+/// All of them.
+#[derive(Clone)]
+pub struct Heads(Arc<Mutex<Vec<Head>>>);
+impl Heads {
+    fn all(&self) -> std::sync::MutexGuard<'_, Vec<Head>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
-    pub fn tell(&self, m: Msg) {
+    /// One more. Its number is that of its screen; the one that leads has 0, for the main screen may become another one.
+    pub fn join(&self, screen: u32, ears: isize) -> (Link, Receiver<Msg>) {
+        let (to, from) = channel();
+        let mut all = self.all();
+        all.retain(|h| h.screen != screen);
+        all.push(Head { screen, to, ears });
+        (Link { heads: self.clone(), to: Some(screen) }, from)
+    }
+    pub fn leave(&self, screen: u32) {
+        self.all().retain(|h| h.screen != screen);
+    }
+    pub fn there(&self) -> Vec<u32> {
+        self.all().iter().map(|h| h.screen).collect()
+    }
+    /// Those there are now. Whoever listens to the keys comes by here too, and must never wait for somebody who copies pictures: so nothing is
+    /// said while the list is held.
+    fn now(&self) -> Vec<Head> {
+        self.all().clone()
+    }
+    /// To all but this one.
+    pub fn others(&self, but: u32, m: &Msg) {
+        for h in self.now().iter().filter(|h| h.screen != but) {
+            if let Some(m) = m.twin() {
+                h.hear(m);
+            }
+        }
+    }
+    pub fn many(&self) -> bool {
+        self.all().len() > 1
+    }
+    /// To this one. False if it is not there.
+    pub fn one(&self, screen: u32, m: Msg) -> bool {
+        let to = self.all().iter().find(|h| h.screen == screen).cloned();
+        to.map(|h| h.hear(m)).is_some()
+    }
+    /// To everybody, and the thing itself to the one that leads.
+    fn everybody(&self, m: Msg) {
+        let all = self.now();
+        for h in all.iter().skip(1) {
+            if let Some(m) = m.twin() {
+                h.hear(m);
+            }
+        }
+        if let Some(h) = all.first() {
+            h.hear(m);
+        }
+    }
+}
+impl Head {
+    fn hear(&self, m: Msg) {
         if self.to.send(m).is_ok() {
             win::wake(self.ears);
+        }
+    }
+}
+/// The way back to a thread that draws, or to all of them.
+#[derive(Clone)]
+pub struct Link {
+    heads: Heads,
+    to: Option<u32>,
+}
+impl Link {
+    /// To the one that leads, and who listens there.
+    pub fn new(ears: isize) -> (Link, Receiver<Msg>) {
+        Heads(Default::default()).join(LEADS, ears)
+    }
+    /// The same, but whoever hears of it, everybody does.
+    fn all(&self) -> Link {
+        Link { heads: self.heads.clone(), to: None }
+    }
+    pub fn tell(&self, m: Msg) {
+        match self.to {
+            Some(n) => _ = self.heads.one(n, m),
+            None => self.heads.everybody(m),
         }
     }
     /// For those who only know what they found, not what it is for.
@@ -235,14 +375,50 @@ const HANDS: usize = 3;
 /// Two letters typed faster than this are one question.
 const PAUSE: Duration = Duration::from_millis(60);
 
+/// The number of the head that leads.
+pub const LEADS: u32 = 0;
+
+/// Which heads want something that costs while it goes on, a bit each: the sound that is heard, how loud each program is, the networks.
+#[derive(Default)]
+struct Wanted([Mutex<u32>; 3]);
+const EAR: usize = 0;
+const VOICES: usize = 1;
+const NETS: usize = 2;
+impl Wanted {
+    /// This head wants it, or no longer. It goes on as long as one of them does, and `act` hears when that begins or ends. Nobody comes in
+    /// between, or the last word could be the wrong one.
+    fn say(&self, what: usize, head: u32, on: bool, act: impl FnOnce(bool)) {
+        let mut who = self.0[what].lock().unwrap_or_else(|e| e.into_inner());
+        let (was, bit) = (*who, 1 << (head & 31));
+        *who = if on { was | bit } else { was & !bit };
+        if (was == 0) != (*who == 0) {
+            act(*who != 0);
+        }
+    }
+}
+
+/// All that is needed to ask from another head as well.
+#[derive(Clone)]
+pub struct Shared {
+    pub heads: Heads,
+    sound: Sender<sound::Cmd>,
+    media: Sender<media::Cmd>,
+    net: Sender<net::Cmd>,
+    light: Sender<light::Cmd>,
+    toast: Sender<toast::Cmd>,
+    icons: Sender<(String, i32, Link)>,
+    questions: Sender<(u64, String, Link)>,
+    wanted: Arc<Wanted>,
+}
 pub struct Services {
     pub sound: Sender<sound::Cmd>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     pub light: Sender<light::Cmd>,
     pub toast: Sender<toast::Cmd>,
-    icons: Sender<(String, i32)>,
-    questions: Sender<(u64, String)>,
+    icons: Sender<(String, i32, Link)>,
+    questions: Sender<(u64, String, Link)>,
+    wanted: Arc<Wanted>,
     /// Are the rings in the bar? Then the shell asks about the load itself, while they can be seen.
     pulse: Cell<bool>,
     link: Link,
@@ -253,13 +429,14 @@ const PATIENCE: [u64; 9] = [1, 2, 3, 5, 9, 15, 25, 30, 30];
 impl Services {
     /// `whole`: the notification area is ours as well.
     pub fn start(link: Link, whole: bool, discreet: bool) -> Services {
-        window::watch(link.post(Msg::Windows));
-        link.later("apps", |l| {
+        let all = link.all();
+        window::watch(all.post(Msg::Windows));
+        all.later("apps", |l| {
             l.tell(Msg::Apps(apps::load()));
             let me = l.clone();
             apps::watch(Arc::new(move |()| me.tell(Msg::Apps(apps::load()))));
         });
-        link.later("desks", |l| {
+        all.later("desks", |l| {
             // Right after a sign-in Explorer may not answer yet. Asked only once, Win+Tab would be that of Windows until the next start.
             for pause in PATIENCE {
                 if let Some(d) = Desks::connect() {
@@ -268,46 +445,92 @@ impl Services {
                 std::thread::sleep(Duration::from_secs(pause));
             }
         });
-        let (icons, wanted) = channel::<(String, i32)>();
+        let (icons, wanted) = channel::<(String, i32, Link)>();
         let wanted = Arc::new(Mutex::new(wanted));
         for _ in 0..HANDS {
             let wanted = wanted.clone();
-            link.later("icons", move |l| {
-                while let Some((id, px)) = wanted.lock().ok().and_then(|w| w.recv().ok()) {
+            spawn("icons", move || {
+                while let Some((id, px, l)) = wanted.lock().ok().and_then(|w| w.recv().ok()) {
                     let p = apps::icon(&id, px);
                     l.tell(Msg::Icon(id, p));
                 }
             });
         }
-        let (questions, asked) = channel::<(u64, String)>();
-        link.later("files", move |l| {
+        let (questions, asked) = channel::<(u64, String, Link)>();
+        spawn("files", move || {
             while let Ok(mut q) = asked.recv() {
                 while let Ok(newer) = asked.recv_timeout(PAUSE) {
                     q = newer;
                 }
-                l.tell(Msg::Files(q.0, files::search(&q.1, 4)));
+                q.2.tell(Msg::Files(q.0, files::search(&q.1, 4)));
             }
         });
         let me = Services {
-            sound: sound::start(link.post(Msg::Sound)),
+            sound: sound::start(all.post(Msg::Sound)),
             // A tour brings its own music, and nobody's notifications are shown on it.
-            media: if discreet { channel().0 } else { media::start(link.post(Msg::Track)) },
-            net: net::start(link.post(Msg::Net)),
-            light: light::start(link.post(Msg::Light)),
+            media: if discreet { channel().0 } else { media::start(all.post(Msg::Track)) },
+            net: net::start(all.post(Msg::Net)),
+            light: light::start(all.post(Msg::Light)),
             toast: if discreet { channel().0 } else { toast::start(link.post(Msg::Toast)) },
             icons,
             questions,
+            wanted: Default::default(),
             pulse: Cell::new(false),
             link,
             discreet,
         };
         if whole {
-            tray::start(me.link.post(Msg::Tray));
+            tray::start(all.post(Msg::Tray));
             toast::banners(false);
         }
         let _ = me.light.send(light::Cmd::Look);
         me.look_at_paper();
         me
+    }
+    /// For another head: the same threads, and answers that go to it.
+    pub fn beside(s: &Shared, link: Link, discreet: bool) -> Services {
+        let s = s.clone();
+        let (sound, media, net, light, toast) = (s.sound, s.media, s.net, s.light, s.toast);
+        Services { sound, media, net, light, toast, icons: s.icons, questions: s.questions, wanted: s.wanted, pulse: Cell::new(false), link, discreet }
+    }
+    pub fn shared(&self) -> Shared {
+        Shared {
+            heads: self.link.heads.clone(),
+            sound: self.sound.clone(),
+            media: self.media.clone(),
+            net: self.net.clone(),
+            light: self.light.clone(),
+            toast: self.toast.clone(),
+            icons: self.icons.clone(),
+            questions: self.questions.clone(),
+            wanted: self.wanted.clone(),
+        }
+    }
+    pub fn heads(&self) -> &Heads {
+        &self.link.heads
+    }
+    fn number(&self) -> u32 {
+        self.link.to.unwrap_or(LEADS)
+    }
+    pub fn lead(&self, m: Msg) {
+        self.link.heads.one(LEADS, m);
+    }
+    /// Something all the others are to know.
+    pub fn tell_others(&self, m: Msg) {
+        self.link.heads.others(self.number(), &m);
+    }
+    /// How loud each program is, and which networks there are, is only looked at while somebody sees it.
+    pub fn watch_sound(&self, on: bool) {
+        self.wanted.say(VOICES, self.number(), on, |on| _ = self.sound.send(sound::Cmd::Watch(on)));
+    }
+    pub fn watch_net(&self, on: bool) {
+        self.wanted.say(NETS, self.number(), on, |on| _ = self.net.send(net::Cmd::Watch(on)));
+    }
+    /// This head goes: nothing is wanted by it any more.
+    pub fn rest(&self) {
+        self.watch_sound(false);
+        self.watch_net(false);
+        self.listen(false);
     }
     pub fn read_list(&self) {
         // One that cannot be read is left alone: nothing is written over it until a read has worked.
@@ -381,10 +604,10 @@ impl Services {
         }
     }
     pub fn icon(&self, id: &str, px: i32) {
-        let _ = self.icons.send((id.to_owned(), px));
+        let _ = self.icons.send((id.to_owned(), px, self.link.clone()));
     }
     pub fn find(&self, n: u64, q: &str) {
-        let _ = self.questions.send((n, q.to_owned()));
+        let _ = self.questions.send((n, q.to_owned(), self.link.clone()));
     }
     /// How those who tile say that windows go somewhere, and hear that it can be seen.
     pub fn shift(&self) -> crate::os::Post<(isize, Vec<Move>, std::sync::mpsc::Sender<bool>)> {
@@ -403,14 +626,13 @@ impl Services {
         self.pulse.get()
     }
     pub fn listen(&self, on: bool) {
-        if on && !self.discreet {
-            ear::listen(self.link.post(Msg::Bands));
-        } else {
-            ear::stop();
-        }
+        self.wanted.say(EAR, self.number(), on && !self.discreet, |on| match on {
+            true => ear::listen(self.link.all().post(Msg::Bands)),
+            false => ear::stop(),
+        });
     }
     pub fn look_at_paper(&self) {
-        self.link.later("paper", |l| {
+        self.link.all().later("paper", |l| {
             // Small is enough for a colour.
             let p = paper::render(160, 90);
             l.tell(Msg::Paper(paper::file().unwrap_or_default(), dominant(&p.bgra)));
@@ -418,7 +640,7 @@ impl Services {
     }
     pub fn set_paper(&self, file: &str) {
         let file = file.to_owned();
-        self.link.later("paper", move |l| {
+        self.link.all().later("paper", move |l| {
             // Windows takes its time to fade from one to the other. The colours do not have to wait for it.
             let c = picture::load(&file, 160).and_then(|p| dominant(&p.bgra));
             l.tell(Msg::Paper(file.clone(), c));
@@ -440,6 +662,33 @@ impl Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn it_goes_on_while_one_head_wants_it() {
+        let (w, said) = (Wanted::default(), std::cell::RefCell::new(vec![]));
+        for (head, on) in [(0, true), (2, true), (2, true), (0, false), (0, false), (2, false), (2, false), (0, true)] {
+            w.say(EAR, head, on, |on| said.borrow_mut().push((head, on)));
+        }
+        assert_eq!(said.into_inner(), [(0, true), (2, false), (0, true)]);
+    }
+    #[test]
+    fn a_word_goes_to_whom_it_is_for() {
+        let heads = Heads(Default::default());
+        let ((lead, a), (two, b)) = (heads.join(LEADS, 0), heads.join(2, 0));
+        lead.all().tell(Msg::Light(Some(0.5)));
+        assert!(matches!((a.try_recv(), b.try_recv()), (Ok(Msg::Light(_)), Ok(Msg::Light(_)))));
+        // An answer is only for the one that has asked, and what cannot be told twice for the one that leads.
+        two.tell(Msg::Hibernate(true));
+        lead.all().tell(Msg::Small(7));
+        assert!(matches!((a.try_recv(), a.try_recv()), (Ok(Msg::Small(7)), Err(_))));
+        assert!(matches!((b.try_recv(), b.try_recv()), (Ok(Msg::Hibernate(true)), Err(_))));
+        heads.others(2, &Msg::Pins(vec![]));
+        assert!(matches!((a.try_recv(), b.try_recv()), (Ok(Msg::Pins(_)), Err(_))));
+        heads.leave(2);
+        assert!(!heads.one(2, Msg::Leave) && heads.there() == [LEADS]);
+        // Its line stays open for what is still on the way to it, and says nothing.
+        two.tell(Msg::Leave);
+        assert!(a.try_recv().is_err());
+    }
     #[test]
     fn a_file_somebody_else_has_changed_is_not_written_over() {
         let dir = std::env::temp_dir().join(format!("suave-test-over-{}", std::process::id()));

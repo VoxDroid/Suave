@@ -13,6 +13,7 @@ use crate::os::window::{self, Window};
 use crate::planner;
 use crate::shell::barmenu::{self, Kind};
 use crate::shell::{Id, Page, Panel, Shell};
+use crate::sys::Msg;
 use crate::win::Button;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -96,7 +97,7 @@ impl Whole {
 impl Shell {
     /// Take over the keys. Without the taskbar gone they stay with Windows.
     pub fn begin_whole(&mut self) {
-        if self.whole.on {
+        if self.whole.on && self.leads() {
             self.sys.take_keys(Take {
                 win: true,
                 desks: self.prefs.glide,
@@ -121,7 +122,7 @@ impl Shell {
         }
     }
     pub fn end_whole(&mut self) {
-        if self.whole.on {
+        if self.whole.on && self.leads() {
             keys::take(Take::default(), std::sync::Arc::new(|_| {}));
             tray::stop();
             toast::banners(true);
@@ -133,14 +134,14 @@ impl Shell {
     }
     /// Windows tile, or stand as they like.
     pub fn tiles_now(&self) {
-        if self.whole.on && !self.discreet {
+        if self.whole.on && !self.discreet && self.leads() {
             let post = self.sys.shift();
             crate::tiles::wear(self.prefs.tile.then_some(crate::tiles::Wish { gap: self.prefs.tile_gap }), move |on, moves, up| post((on, moves, up)));
         }
     }
     /// The windows of other programs, as they were chosen, in the colours there are now.
     pub fn windows_now(&self) {
-        if self.whole.on && !self.discreet {
+        if self.whole.on && !self.discreet && self.leads() {
             use crate::prefs::{Buttons, Corners};
             let p = &self.prefs;
             let (h, s) = self.colouring();
@@ -172,7 +173,7 @@ impl Shell {
     }
     /// The bar of snap layouts Windows lets down from the upper edge would come out from under ours.
     pub fn snap_now(&self) {
-        if self.whole.on && !self.discreet {
+        if self.whole.on && !self.discreet && self.leads() {
             crate::os::snap::away(self.prefs.bar_side == crate::prefs::Place::Top && !self.prefs.snap_bar);
         }
     }
@@ -223,10 +224,22 @@ impl Shell {
                 // Those of our own that wait stay at the top.
                 self.whole.news = self.diary.unheard.iter().cloned().chain(v).collect();
                 self.whole.unseen = self.whole.unseen.min(self.whole.news.len());
+                self.share_news();
                 self.settle();
             }
-            toast::Event::New(t) => self.arrived(t),
+            toast::Event::New(t) => {
+                if self.leads() {
+                    self.sys.tell_others(Msg::Toast(toast::Event::New(t.clone())));
+                }
+                self.arrived(t)
+            }
             toast::Event::Refused => self.whole.refused = true,
+        }
+    }
+    /// The others show the same list. It is put together by the one that leads, which has notifications of our own to add.
+    pub fn share_news(&self) {
+        if self.leads() && self.sys.heads().many() {
+            self.sys.tell_others(Msg::Toast(toast::Event::All(self.whole.news.clone())));
         }
     }
     fn sender(&mut self, t: &Toast) {
@@ -242,7 +255,8 @@ impl Shell {
             return;
         }
         self.whole.unseen += 1;
-        if self.prefs.banners && !self.prefs.quiet {
+        // Once is enough, and that is on the main screen.
+        if self.prefs.banners && !self.prefs.quiet && self.leads() {
             self.whole.now = Some((t, Instant::now() + Duration::from_secs_f32(self.prefs.stays)));
         }
         self.settle();
@@ -271,21 +285,29 @@ impl Shell {
         }
     }
     pub fn put_away(&mut self, t: &Toast) {
-        if t.source.starts_with(agenda::REMIND) {
+        if !self.leads() {
+            self.sys.lead(Msg::Away(Some(Box::new(t.clone()))));
+        } else if t.source.starts_with(agenda::REMIND) {
             // Our own: Windows has never heard of it.
             self.diary.unheard.retain(|n| n.id != t.id);
         } else if t.id != 0 {
             let _ = self.sys.toast.send(toast::Cmd::Dismiss(t.id));
         }
         self.whole.news.retain(|n| n.id != t.id);
+        self.share_news();
         if self.whole.now.as_ref().is_some_and(|n| n.0 == *t) {
             self.whole.now = None;
         }
         self.settle();
     }
     pub fn clear_news(&mut self) {
-        let _ = self.sys.toast.send(toast::Cmd::Clear);
+        if self.leads() {
+            let _ = self.sys.toast.send(toast::Cmd::Clear);
+        } else {
+            self.sys.lead(Msg::Away(None));
+        }
         self.whole.news.clear();
+        self.share_news();
         self.diary.unheard.clear();
         self.whole.now = None;
         self.settle();
@@ -312,6 +334,8 @@ impl Shell {
         let face = (out + bar.turn(r.w, r.h).1 / 2.0).max(self.bar());
         let (x, y) = bar.point(screen, along, face);
         let at = (self.stage.0 + (x * k) as i32, self.stage.1 + (y * k) as i32);
+        let px = |v: f32, o: i32| o + (v * k) as i32;
+        tray::placed(&icon.which, (px(r.x, self.stage.0), px(r.y, self.stage.1), px(r.right(), self.stage.0), px(r.bottom(), self.stage.1)));
         if !tray::click(&icon.which, c, at.0, at.1) {
             let name = if icon.exe.is_empty() { "the program".into() } else { window::describe(&icon.exe) };
             self.whole.deaf = Some((name, Instant::now() + READ));
@@ -324,6 +348,10 @@ impl Shell {
     }
     /// Some programs ask where their icon is, to open their window beside it.
     pub fn say_places(&mut self) {
+        if !self.leads() {
+            // There is one place for each. That of the one that was clicked is said with the click.
+            return;
+        }
         let k = self.monitor.scale;
         let px = |v: f32, o: i32| o + (v * k) as i32;
         let (x, y) = (self.stage.0, self.stage.1);
@@ -342,6 +370,10 @@ impl Shell {
     }
 
     pub fn on_key(&mut self, k: Key) {
+        if let Some(n) = self.routed(&k) {
+            self.sys.heads().one(n, Msg::Key(k));
+            return;
+        }
         match k {
             // What the keys did has not happened yet: a look in a moment, and another for a slow one.
             Key::Tongue => {

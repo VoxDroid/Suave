@@ -638,6 +638,7 @@ impl Shell {
         pins::has(&self.apps.pins, app)
     }
     pub(super) fn keep_pins(&self) {
+        self.sys.tell_others(crate::sys::Msg::Pins(self.own_pins()));
         // A tour writes nothing down about what is made up.
         // Nor is a list written over that is there and could not be read.
         if let (false, Some(own)) = (self.discreet || self.apps.unread, &self.dock.pins) {

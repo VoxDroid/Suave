@@ -34,6 +34,7 @@ use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod heads;
 mod shapes;
 
 enum Do {
@@ -5001,6 +5002,7 @@ impl Tour {
                 .into_iter()
                 .chain(shapes::shapes())
                 .chain(looks())
+                .chain(heads::heads())
                 .chain(tight())
                 .chain(mix("mix-top", |s| s.set(Opt::Side, 0)))
                 .chain(mix("mix-bottom", |s| s.set(Opt::Side, 1)))
@@ -5016,7 +5018,7 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!(["show", "hum", "idle", "tight"].contains(&round) || round.starts_with("mix-")), |o| o == round)
+                only.map_or(!(["show", "hum", "idle", "tight", "heads"].contains(&round) || round.starts_with("mix-")), |o| o == round)
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));

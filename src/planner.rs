@@ -9,6 +9,7 @@ use crate::motion::Spring;
 use crate::os::clip;
 use crate::os::toast::Toast;
 use crate::shell::{Id, Panel, Shell};
+use crate::sys::{Ask, Msg};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -101,6 +102,8 @@ pub struct Planner {
     pub unread: bool,
     /// What the file said when it was read or written last. If it says something else, somebody has edited it.
     known: String,
+    /// What the other heads have been told of the timer and the stopwatch.
+    shared: (Option<Timer>, Stopwatch),
 }
 impl Default for Planner {
     fn default() -> Self {
@@ -133,6 +136,7 @@ impl Default for Planner {
             loaded: false,
             unread: false,
             known: String::new(),
+            shared: (None, Stopwatch::default()),
         }
     }
 }
@@ -326,6 +330,11 @@ impl Shell {
         self.planner.rung += 1;
         let more = self.planner.rung < RINGS;
         self.planner.ring_at = more.then(|| now + AGAIN);
+        if !self.leads() {
+            // It is heard and said once.
+            self.settle();
+            return self.touch();
+        }
         if !self.discreet {
             crate::os::sound::ding();
         }
@@ -340,6 +349,31 @@ impl Shell {
     }
     /// The end of the timer has been heard: no more ringing.
     pub fn hush_timer(&mut self) {
+        if self.planner.ring_at.is_some() {
+            self.sys.tell_others(Msg::Hush);
+        }
+        self.hushed();
+    }
+    /// The timer and the stopwatch are the same on every screen.
+    pub fn share_clocks(&mut self) {
+        let p = &mut self.planner;
+        if (&p.timer, &p.watch) != (&p.shared.0, &p.shared.1) {
+            p.shared = (p.timer, p.watch.clone());
+            self.sys.tell_others(Msg::Clocks(p.timer, p.watch.clone()));
+        }
+    }
+    pub fn clocks_told(&mut self, timer: Option<Timer>, watch: Stopwatch) {
+        let p = &mut self.planner;
+        p.shared = (timer, watch.clone());
+        let new = timer.is_some_and(|t| t.running());
+        (p.timer, p.watch) = (timer, watch);
+        if timer.is_none() || new {
+            self.hushed();
+        }
+        self.settle();
+        self.touch();
+    }
+    pub fn hushed(&mut self) {
         self.planner.ring_at = None;
         if self.whole.now.as_ref().is_some_and(|n| n.0.source == RANG) {
             self.whole.now = None;
@@ -411,6 +445,13 @@ impl Shell {
 
     /// The list is read when it is looked at or added to, and not before. Each time, because it can be edited by hand as well.
     pub fn want_list(&mut self) {
+        if !self.leads() {
+            // The file is read and written by one only.
+            if self.planner.kept {
+                self.sys.lead(Msg::Ask(Ask::List));
+            }
+            return;
+        }
         let p = &mut self.planner;
         match wanted(p.kept, p.asking, p.loaded, p.save_at.is_some(), crate::sys::list_settled) {
             Want::Nothing => {}
@@ -441,7 +482,25 @@ impl Shell {
             self.planner.scroll.go(most);
         }
         self.save_list_soon();
+        self.list_share();
         self.touch();
+    }
+    /// Tell the others what is on it now.
+    fn list_share(&self) {
+        if self.leads() && self.planner.loaded && self.sys.heads().many() {
+            self.sys.tell_others(Msg::Notes(Some(self.planner.list.written())));
+        }
+    }
+    /// Another head wants to know.
+    pub fn list_asked(&mut self) {
+        self.list_share();
+        self.want_list();
+    }
+    /// Another head has changed it, starting from `base`.
+    pub fn list_given(&mut self, base: &str, text: &str) {
+        self.planner.list.take_over(base, text);
+        (self.planner.grab, self.planner.ticked) = (None, None);
+        self.list_changed();
     }
     fn save_list_soon(&mut self) {
         self.planner.save_at = Some(Instant::now() + WRITE_AFTER);
@@ -454,12 +513,22 @@ impl Shell {
             return self.want_list();
         }
         if may_write(self.planner.kept, self.planner.loaded) {
-            self.planner.known = self.planner.list.written();
-            self.sys.write_list(self.planner.known.clone());
+            let text = self.planner.list.written();
+            let base = std::mem::replace(&mut self.planner.known, text.clone());
+            if !self.leads() {
+                return self.sys.lead(Msg::List(base, text));
+            }
+            self.sys.write_list(text);
         }
     }
     /// Before the end, at once, if something waits to be written: a thread that is still writing would be ended half way.
     pub fn planner_close(&mut self) {
+        if !self.leads() {
+            if self.planner.save_at.take().is_some() {
+                self.write_list();
+            }
+            return;
+        }
         let p = &self.planner;
         if write_at_close(p.kept, p.loaded, p.unread, p.save_at.is_some(), crate::sys::list_settled) {
             crate::sys::write_list_now(&self.planner.list.written());
@@ -487,6 +556,7 @@ impl Shell {
         let more = self.planner.list.take_over(&self.planner.known, &text);
         self.diary.stale();
         self.planner.known = text;
+        self.list_share();
         // The lines are other ones now, also the one in the hand.
         (self.planner.grab, self.planner.ticked) = (None, None);
         self.planner.reflow();

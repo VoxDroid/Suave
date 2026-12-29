@@ -197,6 +197,10 @@ fn pretend(all: &mut [Screen]) {
 pub fn screen_of(window: isize) -> isize {
     unsafe { MonitorFromWindow(hwnd(window), MONITOR_DEFAULTTONEAREST) }.0 as isize
 }
+/// The screen this place is on, or the nearest to it.
+pub fn screen_below((x, y): (i32, i32)) -> isize {
+    unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
 /// The number Windows has for a screen, as in DISPLAY2. It is the same again when the screen has been off.
 pub fn screen_number(screen: isize) -> u32 {
     let mut i = MONITORINFOEXW::default();

@@ -89,6 +89,12 @@ impl Drop for Edge {
         p.changed();
     }
 }
+/// Whoever still holds some does not answer any more, and nobody is to be left without room for that.
+pub fn give_all() {
+    let mut p = plan();
+    p.wishes.clear();
+    p.changed();
+}
 /// Wait until all that was given back has really arrived. False if it has not by then, because Explorer is busy or gone: what `room`
 /// says may still be without our strip, so better ask again a little later than build on it. That does not go on forever: some seconds
 /// after Explorer has agreed, what there is counts.

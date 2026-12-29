@@ -387,6 +387,9 @@ impl Shell {
         let q = self.prefs.clone();
         self.part(p, 1, FROM);
         y = self.choose(Opt::Side, "Side", Place::WORDS, x, y, w);
+        if self.many {
+            y = self.choose(Opt::Screens, "Screens", crate::prefs::Screens::WORDS, x, y, w);
+        }
         // An upright bar is as wide as a lying one is high.
         y = self.pull_line(Opt::Height, if q.bar_side.side().upright() { "Width" } else { "Height" }, true, x, y, w);
         y = self.group("In the bar", "", x, y, w);

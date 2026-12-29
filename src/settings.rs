@@ -81,6 +81,7 @@ pub enum Opt {
     Listening,
     Quiet,
     SnapBar,
+    Screens,
     Buttons,
     Corners,
     WindowLine,
@@ -223,6 +224,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
         Opt::SnapBar => flip(&mut p.snap_bar),
+        Opt::Screens => p.screens = prefs::Screens::nth(n),
         Opt::Tile => flip(&mut p.tile),
         Opt::Buttons => {
             // They were made with the line around them and a title bar that suits them; without is a choice as well.
@@ -272,6 +274,7 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Turn if !p.glide => 2,
         Opt::Turn => p.at_once as usize,
         Opt::Side => p.bar_side.at(),
+        Opt::Screens => p.screens.at(),
         Opt::DockSide => p.dock_side.at(),
         Opt::Shape => p.bar_shape.at(),
         Opt::DockShape => p.dock_shape.at(),
@@ -355,6 +358,9 @@ impl Shell {
         if (p.meters, p.memory) != (was.meters, was.memory) {
             self.sys.measure(p.meters || p.memory);
         }
+        if p.screens != was.screens {
+            self.heads_now();
+        }
         if p.tile != was.tile {
             // The keys for it are ours or not.
             self.begin_whole();
@@ -378,7 +384,7 @@ impl Shell {
             self.newer_daily();
         }
         // A tour changes no registry.
-        if p.explorer != was.explorer && !self.discreet {
+        if p.explorer != was.explorer && !self.discreet && self.leads() {
             crate::os::asked::keep_verbs(p.explorer);
         }
         if p.month_size != was.month_size {
@@ -601,6 +607,7 @@ mod tests {
             (Opt::Stays, 4),
             (Opt::Turn, 3),
             (Opt::Side, 4),
+            (Opt::Screens, 2),
             (Opt::DockSide, 5),
             (Opt::Shape, 4),
             (Opt::DockShape, 4),

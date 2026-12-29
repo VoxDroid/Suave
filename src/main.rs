@@ -161,31 +161,8 @@ fn beat(n: u32) {
     }
 }
 
-fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
-    win::go_first();
-    gfx::wake();
-    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
-    let ears = win::begin()?;
-    let (link, post) = sys::Link::new(ears);
-    let whole = whole && tour.is_none();
-    // Before anything is taken there has to be somebody who sees it if we fall, and who gives it back. But starting a program can take
-    // seconds, when it is looked at for viruses first, and the bar need not wait for that.
-    let guard = whole.then(|| {
-        std::thread::spawn(|| {
-            taskbar::watch_over();
-            os::trace("guard");
-            taskbar::hide();
-            os::trace("taskbar told to go");
-        })
-    });
-    let mut s = Shell::new(link, whole, !over && tour.is_none(), tour.is_some())?;
-    if tour.is_none() {
-        win::hotkey(ears);
-        // Whatever there was to say to whom started us has been said. Windows ends everybody who still belongs to a console when its
-        // window is closed, and that is what people do with the one they have just installed Suave from.
-        os::leave_console();
-    }
-    os::trace("shell");
+/// Everything that happens to a shell, one picture after the other, until it is to end. Each head has one of these.
+fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Option<Tour>) {
     let mut last: Option<Instant> = None;
     let mut begun = false;
     // The first time when the icons have come.
@@ -201,8 +178,8 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         for m in post.try_iter() {
             s.message(m);
         }
-        if let Some(t) = &mut tour {
-            t.step(&mut s);
+        if let Some(t) = tour {
+            t.step(s);
         }
         s.arrive();
         let heard = woke.elapsed();
@@ -240,7 +217,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
             // The ear is the only clock needed here: it speaks as often as there is something new to show.
             let now = Instant::now();
             s.hum(last.map_or(FIRST, |l| (now - l).as_secs_f32().min(LONGEST)));
-            if let Some(t) = &mut tour {
+            if let Some(t) = tour {
                 t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, now.elapsed().as_secs_f32() * 1000.0, 0.0, 0.0]);
             }
             last = Some(now);
@@ -262,7 +239,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         let shown = s.g.end();
         match drawn.and(shown) {
             Ok(sent) => {
-                if let Some(t) = &mut tour {
+                if let Some(t) = tour {
                     t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, painted.as_secs_f32() * 1000.0, sent[0], sent[1]]);
                 }
                 last = Some(now);
@@ -288,6 +265,34 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
             }
         }
     }
+}
+
+fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
+    win::go_first();
+    gfx::wake();
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+    let ears = win::begin()?;
+    let (link, post) = sys::Link::new(ears);
+    let whole = whole && tour.is_none();
+    // Before anything is taken there has to be somebody who sees it if we fall, and who gives it back. But starting a program can take
+    // seconds, when it is looked at for viruses first, and the bar need not wait for that.
+    let guard = whole.then(|| {
+        std::thread::spawn(|| {
+            taskbar::watch_over();
+            os::trace("guard");
+            taskbar::hide();
+            os::trace("taskbar told to go");
+        })
+    });
+    let mut s = Shell::new(link, whole, !over && tour.is_none(), tour.is_some(), None)?;
+    if tour.is_none() {
+        win::hotkey(ears);
+        // Whatever there was to say to whom started us has been said. Windows ends everybody who still belongs to a console when its
+        // window is closed, and that is what people do with the one they have just installed Suave from.
+        os::leave_console();
+    }
+    os::trace("shell");
+    draw(&mut s, &post, &mut tour);
     if let Some(t) = tour {
         t.report();
     }
@@ -295,6 +300,9 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         // Or it would take away what is just being given back.
         let _ = g.join();
     }
+    // First the others, and what they still have to say: it is to be written down.
+    s.heads_gone();
+    post.try_iter().for_each(|m| s.message(m));
     s.close();
     taskbar::goodbye();
     // All is written down and given back. Taking everything apart in order can keep a busy graphics driver occupied for seconds, and

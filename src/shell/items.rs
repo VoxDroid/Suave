@@ -31,7 +31,7 @@ impl Shell {
         self.power_changed();
         self.watch_consent();
         // Where Windows still shows its own banners, being quiet means to have them shown by us: not at all.
-        if self.prefs.quiet && !self.whole.on {
+        if self.prefs.quiet && !self.whole.on && self.leads() {
             toast::banners(false);
         }
     }
@@ -75,7 +75,7 @@ impl Shell {
             self.dirty = true;
             self.settle();
         }
-        if let Some(percent) = self.items.warned.warn(b) {
+        if let Some(percent) = self.items.warned.warn(b).filter(|_| self.leads()) {
             let rest = b.and_then(|b| b.left).map_or_else(|| "Plug in soon".into(), |s| format!("About {} left", battery::lasting(s)));
             self.say("Battery", RUNNING_LOW, &format!("{percent} % left"), &rest, 8);
         }

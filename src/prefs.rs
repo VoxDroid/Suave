@@ -125,6 +125,10 @@ macro_rules! choice {
         }
     };
 }
+choice!(
+    /// Which screens have a bar and a dock.
+    Screens, Every { Every = "All of them", Main = "The main one" }
+);
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
     /// The side of the screen the bar stands at.
@@ -388,6 +392,7 @@ pub struct Prefs {
     pub quiet: bool,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
     pub snap_bar: bool,
+    pub screens: Screens,
     /// Windows stand beside each other and share the room, with so much air between two.
     pub tile: bool,
     pub tile_gap: f32,
@@ -446,6 +451,12 @@ macro_rules! settings {
                     _ => {}
                 }
             }
+            /// Take over what somebody has changed, who began from `base`. All else stays as it is here.
+            pub fn follow(&mut self, base: &Prefs, new: &Prefs) {
+                $(if new.$name != base.$name {
+                    self.$name = new.$name.clone();
+                })+
+            }
             /// Name and value of every setting there is something to say about.
             fn lines(&self) -> Vec<(&'static str, String)> {
                 // A setting that is not named below would never be written down: then this does not build.
@@ -466,7 +477,7 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", tile "tile", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -530,6 +541,7 @@ impl Default for Prefs {
             banners: true,
             quiet: false,
             snap_bar: false,
+            screens: Default::default(),
             tile: false,
             tile_gap: 10.0,
             buttons: Default::default(),
@@ -782,6 +794,19 @@ fn write(f: PathBuf, s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_changes_made_at_once_both_count() {
+        let base = Prefs::default();
+        let (mut here, mut there) = (base.clone(), base.clone());
+        (here.clear, here.seconds, there.vivid, there.mode) = (0.3, true, 0.8, Mode::Dark);
+        let (a, b) = (here.clone(), there.clone());
+        here.follow(&base, &b);
+        there.follow(&base, &a);
+        assert!(here == there && here.clear == 0.3 && here.vivid == 0.8 && here.seconds && here.mode == Mode::Dark);
+        // Of the same thing the last word counts, and what has not been changed changes nothing.
+        here.follow(&here.clone(), &here.clone());
+        assert_eq!(here, there);
+    }
     /// Before 0.4 it stood across all the same. Whoever has chosen both for one side gets that now.
     #[test]
     fn a_dock_can_be_at_the_side_of_the_bar() {
@@ -827,6 +852,7 @@ mod tests {
             load_percent: true,
             quiet: true,
             snap_bar: true,
+            screens: Screens::Main,
             tile: true,
             tile_gap: 4.0,
             buttons: Buttons::Beads,

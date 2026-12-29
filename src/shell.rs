@@ -1,6 +1,7 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod barmenu;
 pub mod dock;
+pub mod heads;
 pub mod items;
 pub mod overview;
 use crate::agenda::{self, Diary};
@@ -35,7 +36,7 @@ use crate::prefs::{BarShape, Clock, Dock, Material, Mode, Music, Prefs};
 use crate::row::{row, steady, App};
 use crate::settings::{Opt, Settings};
 use crate::sheet::Sheet;
-use crate::sys::{Link, Msg, Services};
+use crate::sys::{Ask, Link, Msg, Services};
 use crate::theme::{hue, Theme};
 use crate::view::Tune;
 use crate::whole::{Whole, NEWS, SWITCH_H};
@@ -377,6 +378,21 @@ pub struct Shell {
     strips: [(Side, i32); 2],
     strips_dock: [(Side, i32); 2],
     pub sys: Services,
+    /// The number of its screen, for one that is not the main one's; and those others, for the one that leads.
+    pub beside: Option<u32>,
+    heads: Vec<(u32, std::thread::JoinHandle<()>)>,
+    /// Is there more than one screen?
+    pub many: bool,
+    /// The head on which somebody goes through the windows.
+    switching: Option<u32>,
+    /// When to see which screens want one.
+    heads_at: Option<Instant>,
+    /// The settings as every head knows them.
+    agreed: Prefs,
+    /// Whom to tell everything once more, and when.
+    greeted: Option<(u32, Instant)>,
+    /// What is applied comes from another head, which knows it.
+    pub(crate) echo: bool,
     pub quit: bool,
     /// On the way out; gone by then at the latest.
     leaving: Option<Instant>,
@@ -631,15 +647,16 @@ fn alone(key: &str) -> bool {
 
 impl Shell {
     /// `whole`: there is no other shell. `room`: windows leave the bar free. `discreet`: only for looking at pictures of it.
-    pub fn new(link: Link, whole: bool, room: bool, discreet: bool) -> Result<Shell> {
-        let monitor = os::screens().into_iter().next().ok_or_else(windows::core::Error::empty)?;
+    /// `beside`: it is for another screen than the main one.
+    pub fn new(link: Link, whole: bool, room: bool, discreet: bool, beside: Option<heads::Beside>) -> Result<Shell> {
+        let monitor = heads::own_screen(beside.as_ref().map(|b| b.screen)).ok_or_else(windows::core::Error::empty)?;
         // As the shell all of it is ours, also while Explorer still has to give back the room of its taskbar.
         let stage = if whole { (monitor.x, monitor.y, monitor.w, monitor.h) } else { stage_of(&monitor) };
         let (show, input) = win::pair(aside(stage))?;
         os::trace("windows");
         let g = Gfx::new(os::hwnd(show), stage.2, stage.3, monitor.scale)?;
         os::trace("graphics");
-        let prefs = Prefs::load();
+        let prefs = beside.as_ref().map_or_else(Prefs::load, |b| b.prefs.clone());
         let windows_dark = os::wishes().dark;
         let dark = match prefs.mode {
             Mode::System => windows_dark,
@@ -652,7 +669,7 @@ impl Shell {
         // so that windows move once.
         let px_bar = (style::room(&prefs, prefs.bar_shape) * monitor.scale) as i32;
         let kept = style::kept(&prefs);
-        let heir = if whole { crate::relay::Heir::find() } else { None }.map(|h| (h, Instant::now()));
+        let heir = if whole && beside.is_none() { crate::relay::Heir::find() } else { None }.map(|h| (h, Instant::now()));
         if let Some((h, _)) = &heir {
             h.takes_room();
             h.later();
@@ -683,7 +700,15 @@ impl Shell {
             strips: [(bar_at, px_bar); 2],
             strips_dock: [(dock_at, px_dock); 2],
             edge_dock,
-            sys: Services::start(link, whole, discreet),
+            sys: beside.as_ref().map_or_else(|| Services::start(link.clone(), whole, discreet), |b| Services::beside(&b.shared, link.clone(), discreet)),
+            beside: beside.as_ref().map(|b| b.screen),
+            heads: vec![],
+            many: false,
+            switching: None,
+            heads_at: None,
+            greeted: None,
+            agreed: prefs.clone(),
+            echo: false,
             quit: false,
             leaving: None,
             save_at: None,
@@ -731,8 +756,8 @@ impl Shell {
             switch_in: part(0.0),
             news_in: part(0.0),
             sheet: Sheet::default(),
-            planner: Planner::new(!discreet),
-            diary: Diary::new(!discreet),
+            planner: Planner::new(!discreet || heads::tried()),
+            diary: Diary::new(!discreet || heads::tried()),
             ending: Ending::default(),
             picking: false,
             whole: Whole { on: whole, ..Default::default() },
@@ -861,7 +886,7 @@ impl Shell {
         s.bar_in.go(1.0);
         s.begin_whole();
         // The installed copy sees that Explorer's menu leads to it, and only there.
-        if !discreet && crate::setup::installed() {
+        if !discreet && s.leads() && crate::setup::installed() {
             os::asked::keep_verbs(s.prefs.explorer);
         }
         if s.diary.kept {
@@ -877,6 +902,9 @@ impl Shell {
         s.items_begin();
         win::show(show, true);
         win::show(input, true);
+        s.many = os::screens().len() > 1;
+        // The others need not be waited for: this one is to be seen first.
+        s.heads_at = s.leads().then(|| Instant::now() + heads::patience());
         Ok(s)
     }
 
@@ -900,6 +928,8 @@ impl Shell {
             .chain(self.armed.as_ref().map(|a| a.1))
             .chain(self.starting.as_ref().map(|a| a.1))
             .chain(self.renew)
+            .chain(self.heads_at)
+            .chain(self.greeted.map(|g| g.1))
             .chain(self.recheck)
             .chain(self.save_at)
             .chain(self.leaving)
@@ -976,6 +1006,13 @@ impl Shell {
             self.renew = None;
             self.rebuild();
         }
+        if let Some((screen, _)) = self.greeted.take_if(|g| g.1 <= now) {
+            self.greet(screen);
+        }
+        if self.heads_at.is_some_and(|t| t <= now) {
+            self.heads_at = None;
+            self.heads_now();
+        }
         if self.hand_back.is_some_and(|t| t <= now) {
             self.hand_back = None;
             if self.open.is_none() && window::front() == self.input && window::exists(self.before) {
@@ -986,7 +1023,7 @@ impl Shell {
             self.recheck = None;
             // What we keep ourselves does not count, for with that every hidden taskbar would look as if it had room.
             let others = os::room(self.monitor.id).map(|a| [self.strips[0], self.strips_dock[0]].into_iter().fold(a, |a, (side, px)| without(a, (side, -px))));
-            if self.whole.on && self.patient > 0 && others.is_some_and(taskbar::in_the_way) {
+            if self.whole.on && self.leads() && self.patient > 0 && others.is_some_and(taskbar::in_the_way) {
                 // Explorer is slow today. Measured now, its old bar would count as somebody else's.
                 self.patient -= 1;
                 self.recheck = Some(now + Duration::from_millis(500));
@@ -1068,7 +1105,7 @@ impl Shell {
     }
     /// A tour changes what it likes, and nothing of it is written down.
     fn save(&self) {
-        if !self.discreet {
+        if !self.discreet && self.leads() {
             self.prefs.save();
         }
     }
@@ -1254,6 +1291,7 @@ impl Shell {
     }
     /// Let `dt` seconds pass.
     pub fn advance(&mut self, dt: f32) {
+        self.share_clocks();
         // Told to show no animations: everything is there at once, and what would go on for ever stands still.
         let clock = if self.still { 0.0 } else { dt };
         let dt = if self.still { 2.0 } else { dt };
@@ -1418,7 +1456,7 @@ impl Shell {
             self.papers.iter_mut().for_each(|p| p.1.let_go());
             self.tune.rest();
         }
-        self.g.rest();
+        self.g.rest(self.leads());
     }
 
     // ---------------------------------------------------------------- shape
@@ -1586,7 +1624,7 @@ impl Shell {
         let dock = start == 0.0 && !low && !over && something && (self.near || wanted || held) && self.leaving.is_none();
         self.dock_d.go(if dock { self.dock_h() } else { 0.0 });
         // A maximised window gets the whole width; only the round corners stay. What floats stays as it is.
-        let full = self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised);
+        let full = self.wins.iter().any(|w| w.id == self.before && w.maximised && !w.minimised && w.screen == self.monitor.id);
         self.side.go(self.side_goal(full));
         // What is shut and stays shut has no width that anybody could see, so it need not glide there. The pill also holds the music
         // apart. Three pieces are seen whether or not anything hangs on them.
@@ -1681,8 +1719,8 @@ impl Shell {
         }
         if was == Some(Panel::Quick) && p != was {
             // The page stays what it is until the panel has closed. Only what it asked for is not needed any more.
-            let _ = self.sys.sound.send(sound::Cmd::Watch(false));
-            let _ = self.sys.net.send(net::Cmd::Watch(false));
+            self.sys.watch_sound(false);
+            self.sys.watch_net(false);
         }
         self.song = None;
         self.armed = None;
@@ -1747,11 +1785,12 @@ impl Shell {
         if p.setting().is_some() {
             self.settings_open();
         }
-        let _ = self.sys.sound.send(sound::Cmd::Watch(p == Page::Sound));
-        let _ = self.sys.net.send(net::Cmd::Watch(matches!(p, Page::Net | Page::Blue)));
+        self.sys.watch_sound(p == Page::Sound);
+        self.sys.watch_net(matches!(p, Page::Net | Page::Blue));
         if p == Page::News {
             self.whole.unseen = 0;
             self.whole.now = None;
+            self.sys.tell_others(Msg::Seen);
         }
         // The page of the bar shows the looks of the music moving.
         self.hear();
@@ -1771,6 +1810,10 @@ impl Shell {
     }
     /// Something was chosen. It counts at once and is written down a moment later.
     pub fn kept_chosen(&mut self) {
+        if !self.echo {
+            let base = std::mem::replace(&mut self.agreed, self.prefs.clone());
+            self.sys.tell_others(Msg::Prefs(Box::new((base, self.prefs.clone()))));
+        }
         self.save_at = Some(Instant::now() + Duration::from_millis(600));
         self.read_clock();
         self.hear();
@@ -1799,7 +1842,8 @@ impl Shell {
         }
         let (wins, before) = (self.windows.list(), self.before);
         self.front = window::front();
-        if self.front != self.input && self.front != 0 {
+        // Nor is a panel on another screen somebody we came from.
+        if !window::own(self.front) && self.front != 0 {
             // A dialog belongs to its window.
             self.before = window::lead(self.front);
         }
@@ -1932,6 +1976,11 @@ impl Shell {
     }
     /// Minimise a window: it flies into the icon of its program in the dock.
     fn put_down(&mut self, h: isize) {
+        // Into the dock of its own screen.
+        if let Some(n) = self.head_of(os::screen_of(h)).filter(|_| self.leads()) {
+            self.sys.heads().one(n, Msg::Small(h));
+            return;
+        }
         if self.discreet || self.falling.iter().any(|f| f.0 == h) {
             return;
         }
@@ -1966,6 +2015,10 @@ impl Shell {
     }
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
+        if !self.leads() {
+            self.sys.heads().one(crate::sys::LEADS, Msg::Go(to));
+            return;
+        }
         if self.over.is_some() {
             return self.over_leave(Some(to), None);
         }
@@ -2407,7 +2460,10 @@ impl Shell {
                     self.show(None);
                 }
             }
-            Ev::Hotkey | Ev::Show => self.show(Some(Panel::Start)),
+            Ev::Hotkey | Ev::Show => match self.elsewhere().filter(|_| self.leads()) {
+                Some(n) => _ = self.sys.heads().one(n, Msg::Key(Key::Search)),
+                None => self.show(Some(Panel::Start)),
+            },
             Ev::Settings => {
                 crate::tiles::again();
                 // A keyboard may have been added.
@@ -2422,7 +2478,9 @@ impl Shell {
                 }
                 self.still = !os::wishes().motion;
                 self.choose_glass();
-                self.sys.look_at_paper();
+                if self.leads() {
+                    self.sys.look_at_paper();
+                }
                 // The Windows taskbar may have moved.
                 // Not put off again and again by somebody who tells everybody about something all the time.
                 self.recheck.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
@@ -2603,6 +2661,16 @@ impl Shell {
     }
     /// Let the frame flow out of the picture, then end.
     fn leave(&mut self) {
+        if !self.leads() {
+            // All of us, or none.
+            return self.sys.lead(Msg::Leave);
+        }
+        if !(self.handed && crate::relay::under_way()) {
+            self.sys.tell_others(Msg::Leave);
+        }
+        self.going();
+    }
+    fn going(&mut self) {
         if self.handed && crate::relay::under_way() {
             // Somebody stands in for us already, and nothing is to move under that.
             self.quit = true;
@@ -2956,8 +3024,7 @@ impl Shell {
             }
             Id::Glass => self.set(Opt::Material, 1 - self.prefs.material.at()),
             Id::Awake => {
-                self.awake = !self.awake;
-                ways::stay_awake(self.awake);
+                self.stay_awake(!self.awake);
             }
             Id::Output(i) => {
                 if let Some(d) = self.sound.out.devices.get(i) {
@@ -3134,6 +3201,16 @@ impl Shell {
         }
         self.dirty = true;
     }
+    /// It goes with the thread that has asked for it, so it is always the same one.
+    fn stay_awake(&mut self, on: bool) {
+        if self.leads() {
+            ways::stay_awake(on);
+            self.sys.tell_others(Msg::Awake(on));
+        } else {
+            self.sys.lead(Msg::Awake(on));
+        }
+        self.awake = on;
+    }
     /// Nobody looks: the display is off, or the session is locked.
     pub(crate) fn unseen(&self) -> bool {
         (self.asleep || self.locked) && !self.discreet
@@ -3220,12 +3297,12 @@ impl Shell {
                     }
                 }
                 self.show_pins();
-                if let (true, false, Some(pins)) = (first, self.discreet, &self.dock.pins) {
+                if let (true, false, Some(pins)) = (first, self.discreet || !self.leads(), &self.dock.pins) {
                     apps::save_pins(pins);
                 }
                 // What has been pinned to the taskbar of Windows since it was last looked at joins ours, at the end. Out of habit
                 // many will still do it there.
-                if !self.discreet && !self.apps.unread {
+                if !self.discreet && !self.apps.unread && self.leads() {
                     let own = self.own_pins();
                     let new = fresh.iter().fold(own.clone(), |all, id| pins::pinned(&all, id, true));
                     if new != own {
@@ -3248,7 +3325,9 @@ impl Shell {
                     self.scroll.go(up.min(self.most_scroll()));
                 }
                 // What was asked for before all was known.
-                self.sys.asked();
+                if self.leads() {
+                    self.sys.asked();
+                }
             }
             Msg::Asked(paths) => self.pin_asked(paths),
             Msg::Openers(endings, found) => self.openers_found(&endings, found),
@@ -3288,7 +3367,7 @@ impl Shell {
                 self.shown_volume.go(self.sound.out.volume);
                 if first {
                     self.shown_volume.set(self.sound.out.volume);
-                } else if louder && self.down.is_none() {
+                } else if louder && self.down.is_none() && self.attended() {
                     self.louder();
                 }
                 self.settle();
@@ -3303,6 +3382,52 @@ impl Shell {
                     self.settle();
                 }
             }
+            Msg::Prefs(p) => {
+                let was = self.prefs.clone();
+                self.prefs.follow(&p.0, &p.1);
+                self.agreed.follow(&p.0, &p.1);
+                if was != self.prefs {
+                    self.echo = true;
+                    self.apply(&was);
+                    self.echo = false;
+                }
+            }
+            Msg::Pins(pins) => {
+                pins.iter().for_each(|id| self.apps.adopt(id));
+                self.dock.pins = Some(pins);
+                self.show_pins();
+                self.relay();
+                self.dock_w = self.dock_room();
+                self.settle();
+            }
+            Msg::Joined(screen) => {
+                self.greet(screen);
+                // What came in just then may have got there before this, and be older now: once more.
+                self.greeted = Some((screen, Instant::now() + Duration::from_millis(900)));
+                return;
+            }
+            Msg::Tone(hue, strength) => {
+                (self.hue, self.strength) = (hue, strength);
+                self.recolour();
+            }
+            Msg::Go(to) => self.go_to_desk(to),
+            Msg::Leave if self.leads() => self.leave(),
+            Msg::Leave => self.going(),
+            #[cfg(feature = "tour")]
+            Msg::Do(f) => f(self),
+            Msg::Ask(Ask::List) => return self.list_asked(),
+            Msg::Ask(Ask::Diary) => return self.diary_asked(),
+            Msg::List(base, text) => self.list_given(&base, &text),
+            Msg::Book(base, text) => self.diary_given(&base, &text),
+            Msg::Feeds(text) => self.feeds_given(&text),
+            Msg::Agenda(told) => self.diary_told(*told),
+            Msg::Clocks(timer, watch) => self.clocks_told(timer, watch),
+            Msg::Hush => self.hushed(),
+            Msg::Away(Some(t)) => self.put_away(&t),
+            Msg::Away(None) => self.clear_news(),
+            Msg::Seen => (self.whole.unseen, self.whole.now) = (0, None),
+            Msg::Awake(on) if self.leads() => self.stay_awake(on),
+            Msg::Awake(on) => self.awake = on,
             Msg::Desks(d) => {
                 self.links = Some(d);
                 // Win+Tab is ours from now on.
@@ -3359,6 +3484,8 @@ impl Shell {
                 self.net = n;
                 self.settle();
             }
+            // It is the light of the main screen.
+            Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {
                 if self.down != Some(Id::Light) {
                     if self.light.is_none() {
@@ -3414,9 +3541,16 @@ impl Shell {
     }
     /// The screen has changed, or the graphics card has.
     fn rebuild(&mut self) {
+        if self.leaving.is_some() {
+            // No room is taken any more.
+            return;
+        }
+        self.many = os::screens().len() > 1;
+        // A screen may have come or gone.
+        self.heads_at = self.leads().then(Instant::now);
         if std::mem::take(&mut self.elsewhere) && !self.lost && !self.g.lost() {
             let whole = |m: &Screen| self.whole.on && self.stage == (m.x, m.y, m.w, m.h) && (m.scale, &m.main) == (self.monitor.scale, &self.monitor.main);
-            if let Some(m) = os::screens().into_iter().next().filter(whole) {
+            if let Some(m) = heads::own_screen(self.beside).filter(whole) {
                 // Ours is as it was. The room is looked at once more, for Windows has just handed it out anew.
                 self.beats = beats(m.id);
                 self.monitor = m;
@@ -3435,7 +3569,7 @@ impl Shell {
         }
         // While a driver restarts there may be no screen, or none that can be drawn on.
         let made = || {
-            let m = os::screens().into_iter().next()?;
+            let m = heads::own_screen(self.beside)?;
             let stage = stage_of(&m);
             let (show, input) = win::pair(aside(stage)).ok()?;
             let Ok(g) = Gfx::new(os::hwnd(show), stage.2, stage.3, m.scale) else {
@@ -3445,6 +3579,11 @@ impl Shell {
             };
             Some((m, stage, show, input, g))
         };
+        if self.beside.is_some() && heads::own_screen(self.beside).is_none() {
+            // It is gone, or it is the main one by now, which has a head.
+            self.quit = true;
+            return;
+        }
         let Some((m, stage, show, input, g)) = made() else {
             self.lost = true;
             self.renew = Some(Instant::now() + Duration::from_secs(2));
