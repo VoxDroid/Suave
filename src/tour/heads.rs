@@ -99,6 +99,43 @@ pub(super) fn heads() -> Vec<Do> {
         Wait(2000),
         Check("what was added on both at once is on both", |s| tasks(s).len() == 3 && alike!(s, |b| tasks(b))),
         Check("and in the file", |s| file("todo.txt", &tasks(s))),
+        // Many at once, with some ticked and some taken away in between, on both.
+        Now(|s| {
+            let n = s.sys.heads().there()[1];
+            for i in 0..12 {
+                s.sys.heads().one(
+                    n,
+                    Msg::Do(Box::new(move |b| {
+                        b.add_task(&format!("there {i}"));
+                        if i % 3 == 2 {
+                            let k = b.planner.list.tasks.iter().find(|t| t.text == format!("there {}", i - 1)).map(|t| t.key).unwrap_or(0);
+                            b.planner.list.toggle(k);
+                            b.list_changed();
+                        }
+                    })),
+                );
+                s.add_task(&format!("here {i}"));
+                if i % 4 == 3 {
+                    let k = s.planner.list.tasks.iter().find(|t| t.text == format!("here {}", i - 2)).map(|t| t.key).unwrap_or(0);
+                    s.planner.list.remove(k);
+                    s.list_changed();
+                }
+                std::thread::sleep(Duration::from_millis(7));
+            }
+        }),
+        Wait(2500),
+        Check("a storm of changes on both: nothing is lost, nothing comes back, nothing is there twice", |s| {
+            let all = tasks(s);
+            let n = |p: &str| all.iter().filter(|t| t.starts_with(p)).count();
+            let done = s.planner.list.tasks.iter().filter(|t| t.done).count();
+            // Of twelve there four are ticked, and of twelve here three are gone.
+            let right = n("there ") == 12 && n("here ") == 9 && done == 4 && all.windows(2).all(|w| w[0] != w[1]);
+            if !right || !alike!(s, |b| tasks(b)) {
+                println!("here {all:?} done {done}, there {:?}", beside(s, tasks));
+            }
+            right && alike!(s, |b| (tasks(b), b.planner.list.tasks.iter().filter(|t| t.done).count()))
+        }),
+        Check("and all of it is in the file", |s| file("todo.txt", &tasks(s))),
         Now(|s| {
             s.sys.heads().one(s.sys.heads().there()[1], Msg::Do(Box::new(|b| event(b, "tea there"))));
             event(s, "lunch here");
@@ -116,7 +153,17 @@ pub(super) fn heads() -> Vec<Do> {
         Wait(500),
         Check("and taken away here it is gone there", |s| beside(s, |b| b.planner.timer.is_none()) == Some(true)),
         Now(|s| there(|b| b.show(None))(s)),
+        Now(|s| there(|b| b.start_timer(1))(s)),
+        Wait(1700),
+        Check("a timer that runs out rings on the main screen, whoever sees it first", |s| {
+            s.planner.rung == 1 && s.planner.timer.is_some_and(|t| t.done(Instant::now())) && s.whole.now.is_some()
+        }),
+        Now(|s| there(|b| b.show(Some(Panel::Home)))(s)),
         Wait(500),
+        Check("and is quiet as soon as somebody looks at it on the other one", |s| s.whole.now.is_none() && s.planner_due(Instant::now()).next().is_none()),
+        Now(|s| there(|b| b.show(None))(s)),
+        Wait(600),
+        Check("then it is gone on both", |s| s.planner.timer.is_none() && beside(s, |b| b.planner.timer.is_none()) == Some(true)),
         Now(|s| _ = s.sys.heads().one(s.sys.heads().there()[1], Msg::Key(crate::os::keys::Key::Quick))),
         Wait(900),
         Check("a key for that screen opens it there, and not here", |s| s.open.is_none() && beside(s, |b| b.open) == Some(Some(Panel::Quick))),
@@ -132,6 +179,12 @@ pub(super) fn heads() -> Vec<Do> {
         Until(two),
         Wait(2000),
         Check("and it comes back as if it had never been away", |s| alike!(s, |b| (b.apps.apps.len(), b.own_pins(), b.prefs.clone(), b.bar_in.x > 0.9))),
+        // Chosen, and chosen otherwise before the first has happened.
+        Now(|s| s.set(Opt::Screens, 1)),
+        Wait(250),
+        Now(|s| s.set(Opt::Screens, 0)),
+        Wait(2600),
+        Check("changed twice in a moment, the last word counts", |s| two(s) && beside(s, |b| b.bar_in.x > 0.9) == Some(true)),
         // The other screen is unplugged. Both hear of it from Windows, in any order.
         Now(|s| {
             there(|b| _ = b.add_task("five, unplugged"))(s);

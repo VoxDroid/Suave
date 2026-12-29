@@ -387,6 +387,17 @@ pub struct Shell {
     switching: Option<u32>,
     /// When to see which screens want one.
     heads_at: Option<Instant>,
+    /// The desktop that is seen in a moment, before the registry says so.
+    desk_soon: Option<(usize, Instant)>,
+    /// Until then the volume is shown elsewhere.
+    level_quiet: Option<Instant>,
+    /// The number of the screen it was built for.
+    number: u32,
+    /// Before that no other head begins, for the last fall may have been one of theirs; and how often one could not begin.
+    heads_hold: Option<Instant>,
+    failed: u32,
+    /// Since when they have all been well: then a fall is forgotten.
+    heads_since: Option<Instant>,
     /// When to paint the wallpapers of the other screens.
     stills_at: Option<Instant>,
     /// The settings as every head knows them.
@@ -713,6 +724,12 @@ impl Shell {
             heads_at: None,
             greeted: None,
             stills_at: None,
+            level_quiet: None,
+            desk_soon: None,
+            number: 0,
+            heads_hold: None,
+            failed: 0,
+            heads_since: None,
             agreed: prefs.clone(),
             echo: false,
             quit: false,
@@ -912,7 +929,8 @@ impl Shell {
         win::show(input, true);
         s.many = os::screens().len() > 1;
         // The others need not be waited for: this one is to be seen first.
-        s.heads_at = s.leads().then(|| Instant::now() + heads::patience());
+        s.number = os::screen_number(s.monitor.id);
+        s.heads_begin();
         Ok(s)
     }
 
@@ -1014,6 +1032,9 @@ impl Shell {
         if self.renew.is_some_and(|t| t <= now) {
             self.renew = None;
             self.rebuild();
+        }
+        if self.heads_since.take_if(|t| now.duration_since(*t) > Duration::from_secs(600)).is_some() {
+            heads::note(Some(0));
         }
         if let Some((screen, _)) = self.greeted.take_if(|g| g.1 <= now) {
             self.greet(screen);
@@ -1347,7 +1368,11 @@ impl Shell {
                 self.along.iter_mut().filter(|s| s.1.heading().is_some_and(|h| h != to)).for_each(|s| _ = s.1.along(to, d, 0, None));
             }
         }
-        self.along.iter_mut().for_each(|s| _ = s.1.step(dt));
+        let held = self.slide.as_ref().is_some_and(|s| s.waits());
+        self.along.iter_mut().for_each(|s| {
+            s.1.held = held;
+            s.1.step(dt);
+        });
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
         if landed {
             // Only now may we step aside for a film over there.
@@ -1880,7 +1905,10 @@ impl Shell {
         self.calm();
         // The registry follows a moment after a switch, and on the way we know better.
         let (n, now) = desk::noted_now();
-        self.on_desk((n, self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).unwrap_or(now)));
+        self.on_desk((
+            n,
+            self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).or_else(|| self.desk_soon.filter(|d| d.1 > Instant::now()).map(|d| d.0)).unwrap_or(now),
+        ));
         self.over_refresh();
         let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
         let full = !gliding && !self.discreet && self.over.is_none() && self.open.is_none() && self.whole.switch.is_none() && self.filled();
@@ -1958,6 +1986,9 @@ impl Shell {
         }
         let on = d.1 > self.desks.1;
         self.desks = d;
+        if self.leads() {
+            self.sys.tell_others(Msg::Desk(d.0, d.1));
+        }
         // The windows that were shown are on the other desktop now.
         if self.dock.up && self.open != Some(Panel::Menu) {
             self.bud_close();
@@ -1990,6 +2021,9 @@ impl Shell {
         if gone {
             if let Some(f) = self.fly.as_ref().filter(|f| f.up()) {
                 f.raise(self.show);
+            }
+            if let Some(n) = self.head_of(on) {
+                self.sys.heads().one(n, Msg::Above);
             }
             if skin != 0 {
                 win::raise(skin);
@@ -2068,8 +2102,12 @@ impl Shell {
     /// Let only the windows glide, if that is wished and can be done; or else the way Windows does it.
     pub fn go_to_desk(&mut self, to: usize) {
         if !self.leads() {
-            self.sys.heads().one(crate::sys::LEADS, Msg::Go(to));
-            return;
+            self.sys.lead(Msg::Go(to));
+            // As good as there. The next word on it comes from the one that leads.
+            let (n, to) = (self.desks.0, to.min(self.desks.0.saturating_sub(1)));
+            self.desk_soon = Some((to, Instant::now() + Duration::from_millis(600)));
+            self.look_soon(700);
+            return self.on_desk((n, to));
         }
         if self.over.is_some() {
             return self.over_leave(Some(to), None);
@@ -2806,6 +2844,10 @@ impl Shell {
     }
     /// Show how loud it is, unless that can be seen already.
     pub fn louder(&mut self) {
+        self.sys.tell_others(Msg::Loud);
+        self.show_level();
+    }
+    fn show_level(&mut self) {
         if self.open != Some(Panel::Quick) {
             self.level_d.go(LEVEL.0);
             self.level_until = Some(Instant::now() + Duration::from_millis(1300));
@@ -3422,8 +3464,8 @@ impl Shell {
                 self.shown_volume.go(self.sound.out.volume);
                 if first {
                     self.shown_volume.set(self.sound.out.volume);
-                } else if louder && self.down.is_none() && self.attended() {
-                    self.louder();
+                } else if louder && self.down.is_none() && self.attended() && self.level_quiet.is_none_or(|t| t <= Instant::now()) {
+                    self.show_level();
                 }
                 self.settle();
             }
@@ -3456,10 +3498,47 @@ impl Shell {
                 self.settle();
             }
             Msg::Joined(screen) => {
+                self.planner.words.anew(screen);
+                self.diary.words.anew(screen);
                 self.greet(screen);
                 // What came in just then may have got there before this, and be older now: once more.
                 self.greeted = Some((screen, Instant::now() + Duration::from_millis(900)));
                 return;
+            }
+            Msg::Parted(screen, well) => {
+                // It may have been called back in the meantime, or the graphics driver was busy: then once more, and not for ever.
+                self.failed = if well { 0 } else { self.failed + 1 };
+                let after = if well { 50 } else { 2000 };
+                if self.failed < 5 && self.heads_hold.is_none_or(|h| h <= Instant::now()) {
+                    self.heads_at = Some(Instant::now() + Duration::from_millis(after));
+                }
+                self.along.retain(|a| os::screen_number(a.0) != screen);
+                return;
+            }
+            Msg::Write(done) => {
+                self.planner_close();
+                self.diary_close();
+                drop(done);
+                return;
+            }
+            Msg::Loud => {
+                self.level_quiet = Some(Instant::now() + Duration::from_millis(500));
+                return;
+            }
+            Msg::Above => {
+                if let Some(f) = self.fly.as_ref().filter(|f| f.up()) {
+                    f.raise(self.show);
+                    win::raise(self.input);
+                }
+                return;
+            }
+            Msg::Desk(n, now) => {
+                self.desk_soon = Some((now, Instant::now() + Duration::from_millis(600)));
+                self.on_desk((n, now));
+            }
+            Msg::Row(tasks) => {
+                self.tasks = tasks;
+                self.relay();
             }
             Msg::Tone(hue, strength) => {
                 (self.hue, self.strength) = (hue, strength);
@@ -3477,10 +3556,14 @@ impl Shell {
             Msg::Do(f) => f(self),
             Msg::Ask(Ask::List) => return self.list_asked(),
             Msg::Ask(Ask::Diary) => return self.diary_asked(),
-            Msg::List(base, text) => self.list_given(&base, &text),
-            Msg::Book(base, text) => self.diary_given(&base, &text),
-            Msg::Feeds(text) => self.feeds_given(&text),
-            Msg::Agenda(told) => self.diary_told(*told),
+            Msg::List(word, base, text) => self.list_given(word, &base, &text),
+            Msg::Book(word, base, text) => self.diary_given(word, &base, &text),
+            Msg::Feeds(word, text) => self.feeds_given(word, &text),
+            // Old by now: what was said since is on its way there, and is answered.
+            Msg::Listed(heard, _) if heard != self.planner.words.said() => return,
+            Msg::Listed(_, text) => self.list_read(text),
+            Msg::Agenda(heard, _) if heard != self.diary.words.said() => return,
+            Msg::Agenda(_, told) => self.diary_told(*told),
             Msg::Clocks(timer, watch) => self.clocks_told(timer, watch),
             Msg::Hush => self.hushed(),
             Msg::Away(Some(t)) => self.put_away(&t),
@@ -3609,14 +3692,18 @@ impl Shell {
         }
         self.many = os::screens().len() > 1;
         // A screen may have come or gone.
-        self.heads_at = self.leads().then(Instant::now);
+        self.heads_at = self.leads().then(|| self.heads_hold.map_or_else(Instant::now, |h| h.max(Instant::now())));
         if std::mem::take(&mut self.elsewhere) && !self.lost && !self.g.lost() {
-            let whole = |m: &Screen| self.whole.on && self.stage == (m.x, m.y, m.w, m.h) && (m.scale, &m.main) == (self.monitor.scale, &self.monitor.main);
+            let whole = |m: &Screen| {
+                self.whole.on && self.stage == (m.x, m.y, m.w, m.h) && (m.scale, &m.main) == (self.monitor.scale, &self.monitor.main) && os::screen_number(m.id) == self.number
+            };
             if let Some(m) = heads::own_screen(self.beside).filter(whole) {
                 // Ours is as it was. The room is looked at once more, for Windows has just handed it out anew.
                 self.beats = beats(m.id);
                 self.monitor = m;
                 self.shifts.clear();
+                self.along.clear();
+                self.stills.clear();
                 self.fly = None;
                 self.recheck = Some(Instant::now() + Duration::from_millis(400));
                 return self.look();
@@ -3644,6 +3731,11 @@ impl Shell {
         if self.beside.is_some() && heads::own_screen(self.beside).is_none() {
             // It is gone, or it is the main one by now, which has a head.
             self.quit = true;
+            return;
+        }
+        if self.leads() && heads::own_screen(None).map(|s| os::screen_number(s.id)).is_some_and(|n| self.sys.heads().there().contains(&n)) {
+            // Another one has it still. Measured now, the room it keeps would be missing for good.
+            self.renew = Some(Instant::now() + Duration::from_millis(50));
             return;
         }
         let Some((m, stage, show, input, g)) = made() else {
@@ -3676,6 +3768,7 @@ impl Shell {
         self.tune = Default::default();
         (self.lent, self.inked, self.lingering) = (false, false, 0);
         self.beats = beats(m.id);
+        self.number = os::screen_number(m.id);
         self.monitor = m;
         self.stage = stage;
         self.region.clear();

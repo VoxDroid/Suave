@@ -15,14 +15,25 @@ pub struct Beside {
 /// How long the one that leads waits for the others, which have begun to go at the same time. The installer gives all of us two seconds.
 const PARTING: Duration = Duration::from_millis(400);
 
-/// When the others begin: a moment after the one that leads, which is to be seen first. After a fall that is much later: if it was one of them
-/// that fell, the main screen keeps its bar.
-pub(super) fn patience() -> Duration {
-    let fell = std::env::args().any(|a| a == crate::os::taskbar::WATCHED);
-    if fell {
-        Duration::from_secs(120)
-    } else {
-        Duration::from_millis(60)
+/// Written down while other heads are there, with how often we have fallen since: whoever comes after a fall knows then that it may have been one of
+/// them. None: they have gone, all in order.
+pub(super) fn note(falls: Option<u32>) {
+    let file = os::home().join("screens");
+    let _ = match falls {
+        Some(n) => std::fs::create_dir_all(os::home()).and_then(|_| std::fs::write(file, n.to_string())),
+        None => std::fs::remove_file(file),
+    };
+}
+fn noted() -> Option<u32> {
+    std::fs::read_to_string(os::home().join("screens")).ok()?.trim().parse().ok()
+}
+/// How long the other heads wait at the start: a moment, for the main screen is to be seen first. After a fall while they were there it is much
+/// longer, and after a second one they do not come by themselves any more: the main screen keeps its bar. None: not at all.
+fn patience(fell: bool, falls: Option<u32>) -> Option<Duration> {
+    match falls.filter(|_| fell) {
+        None => Some(Duration::from_millis(60)),
+        Some(0) => Some(Duration::from_secs(120)),
+        Some(_) => None,
     }
 }
 
@@ -43,33 +54,56 @@ fn changes(there: &[u32], wanted: &[u32]) -> (Vec<u32>, Vec<u32>) {
     let not_in = |a: &[u32], b: &[u32]| a.iter().filter(|n| !b.contains(n)).copied().collect();
     (not_in(wanted, there), not_in(there, wanted))
 }
-/// The life of another head.
-fn live(b: Beside, whole: bool, room: bool, discreet: bool) -> Result<()> {
+/// The life of another head. False: it could not begin.
+fn live(b: Beside, whole: bool, room: bool, discreet: bool) -> bool {
+    let (screen, heads) = (b.screen, b.shared.heads.clone());
     win::go_first();
     crate::gfx::wake();
-    unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED)? };
-    let ears = win::begin_beside()?;
-    let (screen, heads) = (b.screen, b.shared.heads.clone());
-    let (link, post) = heads.join(screen, ears);
-    let shell = Shell::new(link, whole, room, discreet, Some(b));
-    if let Ok(mut s) = shell {
-        // Now there is somebody to hear how everything stands.
-        heads.one(LEADS, Msg::Joined(screen));
-        crate::draw(&mut s, &post, &mut None);
-        s.go_apart();
+    if unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED) }.is_err() {
+        return false;
     }
-    heads.leave(screen);
-    win::destroy(ears);
+    let mut well = false;
+    if let Ok(ears) = win::begin_beside() {
+        let (link, post) = heads.join(screen, ears);
+        if let Ok(mut s) = Shell::new(link, whole, room, discreet, Some(b)) {
+            well = true;
+            // Now there is somebody to hear how everything stands.
+            heads.one(LEADS, Msg::Joined(screen));
+            crate::draw(&mut s, &post, &mut None);
+            s.go_apart();
+        }
+        heads.leave(screen);
+        win::deaf(ears);
+    }
     // In this order, and before the thread ends: what Windows would take apart then, it does while nobody else can begin or end a thread.
     crate::glass::end();
     win::end();
-    Ok(())
+    well
 }
 
 impl Shell {
     /// Is this the one of the main screen? What there may be only one of is up to it.
     pub fn leads(&self) -> bool {
         self.beside.is_none()
+    }
+    /// How the other heads begin. A tour writes nothing down.
+    pub(super) fn heads_begin(&mut self) {
+        if !self.leads() {
+            return;
+        }
+        let fell = !self.discreet && std::env::args().any(|a| a == crate::os::taskbar::WATCHED);
+        let falls = noted();
+        let after = patience(fell, falls);
+        if let (true, Some(n)) = (fell, falls) {
+            note(Some(n + 1));
+        }
+        self.heads_at = after.map(|a| Instant::now() + a);
+        // Whatever happens to the screens in the meantime does not bring them sooner. That a year is long enough is all that matters here.
+        self.heads_hold = self.heads_at.or(Some(Instant::now() + Duration::from_secs(365 * 86_400))).filter(|_| fell);
+    }
+    /// The setting was changed by hand: whatever has happened before is forgotten.
+    pub(crate) fn heads_wanted(&mut self) {
+        (self.heads_hold, self.failed) = (None, 0);
     }
     /// A head for every screen that is to have one, and none where there is no screen any more.
     pub(crate) fn heads_now(&mut self) {
@@ -82,15 +116,27 @@ impl Shell {
             Screens::Every if self.many && (!self.discreet || tried()) => os::screens().iter().skip(1).map(|s| os::screen_number(s.id)).collect(),
             _ => vec![],
         };
+        // One that is on its way out says when it has gone, and then this is asked again.
         let there: Vec<u32> = self.heads.iter().map(|h| h.0).collect();
         let (come, go) = changes(&there, &wanted);
         for n in go {
             self.sys.heads().one(n, Msg::Leave);
         }
+        if !come.is_empty() && !self.discreet {
+            // Written once: with a number that is there already, somebody has fallen.
+            if noted().is_none() {
+                note(Some(0));
+            }
+            self.heads_since = Some(Instant::now());
+        }
         for screen in come {
             let b = Beside { screen, shared: self.sys.shared(), prefs: self.prefs.clone() };
             let (whole, room, discreet) = (self.whole.on, self.room, self.discreet);
-            let made = std::thread::Builder::new().name(format!("screen {screen}")).spawn(move || _ = live(b, whole, room, discreet));
+            let made = std::thread::Builder::new().name(format!("screen {screen}")).spawn(move || {
+                let heads = b.shared.heads.clone();
+                let well = live(b, whole, room, discreet);
+                heads.one(LEADS, Msg::Parted(screen, well));
+            });
             self.heads.extend(made.ok().map(|t| (screen, t)));
         }
     }
@@ -100,6 +146,7 @@ impl Shell {
         if self.told.0 {
             to(Msg::Pins(self.own_pins()));
             to(Msg::Apps(self.apps.clone()));
+            to(Msg::Row(self.tasks.clone()));
         }
         to(Msg::Paper(self.paper.clone(), None));
         to(Msg::Tone(self.hue, self.strength));
@@ -117,7 +164,11 @@ impl Shell {
     /// Everybody else goes as well, and is waited for: with them goes the room they keep. Before anything is given back.
     pub fn heads_gone(&mut self) {
         if self.handed && crate::relay::under_way() {
-            // Somebody else is there in a moment. Until then everything stays as it is, and we all go at once.
+            // Somebody else is there in a moment. Until then everything stays as it is, and we all go at once. Only what is not written
+            // down yet has to be. The stand-in keeps the room of the main screen; on the others windows move for a moment.
+            let (tx, done) = std::sync::mpsc::channel();
+            self.sys.tell_others(Msg::Write(tx));
+            let _ = done.recv_timeout(PARTING);
             return;
         }
         self.sys.tell_others(Msg::Leave);
@@ -131,6 +182,9 @@ impl Shell {
             os::edge::give_all();
         }
         self.heads.clear();
+        if !self.discreet {
+            note(None);
+        }
     }
     /// The end of another head: only what is its own is given back.
     fn go_apart(&mut self) {
@@ -166,7 +220,7 @@ impl Shell {
             return None;
         }
         match k {
-            Key::Win | Key::Search | Key::Quick | Key::News | Key::Sheet | Key::Menu | Key::Louder | Key::Quieter | Key::Mute => self.elsewhere(),
+            Key::Win | Key::Search | Key::Quick | Key::News | Key::Sheet | Key::Menu | Key::Louder | Key::Quieter | Key::Mute | Key::App(_) | Key::More(_) => self.elsewhere(),
             // From the first Tab to the last it is the same one.
             Key::Next | Key::Back if self.switching.is_none() && self.whole.switch.is_none() => {
                 self.switching = self.elsewhere();
@@ -182,6 +236,13 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn after_a_fall_the_main_screen_comes_first() {
+        let soon = Some(Duration::from_millis(60));
+        // Begun by somebody, whatever is written down; or by the guard, when no other head was there.
+        assert_eq!((patience(false, Some(3)), patience(false, None), patience(true, None)), (soon, soon, soon));
+        assert_eq!((patience(true, Some(0)), patience(true, Some(1)), patience(true, Some(2))), (Some(Duration::from_secs(120)), None, None));
+    }
     #[test]
     fn heads_come_and_go_with_their_screens() {
         assert_eq!(changes(&[], &[2, 3]), (vec![2, 3], vec![]));

@@ -17,7 +17,7 @@ use crate::os::{self, clip};
 use crate::planner::MONTH;
 use crate::prefs::{Dated, FirstDay, MonthSize};
 use crate::shell::{Id, Page, Panel, Shell, HOME_H, HOME_W};
-use crate::sys::{self, Ask, Msg};
+use crate::sys::{self, Ask, Msg, Word};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -227,6 +227,8 @@ pub struct Told {
     feeds: String,
     copies: Vec<(Source, Option<Arc<Calendar>>, i64, Option<&'static str>)>,
     until: i64,
+    /// agenda.txt, and the list of calendars, could not be read.
+    unread: (bool, bool),
 }
 pub struct Diary {
     /// Its files are read and written. Not on a tour, which brings its own.
@@ -235,6 +237,8 @@ pub struct Diary {
     /// How often in a row it could not be written.
     tries: u32,
     pub loaded: bool,
+    /// What was said between the heads about all of this.
+    pub words: crate::planner::Words,
     /// What the one that leads has said last, for another head: it is to that one what the file is to the other.
     known: String,
     /// agenda.txt, or the list of calendars, could not be read just now: then it is not written over.
@@ -307,6 +311,7 @@ impl Diary {
         Diary {
             kept,
             known: String::new(),
+            words: Default::default(),
             book: Book::default(),
             tries: 0,
             loaded: false,
@@ -571,7 +576,9 @@ impl Shell {
         d.coming.extend(keep);
     }
     fn diary_save_soon(&mut self) {
-        self.diary.save_at = Some(Instant::now() + WRITE_AFTER);
+        // The one that leads is told at once, before anything else can change there.
+        let after = if self.leads() { WRITE_AFTER } else { Duration::ZERO };
+        self.diary.save_at = Some(Instant::now() + after);
     }
     fn diary_write(&mut self) {
         if self.diary.unread {
@@ -580,7 +587,8 @@ impl Shell {
         if !self.leads() {
             let text = self.diary.book.written();
             let base = std::mem::replace(&mut self.diary.known, text.clone());
-            return self.sys.lead(Msg::Book(base, text));
+            let word = self.diary.words.next(self.sys.number());
+            return self.sys.lead(Msg::Book(word, base, text));
         }
         if self.diary.kept && self.diary.loaded {
             if sys::agenda_settled() {
@@ -627,7 +635,8 @@ impl Shell {
         if self.diary.kept && self.diary.list_loaded && !self.diary.list_unread {
             let text = written_feeds(&self.diary.feeds, &self.diary.others_listed);
             if !self.leads() {
-                return self.sys.lead(Msg::Feeds(text));
+                let word = self.diary.words.next(self.sys.number());
+                return self.sys.lead(Msg::Feeds(word, text));
             }
             self.sys.write_calendars(text);
         }
@@ -659,10 +668,11 @@ impl Shell {
     /// Tell the others how everything stands now.
     fn diary_share(&self) {
         let d = &self.diary;
-        if self.leads() && d.kept && d.loaded && self.sys.heads().many() {
+        if self.leads() && d.kept && (d.loaded || d.unread) && self.sys.heads().many() {
             let copies = d.feeds.iter().map(|f| (f.source.clone(), f.cal.clone(), f.fetched, f.failed)).collect();
-            let told = Told { book: d.book.written(), feeds: written_feeds(&d.feeds, &d.others_listed), copies, until: d.told };
-            self.sys.tell_others(Msg::Agenda(Box::new(told)));
+            let told =
+                Told { book: d.book.written(), feeds: written_feeds(&d.feeds, &d.others_listed), copies, until: d.told, unread: (d.unread, d.list_unread || !d.list_loaded) };
+            self.sys.heads().each(|n| Msg::Agenda(d.words.heard(n), Box::new(told.clone())));
         }
     }
     /// Another head wants to know.
@@ -678,14 +688,16 @@ impl Shell {
     /// The one that leads says how everything stands. What is new here, and has not been heard there yet, stays and is said again.
     pub fn diary_told(&mut self, t: Told) {
         let d = &mut self.diary;
-        (d.unread, d.list_unread, d.list_loaded) = (false, false, true);
-        if !std::mem::replace(&mut d.loaded, true) || t.book != d.known {
+        (d.unread, d.list_unread, d.list_loaded) = (t.unread.0, t.unread.1, !t.unread.1);
+        if t.unread.0 {
+            // What there is here is not to be taken for what stands in the file.
+        } else if !std::mem::replace(&mut d.loaded, true) || t.book != d.known {
             let more = d.book.take_over(&d.known, &t.book);
             d.known = t.book;
             // The keys are other ones now.
             (d.grab, d.editing, d.asked, d.undo) = (None, None, None, None);
             if more {
-                d.save_at = Some(Instant::now() + WRITE_AFTER);
+                d.save_at = Some(Instant::now());
             }
         }
         let (mut feeds, others) = read_feeds(&t.feeds);
@@ -708,12 +720,14 @@ impl Shell {
         self.touch();
     }
     /// Another head has changed one's own events, starting from `base`.
-    pub fn diary_given(&mut self, base: &str, text: &str) {
+    pub fn diary_given(&mut self, word: Word, base: &str, text: &str) {
+        self.diary.words.hear(word);
         self.diary.book.take_over(base, text);
         self.diary_changed();
     }
     /// Another head has changed the list of calendars.
-    pub fn feeds_given(&mut self, text: &str) {
+    pub fn feeds_given(&mut self, word: Word, text: &str) {
+        self.diary.words.hear(word);
         let (mut feeds, others) = read_feeds(text);
         let d = &mut self.diary;
         let mut file = false;
@@ -723,15 +737,16 @@ impl Shell {
                 None => file |= matches!(f.source, Source::File(_)),
             }
         }
-        if feeds.len() > d.feeds.len() {
+        let shows = |all: &[Feed], s: &Source| all.iter().any(|f| f.source == *s && !f.hidden);
+        if feeds.iter().any(|f| !f.hidden && !shows(&d.feeds, &f.source)) {
             // What it held before it was added is not told as missed.
             d.told = d.told.max(self.now);
             self.keep_told();
         }
         (self.diary.feeds, self.diary.others_listed) = (feeds, others);
         self.feeds_changed();
-        if file {
-            // Once the list is on the disk.
+        if file || self.diary.feeds.iter().any(|f| !f.hidden && f.cal.is_none()) {
+            // Once the list is on the disk. What the others hold may have been let go, and is needed for the reminders.
             self.diary.next_due = Some(self.now + 1);
         }
         self.diary_fetch();

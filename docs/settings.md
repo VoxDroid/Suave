@@ -333,6 +333,7 @@ Suave writes these for itself. Leave them alone.
 |---|---|
 | `taskbar` | How the taskbar of Windows was before Suave hid it |
 | `banners` | How the banner setting of Windows was before Suave turned it off |
+| `screens` | That other screens have a bar, and how often Suave has fallen since. After a second fall they wait for the next start, so that the main screen keeps its bar |
 | `snapbar` | The same for its bar of snap layouts |
 | `icons` | Notes about the icons of the notification area, for the next start |
 | `looked` | When the daily look last asked, and what it found |

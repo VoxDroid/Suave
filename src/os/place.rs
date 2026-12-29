@@ -126,8 +126,8 @@ pub fn put(h: HWND, to: Place) -> bool {
             }
         }
         if IsZoomed(h).as_bool() {
-            // Without coming to the front.
-            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            // Without coming to the front. One that hangs would keep us as well, so it is not waited for.
+            let _ = if answers(h) { ShowWindow(h, SW_SHOWNOACTIVATE) } else { ShowWindowAsync(h, SW_SHOWNOACTIVATE) };
         }
         let (all, seen) = (outer(h), seen(h));
         let at = Place { x: to.x - (seen.x - all.x), y: to.y - (seen.y - all.y), w: to.w + all.w - seen.w, h: to.h + all.h - seen.h };

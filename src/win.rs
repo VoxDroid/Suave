@@ -4,7 +4,7 @@
 use crate::base::drops::Thing;
 use crate::os::{drag, earn_focus, hwnd, id, taskbar, toast};
 use crate::setup::LEAVE;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
 use windows::core::{w, Error, Result, BOOL, GUID, PCWSTR};
@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_P
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
-use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+use windows::Win32::System::Power::{RegisterPowerSettingNotification, UnregisterPowerSettingNotification, HPOWERNOTIFY, POWERBROADCAST_SETTING};
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -277,6 +277,17 @@ pub fn begin_beside() -> Result<isize> {
     let _ = unsafe { OleInitialize(None) };
     listen(false)
 }
+/// The window that listens goes, and with it what it was told of.
+pub fn deaf(ears: isize) {
+    unsafe {
+        ASKED.take().into_iter().for_each(|n| _ = UnregisterPowerSettingNotification(n));
+        let _ = WTSUnRegisterSessionNotification(hwnd(ears));
+        if let Some(t) = TIMER.take().flatten() {
+            let _ = CloseHandle(t);
+        }
+    }
+    destroy(ears);
+}
 /// At the end of such a thread, when all its windows are gone.
 pub fn end() {
     unsafe {
@@ -298,7 +309,8 @@ fn listen(leads: bool) -> Result<isize> {
     // Not essential: without them we draw for nobody at times.
     unsafe {
         for what in [DISPLAY, CABLE, FULL] {
-            let _ = RegisterPowerSettingNotification(HANDLE(ears as _), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
+            let n = RegisterPowerSettingNotification(HANDLE(ears as _), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
+            ASKED.with_borrow_mut(|a| a.extend(n));
         }
         let _ = WTSRegisterSessionNotification(hwnd(ears), NOTIFY_FOR_THIS_SESSION);
     }
@@ -475,7 +487,12 @@ pub fn pump() {
         }
     }
 }
-thread_local!(static ALSO: Cell<isize> = const { Cell::new(0) });
+thread_local! {
+    static ALSO: Cell<isize> = const { Cell::new(0) };
+    /// What this thread has asked to be told of, and the timer it naps by.
+    static ASKED: RefCell<Vec<HPOWERNOTIFY>> = const { RefCell::new(vec![]) };
+    static TIMER: Cell<Option<Option<HANDLE>>> = const { Cell::new(None) };
+}
 /// An event of Windows that `doze` and `nap` wait for besides the messages: when it happens they return, and `Ev::Listening`
 /// is in line. None: nothing but messages.
 pub fn also(event: Option<isize>) {
@@ -495,9 +512,14 @@ pub fn doze(most: u32) {
 }
 /// The same for a short time that has to be kept: `doze` can be late by the whole time between two ticks of Windows.
 pub fn nap(most: Duration) {
-    thread_local!(static TIMER: OnceCell<Option<HANDLE>> = const { OnceCell::new() });
     let made = || unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).ok() };
-    let Some(timer) = TIMER.with(|t| *t.get_or_init(made)) else { return doze(most.as_millis() as u32) };
+    let Some(timer) = TIMER.get().unwrap_or_else(|| {
+        let t = made();
+        TIMER.set(Some(t));
+        t
+    }) else {
+        return doze(most.as_millis() as u32);
+    };
     // Negative means from now, in tenths of a microsecond.
     let due = -(most.as_nanos() as i64 / 100);
     let h = ALSO.get();

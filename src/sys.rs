@@ -71,6 +71,18 @@ pub enum Msg {
     Leave,
     /// The head of this screen is there, and knows nothing yet.
     Joined(u32),
+    /// The head of this screen has ended; false: it could not begin.
+    Parted(u32, bool),
+    /// Whatever is not written down yet is to be said now. Whoever has done so lets go of this.
+    Write(Sender<()>),
+    /// The volume is shown where it was changed, and not here.
+    Loud,
+    /// Another stage has come up on this screen: what flies there is to be above it.
+    Above,
+    /// How many desktops there are, and which one is seen.
+    Desk(usize, usize),
+    /// The apps in the dock, in their order.
+    Row(Vec<crate::row::App>),
     /// The colour of the wallpaper, and how much of one it is.
     Tone(f32, f32),
     /// The wallpaper of another screen, as large as that.
@@ -79,13 +91,15 @@ pub enum Msg {
     Go(usize),
     /// To the one that leads, from this head: how does it stand?
     Ask(Ask),
-    /// The same, and it has changed something, which began from the first text and is the second now: the to-do list, one's own events.
-    List(String, String),
-    Book(String, String),
-    /// The list of calendars, changed.
-    Feeds(String),
-    /// From the one that leads: the calendar as it stands.
-    Agenda(Box<crate::agenda::Told>),
+    /// From a head to the one that leads: it has changed something, which began from the first text and is the second now. The to-do list,
+    /// one's own events, and the list of calendars.
+    List(Word, String, String),
+    Book(Word, String, String),
+    Feeds(Word, String),
+    /// From the one that leads: how the list and the calendar stand, and which word of the head that hears this was the last that is in it.
+    /// If that has said something since, it hears of it once more, and this is old. No text: it could not be read.
+    Listed(u32, Option<String>),
+    Agenda(u32, Box<crate::agenda::Told>),
     /// The timer and the stopwatch, changed; and the timer has been heard.
     Clocks(Option<crate::base::clockwork::Timer>, crate::base::clockwork::Stopwatch),
     Hush,
@@ -98,6 +112,9 @@ pub enum Msg {
     #[cfg(feature = "tour")]
     Do(Box<dyn FnOnce(&mut crate::shell::Shell) + Send>),
 }
+/// Which head has said it, and its how many-th word that was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Word(pub u32, pub u32);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     List,
@@ -121,8 +138,9 @@ impl Msg {
             Msg::Prefs(p) => Msg::Prefs(p.clone()),
             Msg::Pins(p) => Msg::Pins(p.clone()),
             Msg::Leave => Msg::Leave,
-            Msg::Notes(t) => Msg::Notes(t.clone()),
-            Msg::Agenda(t) => Msg::Agenda(t.clone()),
+            Msg::Write(done) => Msg::Write(done.clone()),
+            Msg::Loud => Msg::Loud,
+            Msg::Desk(n, now) => Msg::Desk(*n, *now),
             Msg::Clocks(t, w) => Msg::Clocks(*t, w.clone()),
             Msg::Hush => Msg::Hush,
             Msg::Seen => Msg::Seen,
@@ -176,6 +194,10 @@ impl Heads {
     }
     pub fn many(&self) -> bool {
         self.all().len() > 1
+    }
+    /// To each of those that do not lead, what is for it.
+    pub fn each(&self, what: impl Fn(u32) -> Msg) {
+        self.now().iter().filter(|h| h.screen != LEADS).for_each(|h| h.hear(what(h.screen)));
     }
     /// To this one. False if it is not there.
     pub fn one(&self, screen: u32, m: Msg) -> bool {
@@ -511,7 +533,7 @@ impl Services {
     pub fn heads(&self) -> &Heads {
         &self.link.heads
     }
-    fn number(&self) -> u32 {
+    pub fn number(&self) -> u32 {
         self.link.to.unwrap_or(LEADS)
     }
     pub fn lead(&self, m: Msg) {

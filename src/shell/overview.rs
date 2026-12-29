@@ -259,6 +259,10 @@ impl Shell {
 
     /// Win+Tab, or a click on the desktops: open it, or go back.
     pub fn overview(&mut self) {
+        if !self.leads() {
+            // There is one, on the main screen.
+            return self.sys.lead(crate::sys::Msg::Key(crate::os::keys::Key::Overview));
+        }
         if self.leaving.is_some() {
             return;
         }

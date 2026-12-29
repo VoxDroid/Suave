@@ -111,7 +111,8 @@ impl List {
         self.tasks.iter().map(|t| format!("- [{}] {}\n", if t.done { 'x' } else { ' ' }, t.text)).collect()
     }
     /// The file says `text` now; `known` is what it said when it was read or written last. What stands in it counts, and what was
-    /// added here in the meantime goes after that. Says whether there was any of that, so that it has to be written.
+    /// added here in the meantime goes after that; what was taken away or ticked here stays so. Says whether there was any of that, so that it
+    /// has to be written.
     pub fn take_over(&mut self, known: &str, text: &str) -> bool {
         let mut read = List::read_after(text, self.next);
         let mut old = List::read(known).tasks;
@@ -125,6 +126,13 @@ impl List {
             let to = if new.done { read.tasks.len() } else { read.open() };
             read.tasks.insert(to, new);
             more = true;
+        }
+        // What was known and is not here any more was taken away here, or has become another one.
+        for o in old {
+            if let Some(i) = read.tasks.iter().position(|t| t.done == o.done && t.text == o.text) {
+                read.tasks.remove(i);
+                more = true;
+            }
         }
         *self = read;
         more
@@ -147,6 +155,29 @@ pub fn asked(typed: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_was_done_on_two_screens_at_once_all_counts() {
+        let known = "- [ ] a\n- [ ] b\n- [ ] c\n";
+        // Here a is ticked and b taken away; there d has been added meanwhile.
+        let mut here = List::read(known);
+        let (a, b) = (here.tasks[0].key, here.tasks[1].key);
+        here.toggle(a);
+        here.remove(b);
+        assert!(here.take_over(known, "- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n"));
+        let mut all: Vec<String> = here.written().lines().map(str::to_string).collect();
+        all.sort();
+        assert_eq!(all, ["- [ ] c", "- [ ] d", "- [x] a"]);
+        // Of two that are alike one goes, not both.
+        let mut here = List::read("- [ ] a\n- [ ] a\n");
+        let first = here.tasks[0].key;
+        here.remove(first);
+        assert!(here.take_over("- [ ] a\n- [ ] a\n", "- [ ] a\n- [ ] a\n"));
+        assert_eq!(here.written(), "- [ ] a\n");
+        // Only put in another order there: that order counts, and there is nothing to say.
+        let mut here = List::read(known);
+        assert!(!here.take_over(known, "- [ ] c\n- [ ] a\n- [ ] b\n"));
+        assert_eq!(here.written(), "- [ ] c\n- [ ] a\n- [ ] b\n");
+    }
     fn texts(l: &List) -> Vec<(&str, bool)> {
         l.tasks.iter().map(|t| (t.text.as_str(), t.done)).collect()
     }

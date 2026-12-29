@@ -141,6 +141,8 @@ const PATIENT: u32 = 20;
 
 /// The desktop of somebody who has only one, and whose Windows has no number for it.
 const ONLY: u128 = 1;
+/// What Windows says of a window that is shown on every desktop, or whose program is.
+const EVERYWHERE: [u128; 2] = [0xBB64_D5B7_4DE3_4AB2_A87C_DB76_01AE_A7DC, 0xC2DD_EA68_66F2_4CF9_8264_1BFD_00FB_BBAC];
 /// A desktop, on one of the screens. Each has a spiral of its own.
 type Hearth = (u128, u32);
 
@@ -234,6 +236,9 @@ impl Hall {
             self.manager = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
             on = all.iter().map(|h| self.desk(*h)).collect();
         }
+        // One that is shown on every desktop has a number that is none of theirs. It is on the one that is seen, and does not say which that is.
+        let known = desk::all();
+        on.iter_mut().for_each(|d| *d = d.filter(|d| !EVERYWHERE.contains(d) && (known.is_empty() || known.contains(d))));
         // One that has only just opened belongs to no desktop yet: it is seen, so it is on the one that is.
         let now = on.iter().flatten().next().copied().or_else(desk::shown).or((!all.is_empty()).then_some(ONLY));
         let number = |h: HWND| floors.iter().find(|f| f.id == screen_of(h)).map(|f| f.number);
@@ -359,7 +364,7 @@ impl Hall {
     }
     /// Those that do not stand where they belong: their place, and where they are.
     fn astray(&self, k: Hearth, room: Room) -> Vec<(Id, Place, Place)> {
-        let free = |i: Id| self.held.is_none_or(|h| h.0 != i) && !zoomed(i) && window::fullscreen(i).is_none();
+        let free = |i: Id| self.held.is_none_or(|h| h.0 != i) && there(hwnd(i)) && !zoomed(i) && window::fullscreen(i).is_none();
         let all = self.places(k, room).into_iter().map(|(i, p)| (i, p, seen(hwnd(i))));
         // One that fills the screen does so because somebody wants it, and one that has refused this place already does so again.
         all.filter(|(i, p, is)| p != is && self.took.get(i) != Some(&(*p, *is)) && free(*i)).collect()
@@ -452,6 +457,9 @@ impl Hall {
                     }
                     return;
                 }
+                if window::fullscreen(front).is_some() {
+                    return;
+                }
                 // Past the last one there may be another screen.
                 let screens: Vec<(Id, Place)> = floors.iter().map(|f| (f.id, f.all)).collect();
                 let Some(t) = beside(&screens, f.id, way).and_then(|s| floors.iter().find(|f| f.id == s)) else { return };
@@ -460,6 +468,13 @@ impl Hall {
                 if self.desks.entry(to).or_default().open(front, near, t.room, &need) {
                     self.desks.get_mut(&k).into_iter().for_each(|s| s.close(front));
                     self.fronts.insert(to, front);
+                    if zoomed(front) {
+                        // One that fills its screen cannot be moved as it is: it goes there as a tile, and fills that screen then.
+                        if let Some(p) = self.places(to, t.room).into_iter().find(|p| p.0 == front) {
+                            self.send(front, p.1, to);
+                            let _ = unsafe { ShowWindowAsync(h, SW_MAXIMIZE) };
+                        }
+                    }
                     self.settle(to, t);
                     self.settle(k, f);
                 }
@@ -511,7 +526,7 @@ impl Hall {
             return;
         };
         let (is, from) = (seen(h), from.unwrap_or(was));
-        if (is.w, is.h) == (from.w, from.h) {
+        if from.w == 0 || (is.w, is.h) == (from.w, from.h) {
             let Some((on, at)) = below else { return };
             // Near an edge it goes beside; in the middle the two change places.
             let (u, v) = ((p.x - at.x) as f32 / at.w as f32, (p.y - at.y) as f32 / at.h as f32);
@@ -596,7 +611,8 @@ impl Hall {
                     self.fronts.insert(k, i);
                 }
             }
-            EVENT_SYSTEM_MOVESIZESTART => self.held = Some((i, seen(h))),
+            // One that is maximised becomes smaller as soon as it is pulled: that is no change of its size, so there is none to compare with.
+            EVENT_SYSTEM_MOVESIZESTART => self.held = Some((i, if zoomed(i) { Place::default() } else { seen(h) })),
             EVENT_SYSTEM_MOVESIZEEND => {
                 let from = self.held.take().filter(|f| f.0 == i).map(|f| f.1);
                 // Whatever it has refused before, this was somebody's hand.

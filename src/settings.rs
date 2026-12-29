@@ -359,6 +359,8 @@ impl Shell {
             self.sys.measure(p.meters || p.memory);
         }
         if p.screens != was.screens {
+            // Somebody wants it so, also after a fall.
+            self.heads_wanted();
             self.heads_now();
         }
         if p.tile != was.tile {

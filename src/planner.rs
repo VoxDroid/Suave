@@ -9,7 +9,7 @@ use crate::motion::Spring;
 use crate::os::clip;
 use crate::os::toast::Toast;
 use crate::shell::{Id, Panel, Shell};
-use crate::sys::{Ask, Msg};
+use crate::sys::{Ask, Msg, Word};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -59,6 +59,34 @@ pub struct Tick {
     pub done: bool,
 }
 
+/// Two heads change the same thing, and tell each other. A word may be on its way while the answer to the one before arrives.
+#[derive(Default)]
+pub struct Words {
+    /// So many have been said here,
+    said: u32,
+    /// and this was the last one heard from each of the others.
+    heard: HashMap<u32, u32>,
+}
+impl Words {
+    pub fn next(&mut self, me: u32) -> Word {
+        self.said += 1;
+        Word(me, self.said)
+    }
+    pub fn said(&self) -> u32 {
+        self.said
+    }
+    pub fn hear(&mut self, w: Word) {
+        self.heard.insert(w.0, w.1);
+    }
+    pub fn heard(&self, from: u32) -> u32 {
+        self.heard.get(&from).copied().unwrap_or(0)
+    }
+    /// This one has begun anew, and with it its words.
+    pub fn anew(&mut self, head: u32) {
+        self.heard.remove(&head);
+    }
+}
+
 pub struct Planner {
     pub page: usize,
     pub was: usize,
@@ -102,6 +130,8 @@ pub struct Planner {
     pub unread: bool,
     /// What the file said when it was read or written last. If it says something else, somebody has edited it.
     known: String,
+    /// What was said between the heads about the list.
+    pub words: Words,
     /// What the other heads have been told of the timer and the stopwatch.
     shared: (Option<Timer>, Stopwatch),
 }
@@ -136,6 +166,7 @@ impl Default for Planner {
             loaded: false,
             unread: false,
             known: String::new(),
+            words: Words::default(),
             shared: (None, Stopwatch::default()),
         }
     }
@@ -349,7 +380,8 @@ impl Shell {
     }
     /// The end of the timer has been heard: no more ringing.
     pub fn hush_timer(&mut self) {
-        if self.planner.ring_at.is_some() {
+        // Also where it has not rung here: it may do so elsewhere.
+        if self.planner.ring_at.is_some() || self.planner.timer.is_some_and(|t| t.done(Instant::now())) {
             self.sys.tell_others(Msg::Hush);
         }
         self.hushed();
@@ -363,11 +395,15 @@ impl Shell {
         }
     }
     pub fn clocks_told(&mut self, timer: Option<Timer>, watch: Stopwatch) {
-        let p = &mut self.planner;
+        let (p, now) = (&mut self.planner, Instant::now());
         p.shared = (timer, watch.clone());
+        // Another head may be the first to see that it has run out. It has to ring here all the same.
+        let ended = p.timer.is_some_and(|t| t.running()) && timer.is_some_and(|t| !t.running() && t.done(now));
         let new = timer.is_some_and(|t| t.running());
         (p.timer, p.watch) = (timer, watch);
-        if timer.is_none() || new {
+        if ended {
+            (p.rung, p.ring_at) = (0, Some(now));
+        } else if timer.is_none() || new {
             self.hushed();
         }
         self.settle();
@@ -432,10 +468,7 @@ impl Shell {
         if open {
             if done {
                 (self.planner.page, self.planner.stop) = (TIMER, false);
-                self.planner.ring_at = None;
-                if self.whole.now.as_ref().is_some_and(|n| n.0.source == RANG) {
-                    self.whole.now = None;
-                }
+                self.hush_timer();
             }
         } else if done && (self.planner.page == TIMER && !self.planner.stop || self.planner.ring_at.is_none()) {
             // Seen, and now put away.
@@ -487,8 +520,10 @@ impl Shell {
     }
     /// Tell the others what is on it now.
     fn list_share(&self) {
-        if self.leads() && self.planner.loaded && self.sys.heads().many() {
-            self.sys.tell_others(Msg::Notes(Some(self.planner.list.written())));
+        let p = &self.planner;
+        if self.leads() && (p.loaded || p.unread) && self.sys.heads().many() {
+            let text = (!p.unread).then(|| p.list.written());
+            self.sys.heads().each(|n| Msg::Listed(p.words.heard(n), text.clone()));
         }
     }
     /// Another head wants to know.
@@ -497,13 +532,16 @@ impl Shell {
         self.want_list();
     }
     /// Another head has changed it, starting from `base`.
-    pub fn list_given(&mut self, base: &str, text: &str) {
+    pub fn list_given(&mut self, word: Word, base: &str, text: &str) {
+        self.planner.words.hear(word);
         self.planner.list.take_over(base, text);
         (self.planner.grab, self.planner.ticked) = (None, None);
         self.list_changed();
     }
     fn save_list_soon(&mut self) {
-        self.planner.save_at = Some(Instant::now() + WRITE_AFTER);
+        // The one that leads is told at once, before anything else can change there.
+        let after = if self.leads() { WRITE_AFTER } else { Duration::ZERO };
+        self.planner.save_at = Some(Instant::now() + after);
     }
     /// Written by a thread.
     fn write_list(&mut self) {
@@ -516,7 +554,8 @@ impl Shell {
             let text = self.planner.list.written();
             let base = std::mem::replace(&mut self.planner.known, text.clone());
             if !self.leads() {
-                return self.sys.lead(Msg::List(base, text));
+                let word = self.planner.words.next(self.sys.number());
+                return self.sys.lead(Msg::List(word, base, text));
             }
             self.sys.write_list(text);
         }
@@ -540,13 +579,19 @@ impl Shell {
         let Some(text) = text else {
             // Asked again the next time somebody looks or changes something. Until it has been read, nothing is written over it.
             self.planner.unread = true;
+            self.list_share();
             if now == (Read::Failed { say: true }) && self.open.is_none() {
                 self.say("To do", LISTED, "Not written down", "The file todo.txt cannot be read", 6);
             }
             return;
         };
-        (self.planner.unread, self.planner.loaded) = (false, true);
+        let was = std::mem::replace(&mut self.planner.unread, false);
+        self.planner.loaded = true;
         if let Read::Known { write_back } = now {
+            if was {
+                // The others think that it cannot be read.
+                self.list_share();
+            }
             if write_back {
                 // Kept back while the file could not be read.
                 self.save_list_soon();

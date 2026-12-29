@@ -368,7 +368,8 @@ impl Book {
         self.lines.len() < n
     }
     /// The file says `text` now; `known` is what it said when it was read or written last. What stands in it counts, and what was
-    /// added here in the meantime goes after that. Says whether there was any of that, so that it has to be written.
+    /// added here in the meantime goes after that; what was taken away or changed here stays so. Says whether there was any of that, so that it
+    /// has to be written.
     pub fn take_over(&mut self, known: &str, text: &str) -> bool {
         let mut read = Book::read_after(text, self.next);
         let mut old: Vec<String> = Book::read(known).entries().map(Entry::line).collect();
@@ -380,6 +381,13 @@ impl Book {
                 continue;
             }
             more |= read.add(e).is_some();
+        }
+        // What was known and is not here any more was taken away here, or has become another one.
+        for o in old {
+            if let Some(i) = read.lines.iter().position(|l| matches!(l, Line::Entry(e) if e.line() == o)) {
+                read.lines.remove(i);
+                more = true;
+            }
         }
         *self = read;
         more

@@ -725,6 +725,8 @@ fn round_off(c: &IDCompositionRectangleClip, w: f32, h: f32, r: f32) -> Result<(
 /// stands still on it and the windows of every desktop hang on one long strip that is pulled past.
 pub struct Slide {
     below: isize,
+    /// The desktops have not been changed yet: it stays until they are.
+    pub held: bool,
     /// What is behind the windows, where Windows has no live picture of it.
     behind: Option<ID3D11Texture2D>,
     area: RECT,
@@ -751,6 +753,7 @@ impl Slide {
         Ok(Slide {
             below,
             behind: None,
+            held: false,
             area: RECT { left: x, top: y, right: x + w, bottom: y + h },
             pitch: w as f32 + GAP * scale,
             strip: None,
@@ -841,6 +844,10 @@ impl Slide {
             self.kit.dev.Commit()
         }
     }
+    /// Is Windows still to say that it has changed them?
+    pub fn waits(&self) -> bool {
+        self.up && self.reply.is_some()
+    }
     /// The desktop it goes to, while it does.
     pub fn heading(&self) -> Option<usize> {
         self.up.then_some(self.to)
@@ -860,6 +867,7 @@ impl Slide {
                 self.to = noted().1;
                 let _ = self.pull(self.to, 0.0);
             }
+            None if self.held => {}
             None if (look.goal - look.x).abs() < 0.3 => self.alpha -= dt / FADE,
             None => {}
         }
@@ -957,6 +965,10 @@ pub fn names(n: usize) -> Vec<String> {
         reg::text(Root::User, &at, "Name").filter(|s| !s.is_empty())
     };
     (0..n).map(|i| all.get(i).and_then(given).unwrap_or_else(|| format!("Desktop {}", i + 1))).collect()
+}
+/// The numbers of all desktops, from the registry. Empty for somebody who never had a second one.
+pub fn all() -> Vec<u128> {
+    noted().0.iter().map(|g| g.to_u128()).collect()
 }
 /// Which desktop is shown, by its own number, from the registry. None for somebody who never had a second one.
 pub fn shown() -> Option<u128> {
