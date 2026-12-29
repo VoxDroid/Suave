@@ -110,4 +110,32 @@ mod tests {
             let _ = DestroyWindow(w);
         }
     }
+    /// Only the right of this very process is switched on, as it is before anything is asked of Windows. Nothing is stopped.
+    #[test]
+    fn the_right_to_shut_down_is_taken_up() {
+        let enabled = || unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).expect("token");
+            let mut luid = LUID::default();
+            LookupPrivilegeValueW(None, w!("SeShutdownPrivilege"), &mut luid).expect("known");
+            let mut room = [0u64; 512];
+            let mut size = 0;
+            GetTokenInformation(token, TokenPrivileges, Some(room.as_mut_ptr() as _), size_of_val(&room) as u32, &mut size).expect("privileges");
+            let _ = CloseHandle(token);
+            let all = room.as_ptr() as *const TOKEN_PRIVILEGES;
+            let first = std::ptr::addr_of!((*all).Privileges) as *const LUID_AND_ATTRIBUTES;
+            let held = std::slice::from_raw_parts(first, (*all).PrivilegeCount as usize);
+            held.iter().find(|p| p.Luid == luid).map(|p| p.Attributes.0 & SE_PRIVILEGE_ENABLED.0 != 0)
+        };
+        // Some accounts for services do not have it at all.
+        let Some(_) = enabled() else { return };
+        permit();
+        assert_eq!(enabled(), Some(true));
+    }
+    #[test]
+    fn a_window_that_is_not_there_holds_nothing_back() {
+        assert!(!holds_back(0));
+        assert!(!holds_back(-1));
+        assert!(!holds_back(isize::MAX));
+    }
 }

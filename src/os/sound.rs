@@ -690,6 +690,14 @@ fn run(commands: Receiver<Cmd>, post: Post<Sound>) {
 mod tests {
     use super::*;
 
+    /// Once for the whole run: test threads come and go, and Windows lets go of COM with the last of them.
+    fn com() {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(|| {
+            unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.expect("COM");
+        });
+    }
+
     fn merged(cmds: &[Cmd]) -> Vec<Cmd> {
         let mut w = vec![];
         for c in cmds {
@@ -760,10 +768,229 @@ mod tests {
         assert!((2..1001).contains(&ran), "{ran}");
     }
 
+    /// A volume of our own, in place of that of a device: what is set here is heard by nobody.
+    #[implement(IAudioEndpointVolume)]
+    struct Fake(Arc<Mutex<(f32, bool, bool)>>);
+    impl Fake {
+        fn state(&self) -> windows::core::Result<MutexGuard<'_, (f32, bool, bool)>> {
+            let s = lock(&self.0);
+            // The third says that the device has gone.
+            if s.2 {
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
+            Ok(s)
+        }
+    }
+    impl IAudioEndpointVolume_Impl for Fake_Impl {
+        fn SetMasterVolumeLevelScalar(&self, v: f32, _: *const GUID) -> windows::core::Result<()> {
+            assert!((0.0..=1.0).contains(&v), "a device takes nothing else: {v}");
+            self.state()?.0 = v;
+            Ok(())
+        }
+        fn GetMasterVolumeLevelScalar(&self) -> windows::core::Result<f32> {
+            Ok(self.state()?.0)
+        }
+        fn SetMute(&self, m: windows::core::BOOL, _: *const GUID) -> windows::core::Result<()> {
+            self.state()?.1 = m.as_bool();
+            Ok(())
+        }
+        fn GetMute(&self) -> windows::core::Result<windows::core::BOOL> {
+            Ok(self.state()?.1.into())
+        }
+        fn RegisterControlChangeNotify(&self, _: windows::core::Ref<IAudioEndpointVolumeCallback>) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn UnregisterControlChangeNotify(&self, _: windows::core::Ref<IAudioEndpointVolumeCallback>) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn GetChannelCount(&self) -> windows::core::Result<u32> {
+            unimplemented!()
+        }
+        fn SetMasterVolumeLevel(&self, _: f32, _: *const GUID) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn GetMasterVolumeLevel(&self) -> windows::core::Result<f32> {
+            unimplemented!()
+        }
+        fn SetChannelVolumeLevel(&self, _: u32, _: f32, _: *const GUID) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn SetChannelVolumeLevelScalar(&self, _: u32, _: f32, _: *const GUID) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn GetChannelVolumeLevel(&self, _: u32) -> windows::core::Result<f32> {
+            unimplemented!()
+        }
+        fn GetChannelVolumeLevelScalar(&self, _: u32) -> windows::core::Result<f32> {
+            unimplemented!()
+        }
+        fn GetVolumeStepInfo(&self, _: *mut u32, _: *mut u32) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn VolumeStepUp(&self, _: *const GUID) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn VolumeStepDown(&self, _: *const GUID) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+        fn QueryHardwareSupport(&self) -> windows::core::Result<u32> {
+            unimplemented!()
+        }
+        fn GetVolumeRange(&self, _: *mut f32, _: *mut f32, _: *mut f32) -> windows::core::Result<()> {
+            unimplemented!()
+        }
+    }
+    type State = Arc<Mutex<(f32, bool, bool)>>;
+    fn end(id: &str, volume: f32, muted: bool) -> (End, State) {
+        let state: State = Arc::new(Mutex::new((volume, muted, false)));
+        (End { id: id.into(), volume: Fake(state.clone()).into() }, state)
+    }
+    fn is(s: &State) -> (f32, bool) {
+        let s = lock(s);
+        (s.0, s.1)
+    }
+    #[test]
+    fn a_volume_stays_within_bounds_and_going_up_unmutes() {
+        let (e, s) = end("x", 0.5, true);
+        e.set_volume(0.0).expect("set");
+        assert_eq!(is(&s), (0.0, true), "all the way down says nothing about being muted");
+        e.set_volume(7.0).expect("set");
+        assert_eq!(is(&s), (1.0, false));
+        e.set_mute(true).expect("set");
+        e.step(-0.25).expect("step");
+        assert_eq!(is(&s), (0.75, true));
+        e.step(-9.0).expect("step");
+        assert_eq!(is(&s), (0.0, true));
+        e.step(0.25).expect("step");
+        assert_eq!(is(&s), (0.25, false));
+        e.step(9.0).expect("step");
+        assert_eq!(e.level().expect("level"), (1.0, false));
+        lock(&s).2 = true;
+        assert!(e.level().is_err() && e.set_volume(0.5).is_err() && e.step(0.1).is_err());
+    }
+    /// None where there is no audio service.
+    fn desk() -> Option<(Desk, Arc<Mutex<Vec<Sound>>>)> {
+        com();
+        let posts = Arc::new(Mutex::new(vec![]));
+        let to = posts.clone();
+        let post: Post<Sound> = Arc::new(move |s| lock(&to).push(s));
+        let d = Desk::new(post, Wake { flags: Arc::default(), nudge: Nudge::new(|| {}) })?;
+        Some((d, posts))
+    }
+    #[test]
+    fn a_command_reaches_its_own_line_and_nonsense_reaches_none() {
+        let Some((mut d, _)) = desk() else { return };
+        let ((out, o), (mic, m)) = (end("out", 0.5, false), end("mic", 0.5, false));
+        (d.out, d.mic) = (Some(out), Some(mic));
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for c in [Cmd::Volume(v), Cmd::Step(v), Cmd::MicVolume(v), Cmd::Voice("x".into(), v)] {
+                d.apply(c);
+            }
+        }
+        assert_eq!((is(&o), is(&m)), ((0.5, false), (0.5, false)));
+        d.apply(Cmd::Volume(0.25));
+        d.apply(Cmd::MicMute(true));
+        assert_eq!((is(&o), is(&m)), ((0.25, false), (0.5, true)));
+        d.apply(Cmd::Step(0.5));
+        d.apply(Cmd::Mute(true));
+        d.apply(Cmd::MicVolume(0.75));
+        assert_eq!((is(&o), is(&m)), ((0.75, true), (0.75, false)));
+    }
+    #[test]
+    fn a_line_says_what_its_device_says_and_nothing_when_that_is_gone() {
+        let Some((mut d, posts)) = desk() else { return };
+        let ((out, o), (mic, _)) = (end("out", 0.5, true), end("mic", 0.25, false));
+        (d.out, d.mic) = (Some(out), Some(mic));
+        assert!(d.out_level());
+        d.mic_level();
+        assert_eq!((d.now.out.device.as_str(), d.now.out.volume, d.now.out.muted), ("out", 0.5, true));
+        assert_eq!((d.now.mic.device.as_str(), d.now.mic.volume, d.now.mic.muted), ("mic", 0.25, false));
+        d.post();
+        d.post();
+        assert_eq!(lock(&posts).len(), 1, "the same is told once");
+        lock(&o).2 = true;
+        assert!(!d.out_level(), "a device that does not answer has to be asked for anew");
+        assert_eq!((d.now.out.device.as_str(), d.now.out.volume, d.now.out.muted), ("", 0.0, false));
+        d.post();
+        assert_eq!(lock(&posts).len(), 2);
+        // Where there is none, there is nothing to ask for anew.
+        d.out = None;
+        assert!(d.out_level());
+    }
+    #[test]
+    fn only_what_is_shown_wakes_the_thread() {
+        let flags = Arc::new(AtomicU32::new(0));
+        let wake = Wake { flags: flags.clone(), nudge: Nudge::new(|| {}) };
+        let devices: IMMNotificationClient = Devices(wake.clone()).into();
+        let level: IAudioEndpointVolumeCallback = Level(wake).into();
+        let took = || flags.swap(0, SeqCst);
+        unsafe {
+            devices.OnDeviceAdded(w!("x")).expect("told");
+            assert_eq!(took(), DEVICES);
+            devices.OnDeviceRemoved(w!("x")).expect("told");
+            assert_eq!(took(), DEVICES);
+            devices.OnDeviceStateChanged(w!("x"), DEVICE_STATE_ACTIVE).expect("told");
+            assert_eq!(took(), DEVICES);
+            devices.OnDefaultDeviceChanged(eRender, eConsole, w!("x")).expect("told");
+            assert_eq!(took(), DEVICES);
+            for key in [DESCRIPTION, FULL_NAME, ADAPTER, PKEY_AudioEndpoint_FormFactor] {
+                devices.OnPropertyValueChanged(w!("x"), key).expect("told");
+                assert_eq!(took(), DEVICES);
+            }
+            devices.OnPropertyValueChanged(w!("x"), PROPERTYKEY { fmtid: DEVICE, pid: 99 }).expect("told");
+            assert_eq!(took(), 0);
+            level.OnNotify(std::ptr::null_mut()).expect("told");
+            assert_eq!(took(), LEVEL);
+        }
+    }
+    #[test]
+    fn a_program_is_told_by_its_path_or_not_at_all() {
+        let me = std::env::current_exe().expect("me");
+        assert_eq!(program(std::process::id()).to_lowercase(), me.to_string_lossy().to_lowercase());
+        assert_eq!(program(0), "");
+        assert_eq!(program(u32::MAX), "");
+    }
+    /// Nothing is changed: there is no program of that name, and the rest is no number.
+    #[test]
+    fn the_thread_tells_the_state_and_ends_with_its_sender() {
+        let (told, heard) = channel();
+        let kept = Arc::new(());
+        let held = kept.clone();
+        let tx = start(Arc::new(move |s: Sound| {
+            let _ = &held;
+            let _ = told.send(s);
+        }));
+        // Silent where there is no audio service.
+        if let Ok(first) = heard.recv_timeout(Duration::from_secs(5)) {
+            assert!(first.voices.is_empty(), "not asked for before somebody looks");
+            let nobody = format!("Suave.Test.{}.exe", std::process::id());
+            for c in [Cmd::Watch(true), Cmd::Voice(nobody.clone(), 0.5), Cmd::VoiceMute(nobody, true), Cmd::Volume(f32::NAN), Cmd::MicVolume(f32::NAN), Cmd::Watch(false)] {
+                tx.send(c).expect("running");
+            }
+        }
+        drop(tx);
+        let begun = Instant::now();
+        while Arc::strong_count(&kept) > 1 && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(Arc::strong_count(&kept), 1);
+    }
+    #[test]
+    fn the_microphone_and_the_programs_have_their_own_places_in_the_queue() {
+        use Cmd::*;
+        assert_eq!(merged(&[MicMute(true), Mute(true), MicMute(false)]), [Mute(true), MicMute(false)]);
+        assert_eq!(merged(&[MicVolume(0.1), Mic("m".into()), MicVolume(0.2)]), [MicVolume(0.1), Mic("m".into()), MicVolume(0.2)]);
+        // A new output does not hold back the microphone, nor the other way round.
+        assert_eq!(merged(&[MicVolume(0.1), Out("o".into()), MicVolume(0.2)]), [Out("o".into()), MicVolume(0.2)]);
+        assert_eq!(merged(&[VoiceMute("a".into(), true), Voice("a".into(), 0.5), VoiceMute("A".into(), false)]), [Voice("a".into(), 0.5), VoiceMute("A".into(), false)]);
+        // Steps down add up as well; a step after a new volume keeps both.
+        assert_eq!(merged(&[Step(-0.25), Step(-0.5)]), [Step(-0.75)]);
+        assert_eq!(merged(&[Step(0.25), Mute(true), Step(0.25)]), [Mute(true), Step(0.5)]);
+    }
     /// Reads, then sets everything to what it already is.
     #[test]
     fn the_sound_of_this_computer_can_be_read_and_set_to_what_it_is() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let flags = Arc::new(AtomicU32::new(0));
         let post: Post<Sound> = Arc::new(|_| {});
         let Some(mut d) = Desk::new(post, Wake { flags, nudge: Nudge::new(|| {}) }) else { return };

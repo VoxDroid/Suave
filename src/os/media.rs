@@ -104,6 +104,8 @@ const SECOND: f64 = 1e7;
 fn clock(before: Option<Clock>, raw: Raw, playing: bool, rate: f64, stamp_now: i64, when: Instant) -> Clock {
     // Saturating: these numbers come from other programs.
     let length = (raw.end.saturating_sub(raw.start) as f64 / SECOND).max(0.0);
+    // A program may say any number; one that is no number would take the position with it.
+    let rate = if rate.is_finite() { rate } else { 1.0 };
     let position = match before {
         // Nothing new from the program, only perhaps a pause or a resume: carry on from what we had.
         Some(c) if c.raw == raw => reading(c.playing, c.position, length, c.at, when),
@@ -555,6 +557,18 @@ fn command((session, start): &(Session, i64), c: Cmd, refused: impl FnOnce() + S
     });
 }
 
+/// What is waiting to be done: of a pulled position only the last counts; every press of a button does.
+fn gathered(first: Cmd, rest: impl Iterator<Item = Cmd>) -> Vec<Cmd> {
+    let mut waiting = vec![first];
+    for c in rest {
+        if matches!(c, Cmd::Seek(_)) {
+            waiting.retain(|w| !matches!(w, Cmd::Seek(_)));
+        }
+        waiting.push(c);
+    }
+    waiting
+}
+
 fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
     let Ok(manager) = Manager::RequestAsync().and_then(|op| op.join()) else {
         // A Windows without media features: there is never anything to show.
@@ -592,14 +606,7 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
     }
     // The commands do not go through the player, so that a slow look never delays a button.
     while let Ok(first) = commands.recv() {
-        let mut waiting = vec![first];
-        for c in commands.try_iter().take(64) {
-            // Of a pulled position only the last counts; every press of a button does.
-            if matches!(c, Cmd::Seek(_)) {
-                waiting.retain(|w| !matches!(w, Cmd::Seek(_)));
-            }
-            waiting.push(c);
-        }
+        let waiting = gathered(first, commands.try_iter().take(64));
         let Some(to) = lock(&target).clone() else { continue };
         for c in waiting {
             if let Some(wait) = patience(c) {
@@ -624,6 +631,15 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Once for the whole run: test threads come and go, and Windows lets go of COM with the last of them.
+    fn com() {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(|| {
+            unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.expect("COM");
+        });
+    }
+    use windows::core::Interface;
 
     fn track(position: f64, playing: bool, at: Instant) -> Option<Track> {
         let (app, title, artist) = ("a".into(), "t".into(), "r".into());
@@ -736,10 +752,154 @@ mod tests {
         assert!(song.cover.is_some());
     }
 
+    /// Every number here comes from another program.
+    #[test]
+    fn a_timeline_with_wild_numbers_stays_within_bounds() {
+        let t = Instant::now();
+        let second = 10_000_000;
+        let raw = Raw { start: 0, end: 100 * second, position: 10 * second, stamp: 1000 * second };
+        // A speed that is no number, or without end, leaves the position where the program says it is.
+        for rate in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(clock(None, raw, true, rate, 1000 * second, t).position, 10.0, "{rate}");
+            assert_eq!(clock(None, raw, true, rate, 1002 * second, t).position, 12.0, "{rate}");
+        }
+        // Rewinding goes back, but not before the start.
+        assert_eq!(clock(None, raw, true, -2.0, 1002 * second, t).position, 6.0);
+        assert_eq!(clock(None, raw, true, -20.0, 1002 * second, t).position, 0.0);
+        // A time from the future, or from a day ago, is not believed.
+        assert_eq!(clock(None, raw, true, 1.0, 999 * second, t).position, 10.0);
+        assert_eq!(clock(None, raw, true, 1.0, (1000 + 86_400) * second, t).position, 10.0);
+        // A timeline that begins later is counted from there.
+        let late = Raw { start: 50 * second, end: 150 * second, position: 60 * second, stamp: 0 };
+        let c = clock(None, late, false, 1.0, 0, t);
+        assert_eq!((c.position, c.length), (10.0, 100.0));
+        // Past the end, before the start, and an end before the start.
+        assert_eq!(clock(None, Raw { position: 500 * second, ..late }, false, 1.0, 0, t).position, 100.0);
+        assert_eq!(clock(None, Raw { position: 0, ..late }, false, 1.0, 0, t).position, 0.0);
+        let back = clock(None, Raw { start: 90 * second, end: 10 * second, position: 95 * second, stamp: 0 }, false, 1.0, 0, t);
+        assert_eq!((back.position, back.length), (5.0, 0.0));
+        // The ends of what a number can be.
+        for (start, end, position, stamp) in [(i64::MIN, i64::MAX, i64::MAX, i64::MIN), (i64::MAX, i64::MIN, i64::MIN, i64::MAX)] {
+            let c = clock(None, Raw { start, end, position, stamp }, true, f64::MAX, i64::MAX, t);
+            assert!(c.position >= 0.0 && c.length >= 0.0, "{c:?}");
+        }
+    }
+    #[test]
+    fn whatever_shows_is_news_when_it_changes() {
+        let t = Instant::now();
+        let base = track(10.0, true, t);
+        let changed = |f: &dyn Fn(&mut Track)| {
+            let mut new = base.clone();
+            f(new.as_mut().expect("a track"));
+            news(&base, &new, t)
+        };
+        assert!(!changed(&|_| {}));
+        assert!(changed(&|x| x.app.push('b')));
+        assert!(changed(&|x| x.title.push('b')));
+        assert!(changed(&|x| x.artist.push('b')));
+        assert!(changed(&|x| x.next = false));
+        assert!(changed(&|x| x.previous = false));
+        assert!(changed(&|x| x.seek = false));
+        assert!(!changed(&|x| x.length = 100.9));
+        assert!(changed(&|x| x.length = 101.1));
+        // A picture counts by being that very one, not by looking like it.
+        let picture = || Arc::new(Picture { w: 1, h: 1, bgra: vec![0; 4] });
+        let cover = picture();
+        assert!(changed(&|x| x.cover = Some(cover.clone())));
+        let with = |c: Arc<Picture>| {
+            let mut x = base.clone();
+            x.as_mut().expect("a track").cover = Some(c);
+            x
+        };
+        assert!(!news(&with(cover.clone()), &with(cover.clone()), t));
+        assert!(news(&with(cover.clone()), &with(picture()), t));
+        assert!(news(&with(cover), &base, t));
+        assert!(news(&base, &None, t));
+    }
+    #[test]
+    fn a_closed_program_is_never_shown() {
+        let closed = |id, playing| (id, playing, 9, true);
+        assert_eq!(choose(&[closed(1, true), closed(2, false)], Some(1), Some(2)), None);
+        assert_eq!(choose(&[closed(1, true), (2, false, 0, false), (3, false, 0, false)], Some(1), Some(1)), Some(2));
+        // One that is gone altogether does not count either.
+        assert_eq!(choose(&[(2, false, 0, false), (3, false, 0, false)], Some(7), Some(3)), Some(3));
+    }
+    #[test]
+    fn of_a_pulled_position_the_last_counts_and_every_press_does() {
+        use Cmd::*;
+        let of = |c: &[Cmd]| gathered(c[0], c[1..].iter().copied());
+        assert_eq!(of(&[Seek(1.0), Toggle, Seek(2.0), Toggle, Seek(3.0)]), [Toggle, Toggle, Seek(3.0)]);
+        assert_eq!(of(&[Next, Next, Previous]), [Next, Next, Previous]);
+    }
+    fn answer(picture: Option<Vec<u8>>) -> Answer {
+        Answer { title: "t".into(), artist: "a".into(), album: String::new(), picture }
+    }
+    type Inbox = Arc<Mutex<Vec<(u64, u32, Answer)>>>;
+    fn reply(inbox: &Inbox, answer: Option<Answer>) -> Reply {
+        Reply { inbox: inbox.clone(), nudge: Nudge::new(|| {}), seat: 3, number: 4, answer }
+    }
+    #[test]
+    fn an_answer_is_delivered_when_the_questions_end() {
+        let inbox = Arc::default();
+        drop(reply(&inbox, None));
+        assert!(lock(&inbox).is_empty(), "nothing was said");
+        drop(reply(&inbox, Some(answer(None))));
+        let got: Vec<_> = lock(&inbox).iter().map(|(s, n, a)| (*s, *n, a.title.clone())).collect();
+        assert_eq!(got, [(3, 4, "t".to_string())]);
+    }
+    /// The picture a program hands over, read as it comes from it: here from memory of our own.
+    #[test]
+    fn a_picture_is_read_whole_and_one_too_heavy_is_not() {
+        use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
+        com();
+        let got = |bytes: &[u8], size: Option<u64>| {
+            let stream = InMemoryRandomAccessStream::new().expect("stream");
+            if !bytes.is_empty() {
+                let w = DataWriter::new().expect("writer");
+                w.WriteBytes(bytes).expect("bytes");
+                stream.WriteAsync(&w.DetachBuffer().expect("buffer")).and_then(|op| op.join()).expect("written");
+            }
+            if let Some(size) = size {
+                stream.SetSize(size).expect("size");
+            }
+            let from = RandomAccessStreamReference::CreateFromStream(&stream).expect("reference");
+            let inbox = Arc::default();
+            read(&from.cast().expect("a reference"), reply(&inbox, Some(answer(None))));
+            let begun = Instant::now();
+            while lock(&inbox).is_empty() && begun.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let picture = lock(&inbox).pop().expect("delivered either way").2.picture;
+            picture
+        };
+        assert_eq!(got(&[1, 2, 3, 0, 255], None), Some(vec![1, 2, 3, 0, 255]));
+        assert_eq!(got(&[], None), None);
+        assert_eq!(got(&[1], Some(HEAVIEST + 1)), None);
+    }
+    /// Reads only: no button is pressed.
+    #[test]
+    fn what_plays_is_told_once_at_the_start_and_a_dropped_sender_ends_it() {
+        let (told, heard) = channel();
+        let kept = Arc::new(());
+        let held = kept.clone();
+        let tx = start(Arc::new(move |t: Option<Track>| {
+            let _ = &held;
+            let _ = told.send(t.map(|t| t.position));
+        }));
+        let first = heard.recv_timeout(Duration::from_secs(10)).expect("told");
+        assert!(first.is_none_or(|p| p >= 0.0));
+        drop(tx);
+        let begun = Instant::now();
+        while Arc::strong_count(&kept) > 1 && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(Arc::strong_count(&kept), 1);
+    }
+
     /// Reads who is there, and nothing more.
     #[test]
     fn the_media_controls_of_this_computer_can_be_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         let Ok(manager) = Manager::RequestAsync().and_then(|op| op.join()) else { return };
         for s in manager.GetSessions().expect("sessions") {
             assert!(!s.SourceAppUserModelId().expect("app").is_empty());

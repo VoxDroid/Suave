@@ -121,4 +121,26 @@ mod tests {
             assert!(t.short.len() == 2 && !t.name.is_empty() && !t.keys.is_empty(), "{t:?}");
         }
     }
+    /// With a window of our own that is never shown. The layout is asked for, and the message taken out before it is acted on.
+    #[test]
+    fn a_window_is_asked_and_told_what_it_types_with() {
+        use windows::core::w;
+        use windows::Win32::Foundation::HWND;
+        assert_eq!(of(0), 0);
+        let window: HWND = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_OVERLAPPED, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let h = window.0 as isize;
+        assert_eq!(of(h), unsafe { GetKeyboardLayout(0) }.0 as usize as u32);
+        let mut m = MSG::default();
+        let mut heard = || unsafe { PeekMessageW(&mut m, Some(window), WM_INPUTLANGCHANGEREQUEST, WM_INPUTLANGCHANGEREQUEST, PM_REMOVE) }.as_bool().then_some(m.lParam.0);
+        ask(0, 0x0409_0409);
+        assert_eq!(heard(), None);
+        // The handle keeps its sign, as for the layouts that are not named after their language.
+        for (id, sent) in [(0x0409_0409u32, 0x0409_0409isize), (0xF001_0809, 0xF001_0809u32 as i32 as isize)] {
+            ask(h, id);
+            assert_eq!(heard(), Some(sent));
+        }
+        unsafe {
+            let _ = DestroyWindow(window);
+        }
+    }
 }
