@@ -1116,6 +1116,45 @@ pub fn placed(which: &Which, at: (i32, i32, i32, i32)) {
         t.places.insert(which.clone(), at);
     });
 }
+/// `--tray <seconds>`: be the notification area and say what is in it; `click <n> <how> <x> <y>` comes in on lines. Only for a desktop on which there
+/// is no Explorer: tried out there, nobody's icons are touched.
+#[cfg(feature = "tour")]
+pub fn trial(args: &[String]) {
+    let long = args.first().and_then(|a| a.parse().ok()).unwrap_or(5.0);
+    static NOW: Mutex<Vec<Icon>> = Mutex::new(vec![]);
+    start(std::sync::Arc::new(|all: Vec<Icon>| {
+        let of = |i: &Icon| format!("{}|{}|{}", i.tip.replace('\n', " / "), i.picture.as_ref().map_or(0, |p| p.w), i.hidden);
+        println!("icons {} {}", all.len(), all.iter().map(of).collect::<Vec<_>>().join(" ; "));
+        *NOW.lock().unwrap() = all;
+    }));
+    std::thread::spawn(|| {
+        for l in std::io::stdin().lines().map_while(|l| l.ok()) {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            let [what, n, how, x, y] = w[..] else { continue };
+            let Some(which) = n.parse::<usize>().ok().and_then(|n| NOW.lock().unwrap().get(n).map(|i| i.which.clone())) else {
+                println!("no such icon");
+                continue;
+            };
+            let (x, y) = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
+            if what == "place" {
+                placed(&which, (x, y, x + 24, y + 24));
+                continue;
+            }
+            let c = match how {
+                "right" => Click::Right,
+                "middle" => Click::Middle,
+                "double" => Click::Double,
+                _ => Click::Left,
+            };
+            println!("clicked {}", click(&which, c, x, y));
+        }
+    });
+    println!("ready");
+    std::thread::sleep(std::time::Duration::from_secs_f32(long));
+    println!("running {}", running());
+    stop();
+    println!("stopped {}", !running());
+}
 pub fn running() -> bool {
     with(|t| t.own != 0) == Some(true)
 }

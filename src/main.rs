@@ -126,6 +126,8 @@ fn main() {
         #[cfg(feature = "tour")]
         Some("--tile") => return tiles::trial(&args[1..]),
         #[cfg(feature = "tour")]
+        Some("--tray") => return os::tray::trial(&args[1..]),
+        #[cfg(feature = "tour")]
         Some("--fly") => return tiles::fly(&args[1..]),
         #[cfg(feature = "tour")]
         Some("--beads") => return beads::trial(&args[1..]),
