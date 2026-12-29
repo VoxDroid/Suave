@@ -313,7 +313,8 @@ pub(super) mod tests {
             at: RECT { left: x, top: y, right: x + w, bottom: y + t },
             round: 8.0,
             shade: true,
-            through: false, active: false,
+            through: false,
+            active: false,
         };
         let mut windows = [seen(one, Some(0), 40, 40, 240, 160), seen(two, Some(1), 300, 160, 240, 160), seen(all, None, 520, 20, 80, 60)];
         let grey = Colour { r: 0.2, g: 0.2, b: 0.2, a: 1.0 };

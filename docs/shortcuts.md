@@ -52,7 +52,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>Shift</kbd>+arrow | Change places with it, or go on to the next screen |
 | <kbd>Win</kbd>+<kbd>Alt</kbd>+arrow | Make it larger or smaller, as long as you hold it |
 | <kbd>Win</kbd>+<kbd>F</kbd> | Let it float, or give it a tile again |
-| <kbd>Win</kbd>+<kbd>M</kbd> | Fill the screen, or go back to its tile |
+| <kbd>Win</kbd>+<kbd>M</kbd> | Fill the screen, or go back to its tile. On the ribbon it is glided past like any other |
 | <kbd>Win</kbd>+<kbd>W</kbd> | Close it |
 
 ![Three ways to tile: Spiral halves the window in front, Main has one large window, Ribbon lines them up side by side](images/layouts.webp)

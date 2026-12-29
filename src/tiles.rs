@@ -373,7 +373,7 @@ impl Hall {
             }
         }
         let Some(now) = now else { return self.publish() };
-        let mut grown = vec![];
+        let (mut grown, mut last) = (vec![], HashMap::new());
         // New ones, the lowest first: the one in front is the last to come, as if they had been opened one after the other.
         for (h, k) in here.iter().rev().filter(|(_, k)| k.0 == now) {
             let i = id(*h);
@@ -389,7 +389,8 @@ impl Hall {
             if self.desks.get(k).is_some_and(|s| s.has(i)) {
                 continue;
             }
-            let front = self.fronts.get(k).copied().filter(|f| *f != i);
+            // Several that come at once stand one after the other.
+            let front = last.get(k).or(self.fronts.get(k)).copied().filter(|f| *f != i);
             let need = self.need();
             let s = self.desks.entry(*k).or_insert_with(|| Plan::new(kind));
             // Back to its place, if the others still stand as they did around it.
@@ -409,6 +410,7 @@ impl Hall {
             if zoomed(i) && place::fresh(*h) {
                 grown.push((i, *k, f.room));
             }
+            last.insert(*k, i);
             // One that opens behind the one that is used takes nothing away from it.
             let used = self.fronts.get(k).is_some_and(|f| self.desks.get(k).is_some_and(|s| s.has(*f)));
             if !used || whose(in_front()) == i {

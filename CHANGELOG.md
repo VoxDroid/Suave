@@ -2,6 +2,18 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.5.1
+
+- **Settings > Dock no longer ends Suave** when the dock is at the left or right and as long as that side
+- **Maximised windows are tiles too**: go on from one, and it no longer lies behind the next. On the ribbon it is glided past and fills the
+  screen again when you come back; elsewhere it returns to its tile
+- **A window that opens in the background** no longer makes the maximised one in front smaller, nor scrolls the ribbon away from it
+- **The to-do list and the calendars** take over what another program has written into their files, instead of writing over it
+- **Settings and pins survive a power cut**, and a `suave.toml` with a slip in it is kept as `suave.toml.bad`
+- **Win+S, A, N or X held for longer** open their panel once, and no longer close it again
+- **Files opened from the search** start in their own folder, as from Explorer
+- And much that could go wrong one day, found by going through all of the code: see the details
+
 ## 0.5.0
 
 - **A bar and a dock on every screen**, each with its own panels. Keys open things on the screen you are at. To have them on the main
