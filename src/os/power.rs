@@ -1,8 +1,9 @@
 //! More about power than how full the battery is: each battery with what it holds and how worn it is, how fast it empties or fills, and the
 //! power modes of Windows. Asked only while somebody looks.
 use super::Post;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use windows::core::{s, w, Owned, GUID, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CR_SUCCESS};
@@ -45,8 +46,8 @@ pub struct Power {
 /// One battery.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cell {
-    /// What is in it, what fits in now, and what did when it was new, in mWh. 0: not known.
-    pub now: u32,
+    /// What is in it, what fits in now, and what did when it was new, in mWh. None or 0: not known.
+    pub now: Option<u32>,
     pub full: u32,
     pub new: u32,
     /// mW that go in, or out where it is below 0.
@@ -64,8 +65,11 @@ impl Cell {
     /// "51.9 of 57.0 Wh", "91 % of new", "212 cycles", as far as it is known.
     pub fn words(&self) -> String {
         let mut said = vec![];
-        if self.full > 0 && !self.relative {
-            said.push(format!("{:.1} of {:.1} Wh", f64::from(self.now) / 1000.0, f64::from(self.full) / 1000.0));
+        let wh = |mwh: u32| f64::from(mwh) / 1000.0;
+        match self.now {
+            _ if self.full == 0 || self.relative => {}
+            Some(now) => said.push(format!("{:.1} of {:.1} Wh", wh(now), wh(self.full))),
+            None => said.push(format!("holds {:.1} Wh", wh(self.full))),
         }
         if let Some(h) = self.health() {
             said.push(format!("health {h} %"));
@@ -91,8 +95,8 @@ impl Power {
     /// So many seconds until everything is full, if it goes on like this.
     pub fn until_full(&self) -> Option<u32> {
         let rate = self.rate().filter(|r| *r > 0)?;
-        let missing: u64 = self.cells.iter().filter(|c| !c.relative).map(|c| u64::from(c.full.saturating_sub(c.now))).sum();
-        let secs = missing * 3600 / rate as u64;
+        let missing: Option<u64> = self.cells.iter().filter(|c| !c.relative).map(|c| Some(u64::from(c.full.saturating_sub(c.now?)))).sum();
+        let secs = missing? * 3600 / rate as u64;
         // A trickle at the end would take days, which says nothing.
         (60..24 * 3600).contains(&secs).then_some(secs as u32)
     }
@@ -122,10 +126,13 @@ pub fn start(post: Post<Arc<Power>>) -> Sender<()> {
     super::spawn("power", move || {
         let mut last = None;
         loop {
-            let now = Arc::new(read());
-            if last.as_ref() != Some(&now) {
-                post(now.clone());
-                last = Some(now);
+            {
+                let _turn = turn();
+                let now = Arc::new(read());
+                if last.as_ref() != Some(&now) {
+                    post(now.clone());
+                    last = Some(now);
+                }
             }
             if rx.recv_timeout(EVERY) == Err(RecvTimeoutError::Disconnected) {
                 return;
@@ -133,6 +140,25 @@ pub fn start(post: Post<Arc<Power>>) -> Sender<()> {
         }
     });
     tx
+}
+/// Whoever looks or changes something says what it has seen before the next one looks: an old answer never comes after a newer one.
+static TURN: Mutex<()> = Mutex::new(());
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+/// Which choice was the last, on mains power and on battery.
+static LAST: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+/// Choose the mode, on mains power or on battery, on a thread of its own. Of several in a row only the last counts. How it is then is posted.
+pub fn choose(mains: bool, m: Mode, post: Post<Arc<Power>>) {
+    let last = &LAST[usize::from(mains)];
+    let n = last.fetch_add(1, SeqCst) + 1;
+    super::spawn("mode", move || {
+        let _turn = turn();
+        if last.load(SeqCst) == n {
+            set(mains, m);
+            post(Arc::new(read()));
+        }
+    });
 }
 pub fn read() -> Power {
     let mut s = SYSTEM_POWER_STATUS::default();
@@ -144,19 +170,27 @@ pub fn read() -> Power {
 
 type Ask = unsafe extern "system" fn(*mut GUID) -> u32;
 type Say = unsafe extern "system" fn(*const GUID) -> u32;
-/// By name, because an older Windows does not have them.
-fn call(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
-    unsafe { GetProcAddress(LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, name) }
+type Call = Option<unsafe extern "system" fn() -> isize>;
+/// How to ask for the mode on battery and on mains power, and how to say it. By name, because an older Windows does not have them. Looked
+/// for once.
+fn calls() -> &'static [Call; 4] {
+    static ALL: OnceLock<[Call; 4]> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let names =
+            [s!("PowerGetUserConfiguredDCPowerMode"), s!("PowerGetUserConfiguredACPowerMode"), s!("PowerSetUserConfiguredDCPowerMode"), s!("PowerSetUserConfiguredACPowerMode")];
+        let library = unsafe { LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        names.map(|n: PCSTR| library.as_ref().ok().and_then(|l| unsafe { GetProcAddress(*l, n) }))
+    })
 }
 fn mode(mains: bool) -> Option<Mode> {
-    let f = call(if mains { s!("PowerGetUserConfiguredACPowerMode") } else { s!("PowerGetUserConfiguredDCPowerMode") })?;
+    let f = calls()[usize::from(mains)]?;
     let mut g = GUID::zeroed();
     let done = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Ask>(f)(&mut g) };
     (done == 0).then(|| Mode::of(g)).flatten()
 }
-/// Choose the mode, on mains power or on battery, as the settings of Windows do.
-pub fn choose(mains: bool, m: Mode) -> bool {
-    let Some(f) = call(if mains { s!("PowerSetUserConfiguredACPowerMode") } else { s!("PowerSetUserConfiguredDCPowerMode") }) else { return false };
+/// As the settings of Windows do it.
+fn set(mains: bool, m: Mode) -> bool {
+    let Some(f) = calls()[2 + usize::from(mains)] else { return false };
     unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Say>(f)(&m.guid()) == 0 }
 }
 
@@ -211,7 +245,14 @@ fn of(like: &BATTERY_INFORMATION, stands: &BATTERY_STATUS) -> Option<Cell> {
     let rate = Some(stands.Rate).filter(|r| *r as u32 != BATTERY_UNKNOWN_RATE && !relative);
     // Some count what goes out without a sign.
     let rate = rate.map(|r| if stands.PowerState & BATTERY_DISCHARGING != 0 { -r.saturating_abs() } else { r });
-    Some(Cell { now: known(stands.Capacity), full: known(like.FullChargedCapacity), new: known(like.DesignedCapacity), rate, cycles: like.CycleCount, relative })
+    Some(Cell {
+        now: Some(stands.Capacity).filter(|c| *c != BATTERY_UNKNOWN_CAPACITY),
+        full: known(like.FullChargedCapacity),
+        new: known(like.DesignedCapacity),
+        rate,
+        cycles: like.CycleCount,
+        relative,
+    })
 }
 
 #[cfg(test)]
@@ -226,14 +267,17 @@ mod tests {
     #[test]
     fn what_a_battery_answers_is_understood() {
         let c = of(&like(0, 57_000, 51_900, 212), &stands(BATTERY_DISCHARGING, 30_000, -8400)).unwrap();
-        assert_eq!(c, Cell { now: 30_000, full: 51_900, new: 57_000, rate: Some(-8400), cycles: 212, relative: false });
+        assert_eq!(c, Cell { now: Some(30_000), full: 51_900, new: 57_000, rate: Some(-8400), cycles: 212, relative: false });
         assert_eq!(c.words(), "30.0 of 51.9 Wh  \u{b7}  health 91 %  \u{b7}  212 cycles");
         // Without a sign, unknown, and the least number there is.
         assert_eq!(of(&like(0, 1, 1, 0), &stands(BATTERY_DISCHARGING, 1, 8400)).unwrap().rate, Some(-8400));
         assert_eq!(of(&like(0, 1, 1, 0), &stands(BATTERY_CHARGING, 1, 9000)).unwrap().rate, Some(9000));
         assert_eq!(of(&like(0, 1, 1, 0), &stands(BATTERY_DISCHARGING, 1, i32::MIN)).unwrap().rate, None);
         let none = of(&like(0, u32::MAX, u32::MAX, 0), &stands(0, u32::MAX, 0)).unwrap();
-        assert_eq!((none.now, none.health(), none.words().as_str()), (0, None, "It does not say more"));
+        assert_eq!((none.now, none.health(), none.words().as_str()), (None, None, "It does not say more"));
+        // It knows what it holds and not what is in it: no word of nothing, and none of when it is full.
+        let vague = of(&like(0, 0, 50_000, 0), &stands(BATTERY_CHARGING, u32::MAX, 9000)).unwrap();
+        assert_eq!((vague.words().as_str(), Power { cells: vec![vague], ..Default::default() }.until_full()), ("holds 50.0 Wh", None));
         // One that counts in percent, and the battery of something else.
         let r = of(&like(BATTERY_CAPACITY_RELATIVE, 100, 80, 1), &stands(BATTERY_CHARGING, 40, 3)).unwrap();
         assert_eq!((r.rate, r.words().as_str()), (None, "health 80 %  \u{b7}  1 cycle"));
@@ -246,7 +290,10 @@ mod tests {
     }
     #[test]
     fn it_knows_when_it_will_be_full() {
-        let of = |v: &[(u32, u32, Option<i32>)]| Power { cells: v.iter().map(|&(now, full, rate)| Cell { now, full, rate, ..Default::default() }).collect(), ..Default::default() };
+        let of = |v: &[(u32, u32, Option<i32>)]| Power {
+            cells: v.iter().map(|&(now, full, rate)| Cell { now: Some(now), full, rate, ..Default::default() }).collect(),
+            ..Default::default()
+        };
         assert_eq!(of(&[(30_000, 50_000, Some(40_000))]).until_full(), Some(1800));
         // Two of them, of which one waits.
         assert_eq!(of(&[(10_000, 20_000, Some(20_000)), (0, 10_000, Some(0))]).until_full(), Some(3600));
@@ -271,7 +318,7 @@ mod tests {
         let (tx, rx) = channel();
         let hold = start(Arc::new(move |p: Arc<Power>| _ = tx.send(p)));
         let p = rx.recv_timeout(Duration::from_secs(20)).expect("something is told at once");
-        assert!(p.cells.iter().all(|c| c.relative || c.full == 0 || c.now <= c.full * 2));
+        assert!(p.cells.iter().all(|c| c.relative || c.full == 0 || c.now.is_none_or(|n| n / 2 <= c.full)));
         drop(hold);
         while rx.recv_timeout(Duration::from_secs(20)).is_ok() {}
     }
@@ -281,7 +328,7 @@ mod tests {
         println!("{:#?}", read());
         for mains in [true, false] {
             if let Some(m) = mode(mains) {
-                assert!(choose(mains, m), "{mains}");
+                assert!(set(mains, m), "{mains}");
                 assert_eq!(mode(mains), Some(m));
             }
         }

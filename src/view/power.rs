@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn it_says_what_the_battery_does() {
         let b = |percent, charging, plugged, left| Battery { percent, charging, plugged, left };
-        let p = |now, rate, saver| Power { cells: vec![Cell { now, full: 50_000, rate, ..Default::default() }], saver, ..Default::default() };
+        let p = |now, rate, saver| Power { cells: vec![Cell { now: Some(now), full: 50_000, rate, ..Default::default() }], saver, ..Default::default() };
         let say = |b, p: Power| {
             let (a, b) = doing(b, &p);
             format!("{a}|{b}")

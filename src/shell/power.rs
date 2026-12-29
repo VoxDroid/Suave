@@ -53,11 +53,9 @@ impl Shell {
         self.sys.choose_mode(mains, m);
     }
     pub(super) fn night_told(&mut self, n: Option<Night>) {
-        // While the hand is on it, the hand knows better.
-        if self.down == Some(Id::Warmth) {
-            return;
-        }
-        self.current.night = n;
+        // While the hand is on it, the hand knows better how warm it is.
+        let held = self.current.night.filter(|_| self.down == Some(Id::Warmth)).map(|n| n.warmth);
+        self.current.night = n.map(|n| Night { warmth: held.unwrap_or(n.warmth), ..n });
         self.night_moves();
         self.dirty = true;
         self.settle();

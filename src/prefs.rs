@@ -5,6 +5,7 @@ use crate::base::flat::{self, Value};
 use crate::base::music::Form;
 use crate::base::side::Side;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 /// What a setting can be: read from the file, and written into it.
 trait Kind: Sized + Clone {
@@ -803,7 +804,7 @@ impl Prefs {
     }
     fn load_from(file: &std::path::Path) -> Self {
         // Somebody may just be looking at it: a virus scanner, or what keeps folders alike on several computers.
-        for _ in 0..10 {
+        for _ in 0..TRIES {
             match std::fs::read(file) {
                 Ok(all) => {
                     let text = String::from_utf8_lossy(&all);
@@ -817,10 +818,26 @@ impl Prefs {
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(30)),
             }
         }
+        if file.exists() {
+            UNREAD.store(true, SeqCst);
+        }
         Self::default()
+    }
+    /// To be called before the settings are written: a file that is there and could not be read at the start is kept beside, for what stands in
+    /// it is not known here.
+    pub fn keep_unread() {
+        keep(&Self::file());
     }
     pub fn save_look(&self) -> bool {
         write(Self::look_file(), &self.look_text())
+    }
+}
+/// So often it is tried to read them, for a second and a half in all.
+const TRIES: u32 = 50;
+static UNREAD: AtomicBool = AtomicBool::new(false);
+fn keep(file: &std::path::Path) {
+    if UNREAD.swap(false, SeqCst) {
+        let _ = std::fs::copy(file, file.with_extension("toml.bad"));
     }
 }
 fn write(f: PathBuf, s: &str) -> bool {
@@ -997,6 +1014,16 @@ mod tests {
         });
         assert_eq!(Prefs::load_from(&file).icons, 52.0);
         free.join().unwrap();
+        // Held for longer than anybody waits: what stood in it is kept beside before anything is written over it, once.
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(&file).unwrap();
+        assert!(Prefs::load_from(&file) == Prefs::default());
+        drop(held);
+        std::fs::remove_file(&bad).unwrap();
+        keep(&file);
+        assert_eq!(std::fs::read(&bad).unwrap(), b"icons = 52\n");
+        std::fs::remove_file(&bad).unwrap();
+        keep(&file);
+        assert!(!bad.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

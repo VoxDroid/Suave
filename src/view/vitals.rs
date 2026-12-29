@@ -136,6 +136,7 @@ impl Shell {
     /// A little column for each core, all of them in one row however many there are.
     fn cores(&mut self, all: &[f32], r: Rect) {
         let t = self.theme;
+        let all = &columns(all, 96);
         let n = all.len() as f32;
         let gap = if n > 48.0 { 1.0 } else { (r.w / n.max(1.0) * 0.25).clamp(2.0, 6.0) };
         let wide = ((r.w - gap * (n - 1.0)) / n.max(1.0)).max(1.0);
@@ -144,11 +145,16 @@ impl Shell {
             let round = (wide / 2.0).min(4.0);
             self.g.fill(c, round, t.higher);
             // It glides from one look to the next.
-            let v = self.anim(&Id::Load, 16u8.saturating_add(k.min(200) as u8), v.clamp(0.0, 1.0), true);
+            let v = self.anim(&Id::Load, 16 + k as u8, v.clamp(0.0, 1.0), true);
             let high = (r.h * v).max(round.min(2.0));
             self.g.fill(rect(c.x, c.bottom() - high, wide, high), round.min(high / 2.0), t.accent);
         }
     }
+}
+/// No more columns than these: where there are more cores, neighbours share one.
+fn columns(all: &[f32], most: usize) -> Vec<f32> {
+    let each = all.len().div_ceil(most).max(1);
+    all.chunks(each).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect()
 }
 fn percent(v: f32) -> String {
     format!("{} %", (v.clamp(0.0, 1.0) * 100.0).round())
@@ -170,6 +176,13 @@ mod tests {
         }
         assert_eq!(flowing(&[], 0.0, 1.0, 0.0, 1.0, 1.0), []);
         assert_eq!(flowing(&[0.5], 0.0, 10.0, 0.0, 4.0, 1.0), [(10.0, 2.0)]);
+    }
+    #[test]
+    fn neighbours_share_a_column_where_there_are_too_many() {
+        assert_eq!(columns(&[0.5, 1.0], 96), [0.5, 1.0]);
+        assert_eq!(columns(&[], 96), [0.0f32; 0]);
+        assert_eq!(columns(&[0.0, 1.0, 0.5, 0.5, 0.25], 3), [0.5, 0.5, 0.25]);
+        assert!((97..600).all(|n| columns(&vec![0.5; n], 96).len() <= 96));
     }
     #[test]
     fn a_share_is_said_in_percent() {

@@ -40,6 +40,7 @@ impl Chart {
     pub fn begin(&mut self) {
         self.past.clear();
         self.top = (QUIET, QUIET);
+        self.flow.set(1.0);
     }
     pub fn told(&mut self, v: Arc<Vitals>) {
         let mut seen = vec![(Of::Busy, v.busy), (Of::Memory, v.memory.full()), (Of::Down, v.down as f32), (Of::Up, v.up as f32)];

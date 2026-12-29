@@ -12,6 +12,7 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Quick settings say what each button is**, and have new ones: do not disturb, resources, power, and the way to the night light of Windows
 - **An event early in the morning stays there**: "01:00-02:00" was read as 13:00-14:00, also when such an event was only edited
 - **A whole-day event whose title begins with a time**, as "10:00 call mum", no longer becomes an event at that time after a restart
+- **Settings that cannot be read at the start**, because a virus scanner holds the file, are kept as `suave.toml.bad` instead of being written over
 - **The root of a drive opens from the menu of a pinned app** (`D:\` reached the app as `D:"`)
 
 ## 0.5.1

@@ -339,6 +339,7 @@ pub fn calendars_are(text: &str) {
 /// Settings are written by a thread, for the one that draws never waits for a disk. The newest wins.
 static SETTINGS: Writings = Writings::new();
 pub fn write_settings_now(text: &str) {
+    crate::prefs::Prefs::keep_unread();
     SETTINGS.put(&crate::prefs::Prefs::file(), SETTINGS.next(), text);
 }
 pub fn settings_settled() -> bool {
@@ -465,10 +466,10 @@ const PAUSE: Duration = Duration::from_millis(60);
 /// The number of the head that leads.
 pub const LEADS: u32 = 0;
 
-/// Which heads want something that costs while it goes on, a bit each: the sound that is heard, how loud each program is, the networks, what keeps the
+/// Which heads want something that costs while it goes on: the sound that is heard, how loud each program is, the networks, what keeps the
 /// computer busy, the batteries.
 #[derive(Default)]
-struct Wanted([Mutex<u32>; 5], [Mutex<Option<Sender<()>>>; 2]);
+struct Wanted([Mutex<Vec<u32>>; 5], [Mutex<Option<Sender<()>>>; 2]);
 const EAR: usize = 0;
 const VOICES: usize = 1;
 const NETS: usize = 2;
@@ -479,10 +480,13 @@ impl Wanted {
     /// between, or the last word could be the wrong one.
     fn say(&self, what: usize, head: u32, on: bool, act: impl FnOnce(bool)) {
         let mut who = self.0[what].lock().unwrap_or_else(|e| e.into_inner());
-        let (was, bit) = (*who, 1 << (head & 31));
-        *who = if on { was | bit } else { was & !bit };
-        if (was == 0) != (*who == 0) {
-            act(*who != 0);
+        let was = who.is_empty();
+        who.retain(|h| *h != head);
+        if on {
+            who.push(head);
+        }
+        if was != who.is_empty() {
+            act(was);
         }
     }
 }
@@ -639,10 +643,7 @@ impl Services {
     }
     pub fn choose_mode(&self, mains: bool, m: power::Mode) {
         if !self.discreet {
-            self.link.all().later("mode", move |l| {
-                power::choose(mains, m);
-                l.tell(Msg::Power(Arc::new(power::read())));
-            });
+            power::choose(mains, m, self.link.all().post(Msg::Power));
         }
     }
     /// Turn the night light on or off, choose its warmth, or only ask how it is.
@@ -673,7 +674,10 @@ impl Services {
     }
     pub fn write_settings(&self, text: String) {
         let n = SETTINGS.next();
-        self.link.later("settings", move |_| SETTINGS.put(&crate::prefs::Prefs::file(), n, &text));
+        self.link.later("settings", move |_| {
+            crate::prefs::Prefs::keep_unread();
+            SETTINGS.put(&crate::prefs::Prefs::file(), n, &text);
+        });
     }
     /// Look for what was left to be pinned. Never on a tour: nothing of it is written down.
     pub fn asked(&self) {

@@ -40,7 +40,11 @@ const END: [u8; 3] = [0, 0, 0];
 fn varint(b: &[u8]) -> Option<(u64, usize)> {
     let mut v = 0u64;
     for (k, x) in b.iter().take(10).enumerate() {
-        v |= u64::from(x & 0x7f).checked_shl(7 * k as u32)?;
+        // The tenth has room for one bit.
+        if k == 9 && x & 0x7e != 0 {
+            return None;
+        }
+        v |= u64::from(x & 0x7f) << (7 * k);
         if x & 0x80 == 0 {
             return Some((v, k + 1));
         }
@@ -201,7 +205,7 @@ fn write(name: &str, change: impl Fn(&mut Record)) -> bool {
     let Some(mut all) = records(name) else { return false };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // One from a computer whose clock is ahead has to be outdone as well.
-    let time = all.iter().map(|r| r.1.time + 1).max().unwrap_or(0).max(now);
+    let time = all.iter().map(|r| r.1.time.saturating_add(1)).max().unwrap_or(0).max(now);
     all.iter_mut().all(|(at, r)| {
         change(r);
         r.time = time;
@@ -219,6 +223,9 @@ struct Asked {
 static ASKED: Mutex<Asked> = Mutex::new(Asked { on: None, warmth: None, busy: false });
 /// Turn it on or off, choose the warmth, or only look. How it is then is posted.
 pub fn ask(on: Option<bool>, warmth: Option<f32>, post: Post<Option<Night>>) {
+    if !cfg!(feature = "night") {
+        return post(None);
+    }
     let asked = || ASKED.lock().unwrap_or_else(PoisonError::into_inner);
     let mut a = asked();
     (a.on, a.warmth) = (on.or(a.on), warmth.or(a.warmth));
@@ -229,13 +236,16 @@ pub fn ask(on: Option<bool>, warmth: Option<f32>, post: Post<Option<Night>>) {
     super::spawn("night", move || loop {
         let mut a = asked();
         let (on, warmth) = (a.on.take(), a.warmth.take());
-        if on.is_none() && warmth.is_none() {
-            let now = read();
-            a.busy = false;
-            drop(a);
-            return post(now);
-        }
         drop(a);
+        if on.is_none() && warmth.is_none() {
+            // Said before the next one may begin, or an old answer could come after a newer one.
+            post(read());
+            let mut a = asked();
+            if a.on.is_none() && a.warmth.is_none() {
+                a.busy = false;
+                return;
+            }
+        }
         if let Some(on) = on {
             write(STATE, |r| r.turn(on));
         }
@@ -333,6 +343,7 @@ mod tests {
             assert_eq!(varint(&b), Some((v, b.len())));
         }
         assert_eq!((varint(&[]), varint(&[0x80]), varint(&[0xff; 12])), (None, None, None));
+        assert_eq!(varint(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2]), None, "more than there is room for");
         for (id, long) in [(3u16, 1), (200, 2), (40_000, 3)] {
             let r = Record { time: 1, fields: vec![((id, INT32), vec![4])], rest: vec![0] };
             let b = r.bytes();

@@ -133,7 +133,7 @@ impl Shell {
             _ => self.leaf_settings(page, p, x, top, up) - up,
         };
         // The line for the warmth takes its room at once and comes into it a little later.
-        let end = if page == Page::Main { end + (self.current.warming.goal - self.current.warming.x) * (SLIDE + 8.0) } else { end };
+        let end = if page == Page::Main { end + (self.current.warming.goal - self.warming()) * (SLIDE + 8.0) } else { end };
         debug_assert!((end - y + TOP + END - self.page_h(page)).abs() < 0.5, "{page:?} is {} deep, not {}", end - y + TOP + END, self.page_h(page));
         self.leaf_end = (page, end - y + TOP + END);
     }
@@ -292,6 +292,10 @@ impl Shell {
         self.g.icon(glyph, r.middle(), 19.0, t.text.mix(t.on_accent, o));
         self.spot(&id, r);
     }
+    /// How far the line for the warmth of the night light has come out.
+    fn warming(&self) -> f32 {
+        Some(self.current.warming.x.clamp(0.0, 1.0)).filter(|x| *x > 0.01).unwrap_or(0.0)
+    }
     /// The same with a word below the picture.
     pub(super) fn word_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
         let t = self.theme;
@@ -352,13 +356,19 @@ impl Shell {
             self.slider(Id::Light, rect(x, y, w, SLIDE), self.shown_light.x, i::SUN);
             y += SLIDE;
         }
-        let out = self.current.warming.x.clamp(0.0, 1.0);
-        if out > 0.01 {
+        let out = self.warming();
+        if out > 0.0 {
             self.part(p, 3, FROM);
             let was = self.g.alpha;
             self.g.alpha = was * smooth(out * 1.6 - 0.6);
             let v = self.anim(&Id::Warmth, 3, self.current.night.map_or(0.0, |n| n.warmth), true);
+            let (spots, tracks) = (self.spots.len(), self.tracks.len());
             self.slider(Id::Warmth, rect(x, y + 8.0 * out, w, SLIDE), v, i::NIGHT);
+            // On its way it lies over its neighbours, and takes no clicks that are meant for them.
+            if out < 0.95 {
+                self.spots.truncate(spots);
+                self.tracks.truncate(tracks);
+            }
             self.g.alpha = was;
             y += (SLIDE + 8.0) * out;
         }

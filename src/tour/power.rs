@@ -11,7 +11,7 @@ fn page(s: &Shell) -> bool {
     s.open == Some(Panel::Quick) && s.page == Page::Power
 }
 fn cell(now: u32, rate: i32) -> Cell {
-    Cell { now, full: 51_900, new: 57_000, rate: Some(rate), cycles: 212, relative: false }
+    Cell { now: Some(now), full: 51_900, new: 57_000, rate: Some(rate), cycles: 212, relative: false }
 }
 fn power(cells: Vec<Cell>, saver: bool) -> Msg {
     Msg::Power(Arc::new(Power { cells, mains: Some(Mode::Fast), alone: Some(Mode::Balanced), saver }))

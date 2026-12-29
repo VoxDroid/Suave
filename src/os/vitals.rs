@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation, SystemProcessorPerformanceInformation};
-use windows::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
+use windows::Win32::Foundation::{NTSTATUS, STATUS_INFO_LENGTH_MISMATCH};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Performance::*;
 use windows::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation, PROCESSOR_POWER_INFORMATION};
 use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+use windows::Win32::System::Threading::GetActiveProcessorGroupCount;
 use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -186,11 +187,17 @@ impl Gauge {
 
 // -------------------------------------------------------------------- the processor
 
-/// Idle and total time of each core since the start.
+// The one that can be asked about a group. The library has no name for it.
+windows_core::link!("ntdll.dll" "system" fn NtQuerySystemInformationEx(what: i32, which: *const u16, long: u32, to: *mut std::ffi::c_void, room: u32, told: *mut u32) -> NTSTATUS);
+
+/// Idle and total time of each core since the start. Windows has them in groups of at most 64.
 fn core_times() -> Vec<(u64, u64)> {
-    let mut all = vec![SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); 256];
+    (0..unsafe { GetActiveProcessorGroupCount() }.max(1)).flat_map(group_times).collect()
+}
+fn group_times(group: u16) -> Vec<(u64, u64)> {
+    let mut all = vec![SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); 64];
     let mut n = 0;
-    let done = unsafe { NtQuerySystemInformation(SystemProcessorPerformanceInformation, all.as_mut_ptr() as _, size_of_val(&all[..]) as u32, &mut n) };
+    let done = unsafe { NtQuerySystemInformationEx(SystemProcessorPerformanceInformation.0, &group, 2, all.as_mut_ptr() as _, size_of_val(&all[..]) as u32, &mut n) };
     if done.is_err() {
         return vec![];
     }
@@ -410,7 +417,7 @@ fn traffic() -> HashMap<u64, (u64, u64)> {
     if unsafe { GetIfTable2(&mut table) }.is_err() || table.is_null() {
         return HashMap::new();
     }
-    let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+    let rows = unsafe { std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize) };
     // The first bit says that it is hardware, the second that it only filters what goes through another.
     let real = rows.iter().filter(|r| r.InterfaceAndOperStatusFlags._bitfield & 3 == 1 && r.OperStatus == IfOperStatusUp);
     let all = real.map(|r| (unsafe { r.InterfaceLuid.Value }, (r.InOctets, r.OutOctets))).collect();
