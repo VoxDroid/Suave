@@ -1334,6 +1334,10 @@ mod tests {
             assert_eq!(qualities(other), None, "{other}");
         }
     }
+    /// As on the threads that ask for these things. Kept for as long as the process: nothing is taken away under another test.
+    fn com() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+    }
     /// A folder of its own, gone with it.
     struct Trial(PathBuf);
     impl Trial {
@@ -1377,6 +1381,7 @@ mod tests {
     }
     #[test]
     fn the_next_larger_picture_of_an_icon_file_is_taken() {
+        com();
         let t = Trial::new("ico");
         let file = t.ico("a.ico", &[16, 48, 128]);
         let side = |px| in_file(&file, 0, px).map(|p| p.w);
@@ -1389,6 +1394,7 @@ mod tests {
     }
     #[test]
     fn a_file_of_icons_that_lies_gives_none_and_does_no_harm() {
+        com();
         let t = Trial::new("bad");
         let good = std::fs::read(t.ico("a.ico", &[32])).unwrap();
         let cut = t.file("cut.ico", &good[..good.len() - 40]);
@@ -1404,6 +1410,7 @@ mod tests {
     }
     #[test]
     fn a_program_and_a_file_have_their_icon_at_about_that_size() {
+        com();
         let t = Trial::new("icons");
         for id in [crate::os::tool("cmd.exe"), t.file("a note.txt", b"x"), t.ico("own.ico", &[16, 256])] {
             let p = icon(&id, 48).unwrap_or_else(|| panic!("{id}"));
@@ -1416,6 +1423,7 @@ mod tests {
     }
     #[test]
     fn a_logo_of_the_store_is_taken_without_its_plate_in_the_right_size() {
+        com();
         let t = Trial::new("logo");
         for (name, side) in [
             ("Logo.scale-100.png", 44),
@@ -1460,6 +1468,7 @@ mod tests {
     }
     #[test]
     fn a_new_pin_is_known_at_once_and_only_once() {
+        com();
         let t = Trial::new("adopt");
         let (note, away) = (t.file("A note.txt", b"x"), r"\\192.0.2.1\tools\far.exe");
         let mut c = some();

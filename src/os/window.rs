@@ -842,7 +842,8 @@ mod tests {
             // Far apart, so that what follows is within the pace whatever the computer is busy with.
             w.tell(c);
             w.last[k].set(Some(Instant::now() + Duration::from_secs(60)));
-            (w.tell(c), w.tell(c));
+            w.tell(c);
+            w.tell(c);
             assert_eq!(heard(&said), [c]);
             assert!(w.due[k].get() && timer(k + 1), "{c:?}");
             // When the time has come it is told.
@@ -948,6 +949,7 @@ mod tests {
     }
     #[test]
     fn a_window_of_our_own_is_known_by_what_it_says() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let h = quiet(WS_OVERLAPPEDWINDOW);
         let dialog = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, Some(h), None, None, None) }.unwrap();
         assert!(exists(id(h)) && own(id(h)) && !own(0));

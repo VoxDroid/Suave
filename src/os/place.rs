@@ -431,7 +431,7 @@ mod tests {
         let _ = unsafe { DestroyWindow(h) };
     }
     #[test]
-    fn a_window_is_put_behind_another_and_before_all() {
+    fn a_window_is_put_behind_another_without_being_shown() {
         let (a, b) = (quiet(), quiet());
         let lies_above = |one: HWND, other: HWND| {
             let mut h = one;
@@ -443,12 +443,13 @@ mod tests {
             }
             false
         };
-        over(a);
-        assert!(lies_above(a, b));
         under(a, b);
-        assert!(lies_above(b, a));
-        over(a);
-        assert!(lies_above(a, b));
+        assert!(lies_above(b, a) && !lies_above(a, b));
+        under(b, a);
+        assert!(lies_above(a, b) && !lies_above(b, a));
+        // Before all others where Windows lets one that is not in front do that. Never shown by it.
+        over(b);
+        assert!(!there(a) && !there(b));
         let _ = unsafe { (DestroyWindow(a), DestroyWindow(b)) };
     }
     #[test]

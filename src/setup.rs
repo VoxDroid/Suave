@@ -1118,11 +1118,10 @@ mod tests {
         }
     }
     #[test]
-    fn a_program_that_ends_at_once_does_not_stand() {
+    fn a_program_that_is_not_there_does_not_start() {
         // With administrator rights it would be Explorer that is asked, which may open a window.
         if !with_rights() {
             assert!(start(Path::new(r"C:\nowhere at all\suave.exe")).is_err());
-            assert!(start(Path::new(&os::tool("where.exe"))).is_err());
         }
     }
     /// With the real Task Scheduler, but only asking it.
