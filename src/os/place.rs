@@ -6,7 +6,7 @@ use crate::tile::Place;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const MARK: PCWSTR = w!("Suave.Place");
@@ -58,13 +58,33 @@ fn usual(h: HWND) -> Place {
     let n = place(p.rcNormalPosition);
     Place { x: n.x + m.rcWork.left - m.rcMonitor.left, y: n.y + m.rcWork.top - m.rcMonitor.top, ..n }
 }
+/// So far is the room on the screen of this place from the corner of that screen.
+fn corner(p: Place) -> (i32, i32) {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let at = POINT { x: p.x + p.w / 2, y: p.y + p.h / 2 };
+    let known = unsafe { GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool();
+    if known {
+        (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top)
+    } else {
+        (0, 0)
+    }
+}
 
 /// Is it one that stands in the room with others: a window of a program, that can have any size, and that we may move?
 pub fn tiles(h: HWND) -> bool {
     let style = dress::style(h);
     let sized = WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0;
     let owned = unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
-    dress::framed(h) && style & sized == sized && !owned && class(h) != "ApplicationManager_DesktopShellWindow" && reach(h)
+    dress::framed(h) && style & sized == sized && !owned && !pinned(h) && class(h) != "ApplicationManager_DesktopShellWindow" && reach(h)
+}
+/// Kept above all others by somebody who wants it there.
+fn pinned(h: HWND) -> bool {
+    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+    ex & WS_EX_TOPMOST.0 != 0 && marked(h).0 == 0 && std::env::var_os("TILE_PINNED").is_none()
+}
+/// Does it take in what it is told? One that is busy has not refused anything yet.
+pub fn answers(h: HWND) -> bool {
+    unsafe { !IsHungAppWindow(h).as_bool() && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None).0 != 0 }
 }
 /// Of a program with more rights than we have nothing can be moved.
 fn reach(h: HWND) -> bool {
@@ -108,23 +128,64 @@ pub fn put(h: HWND, to: Place) -> bool {
         SetWindowPos(h, None, at.x, at.y, at.w, at.h, how).is_ok()
     }
 }
+/// So that it can be seen on some screen: that one may be gone on which it stood.
+fn on_a_screen(p: Place) -> Place {
+    let r = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.h };
+    unsafe {
+        if !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid() {
+            return p;
+        }
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return p;
+        }
+        let room = place(m.rcWork);
+        let (w, h) = (p.w.min(room.w), p.h.min(room.h));
+        Place { x: p.x.clamp(room.x, room.x + room.w - w), y: p.y.clamp(room.y, room.y + room.h - h), w, h }
+    }
+}
 /// Back to where it was before we came.
 pub fn back(h: HWND) {
     let (who, how) = marked(h);
-    if who == 0 {
+    // A film that fills the screen is left in peace. Its note stays, for the next one who cleans up.
+    if who == 0 || super::window::fullscreen(super::id(h)).is_some() {
         return;
     }
     unsafe {
-        let was = unpack(GetPropW(h, WAS).0 as usize as u64);
+        let was = on_a_screen(unpack(GetPropW(h, WAS).0 as usize as u64));
+        let large = how & LARGE != 0;
+        let (small, zoomed, seen) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
+        if was.w <= 0 || was.h <= 0 {
+            // Nothing that could be a place.
+        } else if small || zoomed || !seen {
+            // It stays as it is now, and goes there when it is neither.
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(h, &mut p).is_ok() {
+                let (x, y) = corner(was);
+                p.rcNormalPosition = RECT { left: was.x - x, top: was.y - y, right: was.x - x + was.w, bottom: was.y - y + was.h };
+                p.flags = WPF_ASYNCWINDOWPLACEMENT | if small && (large || p.flags.contains(WPF_RESTORETOMAXIMIZED)) { WPF_RESTORETOMAXIMIZED } else { Default::default() };
+                p.showCmd = match (seen, small) {
+                    (false, _) => SW_HIDE,
+                    (_, true) => SW_SHOWMINNOACTIVE,
+                    _ => SW_SHOWMAXIMIZED,
+                }
+                .0 as u32;
+                let _ = SetWindowPlacement(h, &p);
+            }
+        } else {
+            let go = || SetWindowPos(h, None, was.x, was.y, was.w, was.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+            let _ = go();
+            let to = MonitorFromPoint(POINT { x: was.x + was.w / 2, y: was.y + was.h / 2 }, MONITOR_DEFAULTTONEAREST);
+            if to != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
+                // On a screen of another scale it changes its size on arrival.
+                let _ = go();
+            }
+            if large {
+                let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
+            }
+        }
         let _ = RemovePropW(h, WAS);
         let _ = RemovePropW(h, MARK);
-        // One that is minimised or fills the screen by now goes back when it is neither; it only gets its usual place again.
-        if was.w > 0 && was.h > 0 && !IsIconic(h).as_bool() {
-            let _ = SetWindowPos(h, None, was.x, was.y, was.w, was.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-        }
-        if how & LARGE != 0 {
-            let _ = ShowWindowAsync(h, SW_SHOWMAXIMIZED);
-        }
     }
 }
 /// What a Suave that is gone has moved is ours from now on, with the note of where it was.

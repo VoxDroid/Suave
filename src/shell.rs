@@ -1801,6 +1801,8 @@ impl Shell {
                 self.barmenu_drop();
                 self.open = None;
                 self.bud_drop();
+                // Nobody would move it any more, and it lies above everything.
+                (self.shift, self.shifting) = (None, None);
             }
             self.hear();
             win::show(self.show, !full);
@@ -2334,6 +2336,7 @@ impl Shell {
             }
             Ev::Hotkey | Ev::Show => self.show(Some(Panel::Start)),
             Ev::Settings => {
+                crate::tiles::again();
                 // A keyboard may have been added.
                 self.list_tongues();
                 self.read_clock();
@@ -2352,7 +2355,10 @@ impl Shell {
                 self.recheck.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
             }
             // They come in threes, and the taskbar needs a moment to find its place.
-            Ev::Display | Ev::Explorer => self.rebuild_soon(400),
+            Ev::Display | Ev::Explorer => {
+                crate::tiles::again();
+                self.rebuild_soon(400)
+            }
             Ev::Power => self.choose_glass(),
             Ev::Battery => self.power_changed(),
             Ev::Listening => self.on_consent(),
