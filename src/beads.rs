@@ -907,6 +907,7 @@ pub fn trial(args: &[String]) {
     }
     let long = args.first().and_then(|a| a.parse().ok()).unwrap_or(5.0);
     std::env::set_var("SUAVE_BEADS_ONLY", args[1..].join(","));
+    args[1..].iter().filter_map(|a| a.parse::<isize>().ok()).for_each(|h| _ = dress::claim(HWND(h as _)));
     let on = |k: &str| std::env::var(k).is_ok();
     let (dark, hue) = (!on("BEADS_LIGHT"), 42.0);
     let corners = on("BEADS_SQUARE").then_some(Round::Square).or(on("BEADS_SMALL").then_some(Round::Small));

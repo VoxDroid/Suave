@@ -51,7 +51,8 @@ fn mark(h: HWND, what: u32) -> bool {
 /// Tried out beside a Suave that runs: this window is ours, before that one has seen it.
 #[cfg(feature = "tour")]
 pub fn claim(h: HWND) -> bool {
-    marked(h).0 == 0 && mark(h, 0)
+    // Nothing has been changed on it yet, whoever has put a name on it.
+    marked(h).1 == 0 && unsafe { SetPropW(h, MARK, Some(HANDLE(std::process::id() as usize as _))) }.is_ok()
 }
 pub fn lives(process: u32) -> bool {
     unsafe {
@@ -195,7 +196,11 @@ pub fn sweep(ours: bool, patience: Duration) -> bool {
 pub fn framed(h: HWND) -> bool {
     let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
     let whole = WS_CAPTION.0;
-    style(h) & whole == whole && style(h) & WS_CHILD.0 == 0 && ex & WS_EX_TOOLWINDOW.0 == 0 && whose(h).1 != std::process::id() && !class(h).starts_with("Suave")
+    style(h) & whole == whole
+        && style(h) & WS_CHILD.0 == 0
+        && ex & WS_EX_TOOLWINDOW.0 == 0
+        && whose(h).1 != std::process::id()
+        && (!class(h).starts_with("Suave") || cfg!(feature = "tour") && class(h) == "Suave.Test")
 }
 
 #[cfg(test)]
