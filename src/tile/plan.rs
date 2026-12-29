@@ -40,6 +40,8 @@ pub struct Plan {
     main: Option<f32>,
     /// The first that is seen of a ribbon.
     from: usize,
+    /// Those of a ribbon that have the screen for themselves whenever they are seen.
+    full: Vec<Id>,
 }
 
 /// This part of a window, from each edge, is where another one is put beside it.
@@ -234,6 +236,9 @@ impl Plan {
     fn until(&self, from: usize, room: Room, least: Least) -> usize {
         let (mut wish, mut need, mut n) = (0.0, 0, from);
         while let Some(r) = self.row.get(n) {
+            if n > from && (self.filled(r.0) || self.filled(self.row[from].0)) {
+                break;
+            }
             (wish, need) = (wish + r.1, need + least(r.0).0 + if n > from { room.gap } else { 0 });
             if n > from && (wish > SQUEEZE || need > room.at.w) {
                 break;
@@ -263,7 +268,7 @@ impl Plan {
         out.places.extend(seen.iter().map(|r| r.0).zip(places.iter().copied()));
         let pairs = seen.windows(2).map(|w| Gap::Between(w[0].0, w[1].0));
         out.seams.extend(gaps.into_iter().zip(pairs).map(|(at, how)| Seam { at, level: true, how, of: room.at }));
-        let wide = |r: &(Id, f32)| ((room.at.w as f32 * r.1).round() as i32).clamp(1, room.at.w.max(1));
+        let wide = |r: &(Id, f32)| ((room.at.w as f32 * if self.filled(r.0) { 1.0 } else { r.1 }).round() as i32).clamp(1, room.at.w.max(1));
         // One that cannot be as narrow as the one it stands behind reaches farther in, behind the others, and never out of the screen.
         let behind = |r: &(Id, f32), end: Place| end.w.max(least(r.0).0).min(room.at.w);
         let mut x = room.at.x;
@@ -278,6 +283,18 @@ impl Plan {
             x += wide(r) + room.gap;
         }
         out
+    }
+    pub fn filled(&self, id: Id) -> bool {
+        self.full.contains(&id)
+    }
+    /// Only on a ribbon: it gets the whole screen, or its share again. True if that is news.
+    pub fn fill(&mut self, id: Id, on: bool) -> bool {
+        if self.kind != Kind::Ribbon || !self.has(id) || self.filled(id) == on {
+            return false;
+        }
+        self.full.retain(|i| *i != id);
+        self.full.extend(on.then_some(id));
+        true
     }
     /// Move the ribbon so far that this one is seen, and no farther. True: it has moved.
     pub fn show(&mut self, id: Id, room: Room, least: Least) -> bool {
@@ -354,6 +371,8 @@ impl Plan {
     /// As this one stands, but of the size that those that are there have now.
     pub fn sized(mut self, now: &Plan) -> Plan {
         self.main = now.main;
+        self.full.retain(|i| now.filled(*i) || !now.has(*i));
+        self.full.extend(now.full.iter().filter(|i| !self.full.contains(i)).copied().collect::<Vec<_>>());
         for r in &mut self.row {
             r.1 = now.at(r.0).map_or(r.1, |n| now.row[n].1);
         }
@@ -377,6 +396,7 @@ impl Plan {
     }
     pub fn close(&mut self, id: Id) {
         self.tree.close(id);
+        self.full.retain(|i| *i != id);
         if let Some(n) = self.at(id) {
             self.row.remove(n);
             self.from -= usize::from(n < self.from);
@@ -455,6 +475,11 @@ impl Plan {
     pub fn grow(&mut self, id: Id, way: Way, by: i32, room: Room, least: Least) {
         if self.kind == Kind::Spiral {
             return self.tree.grow(id, way, by, room, least);
+        }
+        if way.level() && self.fill(id, false) {
+            // It gives the others room again, and that is the step.
+            self.show(id, room, least);
+            return;
         }
         let laid = self.lay(room, least);
         let by = if way.first() { -by } else { by };
@@ -747,6 +772,35 @@ mod tests {
         assert!((1..=3).all(|i| p.open(i, Some(i - 1), ROOM, &least)) && !p.open(9, None, ROOM, &|_| (2500, 100)));
     }
     #[test]
+    fn one_that_fills_the_screen_stands_alone_and_is_glided_past() {
+        let mut p = filled(Kind::Ribbon, 4, ROOM);
+        p.show(1, ROOM, &small);
+        assert!(p.fill(2, true) && !p.fill(2, true) && p.filled(2));
+        // Neither the one before nor the one after shares the screen with it.
+        for (go, want) in [(1, vec![1]), (2, vec![2]), (3, vec![3, 4]), (2, vec![2]), (1, vec![1])] {
+            p.show(go, ROOM, &small);
+            assert_eq!(seen(&p), want, "{go}");
+            whole(&p, ROOM, &small);
+        }
+        p.show(2, ROOM, &small);
+        assert_eq!(of(&p, 2, ROOM), ROOM.at);
+        // Beside the screen it is as wide as that.
+        p.show(3, ROOM, &small);
+        let l = p.lay(ROOM, &small);
+        assert_eq!(l.hidden.iter().find(|h| h.0 == 2).unwrap().2.w, ROOM.at.w);
+        // Smaller again, it has the share it had. Whoever goes and comes back is as it was.
+        p.show(2, ROOM, &small);
+        let q = p.only(|i| i != 3).sized(&p);
+        assert!(q.filled(2) && !p.clone().fill(9, true));
+        p.grow(2, Way::Left, 40, ROOM, &small);
+        assert!(!p.filled(2) && seen(&p).len() == 2);
+        p.fill(2, true);
+        p.close(2);
+        assert!(!p.filled(2) && p.open(2, Some(1), ROOM, &small) && !p.filled(2));
+        // The other ways know nothing of it.
+        assert!(!filled(Kind::Spiral, 2, ROOM).fill(1, true) && !filled(Kind::Main, 2, ROOM).fill(1, true));
+    }
+    #[test]
     fn from_one_way_to_another() {
         let kinds = [Kind::Spiral, Kind::Main, Kind::Ribbon];
         for a in kinds {
@@ -791,6 +845,7 @@ mod tests {
                     (4, Some(a), Some(b)) => _ = p.put(a, b, way, room, &least),
                     (5, Some(a), _) => p.grow(a, way, dice(300) as i32, room, &least),
                     (6, Some(a), _) => {
+                        p.fill(a, dice(3) == 0);
                         p.show(a, room, &least);
                         assert!(p.lay(room, &least).places.iter().any(|q| q.0 == a));
                     }

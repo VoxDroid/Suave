@@ -444,15 +444,23 @@ impl Hall {
     fn places(&self, k: Hearth, room: Room) -> Vec<(Id, Place)> {
         self.laid(k, room).all().collect()
     }
+    /// Is it maximised, and may stay so? Only the one that was last in front: behind another it would show at all sides of that.
+    fn towers(&self, i: Id, k: Hearth) -> bool {
+        zoomed(i) && self.fronts.get(&k).is_none_or(|f| *f == i)
+    }
     /// Those that do not stand where they belong: their place, and where they are.
     fn astray(&self, k: Hearth, room: Room) -> Vec<(Id, Place, Place)> {
-        let free = |i: Id| self.held.as_ref().is_none_or(|h| h.who != i) && there(hwnd(i)) && !zoomed(i) && window::fullscreen(i).is_none();
+        let free = |i: Id| self.held.as_ref().is_none_or(|h| h.who != i) && there(hwnd(i)) && !self.towers(i, k) && window::fullscreen(i).is_none();
         let all = self.places(k, room).into_iter().map(|(i, p)| (i, p, seen(hwnd(i))));
         // One that fills the screen does so because somebody wants it, and one that has refused this place already does so again.
         all.filter(|(i, p, is)| p != is && self.took.get(i) != Some(&(*p, *is)) && free(*i)).collect()
     }
     /// Send it there, and remember that. False: it cannot be sent.
     fn send(&mut self, i: Id, to: Place, on: Hearth) -> bool {
+        if let Some(ear) = self.large.remove(&i) {
+            // It is we who make it smaller, and not somebody who wants it so.
+            let _ = unsafe { UnhookWinEvent(ear) };
+        }
         let times = self.asked.get(&i).filter(|a| a.to == to).map_or(0, |a| a.times);
         self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
         put(hwnd(i), to)
@@ -472,6 +480,10 @@ impl Hall {
     fn settle(&mut self, k: Hearth, f: &Floor) {
         let need = self.need();
         if let (Some(i), Some(s)) = (self.fronts.get(&k), self.desks.get_mut(&k)) {
+            for i in s.ids().into_iter().filter(|o| o != i && zoomed(*o)) {
+                // On a ribbon it stays as large as the screen, and is glided past. Elsewhere it goes back to its place.
+                s.fill(i, true);
+            }
             // Whatever has changed, the one in front is seen.
             s.show(*i, f.room, &need);
         }
@@ -488,7 +500,7 @@ impl Hall {
         // One that somebody holds is where the hand is, and one that has refused its place is where it is.
         let stands = |i: Id, p: Place| {
             let is = seen(hwnd(i));
-            (Some(i) != held && there(hwnd(i)) && !zoomed(i)).then(|| if self.took.get(&i) == Some(&(p, is)) { is } else { p })
+            (Some(i) != held && there(hwnd(i)) && !self.towers(i, k)).then(|| if self.took.get(&i) == Some(&(p, is)) { is } else { p })
         };
         let glides = glides(&laid, &was, &moves, stands);
         if let Some(show) = self.show.as_ref().filter(|_| !glides.is_empty()) {
@@ -526,7 +538,14 @@ impl Hall {
         let front = id(h);
         match what {
             Do::Fill => {
-                if place::tiles(h) {
+                let floors = self.floors();
+                let k = self.desks.iter().find(|(_, s)| s.has(front)).map(|(k, _)| *k);
+                let on = k.and_then(|k| Some((k, floors.iter().find(|f| f.number == k.1)?)));
+                if let Some((k, f)) = on.filter(|(k, _)| self.desks[k].kind() == Kind::Ribbon && !zoomed(front)) {
+                    // There it is one of them like the others, only as wide as the screen.
+                    self.desks.get_mut(&k).into_iter().for_each(|s| _ = s.fill(front, !s.filled(front)));
+                    self.settle(k, f);
+                } else if place::tiles(h) {
                     let _ = unsafe { ShowWindowAsync(h, if zoomed(front) { SW_RESTORE } else { SW_MAXIMIZE }) };
                     unsafe { SetTimer(Some(self.window), LOOK, AFTER, None) };
                 }
@@ -781,6 +800,8 @@ impl Hall {
             EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => self.crowd = Instant::now() + Duration::from_millis(CROWD as u64),
             // Only of those that were maximised, and only when they no longer are.
             EVENT_OBJECT_LOCATIONCHANGE if !self.large.contains_key(&i) || zoomed(i) => return,
+            // Somebody has made it smaller again by its own button.
+            EVENT_OBJECT_LOCATIONCHANGE => self.desks.values_mut().for_each(|s| _ = s.fill(i, false)),
             // Menus, tips and the like come and go all the time.
             EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED..=EVENT_OBJECT_UNCLOAKED if !self.knows(i) && !dress::framed(h) => return,
             _ => {}
