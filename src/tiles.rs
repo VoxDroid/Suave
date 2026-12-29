@@ -244,7 +244,10 @@ impl Hall {
         let number = |h: HWND| floors.iter().find(|f| f.id == screen_of(h)).map(|f| f.number);
         let at = |(h, d): (HWND, Option<u128>)| {
             // One that has just been sent to another screen may not have got there yet.
-            let sent = self.asked.get(&id(h)).filter(|a| a.last.elapsed() < Duration::from_millis(400) && self.desks.get(&a.on).is_some_and(|s| s.has(id(h))));
+            let sent = self
+                .asked
+                .get(&id(h))
+                .filter(|a| a.last.elapsed() < Duration::from_millis(400) && d.or(now).is_none_or(|d| d == a.on.0) && self.desks.get(&a.on).is_some_and(|s| s.has(id(h))));
             Some((h, sent.map(|a| a.on).or(Some((d.or(now)?, number(h)?)))?))
         };
         (all.into_iter().zip(on).filter_map(at).collect(), now)

@@ -1176,7 +1176,8 @@ fn items() -> Vec<Do> {
             key(s, ENTER);
             s.menu.done == Some(Deed::Disks) && !s.menu.up && s.open.is_none()
         }),
-        Wait(700),
+        // However long that takes on a busy computer.
+        Until(|s| s.menu.h.x == 0.0 && !s.restless()),
         Check("nothing is left", menu_gone),
         Now(|s| right_click(s, Id::Logo)),
         Wait(700),

@@ -699,6 +699,9 @@ impl Shell {
             if more {
                 d.save_at = Some(Instant::now());
             }
+        } else if d.book.written() != d.known {
+            // Kept back while the file could not be read.
+            d.save_at = Some(Instant::now());
         }
         let (mut feeds, others) = read_feeds(&t.feeds);
         d.others_listed = others;

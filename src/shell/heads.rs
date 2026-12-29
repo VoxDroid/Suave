@@ -24,6 +24,8 @@ pub(super) fn note(falls: Option<u32>) {
         None => std::fs::remove_file(file),
     };
 }
+/// Beside the number: they wait after a fall, and are not there yet.
+const WAITING: u32 = 1 << 16;
 fn noted() -> Option<u32> {
     std::fs::read_to_string(os::home().join("screens")).ok()?.trim().parse().ok()
 }
@@ -32,7 +34,8 @@ fn noted() -> Option<u32> {
 fn patience(fell: bool, falls: Option<u32>) -> Option<Duration> {
     match falls.filter(|_| fell) {
         None => Some(Duration::from_millis(60)),
-        Some(0) => Some(Duration::from_secs(120)),
+        // The first, or somebody else has fallen while they waited.
+        Some(n) if n & !WAITING == 0 => Some(Duration::from_secs(120)),
         Some(_) => None,
     }
 }
@@ -95,7 +98,8 @@ impl Shell {
         let falls = noted();
         let after = patience(fell, falls);
         if let (true, Some(n)) = (fell, falls) {
-            note(Some(n + 1));
+            // While they wait it is not one of them that falls, so that is not counted: see `heads_now`.
+            note(Some(n | WAITING));
         }
         self.heads_at = after.map(|a| Instant::now() + a);
         // Whatever happens to the screens in the meantime does not bring them sooner. That a year is long enough is all that matters here.
@@ -119,14 +123,21 @@ impl Shell {
         // One that is on its way out says when it has gone, and then this is asked again.
         let there: Vec<u32> = self.heads.iter().map(|h| h.0).collect();
         let (come, go) = changes(&there, &wanted);
+        if wanted.is_empty() && self.heads.is_empty() && !self.discreet && self.heads_hold.is_none() {
+            // Nobody else is there: whatever falls now, it is none of them.
+            self.heads_since = None;
+            note(None);
+        }
         for n in go {
             self.sys.heads().one(n, Msg::Leave);
         }
         if !come.is_empty() && !self.discreet {
-            // Written once: with a number that is there already, somebody has fallen.
-            if noted().is_none() {
-                note(Some(0));
-            }
+            // From here on a fall may be one of theirs. After one they have waited, and that was one more.
+            note(Some(match noted() {
+                Some(n) if n & WAITING != 0 => (n & !WAITING) + 1,
+                Some(n) => n,
+                None => 0,
+            }));
             self.heads_since = Some(Instant::now());
         }
         for screen in come {
@@ -238,10 +249,10 @@ mod tests {
     use super::*;
     #[test]
     fn after_a_fall_the_main_screen_comes_first() {
-        let soon = Some(Duration::from_millis(60));
+        let (soon, long) = (Some(Duration::from_millis(60)), Some(Duration::from_secs(120)));
         // Begun by somebody, whatever is written down; or by the guard, when no other head was there.
         assert_eq!((patience(false, Some(3)), patience(false, None), patience(true, None)), (soon, soon, soon));
-        assert_eq!((patience(true, Some(0)), patience(true, Some(1)), patience(true, Some(2))), (Some(Duration::from_secs(120)), None, None));
+        assert_eq!((patience(true, Some(0)), patience(true, Some(WAITING)), patience(true, Some(1)), patience(true, Some(1 | WAITING))), (long, long, None, None));
     }
     #[test]
     fn heads_come_and_go_with_their_screens() {

@@ -3501,14 +3501,16 @@ impl Shell {
                 self.settle();
             }
             Msg::Joined(screen) => {
-                self.planner.words.anew(screen);
-                self.diary.words.anew(screen);
+                self.failed = 0;
                 self.greet(screen);
                 // What came in just then may have got there before this, and be older now: once more.
                 self.greeted = Some((screen, Instant::now() + Duration::from_millis(900)));
                 return;
             }
             Msg::Parted(screen, well) => {
+                // The next one there begins to count anew, and this is heard before its first word.
+                self.planner.words.anew(screen);
+                self.diary.words.anew(screen);
                 // It may have been called back in the meantime, or the graphics driver was busy: then once more, and not for ever.
                 self.failed = if well { 0 } else { self.failed + 1 };
                 let after = if well { 50 } else { 2000 };
@@ -3736,7 +3738,8 @@ impl Shell {
             self.quit = true;
             return;
         }
-        let taken = || heads::own_screen(None).is_some_and(|s| self.sys.heads().there().contains(&os::screen_number(s.id)));
+        let taken =
+            || heads::own_screen(None).is_some_and(|s| Some(os::screen_number(s.id)).filter(|n| *n != crate::sys::LEADS).is_some_and(|n| self.sys.heads().there().contains(&n)));
         if self.leads() && self.waited < 40 && taken() {
             // Another one has it still. Measured now, the room it keeps would be missing for good. One that hangs is not waited for.
             self.waited += 1;
