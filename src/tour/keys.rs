@@ -278,7 +278,8 @@ pub fn steps() -> Vec<Do> {
         Wait(500),
         Part("panels by key"),
         Check("each key opens its panel", |s| {
-            let all = [(Key::Quick, Panel::Quick), (Key::Search, Panel::Start), (Key::Sheet, Panel::Sheet), (Key::News, Panel::Quick), (Key::Win, Panel::Start), (Key::Menu, Panel::Bar)];
+            let all =
+                [(Key::Quick, Panel::Quick), (Key::Search, Panel::Start), (Key::Sheet, Panel::Sheet), (Key::News, Panel::Quick), (Key::Win, Panel::Start), (Key::Menu, Panel::Bar)];
             all.into_iter().all(|(k, p)| {
                 s.on_key(k);
                 s.open == Some(p)
