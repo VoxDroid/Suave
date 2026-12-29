@@ -1059,4 +1059,137 @@ mod tests {
         let b = [0x12, 0x48, 0xB2, 0xA4, 0xF7, 0xE8, 0x7C, 0x44, 0x83, 0x89, 0xB4, 0xD0, 0x91, 0xE3, 0xB6, 0xEC];
         assert_eq!(guid(&b), GUID::from_u128(0xA4B24812_E8F7_447C_8389_B4D091E3B6EC));
     }
+    #[test]
+    fn what_the_desktops_are_asked_is_sent_in_order() {
+        let (ask, rx) = channel();
+        let d = Desks { ask };
+        let area = RECT { left: 1, top: 2, right: 3, bottom: 4 };
+        let _look = d.look(area, 7);
+        d.create();
+        d.remove(2);
+        d.send(11, 1);
+        d.landed();
+        let _ = (d.switch(1), d.switch_behind(2));
+        let got: Vec<Ask> = rx.try_iter().collect();
+        assert!(matches!(&got[0], Ask::View(a, 7, _) if *a == area));
+        assert!(matches!(got[1], Ask::Create) && matches!(got[2], Ask::Remove(2)) && matches!(got[3], Ask::Send(11, 1)) && matches!(got[4], Ask::Landed));
+        assert!(matches!(got[5], Ask::Switch(1, _, false, _)) && matches!(got[6], Ask::Switch(2, _, true, _)));
+        assert_eq!(got.len(), 7);
+        // Where nobody answers any more, there is nothing to be seen.
+        drop(rx);
+        assert_eq!(d.windows(), []);
+    }
+    #[test]
+    fn what_is_written_down_about_desktops_agrees_with_itself() {
+        // Only reads. Somebody who never had a second desktop has nothing written down, and one desktop.
+        let (count, now) = noted_now();
+        assert!(count >= 1 && now < count);
+        assert_eq!(all().len().max(1), count);
+        assert!(shown().is_none_or(|s| all().contains(&s)));
+        let names = names(count + 40);
+        assert_eq!(names.len(), count + 40);
+        assert_eq!(names[count + 39], format!("Desktop {}", count + 40));
+        assert!(names.iter().all(|n| !n.is_empty()));
+    }
+    #[test]
+    fn only_a_whole_picture_is_put_on_the_graphics_card() {
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+        let mut gpu = None;
+        // Painted by the processor, so that it works where there is no graphics card.
+        unsafe { D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut gpu), None, None) }
+            .unwrap();
+        let gpu = gpu.unwrap();
+        let of = |w, h, n: usize| still(&gpu, &crate::os::picture::Picture { w, h, bgra: vec![0; n] });
+        let t = of(3, 2, 24).unwrap();
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        unsafe { t.GetDesc(&mut d) };
+        assert_eq!((d.Width, d.Height), (3, 2));
+        for (w, h, n) in [(0, 2, 0), (3, 0, 0), (3, 2, 23), (3, 2, 25)] {
+            assert!(of(w, h, n).is_none(), "{w}x{h} of {n}");
+        }
+    }
+
+    /// A desktop's process that only there is in this test: two desktops with these windows, and a switch that goes as said.
+    fn pretend(windows: Vec<Seen>, goes: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (Desks, Receiver<&'static str>) {
+        let (ask, rx) = channel();
+        let (said, heard) = channel();
+        std::thread::spawn(move || {
+            while let Ok(a) = rx.recv() {
+                match a {
+                    Ask::View(_, _, tx) => _ = tx.send(View { count: 2, now: 0, windows: windows.clone() }),
+                    Ask::Switch(_, _, _, tx) => _ = (tx.send(goes.load(std::sync::atomic::Ordering::SeqCst)), said.send("switch")),
+                    Ask::Landed => _ = said.send("landed"),
+                    _ => {}
+                }
+            }
+        });
+        (Desks { ask }, heard)
+    }
+    /// The whole glide from one desktop to another, on a desktop of its own that nobody sees; the other desktops are made up.
+    #[test]
+    #[ignore = "speaks to the desktop"]
+    fn a_glide_to_another_desktop_ends_and_says_so() {
+        crate::desk::over::tests::unseen(w!("SuaveSlideTest"), slide);
+    }
+    fn slide(gpu: ID3D11Device) {
+        use crate::desk::over::tests::pump;
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let hi = unsafe { GetModuleHandleW(None) }.unwrap();
+        unsafe { RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("SuaveSlideTest"), ..Default::default() }) };
+        let window =
+            |x| unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, w!("SuaveSlideTest"), w!(""), WS_POPUP | WS_VISIBLE, x, 40, 200, 100, None, None, Some(hi.into()), None) }.unwrap();
+        let (one, two, all) = (window(20), window(260), window(500));
+        pump(100);
+        let seen = |h: HWND, desk, x| Seen { h: id(h), desk, at: RECT { left: x, top: 40, right: x + 200, bottom: 140 }, through: false, round: 8.0, shade: true, active: false };
+        // The last one has been closed since it was seen.
+        let gone = Seen { h: 12345, ..seen(one, Some(1), 20) };
+        let goes = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (desks, heard) = pretend(vec![seen(one, Some(0), 20), seen(two, Some(1), 260), seen(all, None, 500), gone], goes.clone());
+        let mut s = Slide::new((0, 0, 800, 600), 1.0, 0, &gpu).unwrap();
+        assert!(!s.step(0.016) && !s.waits() && s.heading().is_none());
+        assert!(!s.go(2, &desks), "there is no third");
+        assert!(s.go(0, &desks) && !s.up, "it is there already");
+        assert!(!s.go(1, &desks) && !s.up, "no wallpaper and no picture of one");
+        s.behind = still(&gpu, &crate::os::picture::Picture { w: 800, h: 600, bgra: vec![0x40; 800 * 600 * 4] });
+        let run = |s: &mut Slide| {
+            let begun = Instant::now();
+            while s.step(0.016) {
+                assert!(begun.elapsed() < Duration::from_secs(10), "it never ends");
+                pump(10);
+            }
+        };
+        assert!(s.go(1, &desks) && s.up);
+        assert_eq!((s.heading(), s.live.len()), (Some(1), 3), "a picture of each that is still there");
+        assert!(s.waits());
+        run(&mut s);
+        // What was said to the desktop's process: waited for, for it is another thread.
+        let said = || heard.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!([said(), said()], ["switch", "landed"]);
+        assert_eq!((s.live.len(), s.up, s.heading()), (0, false, None));
+        // Windows does not go along: it goes back to where Windows says it is, and ends.
+        goes.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(s.go(1, &desks));
+        pump(30);
+        assert!(s.step(0.016) && !s.waits());
+        assert_eq!(s.heading(), Some(noted().1));
+        run(&mut s);
+        assert_eq!([said(), said()], ["switch", "landed"]);
+        // Held, it stays; and on another screen it goes along without asking for a switch.
+        s.held = true;
+        assert!(s.along(1, &desks, 0, s.behind.clone().as_ref()));
+        assert!(s.along(1, &desks, 0, None) && !s.waits());
+        (0..200).for_each(|_| assert!(s.step(0.016)));
+        s.held = false;
+        run(&mut s);
+        assert!(heard.recv_timeout(Duration::from_millis(100)).is_err(), "nobody asked anything of the desktop's process");
+        let win = s.kit.win;
+        drop(s);
+        pump(30);
+        assert!(!unsafe { IsWindow(Some(win)) }.as_bool(), "the stage is still there");
+        for h in [one, two, all] {
+            let _ = unsafe { DestroyWindow(h) };
+        }
+    }
 }
