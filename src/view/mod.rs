@@ -111,6 +111,9 @@ mod i {
         UNPIN 0xE77A
         SHIELD 0xEA18
         CALENDAR 0xE787
+        CLOCK 0xE917
+        TRASH 0xE74D
+        TILES 0xE8A9
         LIST 0xE9D5
         TIMER 0xE916
         FLAG 0xE7C1

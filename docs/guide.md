@@ -82,6 +82,12 @@ Type, and the answers stand above the field, the best one nearest to it.
 | `stopwatch` | The stopwatch |
 | `todo buy milk`, `to do: call Ana` | Adds that line to your to-do list |
 | `github.com`, `localhost:3000` | Opens the address in your browser |
+| `km in mi`, `70 f in c`, `3 gb in mb`, `5*12 in to cm` | One unit in another: length, weight, speed, area, volume, temperature, data and time. <kbd>Enter</kbd> copies the number |
+| `25 dec`, `next friday`, `days until 3 jan` | That day and how far it is. <kbd>Enter</kbd> opens the calendar there |
+| `time in tokyo` | The clock there. <kbd>Enter</kbd> copies it |
+| `lock`, `sleep`, `restart`, `shut down`, `sign out`, `hibernate`, `empty bin` | [Done from here](#things-to-do). All but locking ask for a second <kbd>Enter</kbd> |
+| `dark`, `night light`, `do not disturb`, `wifi off`, `bluetooth`, `mute`, `mic` | [A switch](#things-to-do) that shows On or Off. <kbd>Enter</kbd> turns it |
+| `all desktops`, `show desktop`, `dock settings` | [Does it, or opens that page](#things-to-do) |
 | anything | A search of the web with the engine you chose, as the last answer |
 
 ![The answer to a sum, with the word Copy beside it](images/sum.webp)
@@ -90,6 +96,25 @@ Sums know `+ - * / ^ %`, brackets, `sqrt`, `sin`, `cos`, `tan`, `ln`, `log`, `lo
 could be read two ways, such as `1,000`, gets no answer rather than a wrong one.
 
 Files are not looked for inside Windows, the program folders, `AppData` and a few stores of packages.
+
+In units, `m` is metres, and minutes beside another time (`90 m in h`). Data is counted as the makers of disks do, so 1 GB is
+1000 MB, and 1 GiB is 1024 MiB. Gallons, pints and cups are those of the United States. `ton` could be two weights and gets no
+answer; `tonne` does.
+
+### Things to do
+
+An app whose name fits what you typed stays the first answer: with a program called *Lock*, `lock` starts it, and locking is
+the answer above.
+
+| Words | What happens |
+|---|---|
+| `lock` | The screen is locked |
+| `sleep`, `hibernate`, `restart`, `shut down`, `sign out` | The row asks *Press Enter again*, for three seconds. Then it is done |
+| `empty bin`, `empty trash` | The Recycle Bin of every drive is emptied, after the second <kbd>Enter</kbd> |
+| `dark`, `light`, `night light`, `do not disturb` or `dnd`, `wifi`, `bluetooth`, `mute`, `mic`, `stay awake`, `tiling` | A switch. <kbd>Enter</kbd> turns it and the panel stays |
+| `wifi off`, `turn on night light`, `disable bluetooth`, `unmute`, `mute mic` | The same switch, set the way you say |
+| `all desktops`, `show desktop`, `shortcuts`, `color picker`, `clear notifications` | Done at once |
+| `dock settings`, `bar settings`, `calendar settings`, `search settings`, `suave settings`, `wifi settings`, `sound settings`, `power modes`, `notifications`, `about suave` | That page opens |
 
 A right click on an app in the search turns the field into what can be done with it: *Pin to dock* or *Unpin*, and for a program
 in a file also *As administrator* and *Open folder*.
@@ -170,7 +195,13 @@ Ana`, `birthday Ana every year`, `holiday until Friday`. The line above it says 
 change it, pull it to another day, or take it away and bring it back. Pull across days to count them. In the search, begin with `event`
 or `remind me`.
 
-**Reminders** hang from the bar, with *Later*. What was missed while the computer slept is told once, together.
+Repeats can be said as `every day`, `every 2 days`, `every other friday` or `every three weeks`, and times counted from now as
+`in half an hour`, `in 1h30` or `in five minutes`. A reminder without a time comes at 9 in the morning; said after that, it is
+for the next day, or for the next full hour if you name today. Whether `3/4` is in March or April follows the date style of the
+bar, and otherwise the order in which Windows writes dates.
+
+**Reminders** hang from the bar, with *Later*; several at the same moment come as one, and *Later* puts them all off. What was
+missed while the computer slept is told once, together.
 
 **Calendars of others** are read, never changed: an `.ics` file or an address from Google, Outlook or iCloud, added on the *Calendar* page of
 the settings. An address is asked by https, at most once an hour, and shown to nobody.

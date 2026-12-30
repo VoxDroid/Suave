@@ -34,6 +34,7 @@ use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod asks;
 mod glimpse;
 mod heads;
 mod keys;
@@ -2103,8 +2104,10 @@ impl Tour {
             Now(|s| s.event(Ev::Key(0x26))),
             Check("up goes to the next answer", |s| s.sel == Some(1)),
             Now(|s| s.event(Ev::Key(0x1B))),
+            Check("Escape empties the field first", |s| s.open == Some(Panel::Start) && s.query.is_empty()),
+            Now(|s| s.event(Ev::Key(0x1B))),
             Wait(400),
-            Check("Escape closes it", |s| s.open.is_none() && !s.takes(s.g.w / 2.0, s.g.h - 200.0)),
+            Check("and then closes it", |s| s.open.is_none() && !s.takes(s.g.w / 2.0, s.g.h - 200.0)),
             Check("the pill can be clicked", |s| s.poke(&Id::Island)),
             Wait(400),
             Check("home is open", |s| s.open == Some(Panel::Home) && s.takes(s.g.w / 2.0, 200.0)),
@@ -2442,9 +2445,11 @@ impl Tour {
             Wait(400),
             Shot("40-sheet-none"),
             Check("nothing is found and it says so", |s| found(s) == 0 && s.sheet_most() == 0.0),
-            Check("Escape closes it", |s| {
+            Check("Escape empties the field, and once more closes it", |s| {
                 s.event(Ev::Key(0x1B));
-                s.open.is_none()
+                let empty = s.open == Some(Panel::Sheet) && s.sheet.query.is_empty();
+                s.event(Ev::Key(0x1B));
+                empty && s.open.is_none()
             }),
             Wait(600),
             Check("and nothing of it takes clicks", |s| !s.takes(s.g.w / 2.0, 300.0)),
@@ -4402,6 +4407,25 @@ impl Tour {
             Wait(600),
             Now(|s| s.show(None)),
             Wait(600),
+            Now(|s| {
+                for title in ["team call", "dentist"] {
+                    let mut e = crate::base::agenda::Entry::new(title, s.today());
+                    (e.time, e.remind) = (Some((minute(s), None)), crate::base::agenda::Remind::Before(0));
+                    s.diary.book.add(e);
+                }
+                s.diary.told = s.now - 120;
+                s.remind_now(false);
+            }),
+            Wait(900),
+            Shot("cal-29b-two-at-once"),
+            // The one that was put off above may have come due along with them.
+            Check("two at one moment are told together, on time", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title.ends_with(" reminders") && n.0.body.contains("team call"))),
+            Check("and Later puts them all off", |s| {
+                let both = s.poke(&Id::Later) && s.diary.later.len() >= 2 && s.diary.later.iter().all(|l| l.0 == s.now + 600);
+                s.diary.later.clear();
+                both
+            }),
+            Wait(600),
             Check("under do not disturb it only waits in the list", |s| {
                 let mut e = crate::base::agenda::Entry::new("quiet one", s.today());
                 (e.time, e.remind) = (Some((minute(s), None)), crate::base::agenda::Remind::Before(0));
@@ -5307,6 +5331,7 @@ impl Tour {
                 .chain(sky::steps())
                 .chain(glimpse::steps())
                 .chain(keys::steps())
+                .chain(asks::steps())
                 .chain(looks())
                 .chain(heads::heads())
                 .chain(tight())

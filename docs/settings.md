@@ -327,8 +327,13 @@ Your events, one line each:
 ```text
 2027-01-16 15:00 dentist
 2027-01-20..2027-01-24 holiday
-2027-02-01 09:30 standup every weekday
+2027-02-01 09:30 standup [every weekday]
+2027-02-02 water plants [every 3 days]
 ```
+
+In brackets after the name stands what else there is to say: `[every day]`, `[every 3 days]`, `[every weekday]`, `[every week]`,
+`[every 2 weeks]`, `[every month]`, `[every year]`, `[until 2027-06-30]`, `[not 2027-03-05]`, `[remind 30 min]`,
+`[remind at time]` and `[no reminder]`.
 
 You can edit it while Suave runs, and another program may keep it the same on two computers: before Suave writes, it takes over what
 is new in it. A line Suave does not understand is kept as it is. A file over 256 KiB, or one that is not UTF-8 text, is left alone.

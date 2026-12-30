@@ -39,7 +39,7 @@ pub const SUAVE: &[Group] = &[
             ("Win N", "Notifications"),
             ("Win X", "The menu of the bar"),
             ("Win /", "This list"),
-            ("Esc", "Close what is open"),
+            ("Esc", "Empty a field, or close"),
         ],
     ),
     everywhere(
@@ -103,18 +103,13 @@ pub const SUAVE: &[Group] = &[
             ("Shift LeftRight", "Mark text"),
             ("Ctrl Back", "Delete a word"),
             ("Ctrl A", "Mark everything"),
-            ("Ctrl C", "Copy"),
-            ("Ctrl X", "Cut"),
+            ("Ctrl C | Ctrl X", "Copy, or cut"),
             ("Ctrl V", "Paste"),
-            ("Esc", "Empty the field, then close"),
         ],
     ),
     within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day")]),
     within("In the session screen", &[("LeftRight", "Choose, then Enter")]),
-    within(
-        "In this list",
-        &[("Esc", "Empty the field, then close"), ("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")],
-    ),
+    within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
 ];
 
 /// Those of the Windows half that Suave takes for itself while windows tile, so that they do not mean what is said there.

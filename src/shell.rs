@@ -6,6 +6,7 @@ pub mod items;
 pub mod overview;
 pub mod power;
 pub mod reach;
+pub mod search;
 pub mod sky;
 pub mod vitals;
 use crate::agenda::{self, Diary};
@@ -13,8 +14,8 @@ mod places;
 pub mod style;
 use crate::base::colour::Colour;
 use crate::base::date::Date;
-use crate::base::field::{Field, To};
-use crate::base::find::{address, score};
+use crate::base::field::{Did, Field, Take};
+use crate::base::find::{address, fits, folded, score};
 use crate::base::phrase;
 use crate::base::rect::Rect;
 use crate::base::side::Side;
@@ -277,6 +278,8 @@ pub enum Id {
     Power,
     SignOut,
     Hibernate,
+    /// The Recycle Bin, from the search.
+    EmptyBin,
     /// Pick a colour from the screen.
     Pick,
     /// A day of the calendar, by how many days it is after 1970; the name of the month, which leads out to the months and
@@ -333,6 +336,12 @@ pub enum What {
     Todo(String),
     /// The words of an event, as typed.
     Event(String),
+    /// Something to be done or turned.
+    Verb(crate::base::verbs::Verb),
+    /// The calendar on a day.
+    Day(Date),
+    /// What a clock shows elsewhere, to be copied.
+    Time(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -624,6 +633,10 @@ pub struct Shell {
 
     pub clock24: bool,
     pub monday: bool,
+    /// "3/4" is the fourth of March, as the date style of the bar or the order of Windows has it.
+    pub month_first: bool,
+    /// The list of time zones has been asked for by the search and is on its way.
+    zones_coming: bool,
     pub now: i64,
     pub month: i32,
     pub month_was: i32,
@@ -931,6 +944,8 @@ impl Shell {
             files: vec![],
             clock24: false,
             monday: ways::monday(),
+            month_first: false,
+            zones_coming: false,
             now: os::now(),
             month: 0,
             month_was: 0,
@@ -2018,6 +2033,7 @@ impl Shell {
             Clock::H12 => false,
             Clock::H24 => true,
         };
+        self.month_first = agenda::month_before_day(self.prefs.dated, ways::date_order().as_deref());
     }
     // ---------------------------------------------------------------- windows and apps
 
@@ -2358,10 +2374,12 @@ impl Shell {
     pub fn find(&mut self) {
         let q = self.query.text.trim().to_string();
         self.search += 1;
+        // Other words, other answers: a question that stood is taken back.
+        self.armed = None;
         self.grid = q.is_empty();
         if self.grid {
             self.files.clear();
-            let rank = |a: &apps::App| (self.apps.pins.iter().position(|p| *p == a.id).unwrap_or(usize::MAX), a.name.to_lowercase());
+            let rank = |a: &apps::App| (self.apps.pins.iter().position(|p| *p == a.id).unwrap_or(usize::MAX), folded(&a.name));
             let mut all: Vec<&apps::App> = self.apps.apps.iter().collect();
             all.sort_by_cached_key(|a| rank(a));
             self.hits = all.into_iter().map(|a| Hit { title: a.name.clone(), note: String::new(), what: What::App(a.id.clone()) }).collect();
@@ -2420,27 +2438,14 @@ impl Shell {
     }
     /// Best first.
     fn rank(&mut self, q: &str) {
-        let mut out = vec![];
-        // What is asked of Suave itself comes first.
-        if let Some(text) = phrase::asked(q) {
-            let title = self.event_words(text);
-            out.push(Hit { title, note: "Calendar".into(), what: What::Event(text.into()) });
-        }
-        if let Some(text) = todo::asked(q) {
-            out.push(Hit { title: format!("Add to the list: {text}"), note: "To do".into(), what: What::Todo(text.into()) });
-        }
-        match clockwork::asked(q) {
-            Some(clockwork::Asked::Timer(secs)) => out.push(Hit { title: format!("Start a timer of {}", clockwork::spoken(secs)), note: "Timer".into(), what: What::Timer(secs) }),
-            Some(clockwork::Asked::Stopwatch) => out.push(Hit { title: "Start the stopwatch".into(), note: "Timer".into(), what: What::Stopwatch }),
-            None => {}
-        }
-        if let Some(v) = sum::eval(q, ways::decimal_comma()) {
-            let s = sum::show(v);
-            out.push(Hit { title: s.clone(), note: "Copy".into(), what: What::Copy(s) });
-        }
+        let asked = self.asked_of_suave(q);
         let mut found: Vec<(i32, &apps::App)> = self.apps.apps.iter().filter_map(|a| Some((score(q, &a.name)? + self.apps.pins.contains(&a.id) as i32 * 60, a))).collect();
         found.sort_by_key(|f| (-f.0, f.1.name.len()));
-        out.extend(found.iter().take(5).map(|(_, a)| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) }));
+        found.truncate(5);
+        // What is asked of Suave itself comes first, but after an app whose name fits: "Event Viewer" is not an event.
+        let (mut out, rest): (Vec<_>, Vec<_>) = found.into_iter().map(|f| f.1).partition(|a| !asked.is_empty() && fits(q, &a.name));
+        let app = |a: &apps::App| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) };
+        let mut out: Vec<Hit> = out.drain(..).map(app).chain(asked).chain(rest.into_iter().map(app)).collect();
         out.extend(self.files.iter().take(6usize.saturating_sub(out.len())).cloned());
         let web = match address(q).filter(|_| self.prefs.web) {
             Some(u) => Some(Hit { title: q.into(), note: "Open".into(), what: What::Web(u) }),
@@ -2457,8 +2462,17 @@ impl Shell {
     }
     fn pick(&mut self, i: usize) {
         let Some(h) = self.hits.get(i).cloned() else { return };
+        match h.what {
+            What::Verb(v) => return self.do_verb(v),
+            What::Day(day) => {
+                // Over all desktops the calendar is not to be seen.
+                self.over_leave(None, None);
+                return self.open_calendar(Some(day));
+            }
+            _ => {}
+        }
         // Whatever is started may only come to the front while the keyboard is still ours to give.
-        let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_) | What::Event(_));
+        let ours = matches!(h.what, What::Copy(_) | What::Time(_) | What::Timer(_) | What::Stopwatch | What::Todo(_) | What::Event(_));
         self.turn(None, ours);
         if !ours {
             if self.over.is_some() {
@@ -2475,9 +2489,10 @@ impl Shell {
                     os::open(&p);
                 });
             }
-            What::Copy(s) => {
+            What::Copy(s) | What::Time(s) => {
                 clip::write(&s);
             }
+            What::Verb(_) | What::Day(_) => {}
             What::Timer(secs) => self.start_timer(secs),
             What::Stopwatch => self.start_stopwatch(),
             What::Event(text) => match self.add_event(&text) {
@@ -2499,6 +2514,9 @@ impl Shell {
             return;
         }
         let i = self.sel.map_or_else(|| (self.first_seen() as i32).min(last), |s| (s as i32 + by).clamp(0, last));
+        if self.sel != Some(i as usize) {
+            self.armed = None;
+        }
         self.sel = Some(i as usize);
         if self.grid {
             let y = (i as usize / self.columns()) as f32 * CELL;
@@ -3077,6 +3095,16 @@ impl Shell {
                 self.diary.typing = None;
                 return self.touch();
             }
+            // In the search and the list of shortcuts as well. Over all desktops Escape leads back to them at once.
+            if self.open == Some(Panel::Start) && !self.query.is_empty() && !self.over_up() {
+                self.query = Field::default();
+                self.find();
+                return self.touch();
+            }
+            if self.open == Some(Panel::Sheet) && !self.sheet.query.is_empty() {
+                self.sheet.query = Field::default();
+                return self.sheet_typed();
+            }
             return self.show(None);
         }
         if self.open == Some(Panel::Menu) {
@@ -3124,37 +3152,18 @@ impl Shell {
             VK_RIGHT if self.grid => self.select(1),
             VK_TAB => self.select(if shift { -1 } else { 1 }),
             VK_RETURN => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
-            VK_LEFT => self.query.go(if ctrl { To::WordLeft } else { To::Left }, shift),
-            VK_RIGHT => self.query.go(if ctrl { To::WordRight } else { To::Right }, shift),
-            VK_HOME => self.query.go(To::Start, shift),
-            VK_END => self.query.go(To::End, shift),
-            VK_BACK | VK_DELETE => {
-                self.query.delete(match (k, ctrl) {
-                    (VK_BACK, false) => To::Left,
-                    (VK_BACK, true) => To::WordLeft,
-                    (_, false) => To::Right,
-                    (_, true) => To::WordRight,
-                });
-                self.find();
-            }
-            VK_A if ctrl => self.query.all(),
-            VK_V if ctrl => {
-                if let Some(t) = clip::read() {
-                    self.query.insert(&t);
+            _ => {
+                if self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) == Some(Did::Changed) {
                     self.find();
                 }
             }
-            VK_C if ctrl && !self.query.selected().is_empty() => {
-                clip::write(self.query.selected());
-            }
-            _ => {}
         }
         self.dirty = true;
     }
 
     pub fn act(&mut self, id: Id) {
-        // What ends the session asks for a second click.
-        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset) {
+        // What ends the session or empties the bin asks for a second click.
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset | Id::EmptyBin) {
             match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
                 Sure::Ask => {
                     self.armed = Some((id, Instant::now() + ASKED));
@@ -3422,6 +3431,10 @@ impl Shell {
             Id::Hibernate => {
                 self.show(None);
                 session::hibernate();
+            }
+            Id::EmptyBin => {
+                self.show(None);
+                crate::os::files::empty_bin();
             }
             Id::Pick => self.pick_colour(),
             Id::Rail(_)
@@ -3820,13 +3833,18 @@ impl Shell {
             Msg::NotesUnwritten => self.list_unwritten(),
             Msg::Fetched(got) => self.diary_fetched(*got),
             Msg::Zones(all) => {
+                self.zones_coming = false;
                 self.diary.choices = all;
+                if crate::base::verbs::city(&self.query.text).is_some() {
+                    self.answers_anew();
+                }
                 self.settle();
             }
             Msg::Chosen(path) => self.file_chosen(path),
             Msg::Picked(found) => self.picked(found),
             Msg::Hibernate(can) => {
                 self.ending.hibernate = Some(can);
+                self.answers_anew();
                 self.settle();
             }
             Msg::Tongues(v) => self.on_tongues(v),

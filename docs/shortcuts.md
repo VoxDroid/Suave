@@ -22,7 +22,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>N</kbd> | Notifications |
 | <kbd>Win</kbd>+<kbd>X</kbd> | The menu of the mark: Task Manager, Settings, Terminal, Run, Power and more |
 | <kbd>Win</kbd>+<kbd>/</kbd> | This list |
-| <kbd>Esc</kbd> | Close what is open |
+| <kbd>Esc</kbd> | Close what is open; in the search and this list, first empty the field |
 
 ## In quick settings and the settings
 

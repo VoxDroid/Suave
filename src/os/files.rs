@@ -1,10 +1,11 @@
 //! Files and folders by name, from the index Windows keeps anyway.
 use super::picture::Com;
 use std::mem::offset_of;
-use windows::core::{w, Interface, Result, GUID, HSTRING};
+use windows::core::{w, Interface, Result, GUID, HSTRING, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CLSIDFromProgID, CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Search::*;
+use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct File {
@@ -209,6 +210,15 @@ pub fn search(query: &str, most: usize) -> Vec<File> {
     }
     let _com = Com::new();
     find(&words, most.min(200)).unwrap_or_default()
+}
+
+/// Empty the Recycle Bins of every drive. It has been asked twice by then, so Windows does not ask again; how far it has
+/// come it shows by itself where that takes a while.
+pub fn empty_bin() {
+    super::spawn("bin", || {
+        // An empty one answers with an error, which is no news.
+        let _ = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION) };
+    });
 }
 
 #[cfg(test)]

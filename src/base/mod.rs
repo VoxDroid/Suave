@@ -22,5 +22,7 @@ pub mod side;
 pub mod sum;
 pub mod todo;
 pub mod towns;
+pub mod units;
 pub mod unsaved;
+pub mod verbs;
 pub mod weather;

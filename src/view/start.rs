@@ -1,8 +1,10 @@
 //! What lives at the lower edge, the dock and the search it turns into, and the level that shows at the right.
 use super::*;
+use crate::base::verbs::{Deed, Place, Switch, Verb};
 use crate::motion::Spring;
 use crate::prefs::Marks;
 use crate::shell::dock::carry::ghost;
+use crate::shell::search::verb_id;
 
 impl Shell {
     pub(super) fn draw_dock(&mut self) {
@@ -274,26 +276,116 @@ impl Shell {
             let r = place(k);
             let on = self.anim(&Id::Hit(k), 2, (sel == Some(k)) as u8 as f32, true);
             let pic = rect(r.x + 14.0, r.cy() - 17.0, 34.0, 34.0);
+            // A row that has asked whether it is meant is filled with the accent, as on the session screen.
+            let asks = match h.what {
+                What::Verb(v) => v.sure().filter(|_| verb_id(v).is_some_and(|id| self.armed.as_ref().is_some_and(|a| a.0 == id))),
+                _ => None,
+            };
+            let sure = self.anim(&Id::Hit(k), 3, asks.is_some() as u8 as f32, false);
+            if sure > 0.01 {
+                self.g.fill(r, 25.0, t.accent.faint(sure));
+            }
+            let ink = |plain: Colour| plain.mix(t.on_held, on).mix(t.on_accent, sure);
             match &h.what {
                 What::App(id) => self.picture(id, pic),
                 What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.picture(id, pic),
                 other => {
                     let g = match other {
                         What::Copy(_) => i::SUM,
+                        What::Time(_) => i::CLOCK,
                         What::Web(_) => i::GLOBE,
                         What::Timer(_) | What::Stopwatch => i::TIMER,
                         What::Todo(_) => i::LIST,
-                        What::Event(_) => i::CALENDAR,
+                        What::Event(_) | What::Day(_) => i::CALENDAR,
+                        What::Verb(v) => self.verb_glyph(*v),
                         _ if h.note == "Folder" => i::FOLDER,
                         _ => i::FILE,
                     };
-                    self.g.icon(g, pic.middle(), 19.0, t.dim.mix(t.on_held, on));
+                    self.g.icon(g, pic.middle(), 19.0, ink(t.dim));
                 }
             }
-            let note = self.g.width(&h.note, 13.0, 500);
-            self.g.text(&h.title, rect(r.x + 62.0, r.y, r.w - 96.0 - note, r.h), 15.5, 600, t.text.mix(t.on_held, on), Left);
-            self.g.text(&h.note, rect(r.right() - 20.0 - note - 2.0, r.y, note + 2.0, r.h), 13.0, 500, t.dim.mix(t.on_held, on), Left);
+            let title = asks.unwrap_or(&h.title);
+            // A switch says how it is, with its knob.
+            let how = match h.what {
+                What::Verb(Verb::Set(s, _)) => self.switched(s),
+                _ => None,
+            };
+            let end = match how {
+                Some(is) => {
+                    let knob = rect(r.right() - 16.0 - 46.0, r.cy() - 13.0, 46.0, 26.0);
+                    let o = self.anim(&Id::Hit(k), 9, is as u8 as f32, false);
+                    let (_, down) = self.feel(&Id::Hit(k));
+                    // On the chosen row the track has to be told from what lies under it.
+                    self.g.fill(knob, 13.0, t.higher.mix(t.lid, on).mix(t.accent, o));
+                    let s = lerp(12.0, 18.0, o);
+                    let c = lerp(knob.x + 13.0, knob.right() - 13.0, o) + down * lerp(2.0, -2.0, o);
+                    self.g.fill(rect(c - s / 2.0, knob.cy() - s / 2.0, s, s), s / 2.0, t.dim.mix(t.on_accent, o));
+                    let word = if is { "On" } else { "Off" };
+                    let wide = self.g.width("Off", 13.0, 500) + 2.0;
+                    self.g.text(word, rect(knob.x - 10.0 - wide, r.y, wide, r.h), 13.0, 500, ink(t.dim), Right);
+                    wide + 46.0 + 26.0
+                }
+                None => {
+                    let note = match h.what {
+                        What::Verb(Verb::Do(Deed::SignOut | Deed::Restart | Deed::ShutDown)) if asks.is_some() && self.may_lose().is_some() => "Unsaved work",
+                        // A switch whose side is not known leads to where Windows has it.
+                        What::Verb(Verb::Set(..)) => "Settings",
+                        _ => h.note.as_str(),
+                    };
+                    let wide = self.g.width(note, 13.0, 500);
+                    self.g.text(note, rect(r.right() - 20.0 - wide - 2.0, r.y, wide + 2.0, r.h), 13.0, 500, ink(t.dim), Left);
+                    wide + 20.0
+                }
+            };
+            self.g.text(title, rect(r.x + 62.0, r.y, r.w - 76.0 - end, r.h), 15.5, 600, ink(t.text), Left);
             self.spot(&Id::Hit(k), r);
+        }
+    }
+    fn verb_glyph(&self, v: Verb) -> char {
+        match v {
+            Verb::Do(d) => match d {
+                Deed::Lock => i::LOCK,
+                Deed::Sleep => i::SLEEP,
+                Deed::Hibernate => i::HIBERNATE,
+                Deed::Restart => i::RESTART,
+                Deed::ShutDown => i::POWER,
+                Deed::SignOut => i::SIGN_OUT,
+                Deed::EmptyBin => i::TRASH,
+                Deed::Desktops => i::DESKS,
+                Deed::ShowDesktop => i::SCREEN,
+                Deed::Shortcuts => i::KEYBOARD,
+                Deed::PickColour => i::PICKER,
+                Deed::ClearNews => i::BELL,
+            },
+            Verb::Set(s, _) => match s {
+                Switch::Dark => i::MOON,
+                Switch::Light => i::SUN,
+                Switch::Night => i::NIGHT,
+                Switch::Quiet => i::QUIET,
+                Switch::Wifi => i::WIFI[3],
+                Switch::Bluetooth => i::BLUETOOTH,
+                Switch::Mute => i::MUTE,
+                Switch::Mic if self.sound.mic.muted => i::NO_MIC,
+                Switch::Mic => i::MIC,
+                Switch::Awake => i::AWAKE,
+                Switch::Tile => i::TILES,
+            },
+            Verb::Open(p) => match p {
+                Place::News => i::BELL,
+                Place::Load => i::MONITOR,
+                Place::Net => i::WIFI[3],
+                Place::Blue => i::BLUETOOTH,
+                Place::Sound => i::SPEAKERS,
+                Place::Power => i::SPEED,
+                Place::Weather => i::CLOUD,
+                Place::About => i::ABOUT,
+                Place::Dock => i::DOCK,
+                Place::Bar => i::TOP_BAR,
+                Place::Calendar => i::CALENDAR,
+                Place::Desks => i::DESKS,
+                Place::Titles => i::TITLES,
+                Place::Look | Place::Search | Place::Notes => i::GEAR,
+            },
         }
     }
 
