@@ -84,6 +84,7 @@ Pictures of files and the icons of the notification area stay as they are, for t
 | Reach | `music-reach` | Beside the clock or along the whole bar; for the silk, the aurora and the tide | By the clock, Whole bar | By the clock |
 | Size | `music-size` | How thick its pieces are | Thin, Normal, Wide | Normal |
 | Liveliness | `lively` | How high the music moves | 40 to 180 % | 100 % |
+| Listens to | `music-listens-to` | The output whose sound moves the music, where there are two or more. *Automatic* takes the one in use, and if that plays but gives nothing to listen to, as the surround sound of some headsets, the one where its sound comes out | Automatic, or an output | Automatic |
 
 Names of days and months are in English.
 

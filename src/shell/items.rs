@@ -67,7 +67,7 @@ impl Shell {
         }
         if self.prefs.quiet != was.quiet {
             if self.prefs.quiet {
-                self.whole.now = None;
+                (self.whole.now, self.whole.next) = (None, None);
             }
             if !self.whole.on && !self.discreet {
                 toast::banners(!self.prefs.quiet);

@@ -635,7 +635,7 @@ impl Shell {
                 if let Some(d) = &self.links {
                     d.landed();
                 }
-            } else if ours && self.hand_back.is_none() {
+            } else if ours && self.hand_back.is_none() && self.open.is_none() {
                 self.over_hand_back();
             }
         }

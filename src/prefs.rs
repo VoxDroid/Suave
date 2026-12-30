@@ -373,6 +373,8 @@ pub struct Prefs {
     /// A ring for the graphics card, and what goes over the network in figures.
     pub graphics: bool,
     pub traffic: bool,
+    /// The output whose sound moves the bars, by its name in Windows. Empty: the one in use, or where its sound comes out.
+    pub music_from: String,
     /// The weather, and the town it is asked for: its name, or two numbers. Without a town nobody is asked.
     pub weather: bool,
     pub town: String,
@@ -548,7 +550,7 @@ settings!(
     glide "glide", at_once "at-once", names "names", hot_top_left "corner-top-left", hot_top_right "corner-top-right", hot_bottom_left "corner-bottom-left", hot_bottom_right "corner-bottom-right", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
     bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
-    music_colour "music-colour", music_reach "music-reach", music_size "music-size",
+    music_colour "music-colour", music_reach "music-reach", music_size "music-size", music_from "music-listens-to",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
     battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_layout "tile-layout", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room",
@@ -584,6 +586,7 @@ impl Default for Prefs {
             traffic: false,
             weather: false,
             town: String::new(),
+            music_from: String::new(),
             degrees: Degrees::Country,
             network: true,
             sound: true,
@@ -808,6 +811,9 @@ impl Prefs {
         if self.own.len() > OWN_LONGEST {
             self.own.clear();
         }
+        if self.music_from.len() > TOWN_LONGEST {
+            self.music_from.clear();
+        }
         if self.town.len() > TOWN_LONGEST {
             self.town.clear();
         }
@@ -1003,6 +1009,7 @@ mod tests {
             traffic: true,
             weather: true,
             town: "Lisbon".into(),
+            music_from: "{0.0.0.00000000}.{an-output}".into(),
             degrees: Degrees::Celsius,
             quiet: true,
             snap_bar: true,

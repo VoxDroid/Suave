@@ -66,6 +66,7 @@ impl Shell {
                     + NAME
                     + Music::ALL.len().div_ceil(3) as f32 * super::music::CARD.0
                     + 4.0 * SET
+                    + self.outputs_named().map_or(0.0, |all| NAME + all.len().div_ceil(2) as f32 * CHIP_PITCH + SAID)
             }
             Page::Dock => {
                 let said = if self.on_the_bar() { SAID } else { 0.0 };
@@ -534,7 +535,24 @@ impl Shell {
         self.muted(drawn, |s| _ = s.choose(Opt::MusicColour, "Colour", MusicColour::WORDS, x, from, w));
         self.muted(q.music.can_reach(), |s| _ = s.choose(Opt::MusicReach, "Reach", MusicReach::WORDS, x, from + SET, w));
         self.muted(drawn, |s| _ = s.choose(Opt::MusicSize, "Size", MusicSize::WORDS, x, from + 2.0 * SET, w));
-        self.pull_line(Opt::Lively, "Liveliness", q.music != Music::Off, x, from + 3.0 * SET, w)
+        y = self.pull_line(Opt::Lively, "Liveliness", q.music != Music::Off, x, from + 3.0 * SET, w);
+        if let Some(all) = self.outputs_named() {
+            y = self.group("Listens to", "", x, y, w);
+            // One that is not there now is not forgotten; until it is back it goes as if nothing were chosen.
+            let on = self.sound.out.devices.iter().position(|d| d.id == q.music_from).map_or(0, |n| n + 1);
+            let shown: Vec<_> = all.iter().enumerate().map(|(n, s)| (Id::Set(Opt::MusicFrom, n), s.as_str(), n == on)).collect();
+            self.muted(q.music != Music::Off, |s| y = s.chips(&shown, 2, x, y, w));
+            y = self.said("Automatic finds the output where the sound really comes out", x, y, w);
+        }
+        y
+    }
+    /// The outputs whose sound can move the bars, with the way to leave it to Suave before them; nothing where there is no choice.
+    fn outputs_named(&self) -> Option<Vec<String>> {
+        let all = &self.sound.out.devices;
+        // Two of one maker are told apart by what they are.
+        let alone = |of: &str| all.iter().filter(|d| d.of == of).count() == 1;
+        let name = |d: &crate::os::sound::Device| if d.of.is_empty() || !alone(&d.of) { d.name.clone() } else { d.of.clone() };
+        (all.len() > 1).then(|| std::iter::once("Automatic".into()).chain(all.iter().map(name)).collect())
     }
     /// How high the picture of the dock is: an upright side needs more.
     fn picture_h(&self) -> f32 {

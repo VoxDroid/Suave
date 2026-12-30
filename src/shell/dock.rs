@@ -609,6 +609,11 @@ impl Shell {
     /// Take back whatever is being dragged by our own pointer, as if it had never been taken up: for Escape and the other button,
     /// and before anything comes up that would take the dock from under it. Says whether there was such a thing.
     pub fn drag_off(&mut self) -> bool {
+        if self.flick_back() {
+            self.down = None;
+            win::let_go();
+            return true;
+        }
         if !self.dock.drag.as_ref().is_some_and(|d| d.on) && !self.dock.carry.as_ref().is_some_and(|c| c.inside) {
             return false;
         }
@@ -773,6 +778,8 @@ impl Shell {
         // The next notch goes on from here, also before Windows has said a word.
         self.before = h;
         if !self.discreet {
+            // At once and without a flight: the next notch may come before a picture has landed.
+            self.pointed = false;
             self.bring_up(h);
             self.look_soon(120);
         }

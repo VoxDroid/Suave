@@ -4,18 +4,18 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.9.0
 
-- **The search does things**: lock, sleep, empty the bin, dark, wifi off, do not disturb; it turns 70 f into c, counts the days until 3 jan and knows
-  the time in tokyo
-- **Clipboard history**: <kbd>Ctrl</kbd>+<kbd>H</kbd> in the search shows what Windows has kept, and Suave keeps none of it
+- **The search does things**: lock, sleep, empty the bin, wifi off; it turns 70 f into c and knows the time in tokyo
+- **Clipboard history**: Ctrl+H in the search shows what Windows has kept, and Suave keeps none of it
 - **App icons can be dark, tinted or clear**, and there are two new looks, *Crystal* and *Mono*
 - **Notifications of one app lie in a stack**; a click spreads it, and a flick sends one away
-- **Show the desktop** with <kbd>Win</kbd>+<kbd>D</kbd>: the windows glide aside, and back to where they were
+- **Show the desktop** with Win+D: the windows glide aside, and back to where they were
 - **Hot corners**: give each corner of the screen something to do (settings, *Desktops*)
-- **Minimised windows fly back out of the dock**, <kbd>Alt</kbd>+<kbd>`</kbd> goes through the windows of one app, and so does the wheel over its icon
+- **Minimised windows fly back out of the dock**; Alt and the key above Tab go through the windows of one app, and so does the wheel over its icon
 - **Light by day, dark by evening**, a night light that follows the sun, and a *Do not disturb* that ends by itself
 - **Panels open with what is in them**, not with an empty box first
 - **Reminders without a time** are no longer set for an hour that has gone, and "every 2 days" and "in half an hour" are understood
-- Some seventy more faults that a second audit of all of the code has found
+- **The music moves again** with headsets whose surround sound gives nothing to listen to, and you can choose the output (settings, *Bar*)
+- Some eighty more faults that a second audit of all of the code has found
 
 ## 0.8.1
 

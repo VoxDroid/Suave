@@ -1730,6 +1730,8 @@ impl Shell {
             if std::mem::take(&mut self.found_icons) {
                 let apps = self.apps.apps.iter().map(|a| a.id.as_str()).chain(self.apps.pins.iter().map(String::as_str));
                 let shown = self.tasks.iter().map(|t| t.id.as_str()).chain(self.slots.iter().map(|s| s.id.as_str()));
+                // The page of the sound shows the programs that make it.
+                let shown = shown.chain(self.sound.voices.iter().map(|v| v.exe.as_str()));
                 let keep: HashSet<&str> = apps.chain(shown).collect();
                 self.icons.retain(|k, _| keep.contains(k.as_str()));
                 self.asked.retain(|k| keep.contains(k.as_str()));
@@ -2913,7 +2915,7 @@ impl Shell {
                         // Here a menu for the bar can take over: see `agenda::CLOCK_DEEDS`. Until then, a new event.
                         (Button::Right, Id::Island) => self.clock_deed(2),
                         // How long nothing is to disturb is chosen where the notifications are.
-                        (Button::Right, Id::Set(Opt::Quiet, _)) => self.quick(Page::News),
+                        (Button::Right, Id::Set(Opt::Quiet, _)) if self.open != Some(Panel::Quick) || self.page != Page::News => self.quick(Page::News),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -3953,6 +3955,7 @@ impl Shell {
         self.music_in.go(on as u8 as f32);
         if on != self.listening {
             self.listening = on;
+            ear::from(&self.prefs.music_from);
             self.sys.listen(on);
             if !on {
                 self.levels.iter_mut().for_each(|l| l.go(0.0));
@@ -4042,7 +4045,8 @@ impl Shell {
                 for id in self.apps.pins.clone() {
                     self.want(&id);
                 }
-                if self.open == Some(Panel::Start) {
+                // What was copied has nothing to do with them.
+                if self.open == Some(Panel::Start) && self.clips.is_none() {
                     let up = self.scroll.goal;
                     self.keeping(Shell::find);
                     self.scroll.go(up.min(self.most_scroll()));

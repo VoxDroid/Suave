@@ -170,7 +170,8 @@ impl Shell {
         // Nothing that we could put down: only windows of an administrator, ones that hang or a film, or nothing at all. Win+D was ours to
         // take, so Windows is asked to do what it would have done.
         let Some(&front) = down.first() else { return self.to_windows() };
-        self.known = Some(all.iter().map(|w| w.id).collect());
+        // One that is down already counts as new when it is brought up.
+        self.known = Some(all.iter().filter(|w| !w.minimised).map(|w| w.id).collect());
         self.over_drop();
         self.bud_drop();
         self.whole.switch = None;
@@ -216,6 +217,10 @@ impl Shell {
         let Some(d) = &mut self.desktop else { return };
         d.windows.iter().enumerate().rev().for_each(|(n, w)| _ = away::put(w.0, n));
         (d.step, d.since) = (Step::Down(false), Instant::now());
+        // Going down like that they keep the keyboard, and what is typed would go to one that nobody sees.
+        if !self.discreet && d.windows.iter().any(|w| w.0 == window::lead(window::front())) {
+            window::focus(window::desktop());
+        }
     }
     /// Asked again while the pictures are on their way out: they turn round, and nothing has happened to the windows.
     fn turn_back(&mut self) {
@@ -323,7 +328,11 @@ impl Shell {
                 // Asked for while they went down.
                 Step::Down(true) => self.windows_back(all.into_iter().filter(|h| away::noted(*h)).collect(), Some(front)),
                 Step::Back => {
-                    window::focus(front);
+                    // Unless somebody has gone on to something else in the meantime.
+                    let now = window::lead(window::front());
+                    if window::nowhere(now) || all.contains(&now) {
+                        window::focus(front);
+                    }
                     // Each program has come up in its own time, and they may lie in another order.
                     away::restack(std::iter::once(front).chain(all.into_iter().filter(|h| *h != front)).collect());
                     self.look_soon(60);

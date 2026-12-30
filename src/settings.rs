@@ -37,6 +37,7 @@ pub enum Opt {
     Music,
     MusicColour,
     MusicReach,
+    MusicFrom,
     MusicSize,
     Lively,
     Dock,
@@ -391,7 +392,7 @@ impl Shell {
             self.look_soon(0);
         }
         if !p.banners {
-            self.whole.now = None;
+            (self.whole.now, self.whole.next) = (None, None);
         }
         self.items_chosen(was);
         if (p.material, p.dock_body, p.dock_shape) != (was.material, was.dock_body, was.dock_shape) {
@@ -464,6 +465,9 @@ impl Shell {
             self.plan();
             self.near_now(true);
         }
+        if p.music_from != was.music_from {
+            crate::ear::from(&p.music_from);
+        }
         if p.own != was.own && self.settings.address.text.trim() != p.own {
             self.settings.address = Field::new(&p.own);
             self.settings.typing = false;
@@ -479,6 +483,10 @@ impl Shell {
             return self.touch();
         }
         let was = self.prefs.clone();
+        if o == Opt::MusicFrom {
+            // The first says that it is to be found out.
+            self.prefs.music_from = n.checked_sub(1).and_then(|n| self.sound.out.devices.get(n)).map(|d| d.id.clone()).unwrap_or_default();
+        }
         chosen(&mut self.prefs, o, n);
         let homeless = o == Opt::Weather && self.prefs.weather && self.prefs.town.is_empty();
         self.settings.typing = false;

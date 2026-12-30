@@ -433,7 +433,13 @@ impl Shell {
     }
     fn arrived(&mut self, t: Toast) {
         self.sender(&t);
-        if self.open == Some(Panel::Quick) && self.page == Page::News {
+        let list = self.open == Some(Panel::Quick) && self.page == Page::News;
+        if list && self.whole.held.is_some() {
+            // It waits until the pointer has left the list. Till then nobody has seen it.
+            self.whole.unseen += 1;
+            return self.settle();
+        }
+        if list {
             // Somebody sees it come in, so it is unread on no screen.
             self.sys.tell_others(Msg::Counted);
             return;
@@ -483,6 +489,11 @@ impl Shell {
         let on = list && self.mouse.is_some_and(|(x, y)| self.whole.list.has(x, y));
         if on != self.whole.held.is_some() {
             self.whole.held = on.then(|| self.whole.news.iter().map(mark).collect());
+            if list && !on && self.whole.unseen > 0 {
+                // What has waited stands in the list now.
+                self.whole.unseen = 0;
+                self.sys.tell_others(Msg::Counted);
+            }
             self.touch();
             self.settle();
         }
@@ -491,7 +502,9 @@ impl Shell {
     pub(crate) fn news_leave(&mut self) {
         self.whole.spread.clear();
         self.whole.held = None;
-        self.whole.flick.take_if(|f| f.id != Id::News);
+        if let Some(f) = self.whole.flick.take_if(|f| f.id != Id::News) {
+            self.flick_lands(f);
+        }
     }
     /// Spread a stack out, or gather it up.
     pub(crate) fn spread(&mut self, key: &str) {
@@ -510,6 +523,7 @@ impl Shell {
     /// The button goes down on a notification: it may be pulled away.
     pub(crate) fn flick_press(&mut self, id: Id) {
         if let Some((x, _)) = self.mouse {
+            self.flick_ends();
             self.whole.flick = Some(Flick { id, down: x, x: Spring::px(0.0, 24.0), held: true, pulled: false, gone: false, left: false });
         }
     }
@@ -546,6 +560,7 @@ impl Shell {
         let to = if self.bar_at == crate::base::side::Side::Left { -AWAY } else { AWAY };
         let mut x = Spring::px(0.0, 24.0);
         x.go(to);
+        self.flick_ends();
         self.whole.flick = Some(Flick { id, down: 0.0, x, held: false, pulled: true, gone: true, left: false });
         self.touch();
     }
@@ -572,7 +587,28 @@ impl Shell {
         if (f.x.goal - f.x.x).abs() > 40.0 {
             return;
         }
-        let Some(f) = self.whole.flick.take() else { return };
+        if let Some(f) = self.whole.flick.take() {
+            self.flick_lands(f);
+        }
+    }
+    /// Another one is touched: the one that is still on its way out is put away at once.
+    fn flick_ends(&mut self) {
+        if let Some(f) = self.whole.flick.take() {
+            self.flick_lands(f);
+        }
+    }
+    /// The other button, or Escape: one that is pulled goes back to its place. `true`: there was one.
+    pub(crate) fn flick_back(&mut self) -> bool {
+        let Some(f) = self.whole.flick.as_mut().filter(|f| f.held && f.pulled) else { return false };
+        f.held = false;
+        f.x.go(0.0);
+        self.touch();
+        true
+    }
+    fn flick_lands(&mut self, f: Flick) {
+        if !f.gone {
+            return;
+        }
         match f.id {
             Id::News => {
                 self.hush();
