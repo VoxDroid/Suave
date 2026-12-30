@@ -282,7 +282,8 @@ impl Shell {
     }
 
     fn spot(&mut self, id: &Id, r: Rect) {
-        self.spots.push((id.clone(), r));
+        // What is on its way out of sight may have less than no height by a hair.
+        self.spots.push((id.clone(), Rect { w: r.w.max(0.0), h: r.h.max(0.0), ..r }));
     }
     /// How much a thing is pointed at and pressed.
     fn feel(&mut self, id: &Id) -> (f32, f32) {

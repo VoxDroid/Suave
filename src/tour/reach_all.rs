@@ -2224,7 +2224,10 @@ fn after_storm() -> [Do; 7] {
     [
         Check("every number stayed a number, and every place a place", |_| SENT.take() == 0),
         Now(|s| {
-            s.show(Some(Panel::Home));
+            // The storm may have left it open, and then this would shut it.
+            if s.open != Some(Panel::Home) {
+                s.show(Some(Panel::Home));
+            }
         }),
         Wait(1200),
         Check("after it the home panel opens, and all of it can be clicked", |s| s.open == Some(Panel::Home) && all_reachable(s)),

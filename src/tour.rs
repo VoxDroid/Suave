@@ -3453,6 +3453,25 @@ impl Tour {
             Check("light bar", |s| s.poke(&Id::Go(Page::Bar))),
             Wait(900),
             Shot("94-light-bar"),
+            // Four outputs, two of them of one maker, and the end of the page, where one of them is chosen to be listened to.
+            Now(|s| {
+                let one = |id: &str, name: &str, of: &str| crate::os::sound::Device { id: id.into(), name: name.into(), of: of.into(), headphones: false };
+                let all = vec![
+                    one("a", "Speakers", "Realtek(R) Audio"),
+                    one("b", "Digital Output", "Realtek(R) Audio"),
+                    one("c", "Speakers", "7.1 Surround Sound"),
+                    one("d", "Monitor", "HDMI Audio"),
+                ];
+                s.sound.out.devices = all;
+                s.settle();
+                s.page_up.set(s.page_h(s.page) - s.quick_h());
+                s.touch();
+            }),
+            Wait(600),
+            Check("which output the music listens to can be chosen", |s| s.poke(&Id::Set(Opt::MusicFrom, 3)) && s.prefs.music_from == "c"),
+            Wait(600),
+            Shot("94-listens-to"),
+            Check("and left to Suave again", |s| s.poke(&Id::Set(Opt::MusicFrom, 0)) && s.prefs.music_from.is_empty()),
             Check("light dock", |s| s.poke(&Id::Go(Page::Dock))),
             Wait(900),
             Shot("95-light-dock"),
