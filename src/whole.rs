@@ -219,7 +219,7 @@ impl Shell {
         if self.whole.on {
             keys::take(Take::default(), std::sync::Arc::new(|_| {}));
             tray::stop();
-            crate::os::away::sweep(true);
+            crate::os::away::all_back();
         }
     }
     pub fn end_whole(&mut self) {
@@ -230,8 +230,9 @@ impl Shell {
             crate::os::snap::away(false);
             crate::os::tabs::back();
             crate::desk::fly::wear(None);
-            crate::os::away::sweep(true);
+            // First the tiles give back where each stood, which the windows that are still down take along; then they come up.
             crate::tiles::off();
+            crate::os::away::all_back();
             crate::beads::off();
         }
     }
@@ -879,14 +880,18 @@ impl Shell {
         if self.open.is_some() || self.over.is_some() {
             return;
         }
-        let front = window::lead(window::front());
-        let here: Vec<(isize, String)> = self.wins.iter().filter(|w| !w.minimised || w.id == front).map(|w| (w.id, self.apps.owner(&w.app, &w.exe))).collect();
-        if let Some(next) = next_of(&here, front, by) {
+        if let Some(next) = self.next_of_app(&self.wins, by) {
             if !self.discreet {
                 window::show(next);
             }
             self.look_soon(60);
         }
+    }
+    /// The window that Alt and the key above Tab would go to from the one in front, among these.
+    pub(crate) fn next_of_app(&self, wins: &[Window], by: i32) -> Option<isize> {
+        let front = window::lead(window::front());
+        let here: Vec<(isize, String)> = wins.iter().filter(|w| !w.minimised || w.id == front).map(|w| (w.id, self.apps.owner(&w.app, &w.exe))).collect();
+        next_of(&here, front, by)
     }
     /// A word on the key that turns it on and off. Not over something that is said only once, such as a reminder.
     pub(crate) fn say_tiled(&mut self, on: bool) {

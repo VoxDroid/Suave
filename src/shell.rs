@@ -617,12 +617,17 @@ pub struct Shell {
     /// Windows that fly into the dock, and those that wait until their picture stands in their place: after so many pictures more.
     fly: Option<Fly>,
     falling: Vec<(isize, u8)>,
-    /// What was seen of those that were put down, and all of each, as they stood.
-    stood: Vec<(isize, RECT, RECT)>,
+    /// What was seen of those that were put down, and all of each, as they stood, and whether they were snapped to a side.
+    stood: Vec<(isize, RECT, RECT, bool)>,
     /// While windows go aside to show the desktop, and while they come back.
     desktop: Option<desktop::Desktop>,
     /// The windows there were when the desktop was shown.
     known: Option<Vec<isize>>,
+    /// What is being done was asked for with the mouse.
+    pointed: bool,
+    /// How often Windows would have been asked to show the desktop.
+    #[cfg(feature = "tour")]
+    pub asked_windows: u32,
     /// The pointer in a corner of the screen, what grows there while it rests, and which corner that is.
     corner: corner::Rest,
     pub swelling: Spring,
@@ -963,6 +968,9 @@ impl Shell {
             stood: vec![],
             desktop: None,
             known: None,
+            pointed: false,
+            #[cfg(feature = "tour")]
+            asked_windows: 0,
             corner: Default::default(),
             swelling: Spring::unit(0.0, speed::SMALL),
             swelling_at: 0,
@@ -1122,6 +1130,7 @@ impl Shell {
             .chain(self.whole.due())
             .chain(self.hand_back)
             .chain(self.corner.due())
+            .chain(self.desktop_due())
             .chain(self.metered().then_some(self.measure_at))
             .chain(self.weather_due())
             .chain(self.dock_due())
@@ -1188,6 +1197,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.corner_tick(now);
+        self.desktop_tick();
         self.newer_tick(now);
         self.daylight_tick();
         self.power_tick(now);
@@ -2169,9 +2179,14 @@ impl Shell {
         }
         // Every window has a layout of its own.
         self.ask_tongue();
+        let peers = self.next_of_app(&wins, 1).is_some();
         // Most of what Windows reports changes nothing that is shown.
         let title = self.title();
         self.wins = wins;
+        // For the hook, which has no time to ask.
+        if self.leads() {
+            crate::os::keys::peers(peers);
+        }
         let theirs = !window::own(self.front) && self.front != 0;
         self.dirty |= before != self.before || title != self.title() || self.whole.switch.is_some();
         self.whole.compare(&self.wins);
@@ -2202,7 +2217,8 @@ impl Shell {
                 self.shifts.clear();
                 self.shifting.clear();
                 self.along.clear();
-                self.desktop_end();
+                // What is on its way goes on without pictures, by the clock.
+                self.desktop_unframe();
                 for (h, _) in std::mem::take(&mut self.falling) {
                     window::minimise(h);
                 }
@@ -2358,7 +2374,7 @@ impl Shell {
         self.fly_between(h, at, all, false)?;
         // Kept to come back to, for later nobody can say it as exactly.
         self.stood.retain(|s| s.0 != h && window::exists(s.0));
-        self.stood.push((h, at, all));
+        self.stood.push((h, at, all, window::arranged(h)));
         fly::plain(h, true);
         win::raise(self.input);
         self.falling.push((h, 2));
@@ -2370,9 +2386,10 @@ impl Shell {
         if self.still || self.hidden || self.discreet || !window::kept_here(h, true) || !window::takes_orders(h) {
             return None;
         }
-        let (mut at, all) = window::will_stand(h)?;
-        if let Some(s) = self.stood.iter().find(|s| s.0 == h && s.2 == all) {
-            at = s.1;
+        let (mut at, mut all) = window::will_stand(h)?;
+        // Of one that was snapped Windows only says where it stood before that.
+        if let Some(s) = self.stood.iter().find(|s| s.0 == h && (s.3 || s.2 == all)) {
+            (at, all) = (s.1, s.2);
         }
         self.fly_between(h, at, all, true)?;
         fly::plain(h, true);
@@ -2388,6 +2405,14 @@ impl Shell {
         }
         // One that was about to go down stays.
         self.falling.retain(|f| f.0 != h);
+        if !self.pointed {
+            // Asked with keys: what is typed next is meant for it, so it is there at once, with no picture on its way.
+            if self.fly.as_mut().is_some_and(|f| f.end(h)) {
+                fly::plain(h, false);
+                self.dirty = true;
+            }
+            return window::show(h);
+        }
         if self.fly.as_mut().is_some_and(|f| f.turn(h, true)) {
             fly::plain(h, true);
             self.dirty = true;
@@ -2761,7 +2786,19 @@ impl Shell {
     // ---------------------------------------------------------------- what happens
 
     pub fn event(&mut self, e: Ev) {
+        // What a click or the wheel asks for is watched by somebody with the mouse in the hand; what keys ask for is typed into at once.
+        self.pointed = matches!(e, Ev::Release(..) | Ev::Wheel(..));
+        self.take_event(e);
+        self.pointed = false;
+    }
+    fn take_event(&mut self, e: Ev) {
         let k = self.monitor.scale;
+        // Something carried into a corner and let go there was not thrown there.
+        if let Ev::Over(x, y) | Ev::Dropped(x, y) = e {
+            if self.corner.spent(corner::at((self.stage.2, self.stage.3), (x, y))) {
+                self.corner_swells();
+            }
+        }
         let at = |x: i32, y: i32| (x as f32 / k, y as f32 / k);
         // What is dragged here by another program, and what was left to be pinned, is for the dock whatever else is up.
         match e {
@@ -3077,6 +3114,19 @@ impl Shell {
         // The buttons are only asked about where it matters.
         let held = on.is_some() && self.pulled_along();
         if self.corner.moved(on, held, Instant::now()) {
+            self.corner_swells();
+        }
+    }
+    /// For a tour: draw nothing from now on, as with a film up or the screen off.
+    #[cfg(feature = "tour")]
+    pub fn no_frames(&mut self, on: bool) {
+        self.lost = on;
+        self.dirty = true;
+    }
+    /// A window that was moved or sized by hand has been let go, with the pointer at this place of all screens. Nothing was heard of it
+    /// while that went on, and a corner it is in now was not meant.
+    pub(crate) fn corner_dropped(&mut self, (x, y): (i32, i32)) {
+        if self.corner.spent(corner::at((self.stage.2, self.stage.3), (x - self.stage.0, y - self.stage.1))) {
             self.corner_swells();
         }
     }
@@ -3934,6 +3984,9 @@ impl Shell {
             }
             Msg::Windows(Change::Flash(h)) => return self.called(h),
             Msg::Windows(Change::Tongue) => return self.ask_tongue(),
+            Msg::Windows(Change::Up(h)) => return self.desktop_came_up(h),
+            Msg::Windows(Change::Dragged) => return self.corner_dropped(win::pointer()),
+            Msg::Wanted(h) => self.desktop_asked(h),
             Msg::Windows(Change::Went(h)) if !self.windows.went(h) => return,
             Msg::Windows(c) => {
                 // A program that opens a menu reports dozens of things. One look a moment later sees them all; the

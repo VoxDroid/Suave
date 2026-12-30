@@ -192,6 +192,25 @@ const END: u16 = 0x23;
 static CHOSEN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// Where the windows stood before the desktop was shown.
 static STOOD: std::sync::Mutex<Vec<(isize, windows::Win32::Foundation::RECT)>> = std::sync::Mutex::new(vec![]);
+/// Those windows, from the front to the back as they lay.
+fn stood() -> Vec<isize> {
+    STOOD.lock().unwrap().iter().map(|w| w.0).collect()
+}
+/// Is every one of them up, and where it was?
+fn all_up() -> bool {
+    let all = STOOD.lock().unwrap();
+    crate::os::away::here().is_empty() && all.iter().all(|w| crate::desk::fly::sizes(w.0).is_some_and(|now| now.0 == w.1))
+}
+/// Which of them lies over the others.
+fn on_top() -> isize {
+    let all = stood();
+    crate::os::window::every().into_iter().map(|h| h.0 as isize).find(|h| all.contains(h)).unwrap_or(0)
+}
+/// As a program or somebody else would show it (9, restored) or put it down (6, minimised).
+fn shown(h: isize, how: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SHOW_WINDOW_CMD};
+    let _ = unsafe { ShowWindowAsync(windows::Win32::Foundation::HWND(h as _), SHOW_WINDOW_CMD(how)) };
+}
 use std::sync::atomic::Ordering::Relaxed;
 fn middle_of(s: &Shell, id: &Id) -> Option<(i32, i32)> {
     let r = s.spots.iter().rev().find(|s| s.0 == *id)?.1;
@@ -2421,6 +2440,75 @@ impl Tour {
                 let stood = STOOD.lock().unwrap();
                 crate::os::away::here().is_empty() && stood.iter().all(|w| crate::desk::fly::sizes(w.0).is_some_and(|now| now.0 == w.1))
             }),
+            Check("and Windows has said of each that it is up, so none carries a note", |_| stood().iter().all(|h| !crate::os::away::noted(*h))),
+            // With nothing drawn, as with a film up, the clock sees them down and up.
+            Now(|s| {
+                s.no_frames(true);
+                s.on_key(Key::Desktop);
+            }),
+            Until(|s| !s.desktop_moves()),
+            Check("with nothing drawn they go down all the same", |_| crate::os::away::here().len() == stood().len()),
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Wait(400),
+            Check("and come back", |_| all_up()),
+            Now(|s| s.no_frames(false)),
+            // Without animations they are asked down at once, and one can be wanted before they are there.
+            Now(|s| {
+                s.still = true;
+                s.on_key(Key::Desktop);
+                let last = *stood().last().unwrap();
+                CHOSEN.store(last, Relaxed);
+                assert!(s.desktop_wants(last));
+            }),
+            Until(|s| !s.desktop_moves()),
+            Wait(600),
+            Check("one that is wanted while they go down brings them back, and lies on top", |_| all_up() && on_top() == CHOSEN.load(Relaxed)),
+            // The word another screen sends.
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Wait(200),
+            Now(|s| {
+                let second = stood()[1];
+                CHOSEN.store(second, Relaxed);
+                s.message(Msg::Wanted(second));
+            }),
+            Until(|s| !s.desktop_moves()),
+            Wait(600),
+            Check("a window wanted from another screen brings all back, and lies on top", |_| all_up() && on_top() == CHOSEN.load(Relaxed)),
+            Now(|s| s.message(Msg::Wanted(CHOSEN.load(Relaxed)))),
+            Wait(300),
+            Check("and asked again, nothing is put down for it", |s| all_up() && !s.desktop_moves()),
+            // Brought up without Suave, as by an icon beside the clock, and then minimised by hand.
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Wait(200),
+            Now(|_| shown(stood()[0], 9)),
+            Wait(500),
+            Check("one brought up by somebody else loses its note", |_| !crate::os::away::noted(stood()[0])),
+            Now(|_| shown(stood()[0], 6)),
+            Wait(500),
+            Check("and minimised by hand it is none of those that are away", |_| !crate::os::away::here().contains(&stood()[0])),
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Wait(400),
+            Check("the others come back and it stays down", |_| {
+                let all = stood();
+                crate::os::away::here().is_empty() && crate::os::window::minimised(all[0]) && all[1..].iter().all(|h| !crate::os::window::minimised(*h))
+            }),
+            // Nothing is left that we could put down.
+            Now(|_| stood().iter().for_each(|h| shown(*h, 6))),
+            Wait(500),
+            Now(|s| {
+                CHOSEN.store(s.asked_windows as isize, Relaxed);
+                s.on_key(Key::Desktop);
+            }),
+            Check("with nothing to put down, Windows is asked to do it", |s| s.asked_windows as isize == CHOSEN.load(Relaxed) + 1 && !s.desktop_moves()),
+            Now(|s| {
+                s.still = !crate::os::wishes().motion;
+                stood().iter().for_each(|h| shown(*h, 9));
+            }),
+            Wait(600),
             Now(|s| {
                 s.stills.clear();
                 s.on_key(Key::Next);
@@ -2853,6 +2941,34 @@ impl Tour {
             Wait(400),
             Check("a corner that is given nothing does nothing", |s| !s.over_up() && s.swelling.goal == 0.0 && s.open.is_none()),
             Now(|s| s.event(Ev::Leave)),
+            Wait(600),
+            // A window that was pulled there, or something carried there, was not thrown at the corner.
+            Now(|s| {
+                s.set(Opt::Hot(0), Hot::Desks.at());
+                s.corner_dropped((s.stage.0, s.stage.1));
+                s.event(Ev::Move(0, 0));
+            }),
+            Wait(600),
+            Check("a window let go in a corner does not set it off", |s| !s.over_up() && s.swelling.goal == 0.0),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.event(Ev::Over(0, 0));
+                s.event(Ev::Out);
+                s.event(Ev::Move(0, 0));
+            }),
+            Wait(600),
+            Check("nor does something carried there", |s| !s.over_up()),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.event(Ev::Move(0, 0));
+            }),
+            Wait(900),
+            Check("once it has been left it counts again", |s| s.over_up()),
+            Now(|s| {
+                s.over_drop();
+                s.set(Opt::Hot(0), 0);
+                s.event(Ev::Leave);
+            }),
             Wait(600),
             Round("reach"),
             Until(|s| !s.apps.apps.is_empty()),

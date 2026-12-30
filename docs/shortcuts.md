@@ -187,7 +187,7 @@ While it is installed, or runs with `--whole`, Suave answers these in place of W
 | <kbd>Win</kbd>+<kbd>Tab</kbd> | Only where Suave can show all desktops (Windows 11 24H2 or later) |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Not when changing desktops is left to *Windows* in the settings |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | And the keys while choosing |
-| <kbd>Alt</kbd> and the key above <kbd>Tab</kbd> | Not on Japanese keyboards, where it switches the way of writing |
+| <kbd>Alt</kbd> and the key above <kbd>Tab</kbd> | Only while the app in front has a second window here. Not on Japanese keyboards, where it switches the way of writing |
 | <kbd>Win</kbd>+<kbd>D</kbd> | |
 | Volume up, down, mute | |
 | <kbd>Win</kbd>+<kbd>T</kbd> | Windows tile, or stand as they like again |

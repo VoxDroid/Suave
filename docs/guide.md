@@ -388,7 +388,8 @@ of the chosen one below.
 A quick press changes to the window before without showing anything.
 
 <kbd>Alt</kbd>+<kbd>`</kbd>, the key above <kbd>Tab</kbd>, goes to the next window of the app in front, with nothing shown;
-with <kbd>Shift</kbd> to the one before. It is the key at that place, whatever is written on it. On Japanese keyboards and with
+with <kbd>Shift</kbd> to the one before. Where that app has only one window here, the key is the app's own. It is the key at
+that place, whatever is written on it. On Japanese keyboards and with
 <kbd>AltGr</kbd> it is left to Windows.
 
 ## The desktop and the corners
@@ -396,7 +397,8 @@ with <kbd>Shift</kbd> to the one before. It is the key at that place, whatever i
 <kbd>Win</kbd>+<kbd>D</kbd> moves all windows out past the sides of the screen and shows the desktop; the same keys bring them
 back to where they were, maximised ones and tiles too. Opening a window, or choosing one in the dock or in the switcher,
 brings them back as well. While they are away they are minimised, so none can be lost: should Suave stop, it brings them up
-when it starts again.
+when it starts again. Where there is nothing it can move, only windows of a program run as an administrator, ones that hang
+or a film, <kbd>Win</kbd>+<kbd>D</kbd> does what it does in Windows.
 
 In [settings, *Desktops*](settings.md#desktops), each corner of the screen can be given something to do: all desktops, the
 desktop, search, quick settings, notifications or lock. Rest the pointer in the corner for a moment; a soft swelling says that

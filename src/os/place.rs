@@ -211,8 +211,26 @@ fn lay_back(h: HWND, may_fill: bool) {
             let _ = RemovePropW(h, MARK);
             return;
         }
-        let (small, zoomed, visible) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
+        let (iconic, zoomed, visible) = (IsIconic(h).as_bool(), IsZoomed(h).as_bool(), IsWindowVisible(h).as_bool());
+        // One that has been asked up after showing the desktop is not minimised any more, whatever it still looks like: said to it that it
+        // is, it would go down again with nobody to bring it back.
+        let coming = iconic && super::away::coming(super::id(h));
+        let small = iconic && !coming;
         if was.w > 0 && was.h > 0 {
+            if coming {
+                let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                if GetWindowPlacement(h, &mut p).is_ok() {
+                    let (x, y) = corner(was);
+                    p.rcNormalPosition = RECT { left: was.x - x, top: was.y - y, right: was.x - x + was.w, bottom: was.y - y + was.h };
+                    let large = large || p.flags.contains(WPF_RESTORETOMAXIMIZED);
+                    p.showCmd = if large { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE }.0 as u32;
+                    p.flags = WPF_ASYNCWINDOWPLACEMENT;
+                    let _ = SetWindowPlacement(h, &p);
+                }
+                let _ = RemovePropW(h, WAS);
+                let _ = RemovePropW(h, MARK);
+                return;
+            }
             match put_back(large, small, zoomed, visible, false) {
                 Return::Later { .. } => {
                     let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };

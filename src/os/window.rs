@@ -334,6 +334,10 @@ pub enum Change {
     Flash(isize),
     /// The window in front types with another keyboard layout.
     Tongue,
+    /// This minimised window is coming up again, whoever brought it. Told every time.
+    Up(isize),
+    /// A window has been moved or sized by hand and is let go. Nothing of the pointer is heard while that goes on.
+    Dragged,
 }
 /// What the thread that watches knows. Its callbacks may come while another one is at work, so nothing here is ever borrowed.
 struct Watch {
@@ -365,7 +369,7 @@ impl Watch {
             Change::Moved => 2,
             Change::Title => 3,
             // Which window it is would be lost by waiting. Flashes do not come often, and the others cost next to nothing.
-            Change::Flash(_) | Change::Went(_) | Change::Tongue => return (self.post)(c),
+            Change::Flash(_) | Change::Went(_) | Change::Tongue | Change::Up(_) | Change::Dragged => return (self.post)(c),
         };
         let pace = Duration::from_millis(PACE[k]);
         let since = self.last[k].get().map_or(pace, |t| t.elapsed());
@@ -429,8 +433,15 @@ impl Watch {
                 self.follow(h);
                 self.tell(Change::Front);
             }
-            EVENT_SYSTEM_MOVESIZEEND => self.tell(Change::Moved),
-            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => self.tell(Change::List),
+            EVENT_SYSTEM_MOVESIZEEND => {
+                self.tell(Change::Dragged);
+                self.tell(Change::Moved);
+            }
+            EVENT_SYSTEM_MINIMIZESTART => self.tell(Change::List),
+            EVENT_SYSTEM_MINIMIZEEND => {
+                self.tell(Change::Up(id(h)));
+                self.tell(Change::List);
+            }
             _ if !top(h) => {}
             // Not its menus and tooltips. A film may play in a window that belongs to that of the player.
             EVENT_OBJECT_LOCATIONCHANGE if belongs(h) || h == unsafe { GetForegroundWindow() } => self.moved(h),
@@ -580,6 +591,10 @@ pub fn lead(one: isize) -> isize {
         }
     }
     one
+}
+/// Snapped to a side or a corner of its screen.
+pub fn arranged(id: isize) -> bool {
+    unsafe { IsWindowArranged(hwnd(id)) }.as_bool()
 }
 pub fn minimised(id: isize) -> bool {
     unsafe { IsIconic(twin(hwnd(id), true)) }.as_bool()
@@ -940,9 +955,10 @@ mod tests {
         };
         let told = |c| (vec![c], false);
         let nothing = (vec![], false);
-        assert_eq!(event(EVENT_SYSTEM_MOVESIZEEND, h), told(Change::Moved));
+        assert_eq!(event(EVENT_SYSTEM_MOVESIZEEND, h), (vec![Change::Dragged, Change::Moved], false));
         assert_eq!(event(EVENT_SYSTEM_MINIMIZESTART, h), told(Change::List));
-        assert_eq!(event(EVENT_SYSTEM_MINIMIZEEND, h), told(Change::List));
+        // Which one is coming up is said as well, and never held back.
+        assert_eq!(event(EVENT_SYSTEM_MINIMIZEEND, h), (vec![Change::Up(id(h)), Change::List], false));
         assert_eq!(event(EVENT_OBJECT_LOCATIONCHANGE, h), told(Change::Moved));
         // One that has come is looked at again a moment later; one that goes is not.
         assert_eq!(event(EVENT_OBJECT_SHOW, h), (vec![Change::List], true));

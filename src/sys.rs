@@ -70,6 +70,8 @@ pub enum Msg {
     Shift(isize, Vec<Move>, std::sync::mpsc::Sender<bool>),
     /// A window is to be minimised.
     Small(isize),
+    /// A window somebody on another screen wants, which may be one that is down to show the desktop.
+    Wanted(isize),
     /// Windows tile now, or no longer: said where somebody is.
     Tiled(bool),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.

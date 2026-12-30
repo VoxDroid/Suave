@@ -140,6 +140,19 @@ impl Fly {
         }
         true
     }
+    /// This one's picture is not wanted any more. False: there was none.
+    pub fn end(&mut self, h: isize) -> bool {
+        let Some(n) = self.birds.iter().position(|b| b.h == h) else { return false };
+        let b = self.birds.remove(n);
+        unsafe {
+            let _ = self.kit.root.RemoveVisual(&b.root);
+            if self.birds.is_empty() {
+                let _ = ShowWindow(self.kit.win, SW_HIDE);
+            }
+            let _ = self.kit.dev.Commit();
+        }
+        true
+    }
     /// Above everything but the window `below`: also above a stage that has come since.
     pub fn raise(&self, below: isize) {
         let first = if below != 0 { hwnd(below) } else { HWND_TOPMOST };
@@ -284,6 +297,9 @@ mod tests {
                 }
             }
             assert_eq!(said, [(id(h), Landed::Out), (id(h), Landed::Gone)]);
+            // One whose window is wanted at once loses its picture, and nothing more is said of it.
+            f.go(id(h), seen, whole, RECT { left: 500, top: 700, right: 544, bottom: 744 }, true, 8.0, 0).unwrap();
+            assert!(f.end(id(h)) && !f.end(id(h)) && !f.up() && f.step(0.1).is_empty());
             assert_eq!(sizes(id(h)), Some((at, all)));
         }
         let _ = unsafe { DestroyWindow(h) };

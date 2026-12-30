@@ -4,6 +4,7 @@ use super::Post;
 use crate::tile::Way;
 use crate::tiles::Do;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -127,6 +128,8 @@ struct Machine {
     loose: bool,
     /// The stroke is that of the key above Tab, on a keyboard where Alt with it means nothing else.
     above: bool,
+    /// The app in front has another window on this desktop for that key to go to. Where it has none the key is the program's.
+    peers: bool,
 }
 impl Machine {
     fn set(&mut self, take: Take) {
@@ -242,7 +245,7 @@ impl Machine {
     fn meaning(&self, vk: u16, held: &dyn Fn(u16) -> bool) -> Option<Key> {
         let (take, win) = (self.take, || held(LWIN) || held(RWIN));
         // By its place on the keyboard and not by what is written on it. With Ctrl it is AltGr, which types a letter there.
-        if self.above && take.tab && held(ALT) && !held(CTRL) && !win() {
+        if self.above && (self.tabbing || self.peers) && take.tab && held(ALT) && !held(CTRL) && !win() {
             let on = if held(SHIFT) { -1 } else { 1 };
             return Some(match self.tabbing {
                 // In the switcher it goes the other way than Tab.
@@ -390,6 +393,12 @@ fn key_of(found: i16) -> (u16, bool) {
 fn layout_slash() -> (u16, bool) {
     unsafe { key_of(VkKeyScanExW(u16::from(b'/'), GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)))) }
 }
+/// Written by whoever looks at the windows, and read by the hook without waiting for anybody.
+static PEERS: AtomicBool = AtomicBool::new(false);
+/// Whether the app in front has two windows or more on this desktop.
+pub fn peers(there: bool) {
+    PEERS.store(there, Relaxed);
+}
 /// The key above Tab, by where it is on the keyboard.
 const ABOVE_TAB: u32 = 0x29;
 /// Japanese keyboards switch the way of writing with Alt and that key, so there it stays Windows' own.
@@ -423,7 +432,7 @@ fn answer(k: &KBDLLHOOKSTRUCT) -> bool {
     let loose = (arrow && (held(LWIN) || held(RWIN))).then(crate::tiles::loose);
     let above = k.scanCode == ABOVE_TAB && !k.flags.contains(LLKHF_EXTENDED) && !k.flags.contains(LLKHF_UP) && held(ALT) && !japanese(layout_in_front());
     let Some((a, post)) = live(|l| {
-        l.machine.above = above;
+        (l.machine.above, l.machine.peers) = (above, PEERS.load(Relaxed));
         l.machine.slash = slash.unwrap_or(l.machine.slash);
         l.machine.loose = loose.unwrap_or(l.machine.loose);
         let a = l.machine.stroke(k.vkCode as u16 & 0xFF, k.flags.contains(LLKHF_UP), k.time, &held, &game);
@@ -605,9 +614,10 @@ pub(crate) mod tests {
         pub fn new(take: Take) -> Desk {
             Desk { machine: Machine { take, ..Default::default() }, ..Default::default() }
         }
-        /// Say that the strokes to come are those of the key above Tab, as the hook knows from where it is.
+        /// Say that the strokes to come are those of the key above Tab, as the hook knows from where it is, and that the app in front
+        /// has more than one window.
         pub fn above_tab(&mut self, on: bool) {
-            self.machine.above = on;
+            (self.machine.above, self.machine.peers) = (on, on);
         }
         fn held(down: &BTreeSet<u16>, vk: u16) -> bool {
             let any = |a: u16, b: u16| down.contains(&a) || down.contains(&b);
@@ -769,6 +779,17 @@ pub(crate) mod tests {
         assert_eq!(d.keys(&[GRAVE, -GRAVE, SH, GRAVE, -GRAVE, -SH]), [Key::Back, Key::Next]);
         d.above_tab(false);
         assert_eq!(d.keys(&[-A]), [Key::Choose]);
+        // Where the app in front has one window only, the key is the program's own: some have a use for it. In the switcher it is ours
+        // all the same.
+        d.above_tab(true);
+        d.machine.peers = false;
+        assert_eq!(d.keys(&[A, GRAVE, -GRAVE, -A]), []);
+        d.above_tab(false);
+        d.keys(&[A, T, -T]);
+        d.machine.above = true;
+        assert_eq!(d.keys(&[GRAVE, -GRAVE]), [Key::Back]);
+        d.above_tab(false);
+        d.keys(&[-A]);
         // Whatever sign is on it: it is the place on the keyboard, and Japanese keyboards keep it.
         assert!(japanese(0x0411_0411) && japanese(0x0409_0411) && !japanese(0x0407_0407) && !japanese(0x0411_0409));
         assert_eq!(Desk::new(Take { tab: false, ..ALL }).keys(&[A, GRAVE, -GRAVE, -A]), []);

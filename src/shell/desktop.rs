@@ -34,6 +34,8 @@ pub struct Desktop {
     windows: Vec<(isize, RECT)>,
     /// Who gets the keyboard when they are back.
     front: isize,
+    /// Of those that are going down, the ones Windows has said are coming up meanwhile.
+    came: Vec<isize>,
 }
 
 /// Where this window of the screen is when it is out of sight past the nearest side, with `air` for its shadow. Sides come first: of one in
@@ -71,7 +73,8 @@ impl Shell {
             None => {}
         }
         let down = away::here();
-        if down.is_empty() {
+        // Those that have been asked to come up already and are slow about it are not a desktop that is shown.
+        if down.iter().all(|h| away::coming(*h)) {
             self.windows_down();
         } else {
             self.windows_back(down, None);
@@ -81,22 +84,31 @@ impl Shell {
     pub(crate) fn desktop_moves(&self) -> bool {
         self.desktop.is_some()
     }
-    /// This window is wanted while the desktop is shown: all of them come back, and it gets the keyboard. False: it is none of those.
+    /// This window is wanted while the desktop is shown: all of them come back, and it gets the keyboard. False: it is none of those, and
+    /// whoever asks brings it up.
     pub(crate) fn desktop_wants(&mut self, h: isize) -> bool {
+        if !self.leads() {
+            // Only the one that leads knows what is under way, so it is told of every window that is wanted.
+            self.sys.lead(Msg::Wanted(h));
+            return away::noted(h);
+        }
         if let Some(d) = self.desktop.as_mut().filter(|d| d.windows.iter().any(|w| w.0 == h)) {
             d.front = h;
             match d.step {
-                Step::Back => {}
-                Step::Down(_) => d.step = Step::Down(true),
-                Step::Out => self.turn_back(),
+                // The keyboard at once: what is typed next is meant for this one.
+                Step::Back => window::focus(h),
+                Step::Down(_) => {
+                    d.step = Step::Down(true);
+                    window::focus(h);
+                }
+                Step::Out => {
+                    self.turn_back();
+                    window::focus(h);
+                }
             }
             return true;
         }
         if !away::is(h) {
-            return false;
-        }
-        if !self.leads() {
-            self.sys.lead(Msg::Key(Key::Desktop));
             return false;
         }
         let down = away::here();
@@ -105,6 +117,25 @@ impl Shell {
             self.windows_back(down, Some(h));
         }
         here
+    }
+    /// Somebody on another screen wants this window. Nothing is ever put down for that.
+    pub(crate) fn desktop_asked(&mut self, h: isize) {
+        if !self.desktop_wants(h) && away::noted(h) {
+            // Not down yet, or one that hangs: it comes by itself.
+            away::back(h);
+            window::focus(h);
+        }
+    }
+    /// Windows says that this one is coming up, whoever has brought it.
+    pub(crate) fn desktop_came_up(&mut self, h: isize) {
+        if !self.leads() {
+            return;
+        }
+        match &mut self.desktop {
+            // While they go down, word of an earlier coming up may still be on its way to us. It is looked at once they are down.
+            Some(d) if matches!(d.step, Step::Down(_)) && d.windows.iter().any(|w| w.0 == h) => d.came.push(h),
+            _ => away::came_up(h),
+        }
     }
     /// A window that was not there when the desktop was shown has come to the front: the others are not to be missed beside it.
     pub(crate) fn desktop_watch(&mut self) {
@@ -136,7 +167,9 @@ impl Shell {
     fn windows_down(&mut self) {
         let all = self.stack();
         let down: Vec<isize> = all.iter().filter(|w| !w.minimised && window::takes_orders(w.id) && window::fullscreen(w.id).is_none()).map(|w| w.id).collect();
-        let Some(&front) = down.first() else { return };
+        // Nothing that we could put down: only windows of an administrator, ones that hang or a film, or nothing at all. Win+D was ours to
+        // take, so Windows is asked to do what it would have done.
+        let Some(&front) = down.first() else { return self.to_windows() };
         self.known = Some(all.iter().map(|w| w.id).collect());
         self.over_drop();
         self.bud_drop();
@@ -146,7 +179,7 @@ impl Shell {
         }
         let windows: Vec<(isize, RECT)> = down.iter().filter_map(|h| Some((*h, fly::sizes(*h)?.0))).collect();
         let mut stages = vec![];
-        if !self.still && !self.hidden {
+        if !self.still && !self.unframed() {
             let mut screens: Vec<isize> = down.iter().map(|h| os::screen_of(*h)).collect();
             screens.sort_unstable();
             screens.dedup();
@@ -163,16 +196,25 @@ impl Shell {
         // Without Windows' own way of letting them go, which would be seen below the pictures, or instead of them.
         windows.iter().for_each(|w| fly::plain(w.0, true));
         let still = stages.is_empty();
-        self.desktop = Some(Desktop { stages, step: Step::Out, since: Instant::now(), windows, front });
+        self.desktop = Some(Desktop { stages, step: Step::Out, since: Instant::now(), windows, front, came: vec![] });
         if still {
             self.put_all_down();
         }
         self.dirty = true;
     }
+    fn to_windows(&mut self) {
+        // A tour must not sweep away the windows of the one who watches.
+        #[cfg(feature = "tour")]
+        if self.discreet {
+            self.asked_windows += 1;
+            return;
+        }
+        away::by_windows();
+    }
     /// Behind their pictures, from the back to the front.
     fn put_all_down(&mut self) {
         let Some(d) = &mut self.desktop else { return };
-        d.windows.iter().rev().for_each(|w| _ = away::put(w.0));
+        d.windows.iter().enumerate().rev().for_each(|(n, w)| _ = away::put(w.0, n));
         (d.step, d.since) = (Step::Down(false), Instant::now());
     }
     /// Asked again while the pictures are on their way out: they turn round, and nothing has happened to the windows.
@@ -193,7 +235,7 @@ impl Shell {
         self.known = None;
         let windows: Vec<(isize, RECT)> = down.iter().filter_map(|h| Some((*h, window::will_stand(*h)?.0))).collect();
         let mut stages: Vec<(isize, Shift)> = vec![];
-        if !self.still && !self.hidden {
+        if !self.still && !self.unframed() {
             for w in &windows {
                 let on = os::screen_of(w.0);
                 if !stages.iter().any(|s| s.0 == on) {
@@ -211,8 +253,36 @@ impl Shell {
         }
         windows.iter().for_each(|w| fly::plain(w.0, true));
         down.iter().rev().for_each(|h| away::back(*h));
-        self.desktop = Some(Desktop { stages, step: Step::Back, since: Instant::now(), windows, front });
+        // Before the pictures have moved: what is typed now is meant for this one.
+        window::focus(front);
+        self.desktop = Some(Desktop { stages, step: Step::Back, since: Instant::now(), windows, front, came: vec![] });
         self.dirty = true;
+    }
+    /// No pictures are drawn: a film is up, the screen is off, or there is nothing to draw with.
+    fn unframed(&self) -> bool {
+        self.hidden || self.unseen() || self.lost
+    }
+    /// Without pictures to draw, or a stage, the clock sees the windows down and up.
+    pub(crate) fn desktop_tick(&mut self) {
+        let unframed = self.unframed();
+        let Some(d) = &mut self.desktop else { return };
+        if unframed {
+            d.stages.clear();
+        }
+        if d.stages.is_empty() {
+            self.desktop_step(0.0);
+        }
+    }
+    /// Until when at the latest, while the clock has to see to it.
+    pub(crate) fn desktop_due(&self) -> Option<Instant> {
+        let d = self.desktop.as_ref()?;
+        (d.stages.is_empty() || self.unframed()).then(|| d.since + PATIENCE + Duration::from_millis(1))
+    }
+    /// The stages go at once, and the windows go on their way without them.
+    pub(crate) fn desktop_unframe(&mut self) {
+        if let Some(d) = &mut self.desktop {
+            d.stages.clear();
+        }
     }
     /// One picture.
     pub(crate) fn desktop_step(&mut self, dt: f32) {
@@ -246,35 +316,41 @@ impl Shell {
                 Step::Back => d.windows.iter().all(|w| !window::minimised(w.0)) || d.since.elapsed() > PATIENCE,
             };
         if done {
-            let again = d.step == Step::Down(true);
-            let back = d.step == Step::Back;
-            let front = d.front;
+            let (step, front) = (d.step, d.front);
+            let all: Vec<isize> = d.windows.iter().map(|w| w.0).collect();
             self.desktop_over();
-            if again {
-                self.show_desktop();
-            } else if back {
-                window::focus(front);
-                self.look_soon(60);
-                self.look_soon(260);
-            } else {
-                self.look_soon(60);
+            match step {
+                // Asked for while they went down.
+                Step::Down(true) => self.windows_back(all.into_iter().filter(|h| away::noted(*h)).collect(), Some(front)),
+                Step::Back => {
+                    window::focus(front);
+                    // Each program has come up in its own time, and they may lie in another order.
+                    away::restack(std::iter::once(front).chain(all.into_iter().filter(|h| *h != front)).collect());
+                    self.look_soon(60);
+                    self.look_soon(260);
+                }
+                _ => self.look_soon(60),
             }
         }
     }
     /// The stages go, and Windows has its own ways with the windows again.
     fn desktop_over(&mut self) {
         if let Some(d) = self.desktop.take() {
-            for w in &d.windows {
-                fly::plain(w.0, false);
-                away::forget(w.0);
-            }
+            // One that came up while they went down, and is up still, was brought up by somebody.
+            d.came.iter().filter(|h| !window::minimised(**h)).for_each(|h| away::came_up(*h));
+            d.windows.iter().for_each(|w| fly::plain(w.0, false));
             self.dirty = true;
         }
     }
     /// At once, without a movement: the screen goes dark or changes, or something else takes its place.
     pub(crate) fn desktop_end(&mut self) {
-        if self.desktop.as_ref().is_some_and(|d| d.step == Step::Out) {
-            self.put_all_down();
+        match self.desktop.as_ref().map(|d| (d.step, d.front, d.windows.iter().map(|w| w.0).collect::<Vec<_>>())) {
+            Some((Step::Out, ..)) => self.put_all_down(),
+            Some((Step::Down(true), front, all)) => {
+                all.into_iter().rev().for_each(away::back);
+                window::focus(front);
+            }
+            _ => {}
         }
         self.desktop_over();
     }

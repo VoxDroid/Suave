@@ -34,6 +34,15 @@ impl Rest {
         }
         was != self.since.is_some()
     }
+    /// What brought the pointer to this corner was not meant for it, such as a window that was pulled there and let go: it has to be
+    /// left before it does anything. Says whether anything has changed that is to be seen.
+    pub fn spent(&mut self, corner: Option<usize>) -> bool {
+        let was = self.since.is_some();
+        if corner.is_some() {
+            (self.corner, self.since) = (corner, None);
+        }
+        was != self.since.is_some()
+    }
     /// The corner that fills, while it does.
     pub fn filling(&self) -> Option<usize> {
         self.corner.filter(|_| self.since.is_some())
@@ -89,5 +98,25 @@ mod tests {
         r.moved(None, false, later(4000));
         r.moved(Some(3), false, later(4000));
         assert_eq!(r.take(true, later(4200)), None);
+    }
+    #[test]
+    fn a_window_that_was_let_go_in_a_corner_does_not_set_it_off() {
+        let t = Instant::now();
+        let later = |ms| t + Duration::from_millis(ms);
+        let mut r = Rest::default();
+        // Nothing was heard of the pointer while it pulled: the word that the move has ended comes, and then the pointer.
+        assert!(!r.spent(Some(1)));
+        assert!(!r.moved(Some(1), false, later(5)));
+        assert_eq!((r.due(), r.take(false, later(1000))), (None, None));
+        // Or the pointer first, and the word a moment later: it stops filling.
+        r.moved(None, false, later(1000));
+        r.moved(Some(1), false, later(1100));
+        assert!(r.spent(Some(1)));
+        assert_eq!(r.take(false, later(2000)), None);
+        // Once it has been left it counts again, and a move that ends elsewhere says nothing about it.
+        r.moved(None, false, later(2000));
+        r.moved(Some(1), false, later(2100));
+        assert!(!r.spent(None));
+        assert_eq!(r.take(false, later(2300)), Some(1));
     }
 }
