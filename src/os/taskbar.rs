@@ -1186,7 +1186,7 @@ mod tests {
         let mut code = 0;
         unsafe {
             // A new program is looked at for viruses first, and the computer may be busy.
-            assert_eq!(WaitForSingleObject(p, 60_000), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(p, 180_000), WAIT_OBJECT_0);
             GetExitCodeProcess(p, &mut code).unwrap();
         }
         code

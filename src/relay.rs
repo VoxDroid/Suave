@@ -519,7 +519,7 @@ pub fn helper(args: &[String], there: impl Fn() -> bool) {
     let _ = std::fs::remove_file(file());
     os::toast::banners(true);
     os::snap::away(false);
-    os::tabs::back(false);
+    os::tabs::back();
     os::place::sweep(false);
     dress::sweep(false, Duration::from_secs(30));
     let _ = (0..5).any(|_| taskbar::restore());

@@ -143,7 +143,7 @@ impl Shell {
             tray::stop();
             toast::banners(true);
             crate::os::snap::away(false);
-            crate::os::tabs::back(false);
+            crate::os::tabs::back();
             crate::desk::fly::wear(None);
             crate::tiles::off();
             crate::beads::off();

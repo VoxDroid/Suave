@@ -17,18 +17,22 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 fn switch() -> Switch {
     Switch::of("tabs", KEY, "MultiTaskingAltTabFilter").to(NONE)
 }
-/// Turn it off, once. Says whether that has changed anything. If we did that before and it is on now, somebody has turned it on again in the
-/// settings of Windows, and is to have it, also after the next start: our note stays, and is what we know it by.
+/// Turn it off. Says whether that has changed anything. If we did that before and it is on now, somebody has turned it on again in the settings of
+/// Windows. That is written down, and from then on it is theirs: also after the next start, and if they turn it off themselves one day.
 fn put_away(s: &Switch) -> bool {
-    s.now() != Some(NONE) && s.was().is_none() && s.put_away()
-}
-/// `for_good`: Suave is removed, and with it all it has written down. Else the note that somebody has turned it on again stays for the next start.
-fn bring_back(s: &Switch, for_good: bool) -> bool {
-    let was = s.now();
-    if was != Some(NONE) && !for_good {
-        return false;
+    if s.retaken() {
+        s.leave();
     }
-    s.bring_back();
+    !s.left() && s.now() != Some(NONE) && s.put_away()
+}
+fn bring_back(s: &Switch) -> bool {
+    if s.retaken() {
+        s.leave();
+    }
+    let was = s.now();
+    if !s.left() {
+        s.bring_back();
+    }
     s.now() != was
 }
 /// Not waited for: it writes to the disk, and tells every window. Once is enough.
@@ -44,13 +48,11 @@ pub fn away() {
     });
 }
 /// As it was before. Done when this returns, for it may be the last thing we do.
-pub fn back(for_good: bool) {
-    if OVER.swap(true, SeqCst) && !for_good {
-        return;
-    }
-    let act = move || {
+pub fn back() {
+    OVER.store(true, SeqCst);
+    let act = || {
         let _turn = TURN.lock();
-        if bring_back(&switch(), for_good) {
+        if bring_back(&switch()) {
             super::snap::say();
         }
     };
@@ -61,12 +63,17 @@ pub fn session_ends(back: bool) {
     if back {
         OVER.store(true, SeqCst);
     } else {
-        self::back(false);
+        self::back();
     }
 }
 /// Is there still something of ours in the settings of Windows?
 pub fn ours() -> bool {
-    switch().was().is_some()
+    let s = switch();
+    !s.left() && s.was().is_some()
+}
+/// Suave is removed with all that it has written down, also whose choice this was.
+pub fn forget() {
+    switch().forget();
 }
 
 #[cfg(test)]
@@ -109,9 +116,9 @@ mod tests {
             assert_eq!(o.is(), Some(NONE));
             // The next start finds it as it is to be.
             assert!(!put_away(&o.switch()));
-            assert!(bring_back(&o.switch(), true));
+            assert!(bring_back(&o.switch()));
             assert_eq!(o.is(), before, "{name}");
-            assert!(o.clean() && !bring_back(&o.switch(), true));
+            assert!(o.clean() && !bring_back(&o.switch()));
         }
     }
     #[test]
@@ -119,7 +126,7 @@ mod tests {
         let o = Own::new("theirs");
         o.set(NONE);
         assert!(!put_away(&o.switch()) && o.clean());
-        assert!(!bring_back(&o.switch(), true));
+        assert!(!bring_back(&o.switch()));
         assert_eq!(o.is(), Some(NONE));
     }
     #[test]
@@ -127,11 +134,34 @@ mod tests {
         let o = Own::new("again");
         assert!(put_away(&o.switch()));
         o.set(2);
-        // Not at the next start, nor after Suave has ended in between, nor when it is removed.
-        assert!(!put_away(&o.switch()) && !bring_back(&o.switch(), false) && !put_away(&o.switch()));
-        assert!(!bring_back(&o.switch(), true));
+        // Not at the next start, nor after Suave has ended or was installed anew in between.
+        assert!(!put_away(&o.switch()) && !bring_back(&o.switch()) && !put_away(&o.switch()));
         assert_eq!(o.is(), Some(2));
+        // Off once more, but by themselves: that is not given back to them as something of ours.
+        o.set(NONE);
+        assert!(!bring_back(&o.switch()) && !put_away(&o.switch()));
+        assert_eq!((o.is(), o.switch().was()), (Some(NONE), None));
+        o.switch().forget();
         assert!(o.clean());
+    }
+    #[test]
+    fn it_is_theirs_as_well_if_suave_ends_before_it_has_seen_that() {
+        let o = Own::new("ended");
+        assert!(put_away(&o.switch()));
+        o.set(1);
+        assert!(!bring_back(&o.switch()) && !put_away(&o.switch()));
+        assert_eq!(o.is(), Some(1));
+    }
+    #[test]
+    fn a_power_cut_in_between_is_nobodys_choice() {
+        let o = Own::new("cut");
+        assert!(put_away(&o.switch()));
+        // The file was on the disk already, and what stands in the registry was not.
+        reg::remove_tree(&o.0);
+        assert!(put_away(&o.switch()));
+        assert_eq!(o.is(), Some(NONE));
+        assert!(bring_back(&o.switch()) && o.clean());
+        assert_eq!(o.is(), None);
     }
     #[test]
     fn with_no_place_for_the_note_nothing_is_changed() {

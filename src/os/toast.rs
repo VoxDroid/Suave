@@ -524,6 +524,8 @@ pub fn banners(on: bool) {
 }
 /// Written down where there was no value.
 const NOTHING: &str = "none";
+/// And what stands in its place where the person has decided since.
+const THEIRS: &str = "theirs";
 
 /// The setting, and our memory of what it was before us: in a file, and a second time beside the value itself. What is in the registry
 /// reaches the disk together, so after a power cut our 0 is never there without anything to tell that it is ours.
@@ -595,6 +597,25 @@ impl Switch {
         }
         reg::remove(&self.key, &self.mark());
         let _ = std::fs::remove_file(&self.memory);
+    }
+    /// Did we put it away, and has somebody taken it back in the settings of Windows since? Only with the mark in the registry, which reaches the
+    /// disk together with the value: after a power cut a file alone says nothing.
+    pub(super) fn retaken(&self) -> bool {
+        self.now() != Some(self.ours) && reg::text(reg::Root::User, &self.key, &self.mark()).is_some_and(|m| m != THEIRS)
+    }
+    /// From now on it is the person's, whatever it is set to.
+    pub(super) fn leave(&self) {
+        if reg::set_text(&self.key, &self.mark(), THEIRS).is_ok() {
+            let _ = std::fs::remove_file(&self.memory);
+        }
+    }
+    pub(super) fn left(&self) -> bool {
+        reg::text(reg::Root::User, &self.key, &self.mark()).is_some_and(|m| m == THEIRS)
+    }
+    pub(super) fn forget(&self) {
+        if self.left() {
+            reg::remove(&self.key, &self.mark());
+        }
     }
     /// The same, but only for what was put away from this home: another Suave may run beside this one, for trying something out.
     fn give_back(&self) {

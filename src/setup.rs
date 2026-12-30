@@ -89,7 +89,7 @@ impl Places {
 pub(crate) fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
-    os::tabs::back(true);
+    os::tabs::back();
     os::place::sweep(false);
     let dressed = !os::dress::sweep(false, Duration::from_secs(3));
     if !taskbar::restore() {
@@ -265,7 +265,11 @@ pub fn install() -> Result<(), String> {
 pub fn uninstall(keep: bool) -> Result<(), String> {
     right_person()?;
     let _turn = Turn::take(TURN)?;
-    uninstall_from(&Places::real()?, keep)
+    uninstall_from(&Places::real()?, keep)?;
+    if !keep {
+        os::tabs::forget();
+    }
+    Ok(())
 }
 
 fn install_from(from: &Path, p: &Places) -> Result<(), String> {
@@ -605,7 +609,7 @@ fn running(folder: &Path) -> Vec<u32> {
 fn tidy_windows() {
     if !crate::relay::under_way() {
         os::snap::away(false);
-        os::tabs::back(true);
+        os::tabs::back();
         os::place::sweep(false);
         os::dress::sweep(false, Duration::from_secs(3));
         os::night::put_back();
