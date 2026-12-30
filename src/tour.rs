@@ -2154,6 +2154,46 @@ impl Tour {
             Now(|s| s.show(None)),
             Film("sheet", |s| s.show(Some(Panel::Sheet)), (300, 0, 1320, 800)),
             Film("sheet-out", |s| s.show(None), (300, 0, 1320, 800)),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Film("sheet-from-quick", |s| s.show(Some(Panel::Sheet)), (300, 0, 1620, 800)),
+            Now(|s| s.show(None)),
+            Wait(700),
+            Now(|s| s.set(Opt::Shape, 3)),
+            // With all that somebody may have in the bar the last island is longer than the panel.
+            Now(|s| {
+                let p = &mut s.prefs;
+                (p.graphics, p.load_percent, p.traffic, p.meters, p.memory) = (true, true, true, true, true);
+                s.settle();
+            }),
+            Wait(1200),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(900),
+            Film("sheet-from-quick-isles", |s| s.show(Some(Panel::Sheet)), (300, 0, 1620, 800)),
+            Now(|s| s.show(None)),
+            Now(|s| s.set(Opt::Shape, 0)),
+            Wait(1200),
+            Round("pace"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.set(Opt::Shape, 3);
+                s.set(Opt::Material, 1);
+            }),
+            Wait(2500),
+            Part("by key"),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(500),
+            Part("rest"),
+            Now(|s| s.show(None)),
+            Wait(6000),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(4500),
+            Part("from quick"),
+            Now(|s| _ = s.poke(&Id::Sheet)),
+            Wait(500),
+            Part("rest"),
+            Now(|s| s.show(None)),
+            Wait(1000),
             Round("hands"),
             Now(|s| s.sys.measure(false)),
             Until(|s| !s.apps.apps.is_empty()),

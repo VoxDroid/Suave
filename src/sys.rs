@@ -827,11 +827,12 @@ impl Services {
     }
     /// What Quick Look shows of this file: first what it says of itself, then its picture or its first lines.
     pub fn glance(&self, path: String, px: u32) {
+        glance::want(&path);
         self.link.later("glance", move |l| {
             let about = glance::about(&path);
-            l.tell(Msg::Glance(Box::new(glance::Look { about: about.clone(), content: glance::Content::Waiting })));
-            let content = glance::content(&about, px);
-            l.tell(Msg::Glance(Box::new(glance::Look { about, content })));
+            let tell = |content| l.tell(Msg::Glance(Box::new(glance::Look { about: about.clone(), content })));
+            tell(glance::Content::Waiting);
+            tell(glance::content(&about, px, || tell(glance::Content::Slow)));
         });
     }
     /// What is in the Recycle Bin. A tour does not look: what somebody has thrown away is nobody's business.

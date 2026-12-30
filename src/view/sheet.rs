@@ -22,6 +22,7 @@ impl Shell {
         self.g.clip(self.hanging(now, 10.0), 32.0);
         let across = if self.bar_at.upright() { self.pill_d.x } else { now };
         self.grown(self.anchor(), across, wide, p);
+        self.drift = self.gone_with(1);
         let spots = self.spots.len();
         let goal = self.pill_box_of(wide, self.sheet_h());
         let x = goal.x.round() + SIDE;

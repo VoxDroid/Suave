@@ -716,6 +716,8 @@ pub struct Shell {
     pub veil: (f32, f32),
     /// The point a panel grows from, and how much of its size it has.
     pub fit: ((f32, f32), f32),
+    /// How far what is drawn has gone with the island it hangs from, when that makes way.
+    pub drift: (f32, f32),
     /// The page drawn last and how deep it was, to be held against `page_h`.
     pub leaf_end: (Page, f32),
     dirty: bool,
@@ -1040,6 +1042,7 @@ impl Shell {
             clock_box: Rect::default(),
             veil: (1.0, 0.0),
             fit: ((0.0, 0.0), 1.0),
+            drift: (0.0, 0.0),
             leaf_end: (Page::Main, 0.0),
             dirty: true,
             still: !os::wishes().motion,

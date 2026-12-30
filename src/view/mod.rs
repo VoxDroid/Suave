@@ -159,7 +159,7 @@ impl Shell {
         self.tracks.clear();
         self.g.begin(self.quiet);
         self.veil = (1.0, 0.0);
-        self.fit = ((0.0, 0.0), 1.0);
+        (self.fit, self.drift) = (((0.0, 0.0), 1.0), (0.0, 0.0));
         // Around the opening there is one line, and the frame is all beyond it; what floats follows, each a line of its own.
         let (mut edge, mut dock) = (vec![], 0..0);
         let mut lines = outline(&self.shape());
@@ -311,8 +311,8 @@ impl Shell {
     }
     /// Draw from here on as large as the panel is by now, and this far away from its place.
     fn place(&mut self, x: f32, y: f32) {
-        let (c, k) = self.fit;
-        self.g.shifted(c, k, (x * k, y * k));
+        let ((c, k), d) = (self.fit, self.drift);
+        self.g.shifted(c, k, (x * k + d.0, y * k + d.1));
     }
     /// What is in a panel grows with it, out of the edge the panel hangs on. Otherwise the edge would cut through it on
     /// the way. One that is wide from the beginning uncovers it as well, or it would be a stamp in the middle of an empty box.
@@ -332,7 +332,7 @@ impl Shell {
         }
     }
     fn whole(&mut self) {
-        self.fit = ((0.0, 0.0), 1.0);
+        (self.fit, self.drift) = (((0.0, 0.0), 1.0), (0.0, 0.0));
         self.g.alpha = 1.0;
         self.g.straight();
     }
@@ -458,13 +458,15 @@ impl Shell {
     /// more than the frame beyond the end.
     fn end_hanging(&self, into: f32) -> Rect {
         let (long, screen) = (self.quick_w.x, self.screen());
-        self.strip(self.bar_at.length(screen) - self.side.x - long, long + 34.0, self.bar() - into, self.quick_d.x + into)
+        let gone = self.gone_with(2);
+        self.strip(self.bar_at.length(screen) - self.side.x - long, long + 34.0, self.bar() - into, self.quick_d.x + into).moved(gone.0, gone.1)
     }
     /// What is in them grows out of that corner. `whole`: how wide it all is.
     fn grown_end(&mut self, whole: f32, p: f32) {
         let (bar, screen) = (self.bar_at, self.screen());
         let now = if bar.upright() { self.quick_d.x } else { self.quick_w.x };
         self.grown(bar.point(screen, bar.length(screen) - self.side.x, self.bar()), now, whole, p);
+        self.drift = self.gone_with(2);
     }
     /// Where what hangs on the bar grows from: the middle of its inner side.
     fn anchor(&self) -> (f32, f32) {

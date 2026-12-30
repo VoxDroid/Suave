@@ -129,7 +129,8 @@ impl Shell {
     pub fn pill_wide(&self) -> f32 {
         let pill = self.pill_w.x;
         // Beside an upright bar the two are too long to make way for each other; they become one on their way.
-        if self.sheet.coming.x <= 0.0 || self.bar_at.upright() {
+        // Nor do islands: there the one at the far end goes away for it, and its body would be wider than what is in it.
+        if self.sheet.coming.x <= 0.0 || self.bar_at.upright() || self.style.bar == crate::prefs::BarShape::Islands {
             return pill;
         }
         // On a small screen the sheet and the panel at the right would run into each other while one gives way to the other.

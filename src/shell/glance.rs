@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 const SPEED: f32 = 24.0;
 /// Between the card and the ends of the screen.
 const MARGIN: f32 = 12.0;
-/// So long a file that was asked about is waited for before another is asked about.
+/// So long a file that was asked about is waited for.
 const PATIENCE: Duration = Duration::from_secs(6);
+/// So many are asked about at a time: one that is slow, such as a film, does not keep the next one waiting.
+const AT_ONCE: usize = 4;
 
 /// A file as the card shows it.
 pub struct Shown {
@@ -53,8 +55,8 @@ pub struct Glance {
     pub aimed: bool,
     /// Where the card was painted last, to be painted over when it has moved.
     pub painted: Rect,
-    /// The file that is being asked about, and since when.
-    asking: Option<(String, Instant)>,
+    /// The files that are being asked about, and since when.
+    asking: Vec<(String, Instant)>,
 }
 impl Default for Glance {
     fn default() -> Self {
@@ -69,7 +71,7 @@ impl Default for Glance {
             was: None,
             aimed: false,
             painted: Rect::default(),
-            asking: None,
+            asking: vec![],
         }
     }
 }
@@ -135,11 +137,12 @@ impl Shell {
     }
     fn glance_ask(&mut self) {
         let g = &mut self.glance;
-        if g.path.is_empty() || g.asking.as_ref().is_some_and(|a| a.1.elapsed() < PATIENCE) {
-            // One at a time: an arrow that is held goes through many files.
+        g.asking.retain(|a| a.1.elapsed() < PATIENCE);
+        // An arrow that is held goes through many files.
+        if g.path.is_empty() || g.asking.len() >= AT_ONCE || g.asking.iter().any(|a| a.0 == g.path) {
             return;
         }
-        g.asking = Some((g.path.clone(), Instant::now()));
+        g.asking.push((g.path.clone(), Instant::now()));
         // As large as the largest card.
         let px = (640.0 * self.monitor.scale) as u32;
         self.sys.glance(g.path.clone(), px);
@@ -186,9 +189,9 @@ impl Shell {
     }
     /// What was asked about has come, first what the file says of itself and then what is in it.
     pub(crate) fn glance_told(&mut self, look: Look) {
-        let done = !matches!(look.content, Content::Waiting);
-        if done && self.glance.asking.as_ref().is_some_and(|a| a.0 == look.about.path) {
-            self.glance.asking = None;
+        let done = !matches!(look.content, Content::Waiting | Content::Slow);
+        if done {
+            self.glance.asking.retain(|a| a.0 != look.about.path);
         }
         if look.about.path != self.glance.path {
             // Somebody has gone on meanwhile.
@@ -197,17 +200,17 @@ impl Shell {
             }
             return;
         }
-        let waiting = !done;
+        let waiting = matches!(look.content, Content::Waiting);
         let (picture, words) = match look.content {
             Content::Picture(p) => {
                 let (w, h) = (p.w, p.h);
                 (Kept::new(p).map(|k| (k, w, h)), vec![])
             }
             Content::Words(w) => (None, w),
-            Content::Nothing | Content::Waiting => (None, vec![]),
+            Content::Nothing | Content::Waiting | Content::Slow => (None, vec![]),
         };
         // What it says of itself does not undo what is already seen of it.
-        if waiting && self.glance.now.as_ref().is_some_and(|n| n.about.path == look.about.path) {
+        if !done && !matches!(self.glance.now.as_ref(), Some(n) if n.waiting) && self.glance.now.as_ref().is_some_and(|n| n.about.path == look.about.path) {
             return;
         }
         self.glance.now = Some(Shown { about: look.about, picture, words, waiting });

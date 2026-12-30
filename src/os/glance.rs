@@ -7,6 +7,7 @@ use crate::base::glance::words;
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
 use std::sync::mpsc::channel;
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{FILETIME, SIZE};
@@ -18,6 +19,8 @@ use windows::Win32::UI::Shell::{
 
 /// So long a picture or the lines of a file are waited for.
 const PATIENCE: Duration = Duration::from_secs(4);
+/// After so long somebody should see that something is on its way.
+const SOON: Duration = Duration::from_millis(300);
 /// Of a file of words only so much is read.
 const READ: u64 = 32 << 10;
 
@@ -40,6 +43,8 @@ pub struct About {
 pub enum Content {
     /// Still to come.
     Waiting,
+    /// The same, and it takes its time: its icon stands there until then.
+    Slow,
     /// Only the icon.
     Nothing,
     Picture(Picture),
@@ -130,21 +135,46 @@ fn read(about: &About, px: u32) -> Content {
     // The first page of a document, or a moment of a film.
     thumbnail(&about.path, px as i32).map_or(Content::Nothing, Content::Picture)
 }
-/// The same, but not for longer than a moment: whoever does not answer is left behind.
-pub fn content(about: &About, px: u32) -> Content {
+/// The file that is to be seen now. Whoever holds an arrow down goes past many, and those are not read.
+static WANTED: Mutex<String> = Mutex::new(String::new());
+pub fn want(path: &str) {
+    *WANTED.lock().unwrap_or_else(|e| e.into_inner()) = path.to_owned();
+}
+fn wanted(path: &str) -> bool {
+    *WANTED.lock().unwrap_or_else(|e| e.into_inner()) == path
+}
+/// The same, but not for longer than a moment: whoever does not answer is left behind. `slow` is called if it is not there soon.
+pub fn content(about: &About, px: u32, slow: impl FnOnce()) -> Content {
+    if !wanted(&about.path) {
+        return Content::Nothing;
+    }
     let (say, answer) = channel();
     let about = about.clone();
     super::spawn("glance", move || _ = say.send(read(&about, px)));
-    answer.recv_timeout(PATIENCE).unwrap_or(Content::Nothing)
+    answer
+        .recv_timeout(SOON)
+        .or_else(|_| {
+            slow();
+            answer.recv_timeout(PATIENCE - SOON)
+        })
+        .unwrap_or(Content::Nothing)
 }
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
+    /// Which file is wanted is one word for all.
+    static ONE: Mutex<()> = Mutex::new(());
+    /// As somebody sees it who has asked for it.
+    fn seen(about: &About) -> Content {
+        want(&about.path);
+        content(about, 256, || {})
+    }
 
     #[test]
     fn a_file_is_told_of_and_shown() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let at = std::env::temp_dir().join(format!("suave-glance-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&at);
         std::fs::create_dir_all(&at).unwrap();
@@ -154,14 +184,25 @@ mod tests {
         let a = about(&path("notes.txt"));
         assert_eq!((a.name.as_str(), a.size, a.cloud, a.folder, a.missing), ("notes.txt", 13, false, false, false));
         assert!(!a.kind.is_empty() && a.at > 1_600_000_000, "{a:?}");
-        assert!(matches!(content(&a, 256), Content::Words(l) if l == ["bread", "butter"]));
-        assert!(matches!(content(&about(&path("data.bin")), 256), Content::Nothing));
+        assert!(matches!(seen(&a), Content::Words(l) if l == ["bread", "butter"]));
+        assert!(matches!(seen(&about(&path("data.bin"))), Content::Nothing));
         // Neither a folder, nor what is not there, nor what lies only in the cloud is opened.
         assert!(about(&at.to_string_lossy()).folder && about(&path("gone.txt")).missing);
-        assert!(matches!(content(&About { cloud: true, ..a }, 256), Content::Nothing));
+        assert!(matches!(seen(&About { cloud: true, ..a }), Content::Nothing));
         let p = Picture { w: 8, h: 4, bgra: vec![200; 128] };
         picture::save(&at.join("small.png"), &p).unwrap();
-        assert!(matches!(content(&about(&path("small.png")), 256), Content::Picture(q) if (q.w, q.h) == (8, 4)));
+        assert!(matches!(seen(&about(&path("small.png"))), Content::Picture(q) if (q.w, q.h) == (8, 4)));
         let _ = std::fs::remove_dir_all(&at);
+    }
+    #[test]
+    fn a_file_that_somebody_has_gone_past_is_not_read() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let file = std::env::temp_dir().join(format!("suave-test-past-{}.txt", std::process::id()));
+        std::fs::write(&file, "bread").unwrap();
+        let a = about(&file.to_string_lossy());
+        want("another");
+        assert!(matches!(content(&a, 256, || panic!("nobody waits for it")), Content::Nothing));
+        assert!(matches!(seen(&a), Content::Words(_)));
+        std::fs::remove_file(file).unwrap();
     }
 }

@@ -128,7 +128,8 @@ impl Shell {
     /// What hangs from the middle of the bar as it is now, `long` along it, with `into` of the bar.
     pub fn hanging(&self, long: f32, into: f32) -> Rect {
         let (bar, screen) = (self.bar_at, self.screen());
-        bar.rect(screen, bar.length(screen) / 2.0 - long / 2.0, long, self.bar() - into, into + self.pill_d.x)
+        let gone = self.gone_with(1);
+        bar.rect(screen, bar.length(screen) / 2.0 - long / 2.0, long, self.bar() - into, into + self.pill_d.x).moved(gone.0, gone.1)
     }
     /// The pill as it is now, from the edge of the screen.
     pub fn pill_box(&self) -> Rect {

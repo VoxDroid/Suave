@@ -24,6 +24,7 @@ impl Shell {
         let from = (0.0, -6.0);
         self.g.clip(self.hanging(self.pill_w.x, 10.0), 32.0);
         self.grown(self.anchor(), self.hung_wide(), self.home_size().0, p);
+        self.drift = self.gone_with(1);
         let spots = self.spots.len();
 
         // The clock of another zone stands under ours.

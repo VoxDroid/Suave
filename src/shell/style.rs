@@ -240,6 +240,16 @@ impl Shell {
         let there = if self.style.bar == BarShape::Islands { smooth(self.style.there[piece].x) } else { 1.0 };
         (flow * there - 1.0) * (self.bar() + if self.style.bar.floats() { PAST } else { 0.0 })
     }
+    /// The same as a way on the screen, for what hangs from the piece.
+    pub(crate) fn gone_with(&self, piece: usize) -> (f32, f32) {
+        let up = self.piece_up(piece, 1.0);
+        match self.bar_at {
+            Side::Top => (0.0, up),
+            Side::Bottom => (0.0, -up),
+            Side::Left => (up, 0.0),
+            Side::Right => (-up, 0.0),
+        }
+    }
     /// The same for the music, which rides on the middle one also while nothing else moves: that one may have made way for a panel.
     pub fn music_up(&self) -> f32 {
         self.piece_up(1, smooth(self.bar_in.x))
