@@ -123,9 +123,10 @@ impl Shell {
                 }
                 Line::Event(h) => {
                     let own = h.calendar == 0;
-                    let id = if own { Id::Entry(h.key) } else { Id::Line(n) };
+                    let start = h.date.number();
+                    let id = if own { Id::Entry(h.key, start) } else { Id::Line(n) };
                     let (hot, down) = self.feel(&id);
-                    let (on_cross, _) = if own { self.feel(&Id::EntryOff(h.key)) } else { (0.0, 0.0) };
+                    let (on_cross, _) = if own { self.feel(&Id::EntryOff(h.key, start)) } else { (0.0, 0.0) };
                     let (on_link, _) = if h.link.is_some() { self.feel(&Id::Link(n)) } else { (0.0, 0.0) };
                     let hot = hot.max(on_cross).max(on_link);
                     let edited = own && self.diary.editing == Some(h.key);
@@ -139,8 +140,8 @@ impl Shell {
                     self.g.text(&when(h), rect(row.x + 16.0, row.y, column + 2.0, row.h), 12.5, 600, faded, Left);
                     let x = row.x + 16.0 + column + 12.0;
                     let mut end = row.right() - 8.0;
-                    if own && self.diary.asked == Some(h.key) {
-                        for (id, word) in [(Id::KeepIt, "Keep"), (Id::AllDays(h.key), "All"), (Id::ThisDay(h.key), "This day")] {
+                    if own && self.diary.asked == Some((h.key, start)) {
+                        for (id, word) in [(Id::KeepIt, "Keep"), (Id::AllDays(h.key), "All"), (Id::ThisDay(h.key, start), "This day")] {
                             let wide = self.g.width(word, 12.0, 600).ceil() + 20.0;
                             let b = rect(end + 4.0 - wide, row.y + 2.0, wide, row.h - 4.0);
                             let (hot, down) = self.feel(&id);
@@ -158,7 +159,7 @@ impl Shell {
                         self.g.alpha = a * hot;
                         self.g.icon(i::CROSS, (row.right() - 14.0, row.cy()), 10.0, faded.mix(ink, on_cross));
                         self.g.alpha = a;
-                        self.spot(&Id::EntryOff(h.key), seen(rect(row.right() - 28.0, row.y, 28.0, row.h)));
+                        self.spot(&Id::EntryOff(h.key, start), seen(rect(row.right() - 28.0, row.y, 28.0, row.h)));
                     }
                     if own {
                         end -= 20.0;

@@ -176,7 +176,12 @@ fn kind(h: HWND, w: &Wish) -> Option<Kind> {
     if !dress::framed(h) {
         return None;
     }
-    kind_of(w, owned(h), &class(h), || by_windows(h))
+    let what = kind_of(w, owned(h), &class(h), || by_windows(h));
+    // Where the writing goes from right to left the buttons are on the left, and beads on the right would lie on the first tab.
+    if what == Some(Kind::Explorer) && unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_LAYOUTRTL.0 != 0 {
+        return kind_of(&Wish { beads: false, ..w.clone() }, false, "CabinetWClass", || false);
+    }
+    what
 }
 /// What one with a title bar is to us. `by_windows` is only asked where it matters.
 fn kind_of(w: &Wish, owned: bool, class: &str, by_windows: impl FnOnce() -> bool) -> Option<Kind> {

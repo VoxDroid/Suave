@@ -7,6 +7,7 @@ use crate::prefs::{
     MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
 };
 use crate::shell::{Id, Page, Shell};
+use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Something that can be chosen.
@@ -53,6 +54,7 @@ pub enum Opt {
     Turn,
     Names,
     Daily,
+    Evening,
     Side,
     Height,
     DockSide,
@@ -233,6 +235,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
+        Opt::Evening => flip(&mut p.evening),
         Opt::SnapBar => flip(&mut p.snap_bar),
         Opt::Screens => p.screens = prefs::Screens::nth(n),
         Opt::Tile => flip(&mut p.tile),
@@ -344,6 +347,11 @@ impl Shell {
         if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) {
             match self.down {
                 Some(Id::Hue | Id::Slide(_)) => self.follow(leap(was, &p)),
+                // A hand on another screen pulls at it.
+                _ if self.echo && p.mode == was.mode && !leap(was, &p) => {
+                    self.follow(false);
+                    self.told_windows = Some(Instant::now() + Duration::from_millis(300));
+                }
                 _ => self.recolour(),
             }
         }
@@ -401,6 +409,9 @@ impl Shell {
         }
         if p.update_daily != was.update_daily {
             self.newer_daily();
+        }
+        if p.evening != was.evening {
+            self.night_look();
         }
         // A tour changes no registry.
         if p.explorer != was.explorer && !self.discreet && self.leads() {
@@ -665,6 +676,7 @@ mod tests {
             Opt::Banners,
             Opt::Names,
             Opt::Daily,
+            Opt::Evening,
             Opt::DockLine,
             Opt::WeekNumbers,
             Opt::Weekend,

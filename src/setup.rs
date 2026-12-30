@@ -678,9 +678,13 @@ fn start(exe: &Path) -> Result<(), String> {
     // It must not have our rights, or everything that is started from it would have them too. Explorer passes on its own.
     let explorer: OsString = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     taskbar::start(&PathBuf::from(explorer).join("explorer.exe"), &format!("\"{}\"", exe.display())).ok_or_else(failed)?;
-    unsafe { Sleep(WHILE) };
-    // The one with the window, and not its guard, which would also be there if Suave itself had fallen.
-    let p = owners(EARS).into_iter().find_map(|p| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, p) }.ok()).ok_or_else(failed)?;
+    // The one with the window, and not its guard, which would also be there if Suave itself had fallen. A new program may be looked at for
+    // viruses for many seconds before it begins.
+    let one = |n: u32| {
+        unsafe { Sleep(if n == 0 { WHILE } else { 250 }) };
+        owners(EARS).into_iter().find_map(|p| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, p) }.ok())
+    };
+    let p = (0..60).find_map(one).ok_or_else(failed)?;
     let p = unsafe { Owned::new(p) };
     if unsafe { WaitForSingleObject(*p, WHILE * 2) } != WAIT_TIMEOUT {
         return Err(failed());

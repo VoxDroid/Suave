@@ -138,6 +138,15 @@ fn onward(request: &Handle) -> Option<String> {
     unsafe { WinHttpQueryHeaders(request.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(text.as_mut_ptr() as _), &mut size, std::ptr::null_mut()) }.ok()?;
     String::from_utf16(text.get(..size as usize / 2)?).ok()
 }
+/// The address in full: a server may say only where on itself something is.
+fn whole(from: &Url, to: String) -> String {
+    let scheme = if from.secure { "https:" } else { "http:" };
+    match to.as_bytes() {
+        [b'/', b'/', ..] => format!("{scheme}{to}"),
+        [b'/', ..] => format!("{scheme}//{}:{}{to}", from.host, from.port),
+        _ => to,
+    }
+}
 fn sends_on(status: u32) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
@@ -152,7 +161,7 @@ pub(crate) fn get(trusted: fn(&str) -> Option<Url>, address: &str, most: u64, pa
             200 => {}
             404 => return Err(NONE),
             s if sends_on(s) => {
-                url = onward(&answer.request).and_then(|to| trusted(&to)).ok_or(ODD)?;
+                url = onward(&answer.request).and_then(|to| trusted(&whole(&url, to))).ok_or(ODD)?;
                 continue;
             }
             _ => return Err(ODD),

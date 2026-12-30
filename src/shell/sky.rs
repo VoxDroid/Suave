@@ -126,8 +126,8 @@ impl Shell {
         w.due().filter(|_| asks && shown)
     }
     pub(super) fn weather_look(&mut self) {
-        let now = Instant::now();
-        let Some(spot) = self.weather.spot.clone().filter(|_| self.weather_due().is_some_and(|t| t <= now)) else { return };
+        // Looked at the clock after it was asked: what is due at once is due now.
+        let Some(spot) = self.weather.spot.clone().filter(|_| self.weather_due().is_some_and(|t| t <= Instant::now())) else { return };
         self.weather.asking.push(spot.clone());
         self.sys.weather(spot);
     }

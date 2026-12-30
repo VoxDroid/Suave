@@ -25,6 +25,10 @@ pub fn clock24() -> bool {
 fn counts_to_24(said: Option<String>) -> bool {
     said.is_some_and(|v| v == "1")
 }
+/// Are the decimals of a number written after a comma?
+pub fn decimal_comma() -> bool {
+    reg::text(Root::User, COUNTRY, "sDecimal").is_some_and(|v| v == ",")
+}
 /// Does the week begin on Monday, and not on Sunday?
 pub fn monday() -> bool {
     begins_on_monday(reg::text(Root::User, COUNTRY, "iFirstDayOfWeek"))

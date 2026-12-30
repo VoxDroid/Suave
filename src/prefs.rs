@@ -444,6 +444,8 @@ pub struct Prefs {
     pub next_event: bool,
     /// Ask GitHub once a day for a newer version. Only for those who choose it: by itself Suave sends nothing.
     pub update_daily: bool,
+    /// The night light goes on in the evening and off in the morning.
+    pub evening: bool,
 }
 
 /// Every setting by the name it has in the file, so that none is read or written by hand.
@@ -505,7 +507,7 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent", graphics "graphics", traffic "network-speed", weather "weather", town "weather-town", degrees "degrees",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
+    glide "glide", at_once "at-once", names "names", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
     bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
@@ -604,6 +606,7 @@ impl Default for Prefs {
             chime: true,
             next_event: false,
             update_daily: false,
+            evening: false,
         }
     }
 }
@@ -631,7 +634,9 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 48] = [
+pub const LOOK: [&str; 50] = [
+    "graphics",
+    "network-speed",
     "material",
     "mode",
     "hue",

@@ -249,7 +249,10 @@ impl Shell {
             }
             let wants = |h: &HWND| IsWindowVisible(*h).as_bool() && !IsIconic(*h).as_bool() && !WINDOW_EX_STYLE(GetWindowLongW(*h, GWL_EXSTYLE) as u32).contains(WS_EX_NOACTIVATE);
             // With nothing there, the desktop itself.
-            let first = all_windows().into_iter().filter(wants).find(|h| here(*h)).unwrap_or(GetShellWindow());
+            // One that can be seen comes first: an app that sleeps keeps a window that is there and yet hidden.
+            let all: Vec<HWND> = all_windows().into_iter().filter(wants).collect();
+            let seen = |h: &&HWND| attribute::<u32>(**h, DWMWA_CLOAKED).unwrap_or(0) == 0;
+            let first = all.iter().filter(seen).chain(&all).copied().find(|h| here(*h)).unwrap_or(GetShellWindow());
             // One that is always on top would jump above the stage and be seen twice. It has to wait.
             if staged && WINDOW_EX_STYLE(GetWindowLongW(first, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
                 return;

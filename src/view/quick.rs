@@ -297,14 +297,22 @@ impl Shell {
     fn warming(&self) -> f32 {
         Some(self.current.warming.x.clamp(0.0, 1.0)).filter(|x| *x > 0.01).unwrap_or(0.0)
     }
-    /// The same with a word below the picture.
+    /// The same with its name below, where a long one has room and no round corner cuts into it.
+    fn named_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
+        let t = self.theme;
+        let face = rect(r.x, r.y, r.w, FACE);
+        self.small_tile(id.clone(), face, on, glyph);
+        self.g.text(word, rect(r.x - 3.0, face.bottom() + 5.0, r.w + 6.0, 16.0), 12.0, 500, t.text, Centre);
+        self.spot(&id, rect(r.x, face.bottom(), r.w, r.h - FACE));
+    }
+    /// A picture and a word below it, both within the tile.
     pub(super) fn word_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
         let t = self.theme;
         let (hot, down) = self.feel(&id);
         let o = self.anim(&id, 2, on as u8 as f32, false);
         self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(lerp(20.0, 16.0, o), 12.0, down), t.raised.mix(t.higher, hot).mix(t.accent, o));
-        self.g.icon(glyph, (r.cx(), r.y + r.h / 2.0 - 8.0), 18.0, t.text.mix(t.on_accent, o));
-        self.g.text(word, rect(r.x + 2.0, r.bottom() - 21.0, r.w - 4.0, 14.0), 11.0, 600, t.dim.mix(t.text, hot).mix(t.on_accent, o), Centre);
+        self.g.icon(glyph, (r.cx(), r.cy() - 9.0), 18.0, t.text.mix(t.on_accent, o));
+        self.g.text(word, rect(r.x + 6.0, r.cy() + 4.0, r.w - 12.0, 14.0), 12.0, 600, t.text.mix(t.on_accent, o), Centre);
         self.spot(&id, r);
     }
     fn leaf_main(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
@@ -332,19 +340,19 @@ impl Shell {
         self.part(p, 1, FROM);
         // What is on or off, and below it the ways to more.
         let c = rect(x, y, w, TILE).split(5, 8.0);
-        self.word_tile(Id::Dark, c[0], self.dark, i::MOON, "Dark");
-        self.word_tile(Id::Night, c[1], self.current.night.is_some_and(|n| n.on), i::NIGHT, "Night light");
-        self.word_tile(Id::Awake, c[2], self.awake, i::AWAKE, "Awake");
-        self.word_tile(Id::Set(Opt::Quiet, 0), c[3], self.prefs.quiet, i::QUIET, "Quiet");
-        self.word_tile(Id::Glass, c[4], self.prefs.material == Material::Glass, i::GLASS, "Glass");
-        y += TILE + 8.0;
+        self.named_tile(Id::Dark, c[0], self.dark, i::MOON, "Dark");
+        self.named_tile(Id::Night, c[1], self.current.night.is_some_and(|n| n.on), i::NIGHT, "Night light");
+        self.named_tile(Id::Awake, c[2], self.awake, i::AWAKE, "Awake");
+        self.named_tile(Id::Set(Opt::Quiet, 0), c[3], self.prefs.quiet, i::QUIET, "Quiet");
+        self.named_tile(Id::Glass, c[4], self.prefs.material == Material::Glass, i::GLASS, "Glass");
+        y += TILE + ROWS;
         let c = rect(x, y, w, TILE).split(5, 8.0);
-        self.word_tile(Id::Go(Page::Load), c[0], false, i::MONITOR, "Resources");
-        self.word_tile(Id::Go(Page::Power), c[1], false, i::SPEED, "Power");
-        self.word_tile(Id::Pick, c[2], false, i::PICKER, "Pick colour");
-        self.word_tile(Id::Sheet, c[3], false, i::KEYBOARD, "Shortcuts");
-        self.word_tile(Id::Go(Page::Look), c[4], false, i::GEAR, "Settings");
-        self.news_dot((c[4].cx() + 12.0, c[4].y + 13.0));
+        self.named_tile(Id::Go(Page::Load), c[0], false, i::MONITOR, "Resources");
+        self.named_tile(Id::Go(Page::Power), c[1], false, i::SPEED, "Power");
+        self.named_tile(Id::Pick, c[2], false, i::PICKER, "Pick colour");
+        self.named_tile(Id::Sheet, c[3], false, i::KEYBOARD, "Shortcuts");
+        self.named_tile(Id::Go(Page::Look), c[4], false, i::GEAR, "Settings");
+        self.news_dot((c[4].cx() + 11.0, c[4].y + FACE / 2.0 - 9.0));
         y += TILE + 12.0;
 
         self.part(p, 2, FROM);

@@ -17,7 +17,6 @@ const BESIDE: f32 = 16.0;
 const ITEM: f32 = 40.0;
 const PITCH: f32 = 42.0;
 /// The back button, the names, and the way to the settings of Windows below them.
-const LIST_H: f32 = HEAD + Page::SETTINGS.len() as f32 * PITCH + 8.0 + ITEM;
 /// A look that is one click away.
 const LOOK_CARD: f32 = 72.0;
 const BUTTON: f32 = 40.0;
@@ -50,7 +49,7 @@ impl Shell {
     /// How long a page of the settings is, the list beside it counted.
     pub fn settings_h(&self, page: Page) -> f32 {
         let body = match page {
-            Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 3.0 * SET + NAME + 6.0 * SET,
+            Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 4.0 * SET + NAME + 6.0 * SET,
             Page::Bar => {
                 // One more where there is a choice of screens.
                 (2.0 + self.many as u8 as f32) * SET
@@ -76,7 +75,15 @@ impl Shell {
             Page::About => self.about_h(),
             _ => 0.0,
         };
-        (HEAD + body).max(LIST_H)
+        (HEAD + body).max(self.list_h())
+    }
+    /// From one name of the list to the next: closer on a small screen, so that all of them can be reached. The list does not scroll.
+    fn pitch(&self) -> f32 {
+        let room = self.page_most() - TOP - END - HEAD - 8.0 + (PITCH - ITEM);
+        (room / (Page::SETTINGS.len() + 1) as f32).clamp(26.0, PITCH)
+    }
+    fn list_h(&self) -> f32 {
+        HEAD + (Page::SETTINGS.len() + 1) as f32 * self.pitch() + 8.0 - (PITCH - ITEM)
     }
     /// The whole of it: the list, and one page beside it. Says where it ends.
     pub(super) fn leaf_settings(&mut self, page: Page, p: f32, x: f32, y: f32, up: f32) -> f32 {
@@ -89,18 +96,19 @@ impl Shell {
         self.part(p, 0, FROM);
         self.round_button(Id::Back, rect(x, y, 36.0, 36.0), i::LEFT, 12.0, false, true);
         self.g.text("Settings", rect(x + 48.0, y, LIST - 48.0, 36.0), 17.0, 700, t.text, Left);
-        let top = y + HEAD;
+        let (top, pitch) = (y + HEAD, self.pitch());
+        let item = pitch - (PITCH - ITEM);
         // The light glides to the page that is up.
         let at = self.page.setting().or(self.page_was.setting()).unwrap_or(0);
         let lit = self.anim(&Id::Go(Page::Look), 6, at as f32 / 10.0, true) * 10.0;
-        self.g.fill(rect(x, top + lit * PITCH, LIST, ITEM), 20.0, t.held);
+        self.g.fill(rect(x, top + lit * pitch, LIST, item), item / 2.0, t.held);
         for (k, (page, (glyph, name))) in Page::SETTINGS.into_iter().zip(PAGES).enumerate() {
             self.part(p, 1 + k / 2, FROM);
-            let r = rect(x, top + k as f32 * PITCH, LIST, ITEM);
+            let r = rect(x, top + k as f32 * pitch, LIST, item);
             let id = Id::Go(page);
             let (hot, down) = self.feel(&id);
             let near = (1.0 - (k as f32 - lit).abs()).clamp(0.0, 1.0);
-            self.g.fill(r.inset(down * 1.5, down * 1.5), 20.0, t.raised.faint(hot * (1.0 - near)));
+            self.g.fill(r.inset(down * 1.5, down * 1.5), item / 2.0, t.raised.faint(hot * (1.0 - near)));
             let ink = t.text.mix(t.on_held, near);
             self.g.icon(glyph, (r.x + 22.0, r.cy()), 16.0, ink);
             self.g.text(name, rect(r.x + 44.0, r.y, r.w - 52.0, r.h), 14.0, 600, ink, Left);
@@ -109,9 +117,9 @@ impl Shell {
             }
             self.spot(&id, r);
         }
-        let r = rect(x, top + Page::SETTINGS.len() as f32 * PITCH + 8.0, LIST, ITEM);
+        let r = rect(x, top + Page::SETTINGS.len() as f32 * pitch + 8.0, LIST, item);
         let (hot, down) = self.feel(&Id::Windows);
-        self.g.fill(r.inset(down * 1.5, down * 1.5), 20.0, t.raised.faint(hot));
+        self.g.fill(r.inset(down * 1.5, down * 1.5), item / 2.0, t.raised.faint(hot));
         self.g.icon(i::GEAR, (r.x + 22.0, r.cy()), 16.0, t.dim);
         self.g.text("Windows settings", rect(r.x + 44.0, r.y, r.w - 48.0, r.h), 13.0, 500, t.dim.mix(t.text, hot), Left);
         self.spot(&Id::Windows, r);
@@ -278,6 +286,8 @@ impl Shell {
         y += SET;
         y = self.pull_line(Opt::Vivid, "Strength", true, x, y, w);
         y = self.choose(Opt::Mode, "Dark or light", Mode::WORDS, x, y, w);
+        let hours = [crate::os::night::EVENING, crate::os::night::MORNING].map(|m| crate::base::date::clock(m * 60, self.clock24));
+        y = self.switch_line(Opt::Evening, &format!("Night light from {} to {}", hours[0], hours[1]), self.prefs.evening, x, y, w);
 
         self.part(p, 3, FROM);
         y = self.group("Glass and shape", "", x, y, w);

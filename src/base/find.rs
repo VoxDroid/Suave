@@ -50,7 +50,7 @@ const GAPS: i32 = 3;
 const MISTAKE: i32 = 1;
 
 /// Lower case and without accents: the Latin letters of Europe and Vietnam, the Greek accents and the Cyrillic yo.
-fn fold(c: char) -> char {
+pub(crate) fn fold(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }

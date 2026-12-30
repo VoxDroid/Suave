@@ -1,234 +1,271 @@
-//! The night light of Windows: whether it is on, and how warm it makes the screen. Windows has no call for it. It keeps both as small
-//! records in the registry and follows them when they change, as when another computer of the same person has changed them. A record is taken
-//! apart field by field, everything in it that is not ours stays as it is, and one that looks different from what is known here is never written.
-use super::reg::{self, Root};
+//! The night light: the screens with less blue in them. Windows has one of its own, but no call for it, and what it keeps in the registry it does
+//! not follow everywhere. So this one is ours: the table by which each screen turns numbers into light, which the graphics card applies by itself
+//! at no cost, and which can be read back to see that it was taken. How a screen was before is written down first, so that it gets that
+//! back whatever happens to us, also a table that a calibration has put there.
 use super::Post;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use windows::core::{Interface, HSTRING, PCWSTR};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
+use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC, EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, HDC};
+use windows::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Night {
     pub on: bool,
-    /// 0 to 1, as the slider in the settings of Windows.
+    /// 0 to 1. Also at 0 there is something to see.
     pub warmth: f32,
 }
-
-const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current";
-const STATE: &str = "windows.data.bluelightreduction.bluelightreductionstate";
-const SETTINGS: &str = "windows.data.bluelightreduction.settings";
-/// Newer versions of Windows keep a second record that does not leave the computer.
-const HERE: &str = "perdevice";
-/// The fields: there when it is on, and the colour in kelvin.
-const ON: (u16, u8) = (0, INT32);
-const KELVIN: (u16, u8) = (40, INT16);
-/// The coldest and the warmest that Windows offers, and what it takes if nobody has chosen.
-const COLD: f32 = 6500.0;
-const WARM: f32 = 1200.0;
-const USUAL: f32 = 0.48;
-
-// The kinds of values in such a record ("Compact Binary" of Bond, version 1).
-const STOP: u8 = 0;
-const STOP_BASE: u8 = 1;
-const STRUCT: u8 = 10;
-const INT16: u8 = 15;
-const INT32: u8 = 16;
-const MAGIC: [u8; 4] = [0x43, 0x42, 1, 0];
-/// What stands in front of the time and of the record inside, and what follows it.
-const FRONT: [u8; 6] = [0x0a, 2, 1, 0, 0x2a, 6];
-const INNER: [u8; 3] = [0x2a, 0x2b, 0x0e];
-const END: [u8; 3] = [0, 0, 0];
-
-fn varint(b: &[u8]) -> Option<(u64, usize)> {
-    let mut v = 0u64;
-    for (k, x) in b.iter().take(10).enumerate() {
-        // The tenth has room for one bit.
-        if k == 9 && x & 0x7e != 0 {
-            return None;
-        }
-        v |= u64::from(x & 0x7f) << (7 * k);
-        if x & 0x80 == 0 {
-            return Some((v, k + 1));
+impl Default for Night {
+    fn default() -> Self {
+        Night { on: false, warmth: 0.5 }
+    }
+}
+impl Night {
+    /// How much is taken away, from 0 to 1.
+    fn level(self) -> f32 {
+        if self.on {
+            LEAST + (1.0 - LEAST) * self.warmth.clamp(0.0, 1.0)
+        } else {
+            0.0
         }
     }
-    None
 }
-fn put(mut v: u64, to: &mut Vec<u8>) {
-    while v >= 0x80 {
-        to.push(v as u8 | 0x80);
-        v >>= 7;
+
+const LEAST: f32 = 0.15;
+/// What is left of green and blue at the warmest. The colours of a glowing body lie close to the line from white to here, and Windows takes no
+/// table that keeps less than half of a colour.
+const GREEN: f32 = 0.75;
+const BLUE: f32 = 0.504;
+/// Some drivers keep fewer bits than they are given.
+const NEAR: u16 = 400;
+/// How long it takes to come and go, so that it does not jump at whoever sits there.
+const FADE: f32 = 0.7;
+
+/// For red, green and blue one after the other: what the screen gets for each of the 256 numbers.
+type Table = [u16; 768];
+
+fn plain() -> Table {
+    std::array::from_fn(|i| (i % 256 * 257) as u16)
+}
+fn warmed(base: &Table, level: f32) -> Table {
+    let level = level.clamp(0.0, 1.0);
+    let part = [1.0, 1.0 - (1.0 - GREEN) * level, 1.0 - (1.0 - BLUE) * level];
+    std::array::from_fn(|i| (base[i] as f32 * part[i / 256]).round() as u16)
+}
+fn near(a: &Table, b: &Table) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= NEAR)
+}
+/// How warm `now` is if it is `base` made warmer by us. None: somebody else has put it there.
+fn level(base: &Table, now: &Table) -> Option<f32> {
+    let left = now[767] as f32 / (base[767] as f32).max(1.0);
+    let l = ((1.0 - left) / (1.0 - BLUE)).clamp(0.0, 1.0);
+    near(&warmed(base, l), now).then_some(l)
+}
+
+/// What is written down: how it is chosen, when that was, and how the screens were before.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct Kept {
+    night: Night,
+    /// In seconds since 1970 by the clock on the wall. 0: nobody has ever chosen.
+    since: i64,
+    screens: BTreeMap<String, Box<Table>>,
+}
+fn place() -> PathBuf {
+    super::home().join("night.txt")
+}
+impl Kept {
+    fn text(&self) -> String {
+        let mut t = format!("on {}\nwarmth {}\nsince {}\n", self.night.on, self.night.warmth, self.since);
+        for (id, table) in &self.screens {
+            t += &format!("screen {id}\t");
+            if **table == plain() {
+                t += "plain";
+            } else {
+                table.iter().for_each(|v| t += &format!("{v:04x}"));
+            }
+            t.push('\n');
+        }
+        t
     }
-    to.push(v as u8);
-}
-/// Its number, its kind, and how long it says so.
-fn header(b: &[u8]) -> Option<((u16, u8), usize)> {
-    let first = *b.first()?;
-    let kind = first & 0x1f;
-    Some(match first >> 5 {
-        6 => ((u16::from(*b.get(1)?), kind), 2),
-        7 => ((u16::from_le_bytes([*b.get(1)?, *b.get(2)?]), kind), 3),
-        id => ((u16::from(id), kind), 1),
-    })
-}
-/// How long a value of this kind is. None: one that does not appear in these records.
-fn long(kind: u8, b: &[u8], deep: u8) -> Option<usize> {
-    let n = match kind {
-        2 | 3 | 14 => 1,
-        4 | 5 | 6 | INT16 | INT32 | 17 => varint(b)?.1,
-        7 => 4,
-        8 => 8,
-        STRUCT if deep < 8 => {
-            let mut at = 0;
-            loop {
-                let ((_, kind), n) = header(b.get(at..)?)?;
-                at += n;
-                match kind {
-                    STOP => break at,
-                    STOP_BASE => {}
-                    _ => at += long(kind, b.get(at..)?, deep + 1)?,
+    fn read(text: &str) -> Kept {
+        let mut k = Kept::default();
+        for line in text.lines() {
+            match line.split_once(' ') {
+                Some(("on", v)) => k.night.on = v == "true",
+                Some(("warmth", v)) => k.night.warmth = v.parse().ok().filter(|w: &f32| w.is_finite()).unwrap_or(0.5).clamp(0.0, 1.0),
+                Some(("since", v)) => k.since = v.parse().unwrap_or(0),
+                Some(("screen", v)) => {
+                    if let Some((id, table)) = v.rsplit_once('\t').and_then(|(id, t)| Some((id, table(t)?))) {
+                        k.screens.insert(id.into(), Box::new(table));
+                    }
                 }
+                _ => {}
             }
         }
-        _ => return None,
-    };
-    (n <= b.len()).then_some(n)
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Record {
-    /// When it was written, in seconds since 1970. The newest counts.
-    time: u64,
-    fields: Vec<((u16, u8), Vec<u8>)>,
-    /// How it ends, and what a longer record has after that.
-    rest: Vec<u8>,
-}
-impl Record {
-    fn read(b: &[u8]) -> Option<Record> {
-        let b = b.strip_prefix(&MAGIC)?.strip_prefix(&FRONT)?;
-        let (time, n) = varint(b)?;
-        let b = b[n..].strip_prefix(&INNER)?;
-        let (count, n) = varint(b)?;
-        let b = b[n..].strip_suffix(&END)?;
-        if count != b.len() as u64 {
-            return None;
-        }
-        let b = b.strip_prefix(&MAGIC)?;
-        let (mut at, mut fields) = (0, vec![]);
-        loop {
-            let (what, n) = header(b.get(at..)?)?;
-            if what.1 == STOP || what.1 == STOP_BASE {
-                return Some(Record { time, fields, rest: b[at..].to_vec() });
-            }
-            at += n;
-            let n = long(what.1, b.get(at..)?, 0)?;
-            fields.push((what, b[at..at + n].to_vec()));
-            at += n;
-        }
+        k
     }
-    fn bytes(&self) -> Vec<u8> {
-        let mut inside = MAGIC.to_vec();
-        for ((id, kind), v) in &self.fields {
-            match id {
-                0..=5 => inside.push((*id as u8) << 5 | kind),
-                6..=255 => inside.extend([0xc0 | kind, *id as u8]),
-                _ => {
-                    inside.push(0xe0 | kind);
-                    inside.extend(id.to_le_bytes());
-                }
-            }
-            inside.extend(v);
-        }
-        inside.extend(&self.rest);
-        let mut all = [&MAGIC[..], &FRONT].concat();
-        put(self.time, &mut all);
-        all.extend(INNER);
-        put(inside.len() as u64, &mut all);
-        all.extend(inside);
-        all.extend(END);
-        all
+    fn load() -> Kept {
+        std::fs::read_to_string(place()).map(|t| Kept::read(&t)).unwrap_or_default()
     }
-    fn get(&self, what: (u16, u8)) -> Option<&[u8]> {
-        self.fields.iter().find(|f| f.0 == what).map(|f| &f.1[..])
-    }
-    /// They stand in the order of their numbers.
-    fn set(&mut self, what: (u16, u8), v: Option<Vec<u8>>) {
-        self.fields.retain(|f| f.0 != what);
-        if let Some(v) = v {
-            let at = self.fields.iter().position(|f| f.0 .0 > what.0).unwrap_or(self.fields.len());
-            self.fields.insert(at, (what, v));
-        }
-    }
-    fn on(&self) -> bool {
-        self.get(ON).is_some()
-    }
-    fn turn(&mut self, on: bool) {
-        self.set(ON, on.then(|| vec![0]));
-    }
-    fn warmth(&self) -> f32 {
-        let kelvin = self.get(KELVIN).and_then(varint).map(|(v, _)| (v >> 1) as f32);
-        kelvin.map_or(USUAL, |k| ((COLD - k) / (COLD - WARM)).clamp(0.0, 1.0))
-    }
-    fn warm(&mut self, warmth: f32) {
-        let kelvin = (COLD - warmth.clamp(0.0, 1.0) * (COLD - WARM)).round() as u64;
-        let mut v = vec![];
-        // Whole numbers with a sign are written doubled.
-        put(kelvin << 1, &mut v);
-        self.set(KELVIN, Some(v));
+    fn save(&self) -> bool {
+        super::write_whole(&place(), self.text().as_bytes()).is_ok()
     }
 }
-
-fn place(of: &str) -> String {
-    format!(r"{PLACE}\default${of}\{of}")
-}
-/// Both records of this name, as far as they are there. None if one of them cannot be understood: then nothing is to be written.
-fn records(name: &str) -> Option<Vec<(String, Record)>> {
-    let both = [name.to_owned(), format!("{name}{HERE}")];
-    let mut all = vec![];
-    for at in both.iter().map(|n| place(n)) {
-        let Some(b) = reg::bytes(Root::User, &at, "Data") else { continue };
-        let r = Record::read(&b).filter(|r| r.bytes() == b)?;
-        all.push((at, r));
+fn table(t: &str) -> Option<Table> {
+    if t == "plain" {
+        return Some(plain());
     }
-    (!all.is_empty()).then_some(all)
-}
-fn newest(all: &[(String, Record)]) -> Option<&Record> {
-    all.iter().map(|r| &r.1).max_by_key(|r| r.time)
-}
-/// None where Windows keeps it in a way that is not known here, and while nobody has seen that Windows follows what is written: then the
-/// click leads to its settings.
-pub fn read() -> Option<Night> {
-    if !cfg!(feature = "night") {
+    if t.len() != 768 * 4 || !t.is_ascii() {
         return None;
     }
-    let on = newest(&records(STATE)?)?.on();
-    Some(Night { on, warmth: records(SETTINGS).and_then(|r| newest(&r).map(Record::warmth)).unwrap_or(USUAL) })
+    let mut all = plain();
+    for (k, v) in all.iter_mut().enumerate() {
+        *v = u16::from_str_radix(&t[k * 4..k * 4 + 4], 16).ok()?;
+    }
+    // One that would leave the screen dark is not what somebody had.
+    (0..3).all(|c| all[c * 256 + 255] > 0x2000).then_some(all)
 }
-fn write(name: &str, change: impl Fn(&mut Record)) -> bool {
-    let Some(mut all) = records(name) else { return false };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    // One from a computer whose clock is ahead has to be outdone as well.
-    let time = all.iter().map(|r| r.1.time.saturating_add(1)).max().unwrap_or(0).max(now);
-    all.iter_mut().all(|(at, r)| {
-        change(r);
-        r.time = time;
-        reg::set_bytes(at, "Data", &r.bytes()).is_ok()
-    })
+
+/// Something whose table can be read and set.
+trait Lamp {
+    fn get(&self) -> Option<Table>;
+    /// Whether Windows says so counts little: what is read afterwards does.
+    fn set(&self, t: &Table);
 }
-/// What is still to be done, and whether somebody is at it. A hand on the slider asks faster than Windows can follow: only the last word
+struct Screen(HDC);
+impl Screen {
+    fn new(name: &str) -> Option<Screen> {
+        let dc = unsafe { CreateDCW(PCWSTR::null(), &HSTRING::from(name), PCWSTR::null(), None) };
+        (!dc.is_invalid()).then_some(Screen(dc))
+    }
+}
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = unsafe { DeleteDC(self.0) };
+    }
+}
+impl Lamp for Screen {
+    fn get(&self) -> Option<Table> {
+        let mut t = plain();
+        unsafe { GetDeviceGammaRamp(self.0, t.as_mut_ptr() as _) }.as_bool().then_some(t)
+    }
+    fn set(&self, t: &Table) {
+        let _ = unsafe { SetDeviceGammaRamp(self.0, t.as_ptr() as _) };
+    }
+}
+/// The screens in use, by the name of the monitor, which stays with it when the numbers of the screens change, and what they are drawn by.
+fn screens() -> Vec<(String, Screen)> {
+    let mut all = vec![];
+    let bright = in_hdr();
+    for n in 0..64 {
+        let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        if !unsafe { EnumDisplayDevicesW(PCWSTR::null(), n, &mut d, 0) }.as_bool() {
+            break;
+        }
+        let name = super::text(&d.DeviceName);
+        // Windows leaves open what a table does to one that shows HDR.
+        if !d.StateFlags.contains(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || bright.contains(&name) {
+            continue;
+        }
+        let mut m = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        let monitor = unsafe { EnumDisplayDevicesW(&HSTRING::from(name.as_str()), 0, &mut m, 1) }.as_bool().then(|| super::text(&m.DeviceID));
+        let id = monitor.filter(|i| !i.is_empty()).unwrap_or_else(|| name.clone()).replace(char::is_control, " ");
+        if let Some(s) = Screen::new(&name) {
+            all.push((id, s));
+        }
+    }
+    all
+}
+fn in_hdr() -> Vec<String> {
+    let Ok(maker) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return vec![] };
+    let cards = (0..16).map_while(|i| unsafe { maker.EnumAdapters1(i) }.ok());
+    let outputs = cards.flat_map(|c| (0..16).map_while(move |i| unsafe { c.EnumOutputs(i) }.ok()));
+    let one = outputs.filter_map(|o| unsafe { o.cast::<IDXGIOutput6>().ok()?.GetDesc1() }.ok());
+    one.filter(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020).map(|d| super::text(&d.DeviceName)).collect()
+}
+
+/// One screen on its way: how it is without us, how warm it is, and how warm it is to be.
+struct Way<'a, L: Lamp> {
+    lamp: &'a L,
+    base: Table,
+    from: f32,
+    to: f32,
+}
+/// What there is to do so that all of them are as warm as `to`. Whoever is new, or has got another table from somebody, is written down.
+fn ways<'a, L: Lamp>(all: &'a [(String, L)], kept: &mut Kept, to: f32) -> Vec<Way<'a, L>> {
+    let mut out = vec![];
+    for (id, lamp) in all {
+        let Some(now) = lamp.get() else { continue };
+        let known = kept.screens.get(id).and_then(|b| Some((**b, level(b, &now)?)));
+        let (base, from) = known.unwrap_or((now, 0.0));
+        if to > 0.0 {
+            kept.screens.insert(id.clone(), Box::new(base));
+        }
+        // Without a word about it before, there is nothing of ours to take away.
+        if known.is_some() || to > 0.0 {
+            out.push(Way { lamp, base, from, to });
+        }
+    }
+    out
+}
+impl<L: Lamp> Way<'_, L> {
+    fn go(&self, part: f32) {
+        self.lamp.set(&warmed(&self.base, self.from + (self.to - self.from) * part));
+    }
+    fn still(&self) -> bool {
+        (self.from - self.to).abs() < 0.004
+    }
+    /// The end of the way, and whether it was taken. A table that was odd before may be too much for Windows with more taken from it, so
+    /// then it gets less.
+    fn arrive(&self) -> bool {
+        [1.0, 0.75, 0.5].iter().any(|part| {
+            let goal = if self.to > 0.0 { warmed(&self.base, self.to * part) } else { self.base };
+            self.lamp.set(&goal);
+            self.lamp.get().is_some_and(|now| near(&now, &goal))
+        })
+    }
+}
+
+/// At this time it goes on by itself, and at this it goes off, in minutes from midnight, for who has chosen that.
+pub const EVENING: i64 = 20 * 60;
+pub const MORNING: i64 = 7 * 60;
+/// What the evening or the morning asks for that has come between `since` and `now`. What somebody has chosen after it stays until the next one.
+fn turned(since: i64, now: i64) -> Option<bool> {
+    let last = |at: i64| {
+        let at = at * 60;
+        now - (now - at).rem_euclid(86_400)
+    };
+    let (evening, morning) = (last(EVENING), last(MORNING));
+    // A clock that was set back has not seen any of this.
+    (since > now || evening.max(morning) > since).then_some(evening > morning)
+}
+
+/// What is still to be done, and whether somebody is at it. A hand on the slider asks faster than a driver can follow: only the last word
 /// of each counts.
 #[derive(Default)]
 struct Asked {
     on: Option<bool>,
     warmth: Option<f32>,
+    /// Look whether the screens are still as they should be, and whether the evening has come.
+    look: Option<bool>,
     busy: bool,
 }
-static ASKED: Mutex<Asked> = Mutex::new(Asked { on: None, warmth: None, busy: false });
-/// Turn it on or off, choose the warmth, or only look. How it is then is posted.
-pub fn ask(on: Option<bool>, warmth: Option<f32>, post: Post<Option<Night>>) {
-    if !cfg!(feature = "night") {
-        return post(None);
-    }
-    let asked = || ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+static ASKED: Mutex<Asked> = Mutex::new(Asked { on: None, warmth: None, look: None, busy: false });
+/// Only one at a time touches the screens and the file.
+static HAND: Mutex<()> = Mutex::new(());
+fn asked() -> std::sync::MutexGuard<'static, Asked> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Turn it on or off, choose the warmth, or only see to it that all is as it was chosen; `itself`: in the evening it goes on by itself. How it
+/// is then is posted; None where no screen takes it, and then a click leads to the settings of Windows.
+pub fn ask(on: Option<bool>, warmth: Option<f32>, itself: bool, post: Post<Option<Night>>) {
     let mut a = asked();
-    (a.on, a.warmth) = (on.or(a.on), warmth.or(a.warmth));
+    (a.on, a.warmth, a.look) = (on.or(a.on), warmth.or(a.warmth), Some(itself));
     if std::mem::replace(&mut a.busy, true) {
         return;
     }
@@ -236,124 +273,237 @@ pub fn ask(on: Option<bool>, warmth: Option<f32>, post: Post<Option<Night>>) {
     super::spawn("night", move || loop {
         let mut a = asked();
         let (on, warmth) = (a.on.take(), a.warmth.take());
+        let Some(itself) = a.look.take() else {
+            a.busy = false;
+            return;
+        };
         drop(a);
-        if on.is_none() && warmth.is_none() {
-            // Said before the next one may begin, or an old answer could come after a newer one.
-            post(read());
-            let mut a = asked();
-            if a.on.is_none() && a.warmth.is_none() {
-                a.busy = false;
-                return;
-            }
-        }
-        if let Some(on) = on {
-            write(STATE, |r| r.turn(on));
-        }
-        if let Some(w) = warmth {
-            write(SETTINGS, |r| r.warm(w));
-            std::thread::sleep(std::time::Duration::from_millis(80));
-        }
+        post(see_to(on, warmth, itself));
     });
+}
+fn see_to(on: Option<bool>, warmth: Option<f32>, itself: bool) -> Option<Night> {
+    let _one = HAND.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Kept::load();
+    let was = kept.clone();
+    let now = super::now();
+    if let Some(on) = on {
+        (kept.night.on, kept.since) = (on, now);
+    } else if let Some(on) = turned(kept.since, now).filter(|_| itself) {
+        (kept.night.on, kept.since) = (on, now);
+    }
+    if let Some(w) = warmth {
+        kept.night.warmth = w.clamp(0.0, 1.0);
+    }
+    if !kept.night.on && kept.screens.is_empty() {
+        if kept != was {
+            kept.save();
+        }
+        return Some(kept.night);
+    }
+    let all = screens();
+    let level = kept.night.level();
+    let ways = ways(&all, &mut kept, level);
+    // First on paper: should we fall right after, somebody still knows how the screens were.
+    if kept != was && !kept.save() {
+        return None;
+    }
+    let taken = walk(&ways, on.is_some() || warmth.is_none());
+    if !kept.night.on && taken == ways.len() {
+        // Those that are not plugged in right now begin anew when they are: a screen forgets its table.
+        kept.screens.clear();
+        kept.save();
+    }
+    (taken > 0 || !kept.night.on).then_some(kept.night)
+}
+/// Take them all there together. Says how many have arrived.
+fn walk<L: Lamp>(ways: &[Way<L>], slowly: bool) -> usize {
+    let begun = Instant::now();
+    while slowly && ways.iter().any(|w| !w.still()) {
+        let t = begun.elapsed().as_secs_f32() / FADE;
+        if t >= 1.0 {
+            break;
+        }
+        ways.iter().filter(|w| !w.still()).for_each(|w| w.go(t * t * (3.0 - 2.0 * t)));
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    // One that is as it should be is not touched: this is asked every minute.
+    ways.iter().filter(|w| w.still() && w.to > 0.0 || w.arrive()).count()
+}
+/// Give every screen back what it had. What was chosen stays written down for the next start.
+pub fn put_back() {
+    let _one = HAND.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Kept::load();
+    if kept.screens.is_empty() {
+        return;
+    }
+    let all = screens();
+    let ways = ways(&all, &mut kept, 0.0);
+    if walk(&ways, false) == ways.len() {
+        kept.screens.clear();
+        kept.save();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn hex(s: &str) -> Vec<u8> {
-        s.split(' ').map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
+    use std::cell::{Cell, RefCell};
+    /// A screen that takes no table with less than half of a colour, as Windows has it, and keeps ten bits.
+    struct Made {
+        now: RefCell<Table>,
+        sets: Cell<usize>,
+        deaf: bool,
     }
-    /// As Windows 11 has written them.
-    const OFF: &str = "43 42 01 00 0a 02 01 00 2a 06 95 ad 89 d9 06 2a 2b 0e 13 43 42 01 00 d0 0a 02 c6 14 e1 a4 ce ed de a7 e3 ee 01 00 00 00 00";
-    const OFF_HERE: &str = "43 42 01 00 0a 02 01 00 2a 06 b7 8c b3 d9 06 2a 2b 0e 14 43 42 01 00 d0 0a 02 c6 14 e1 a4 ce ed de a7 e3 ee 01 01 00 00 00 00";
-    const PLAIN: &str = "43 42 01 00 0a 02 01 00 2a 06 f9 ba be cb 06 2a 2b 0e 15 43 42 01 00 ca 14 0e 15 00 ca 1e 0e 07 00 ca 32 00 ca 3c 00 00 00 00 00";
-    #[test]
-    fn a_record_of_windows_comes_out_as_it_went_in() {
-        for s in [OFF, OFF_HERE, PLAIN] {
-            let r = Record::read(&hex(s)).unwrap();
-            assert_eq!(r.bytes(), hex(s));
-            assert!(!r.on());
-        }
-        assert_eq!(Record::read(&hex(OFF)).unwrap().time, 1_797_412_501);
-        assert_eq!(Record::read(&hex(PLAIN)).unwrap().fields.iter().map(|f| f.0 .0).collect::<Vec<_>>(), [20, 30, 50, 60]);
-    }
-    #[test]
-    fn on_is_one_field_more() {
-        for s in [OFF, OFF_HERE] {
-            let was = Record::read(&hex(s)).unwrap();
-            let mut r = was.clone();
-            r.turn(true);
-            let b = r.bytes();
-            assert_eq!((b.len(), b[18], &b[23..25]), (hex(s).len() + 2, hex(s)[18] + 2, &[0x10, 0][..]), "as Windows itself writes it");
-            let mut back = Record::read(&b).unwrap();
-            assert!(back.on());
-            back.turn(true);
-            assert_eq!(back, r, "on stays on");
-            back.turn(false);
-            assert_eq!(back, was);
+    impl Made {
+        fn new(t: Table) -> Made {
+            Made { now: RefCell::new(t), sets: Cell::new(0), deaf: false }
         }
     }
-    #[test]
-    fn the_warmth_goes_in_its_place_and_comes_back() {
-        let mut r = Record::read(&hex(PLAIN)).unwrap();
-        assert_eq!(r.warmth(), USUAL);
-        for w in [0.0, 0.25, 0.5, 1.0] {
-            r.warm(w);
-            let back = Record::read(&r.bytes()).unwrap();
-            assert!((back.warmth() - w).abs() < 0.001, "{w}");
-            assert_eq!(back.fields.iter().map(|f| f.0 .0).collect::<Vec<_>>(), [20, 30, 40, 50, 60]);
+    impl Lamp for Made {
+        fn get(&self) -> Option<Table> {
+            Some(*self.now.borrow())
         }
-        r.warm(9.0);
-        assert_eq!(r.warmth(), 1.0);
-    }
-    #[test]
-    fn what_is_not_known_is_left_alone() {
-        let good = hex(OFF);
-        assert_eq!(Record::read(&[]), None);
-        for n in 0..good.len() {
-            assert_eq!(Record::read(&good[..n]), None, "cut off after {n}");
-        }
-        // Whatever stands there, nothing falls over, and what is read is written as it was or not at all.
-        let mut seed = 7u32;
-        for s in [OFF, OFF_HERE, PLAIN] {
-            for _ in 0..20_000 {
-                let mut b = hex(s);
-                for _ in 0..=seed % 3 {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let at = (seed >> 8) as usize % b.len();
-                    b[at] = (seed >> 24) as u8;
-                }
-                if let Some(r) = Record::read(&b) {
-                    let _ = (r.on(), r.warmth(), r.bytes());
-                }
+        fn set(&self, t: &Table) {
+            self.sets.set(self.sets.get() + 1);
+            if !self.deaf && (0..768).all(|i| t[i] as u32 * 2 + 4 >= plain()[i] as u32) {
+                *self.now.borrow_mut() = t.map(|v| v & 0xffc0);
             }
         }
-        // Structs within structs without end.
-        let mut deep = hex(OFF)[..18].to_vec();
-        let inside = [&MAGIC[..], &[0x0a; 90]].concat();
-        deep.push(inside.len() as u8);
-        deep.extend(&inside);
-        deep.extend(END);
-        assert_eq!(Record::read(&deep), None);
+    }
+    /// As a calibration makes it: a little less red, and bent.
+    fn tuned() -> Table {
+        std::array::from_fn(|i| ((i % 256) as f32 / 255.0).powf(0.95).mul_add([0.96, 1.0, 0.98][i / 256] * 65535.0, 0.0) as u16)
+    }
+    fn one(t: Table) -> Vec<(String, Made)> {
+        vec![("one".into(), Made::new(t))]
     }
     #[test]
-    fn numbers_of_any_size_are_written_and_read() {
-        for v in [0, 1, 127, 128, 300, u64::from(u32::MAX), u64::MAX] {
-            let mut b = vec![];
-            put(v, &mut b);
-            assert_eq!(varint(&b), Some((v, b.len())));
+    fn it_takes_blue_and_some_green_and_can_be_seen_at_the_least() {
+        let t = warmed(&plain(), 1.0);
+        assert_eq!(t[255], 65535);
+        assert!((t[511] as f32 / 65535.0 - GREEN).abs() < 0.001 && (t[767] as f32 / 65535.0 - BLUE).abs() < 0.001);
+        assert_eq!(warmed(&plain(), 0.0), plain());
+        assert_eq!(warmed(&plain(), 7.0), t);
+        assert!(Night { on: true, warmth: 0.0 }.level() > 0.1 && Night { on: false, warmth: 1.0 }.level() == 0.0);
+        assert_eq!(Night { on: true, warmth: 9.0 }.level(), 1.0);
+    }
+    #[test]
+    fn what_we_made_is_known_again_and_nothing_else() {
+        for base in [plain(), tuned()] {
+            for l in [0.0, 0.2, 0.5, 1.0] {
+                let found = level(&base, &warmed(&base, l)).unwrap();
+                assert!((found - l).abs() < 0.01, "{l} came back as {found}");
+            }
         }
-        assert_eq!((varint(&[]), varint(&[0x80]), varint(&[0xff; 12])), (None, None, None));
-        assert_eq!(varint(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2]), None, "more than there is room for");
-        for (id, long) in [(3u16, 1), (200, 2), (40_000, 3)] {
-            let r = Record { time: 1, fields: vec![((id, INT32), vec![4])], rest: vec![0] };
-            let b = r.bytes();
-            assert_eq!(Record::read(&b), Some(r), "{id} takes {long}");
+        assert_eq!(level(&plain(), &tuned()), None);
+        let mut dark = plain();
+        dark.iter_mut().for_each(|v| *v /= 2);
+        assert_eq!(level(&plain(), &dark), None);
+        assert_eq!(level(&[0; 768], &plain()), None, "no division by nothing");
+    }
+    #[test]
+    fn a_screen_gets_back_what_it_had() {
+        for base in [plain(), tuned()] {
+            let all = one(base.map(|v| v & 0xffc0));
+            let had = all[0].1.get().unwrap();
+            let mut kept = Kept::default();
+            assert_eq!(walk(&ways(&all, &mut kept, 0.8), false), 1);
+            assert!(!near(&all[0].1.get().unwrap(), &had));
+            // Warmer, from where it is and not on top of it.
+            let mut kept = Kept::read(&kept.text());
+            assert_eq!(walk(&ways(&all, &mut kept, 0.9), false), 1);
+            assert_eq!(*kept.screens["one"], had);
+            assert_eq!(walk(&ways(&all, &mut kept, 0.0), false), 1);
+            assert_eq!(all[0].1.get().unwrap(), had);
         }
     }
     #[test]
-    #[ignore = "reads what this computer has"]
-    fn this_windows_is_understood() {
-        println!("{:?}", read());
-        assert!(records(STATE).is_some() && records(SETTINGS).is_some());
+    fn a_screen_that_is_right_is_not_touched() {
+        let all = one(plain());
+        let mut kept = Kept::default();
+        walk(&ways(&all, &mut kept, 0.6), false);
+        let sets = all[0].1.sets.get();
+        assert_eq!(walk(&ways(&all, &mut kept, 0.6), true), 1);
+        assert_eq!(all[0].1.sets.get(), sets);
+        // Windows has put the plain table back, as it does when a screen is plugged in.
+        *all[0].1.now.borrow_mut() = plain();
+        assert_eq!(walk(&ways(&all, &mut kept, 0.6), false), 1);
+        assert!(all[0].1.get().unwrap()[767] < 50_000);
+    }
+    #[test]
+    fn one_that_was_never_warm_is_left_alone() {
+        let all = one(tuned());
+        let mut kept = Kept::default();
+        assert!(ways(&all, &mut kept, 0.0).is_empty() && kept.screens.is_empty());
+        // Somebody else has put another table there since: that one is theirs, and stays.
+        kept.screens.insert("one".into(), Box::new(plain()));
+        assert_eq!(walk(&ways(&all, &mut kept, 0.0), false), 0);
+        assert_eq!(all[0].1.sets.get(), 0);
+    }
+    #[test]
+    fn a_table_that_is_refused_gets_less_and_one_that_never_takes_any_is_said() {
+        let mut odd = plain();
+        odd[512..].iter_mut().for_each(|v| *v = (*v as f32 * 0.8) as u16);
+        let all = one(odd);
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false), 1);
+        assert!(all[0].1.get().unwrap()[767] < odd[767]);
+        let mut all = one(plain());
+        all[0].1.deaf = true;
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false), 0);
+    }
+    #[test]
+    fn it_comes_slowly_when_it_is_asked_to() {
+        let all = one(plain());
+        let begun = Instant::now();
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), true), 1);
+        assert!(begun.elapsed().as_secs_f32() >= FADE && all[0].1.sets.get() > 3);
+    }
+    #[test]
+    fn what_is_written_down_comes_back_and_nonsense_does_no_harm() {
+        let mut k = Kept { night: Night { on: true, warmth: 0.25 }, since: 1_798_588_837, ..Default::default() };
+        k.screens.insert(r"MONITOR\ABC1234\{4d36e96e}\0001 with spaces".into(), Box::new(tuned()));
+        k.screens.insert(r"\\.\DISPLAY2".into(), Box::new(plain()));
+        assert_eq!(Kept::read(&k.text()), k);
+        assert_eq!(Kept::read(""), Kept::default());
+        let black = format!("on yes\nwarmth NaN\nsince x\nscreen a\t{}\nscreen b\tzz\nscreen c\t{}\nscreen\n\n?", "0".repeat(3072), "\u{e9}".repeat(1536));
+        assert_eq!(Kept::read(&black), Kept::default());
+        assert_eq!(Kept::read("warmth 7\n").night.warmth, 1.0);
+    }
+    #[test]
+    fn the_evening_turns_it_on_and_the_morning_off() {
+        // A day begins here.
+        let day = 86_400 * 20_000;
+        let at = |h: i64, m: i64| day + h * 3600 + m * 60;
+        assert_eq!(turned(at(12, 0), at(19, 59)), None);
+        assert_eq!(turned(at(12, 0), at(20, 0)), Some(true));
+        assert_eq!(turned(at(20, 0), at(20, 1)), None);
+        // Turned off by hand at nine, it stays off until the next evening.
+        assert_eq!(turned(at(21, 0), at(30, 59)), None);
+        assert_eq!(turned(at(21, 0), at(31, 0)), Some(false));
+        // The computer was off for days, or it is the first time.
+        assert_eq!(turned(at(12, 0), at(24 * 3 + 2, 0)), Some(true));
+        assert_eq!(turned(0, at(12, 0)), Some(false));
+        assert_eq!(turned(at(48, 0), at(22, 0)), Some(true), "the clock was set back");
+    }
+    #[test]
+    #[ignore = "looks at the screens of this computer, and changes nothing"]
+    fn the_screens_say_what_they_have() {
+        let all = screens();
+        assert!(!all.is_empty());
+        for (id, s) in &all {
+            println!("{id}: {}", s.get().map_or("nothing".into(), |t| if t == plain() { "plain".into() } else { format!("{:?}", [t[255], t[511], t[767]]) }));
+        }
+        println!("in HDR: {:?}", in_hdr());
+    }
+    #[test]
+    #[ignore = "makes the screens warm for a second"]
+    fn the_screens_become_warm_and_are_as_before() {
+        let all = screens();
+        let had: Vec<_> = all.iter().map(|(_, s)| s.get().unwrap()).collect();
+        let mut kept = Kept::default();
+        let there = walk(&ways(&all, &mut kept, 1.0), true);
+        let back = walk(&ways(&all, &mut kept, 0.0), true);
+        assert_eq!((there, back), (all.len(), all.len()));
+        assert!(all.iter().zip(had).all(|((_, s), had)| near(&s.get().unwrap(), &had)));
     }
 }

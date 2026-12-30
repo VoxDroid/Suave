@@ -5,12 +5,14 @@ use std::f64::consts;
 /// decimal point or comma, "20% of 340", "340 + 20%", sqrt, sin, cos, tan (degrees), ln, log, abs, round, pi, e, and thousands
 /// separators where they cannot be misread. Open brackets at the end are forgiven. Never panics, gives None instead of
 /// infinity or NaN, and stops at a sensible depth.
-pub fn eval(s: &str) -> Option<f64> {
+///
+/// `comma`: here the decimals come after a comma, so that "1.500" is most likely a thousand and more.
+pub fn eval(s: &str, comma: bool) -> Option<f64> {
     // Longer than any sum anybody types. This also bounds the work for what somebody pastes.
     if s.len() > LONGEST {
         return None;
     }
-    let tokens = read(s.trim().trim_end_matches('='))?;
+    let tokens = read(s.trim().trim_end_matches('='), comma)?;
     let mut p = Parser { tokens: &tokens, at: 0, depth: 0, worked: false };
     let v = p.sum()?.v;
     (p.at == tokens.len() && p.worked).then_some(v)
@@ -85,7 +87,7 @@ fn group(c: char) -> bool {
     matches!(c, '\'' | '’' | '_' | '\u{A0}' | '\u{2009}' | '\u{202F}')
 }
 /// The words and signs; None as soon as there is something that does not belong in a sum.
-fn read(s: &str) -> Option<Vec<Token>> {
+fn read(s: &str, comma: bool) -> Option<Vec<Token>> {
     let c: Vec<char> = s.chars().collect();
     let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
     let mut out = Vec::new();
@@ -108,7 +110,7 @@ fn read(s: &str) -> Option<Vec<Token>> {
             if n == "0" && matches!(c.get(i), Some('x' | 'X')) && c.get(i + 1).is_some_and(char::is_ascii_hexdigit) {
                 return None;
             }
-            out.push(Token::Number(number(&n)?));
+            out.push(Token::Number(number(&n, comma)?));
             continue;
         }
         i += 1;
@@ -169,7 +171,7 @@ fn read(s: &str) -> Option<Vec<Token>> {
     Some(out)
 }
 /// One number as it was typed, with whatever separates its thousands.
-fn number(t: &str) -> Option<f64> {
+fn number(t: &str, comma: bool) -> Option<f64> {
     let (points, commas) = (t.matches('.').count(), t.matches(',').count());
     // Which sign, if any, stands before the decimals; `thousands` is the one of the other two that groups them.
     let (decimal, thousands) = match (points, commas) {
@@ -182,7 +184,13 @@ fn number(t: &str) -> Option<f64> {
             }
             (Some(','), '\'')
         }
-        (1, 0) => (Some('.'), '\''),
+        (1, 0) => {
+            let (whole, part) = t.split_once('.')?;
+            if comma && (1..=3).contains(&whole.len()) && !whole.starts_with('0') && part.len() == 3 {
+                return None;
+            }
+            (Some('.'), '\'')
+        }
         (0, _) => (None, ','),
         (_, 0) => (None, '.'),
         // Both: the one that comes last is the decimal sign.
@@ -356,6 +364,15 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn eval(s: &str) -> Option<f64> {
+        super::eval(s, false)
+    }
+    #[test]
+    fn a_point_may_part_the_thousands_where_a_comma_is_before_the_decimals() {
+        assert_eq!((super::eval("1.500+200", true), super::eval("1.500+200", false)), (None, Some(201.5)));
+        assert_eq!((super::eval("1.5+200", true), super::eval("0.125+1", true)), (Some(201.5), Some(1.125)));
+        assert_eq!(super::eval("1.500,5+1", true), Some(1501.5));
+    }
 
     fn is(sum: &str, want: f64) {
         let got = eval(sum);

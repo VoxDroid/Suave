@@ -2,7 +2,11 @@
 use super::*;
 use crate::os::night::Night;
 use crate::os::power::{Mode, Power};
+use crate::os::explorer::Done;
 use std::sync::Arc;
+
+const MINUTE: Duration = Duration::from_secs(60);
+pub const CROWDED: &str = "suave:room";
 
 /// The box that says how full the battery is, and the row of the three modes.
 pub const FULL: f32 = 116.0;
@@ -11,14 +15,19 @@ pub const GAP: f32 = 8.0;
 
 pub struct Current {
     pub power: Arc<Power>,
-    /// None: this Windows keeps the night light in a way that is not known here.
+    /// None: nothing is known yet, or no screen takes it.
     pub night: Option<Night>,
+    /// When to see again whether the screens are as they should be, and whether Explorer still has room.
+    pub look: Instant,
+    pub room: Instant,
+    /// The Explorer it was said of.
+    pub said: u32,
     /// How far the line for the warmth has come out.
     pub warming: Spring,
 }
 impl Current {
     pub fn new() -> Current {
-        Current { power: Default::default(), night: None, warming: Spring::unit(0.0, 16.0) }
+        Current { power: Default::default(), night: None, look: Instant::now() + MINUTE, room: Instant::now() + MINUTE * 3, said: 0, warming: Spring::unit(0.0, 16.0) }
     }
 }
 impl Shell {
@@ -75,14 +84,52 @@ impl Shell {
         };
         n.on = !n.on;
         let on = n.on;
-        self.sys.night(Some(on), None);
+        self.sys.night(Some(on), None, self.prefs.evening);
         self.night_moves();
         self.settle();
     }
     pub(super) fn warmth(&mut self, v: f32) {
         if let Some(n) = &mut self.current.night {
             n.warmth = v;
-            self.sys.night(None, Some(v));
+            self.sys.night(None, Some(v), self.prefs.evening);
         }
+    }
+    /// See that the screens are as warm as was chosen: Windows forgets it when one is plugged in or wakes up, and some games do as well.
+    pub fn night_look(&mut self) {
+        if self.leads() {
+            self.current.look = Instant::now() + MINUTE;
+            self.sys.night(None, None, self.prefs.evening);
+        }
+    }
+    /// With every minute of the clock, which wakes us anyway.
+    pub(super) fn power_tick(&mut self, now: Instant) {
+        if !self.leads() {
+            return;
+        }
+        if now >= self.current.look && (self.prefs.evening || self.current.night.is_some_and(|n| n.on)) {
+            self.night_look();
+        }
+        if now >= self.current.room {
+            self.current.room = now + MINUTE * 10;
+            self.sys.explorer_full();
+        }
+    }
+    /// Said once of each Explorer, and never by itself done anything about: its folder windows would close.
+    pub(super) fn crowded(&mut self, explorer: u32) {
+        if self.leads() && std::mem::replace(&mut self.current.said, explorer) != explorer {
+            self.say("Windows", CROWDED, "The wallpaper may turn black", "Explorer has no room left. Click to start it anew; folder windows close", 30);
+        }
+    }
+    pub(super) fn anew(&mut self, done: Done) {
+        let (title, body) = match done {
+            Done::Anew => ("Explorer is new", "The wallpaper is back"),
+            Done::AtWork => {
+                // It may be asked for again.
+                self.current.said = 0;
+                ("Explorer is copying files", "Nothing was done. This comes again in some minutes")
+            }
+            Done::Failed => ("Explorer could not be started anew", "Signing out and in again helps as well"),
+        };
+        self.say("Windows", "suave:done", title, body, 6);
     }
 }

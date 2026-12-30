@@ -338,6 +338,10 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     s.heads_gone();
     post.try_iter().for_each(|m| s.message(m));
     s.close();
+    // The next one goes on with it, unless there is none: then the screens are as they were.
+    if whole && taskbar::stays() != Some(taskbar::AGAIN) {
+        os::night::put_back();
+    }
     if let Some(code) = taskbar::stays() {
         // By which our guard knows how to go on.
         unsafe {

@@ -39,10 +39,12 @@ pub fn locked() -> bool {
 pub fn lock() {
     let _ = unsafe { LockWorkStation() };
 }
-/// Returns when the computer has woken up again.
+/// Asking returns when the computer has woken up again, so not on the thread that draws.
 pub fn sleep() {
-    permit();
-    unsafe { SetSuspendState(false, false, false) };
+    super::spawn("sleep", || {
+        permit();
+        unsafe { SetSuspendState(false, false, false) };
+    });
 }
 /// Is there hibernation on this computer, and may it be used?
 pub fn can_hibernate() -> bool {
@@ -66,15 +68,23 @@ pub fn holds_back(window: isize) -> bool {
     unsafe { ShutdownBlockReasonQuery(super::hwnd(window), None, &mut n) }.is_ok() && n > 0
 }
 /// Programs with something unsaved are asked, and may say no.
-fn end(how: SHUTDOWN_FLAGS) {
+fn end(how: SHUTDOWN_FLAGS) -> bool {
     permit();
-    let _ = unsafe { InitiateShutdownW(None, None, 0, how, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED) };
+    unsafe { InitiateShutdownW(None, None, 0, how, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED) == 0 }
+}
+/// Is the computer to keep a part of itself for a quicker start? Whoever has turned that off, as one does beside another system on the same
+/// disk, gets a whole shutdown.
+fn quick_start() -> bool {
+    const SAID: [&str; 2] = [r"SOFTWARE\Policies\Microsoft\Windows\System", r"SYSTEM\CurrentControlSet\Control\Session Manager\Power"];
+    SAID.iter().find_map(|p| super::reg::number(super::reg::Root::Machine, p, "HiberbootEnabled")).is_none_or(|v| v != 0)
 }
 pub fn restart() {
     end(SHUTDOWN_RESTART);
 }
 pub fn shut_down() {
-    end(SHUTDOWN_POWEROFF | SHUTDOWN_HYBRID);
+    if !quick_start() || !end(SHUTDOWN_POWEROFF | SHUTDOWN_HYBRID) {
+        end(SHUTDOWN_POWEROFF);
+    }
 }
 
 #[cfg(test)]

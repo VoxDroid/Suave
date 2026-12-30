@@ -23,7 +23,15 @@ fn switch() -> Switch {
 }
 /// Put it away, or give it back as it was. Giving back is done when this returns, for it may be the last thing we do. Asked to put it
 /// away once more it does nothing: whoever has turned it on again in the settings of Windows meanwhile is to have it.
+///
+/// Bringing it back is waited for: whoever asks may end right after. `gently` is for the thread that draws, which stays.
 pub fn away(yes: bool) {
+    wish(yes, !yes);
+}
+pub fn gently(yes: bool) {
+    wish(yes, false);
+}
+fn wish(yes: bool, wait: bool) {
     if !asked(yes, &STAYS, &WISH) {
         return;
     }
@@ -40,7 +48,7 @@ pub fn away(yes: bool) {
         }
     };
     // Never from the thread that draws: our own windows are told as well.
-    if yes {
+    if !wait {
         super::spawn("snap", act);
     } else {
         let _ = std::thread::Builder::new().name("snap".into()).spawn(act).map(|t| t.join());

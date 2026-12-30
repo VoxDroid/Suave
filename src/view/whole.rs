@@ -111,6 +111,7 @@ impl Shell {
                     s if s == crate::agenda::ADDED || s.starts_with(crate::agenda::REMIND) => i::CALENDAR,
                     crate::planner::PICKED => i::PICKER,
                     crate::shell::items::RUNNING_LOW => i::LOW_BATTERY,
+                    crate::shell::power::CROWDED => i::SCREEN,
                     _ => i::BELL,
                 };
                 self.g.fill(pic, 11.0, t.raised);

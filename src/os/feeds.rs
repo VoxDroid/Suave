@@ -242,6 +242,7 @@ mod tests {
         let base = serve(vec![
             ("/a.ics?key=1", "200 OK".into(), calendar.clone()),
             ("/moved", "302 Found\r\nLocation: BASE/a.ics?key=1".into(), vec![]),
+            ("/here", "302 Found\r\nLocation: /a.ics?key=1".into(), vec![]),
             ("/away", "302 Found\r\nLocation: http://example.invalid/x".into(), vec![]),
             ("/signin", "200 OK".into(), b"<html>Please sign in</html>".to_vec()),
             ("/cut", "200 OK".into(), calendar[..60].to_vec()),

@@ -183,8 +183,8 @@ fn text(value: &str, most: usize) -> String {
 /// The first web address in a text, if there is one.
 fn link_in(value: &str) -> Option<String> {
     let at = value.find("https://").into_iter().chain(value.find("http://")).min()?;
-    let rest = &value[at..];
-    // What is escaped in the file ends it as well: "\n".
+    // An escaped comma or semicolon belongs to it. A line that ends does not: "\n" stays as it is, and ends it.
+    let rest = &value[at..].replace("\\,", ",").replace("\\;", ";");
     let end = rest.find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\\')).unwrap_or(rest.len());
     let link = rest[..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '\'', '|']);
     web(link)
@@ -786,6 +786,7 @@ pub mod tests {
         }
         assert_eq!(link_in("see (https://example.org/a_(b)).").as_deref(), Some("https://example.org/a_(b"));
         assert_eq!(link_in("\\nhttps://example.org/y\\n more").as_deref(), Some("https://example.org/y"));
+        assert_eq!(link_in("https://maps.example.org/?q=52.5\\,13.4\\;z=3\\nmore").as_deref(), Some("https://maps.example.org/?q=52.5,13.4;z=3"));
     }
     #[test]
     fn nothing_that_is_fed_to_it_stops_it() {

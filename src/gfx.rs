@@ -1167,7 +1167,10 @@ impl Gfx {
         let key = (s.to_string(), (size * 4.0) as u32, weight + if icon { 10_000 } else { 0 }, (room * 2.0) as u32);
         if !self.texts.contains_key(&key) {
             let f = self.format(icon, size, weight)?;
-            let layout = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, room.max(1.0), 400.0).ok()? };
+            // It is one line, whatever somebody has put into a title: a second one would lie on what is below.
+            let one = |c: char| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c };
+            let wide: Vec<u16> = s.chars().map(one).collect::<String>().encode_utf16().collect();
+            let layout = unsafe { self.write.CreateTextLayout(&wide, &f, room.max(1.0), 400.0).ok()? };
             let mut m = DWRITE_TEXT_METRICS::default();
             let mut line = [DWRITE_LINE_METRICS::default()];
             unsafe {

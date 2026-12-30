@@ -18,6 +18,7 @@ pub mod light;
 pub mod load;
 pub mod media;
 pub mod net;
+pub mod explorer;
 pub mod night;
 pub mod paper;
 pub mod pick;
@@ -126,6 +127,23 @@ pub fn owned(p: PWSTR) -> String {
 pub fn stem(path: &str) -> String {
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |(a, _)| if a.is_empty() { name } else { a }).to_owned()
+}
+/// Written beside it and on the disk before it takes its place: whatever happens, there is the old one or the new one.
+pub fn write_whole(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("new");
+    let mut f = std::fs::File::create(&new)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&new, file)
+}
+/// The folder of Windows.
+pub fn windows() -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from)
 }
 /// The folder for everything Suave writes down.
 pub fn home() -> PathBuf {

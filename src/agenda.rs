@@ -132,7 +132,7 @@ pub struct Found {
     /// `sys::calendars_stamp` when the list was read.
     stamp: Option<u32>,
     /// For each calendar of the list, in its order: what it says, when it was fetched, and what was wrong.
-    copies: Vec<(Source, Option<Arc<Calendar>>, i64, Option<&'static str>)>,
+    copies: Vec<Copied>,
     told: Option<i64>,
     /// Is Windows to be quiet just now?
     quiet: bool,
@@ -147,6 +147,7 @@ fn gather(due: bool, ask: bool) -> Found {
     let copies: Vec<_> = read_feeds(feeds.as_deref().unwrap_or_default())
         .0
         .into_iter()
+        .filter(|f| !far(&f.source))
         .map(|f| {
             let file = match &f.source {
                 Source::Web(_) => cache_file(&f.source),
@@ -162,6 +163,16 @@ fn gather(due: bool, ask: bool) -> Found {
     // Asking Windows takes a while and loads some of it: not where nothing could be due.
     let some = book.as_ref().is_none_or(|t| !t.is_empty()) || !copies.is_empty();
     Found { book, base, feeds, stamp, copies, told, quiet: ask && some && toast::quiet(), due }
+}
+/// Is it a file on another computer? One that is not there lets whoever asks wait for some twenty seconds, and nobody's own calendar is
+/// to wait for that.
+fn far(s: &Source) -> bool {
+    matches!(s, Source::File(p) if os::apps::remote(p))
+}
+pub type Copied = (Source, Option<Arc<Calendar>>, i64, Option<&'static str>);
+/// Does this one begin on that day?
+fn begins(e: &agenda::Entry, day: Date) -> bool {
+    e.occurrences(day, day).iter().any(|o| o.0 == day)
 }
 /// The calendar in a file, and when the file was written.
 fn read_copy(file: &std::path::Path) -> (Option<Arc<Calendar>>, i64, Option<&'static str>) {
@@ -211,8 +222,9 @@ pub enum Line {
 /// An event in the hand.
 pub struct Grab {
     pub key: u32,
-    /// The day it begins on, of the time that was taken.
+    /// The day it was taken from, and the one it begins on: from the night before it may be on both.
     day: Date,
+    start: Date,
     pub title: String,
     from: (f32, f32),
     pub pulled: bool,
@@ -275,7 +287,7 @@ pub struct Diary {
     pub field: Field,
     pub editing: Option<u32>,
     /// Somebody wants to take away a repeated event and has to say how much of it.
-    pub asked: Option<u32>,
+    pub asked: Option<(u32, i64)>,
     /// What it was like before the last thing that can be undone, and what the button for that says.
     pub undo: Option<(Book, &'static str)>,
     pub scroll: Spring,
@@ -291,6 +303,8 @@ pub struct Diary {
 
     /// Reminders up to this moment have been seen to.
     pub told: i64,
+    /// What the clock said the last time.
+    clock: i64,
     /// When to see about the next one, in seconds as `os::now` counts.
     pub next_due: Option<i64>,
     pub later: Vec<(i64, Happening)>,
@@ -349,6 +363,7 @@ impl Diary {
             dots: HashMap::new(),
             lines: None,
             told: 0,
+            clock: 0,
             next_due: None,
             later: vec![],
             offered: None,
@@ -554,7 +569,9 @@ impl Shell {
                 }
             }
             d.feeds = feeds;
+            self.read_far();
         }
+        let d = &mut self.diary;
         if d.told == 0 {
             // The first time there is nothing that was missed.
             d.told = found.told.unwrap_or(self.now);
@@ -573,6 +590,35 @@ impl Shell {
         if self.open.is_none() {
             self.diary_rest();
         }
+        self.settle();
+        self.touch();
+    }
+    /// Those on other computers, each on a thread of its own.
+    fn read_far(&mut self) {
+        for f in self.diary.feeds.iter_mut().filter(|f| far(&f.source) && !f.fetching) {
+            f.fetching = true;
+            let source = f.source.clone();
+            self.sys.later_message("calendar", move || {
+                let Source::File(path) = &source else { unreachable!("only files are far") };
+                let (cal, when, wrong) = read_copy(std::path::Path::new(path));
+                Msg::Far(Box::new((source, cal, when, wrong)))
+            });
+        }
+    }
+    pub fn far_read(&mut self, (source, cal, when, wrong): Copied) {
+        let Some(f) = self.diary.feeds.iter_mut().find(|f| f.source == source) else { return };
+        (f.fetching, f.failed) = (false, wrong);
+        if cal.is_some() {
+            if f.name.is_empty() {
+                f.name = cal.as_ref().and_then(|c| c.name.clone()).unwrap_or_default();
+            }
+            (f.cal, f.fetched) = (cal, when);
+        }
+        self.diary.stale();
+        self.gather_coming();
+        self.plan();
+        self.near_now(true);
+        self.diary_share();
         self.settle();
         self.touch();
     }
@@ -632,15 +678,18 @@ impl Shell {
             return;
         }
         let d = &mut self.diary;
-        if d.kept && d.loaded && !d.unread && (d.save_at.is_some() || !sys::agenda_settled()) {
+        if d.kept && d.loaded && (d.unread || d.save_at.is_some() || !sys::agenda_settled()) {
             // What somebody else has put into it meanwhile is not lost for that.
-            if let (Some(text), base) = sys::read_agenda() {
-                if text != base {
-                    d.book.take_over(&base, &text);
-                    sys::agenda_is(&text);
-                }
+            let (text, base) = sys::read_agenda();
+            // One that could not be read before may be free by now. If it is not, nothing is written over it.
+            let free = text.is_some() || !d.unread;
+            if let Some(text) = text.filter(|t| *t != base) {
+                d.book.take_over(&base, &text);
+                sys::agenda_is(&text);
             }
-            sys::write_agenda_now(&d.book.written());
+            if free {
+                sys::write_agenda_now(&d.book.written());
+            }
         }
         if d.kept && d.list_loaded && !d.list_unread && !sys::calendars_settled() {
             sys::write_calendars_now(&written_feeds(&d.feeds, &d.others_listed));
@@ -953,7 +1002,9 @@ impl Shell {
         self.diary.told = now.max(self.diary.told);
         if !due.is_empty() {
             self.keep_told();
-            self.say_reminders(due, quiet || self.hidden_or_unseen());
+                        // Suave's own switches count as well: nothing hangs from the bar while they are off.
+            let quiet = quiet || self.prefs.quiet || !self.prefs.banners || self.hidden_or_unseen();
+            self.say_reminders(due, quiet);
         }
         self.plan();
     }
@@ -991,9 +1042,12 @@ impl Shell {
             }
             return;
         }
+        // It is in the list as well, for who was not looking just then.
         let toast = if fresh {
             let body = self.about(&first);
-            self.own_toast(first.title.clone(), body, first.date)
+            let t = self.own_toast(first.title.clone(), body, first.date);
+            self.unheard(t.clone());
+            t
         } else {
             let today = self.today();
             let one = |h: &Happening| {
@@ -1032,7 +1086,9 @@ impl Shell {
         if let Some(h) = self.diary.offered.take() {
             self.diary.later.push((self.now + LATER, h));
         }
-        self.whole.now = None;
+        if let Some((t, _)) = self.whole.now.take() {
+            self.put_away(&t);
+        }
         self.plan();
         self.settle();
         self.touch();
@@ -1043,6 +1099,13 @@ impl Shell {
     }
     /// Time has passed.
     pub fn diary_tick(&mut self, now: Instant) {
+        // The clock was put back, by more than the hour of every autumn: what is ahead again is to be said again.
+        if self.diary.clock - self.now > 2 * 3600 && self.diary.told > self.now {
+            self.diary.told = self.now;
+            self.keep_told();
+            self.plan();
+        }
+        self.diary.clock = self.now;
         if self.diary.save_at.is_some_and(|t| t <= now) {
             self.diary.save_at = self.diary.asking.then(|| now + WRITE_AFTER);
             if !self.diary.asking {
@@ -1291,9 +1354,9 @@ impl Shell {
                 }
             }
             Id::DayClose => self.unchoose(),
-            Id::Entry(k) => self.edit_entry(*k),
-            Id::EntryOff(k) => self.remove_entry(*k),
-            Id::ThisDay(k) => self.leave_out(*k),
+            Id::Entry(k, _) => self.edit_entry(*k),
+            Id::EntryOff(k, start) => self.remove_entry(*k, *start),
+            Id::ThisDay(k, start) => self.leave_out(*k, Date::numbered(*start)),
             Id::AllDays(k) => {
                 self.diary.asked = None;
                 self.take_away(*k);
@@ -1446,7 +1509,7 @@ impl Shell {
             self.diary.field = Field::default();
             (self.diary.editing, self.diary.asked, self.diary.naming) = (None, None, false);
             // So that it is seen, unless it is a day of those that are marked.
-            if self.diary.span().is_none() && self.diary.chosen.is_some_and(|c| !(p.date..=p.last).contains(&c)) {
+            if self.diary.span().is_none() && self.diary.chosen.is_some_and(|c| p.entry(None).occurrences(c, c).is_empty()) {
                 self.choose_day(p.date);
             }
             self.diary_changed();
@@ -1460,9 +1523,9 @@ impl Shell {
         }
     }
     /// The cross. One that comes again asks first how much of it.
-    fn remove_entry(&mut self, key: u32) {
+    fn remove_entry(&mut self, key: u32, start: i64) {
         match self.diary.book.get(key) {
-            Some(e) if e.repeat != agenda::Repeat::Never => self.diary.asked = Some(key),
+            Some(e) if e.repeat != agenda::Repeat::Never => self.diary.asked = Some((key, start)),
             Some(_) => self.take_away(key),
             None => {}
         }
@@ -1482,11 +1545,9 @@ impl Shell {
         }
     }
     /// Only this time of a repeated one.
-    fn leave_out(&mut self, key: u32) {
+    fn leave_out(&mut self, key: u32, start: Date) {
         self.diary.asked = None;
-        let Some(day) = self.diary.chosen else { return };
-        let Some(e) = self.diary.book.get(key).cloned() else { return };
-        let Some(&(start, _)) = e.occurrences(day, day).first() else { return };
+        let Some(e) = self.diary.book.get(key).cloned().filter(|e| begins(e, start)) else { return };
         self.diary.undo = Some((self.diary.book.clone(), "Bring back"));
         let mut new = e;
         new.not.push(start);
@@ -1495,7 +1556,7 @@ impl Shell {
         self.diary_changed();
     }
     /// An event has been pulled to another day. Of a repeated one only this time moves.
-    fn move_entry(&mut self, key: u32, from: Date, to: Date) {
+    fn move_entry(&mut self, key: u32, start: Date, from: Date, to: Date) {
         let by = to.number() - from.number();
         let Some(e) = self.diary.book.get(key).cloned().filter(|_| by != 0) else { return };
         let was = self.diary.book.clone();
@@ -1504,7 +1565,9 @@ impl Shell {
             (new.date, new.last) = (new.date.plus(by), new.last.plus(by));
             self.diary.book.replace(key, new)
         } else {
-            let Some(&(start, _)) = e.occurrences(from, from).first() else { return };
+            if !begins(&e, start) {
+                return;
+            }
             let mut one = e.clone();
             (one.repeat, one.until, one.date, one.last) = (agenda::Repeat::Never, None, start.plus(by), start.plus(by + e.long()));
             one.not.clear();
@@ -1533,10 +1596,10 @@ impl Shell {
             self.diary.other = None;
         }
     }
-    pub fn entry_press(&mut self, key: u32) {
+    pub fn entry_press(&mut self, key: u32, start: i64) {
         let (Some(at), Some(day)) = (self.mouse, self.diary.chosen) else { return };
         let Some(title) = self.diary.book.get(key).map(|e| e.title.clone()) else { return };
-        self.diary.grab = Some(Grab { key, day, title, from: at, pulled: false });
+        self.diary.grab = Some(Grab { key, day, start: Date::numbered(start), title, from: at, pulled: false });
     }
     /// The button is held. Says whether it is the calendar's.
     pub fn diary_drag(&mut self) -> bool {
@@ -1573,7 +1636,7 @@ impl Shell {
             if g.pulled {
                 let under = self.mouse.and_then(|m| self.spots.iter().rev().find(|s| s.1.has(m.0, m.1)).map(|s| s.0.clone()));
                 if let Some(Id::Day(n)) = under {
-                    self.move_entry(g.key, g.day, Date::numbered(n));
+                    self.move_entry(g.key, g.start, g.day, Date::numbered(n));
                 }
                 self.touch();
                 return true;
@@ -1675,7 +1738,10 @@ impl Shell {
         let q = &mut self.diary.field;
         match k {
             VK_RETURN if typing => return self.add_typed(),
-            VK_RETURN if self.diary.asked.is_some() => return self.diary_act(&Id::ThisDay(self.diary.asked.unwrap_or_default())),
+            VK_RETURN if self.diary.asked.is_some() => {
+                let (key, start) = self.diary.asked.unwrap_or_default();
+                return self.diary_act(&Id::ThisDay(key, start));
+            }
             VK_RETURN if self.diary.chosen.is_none() => return self.step_day(0, false),
             VK_LEFT if typing => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
             VK_RIGHT if typing => q.go(if ctrl { To::WordRight } else { To::Right }, shift),

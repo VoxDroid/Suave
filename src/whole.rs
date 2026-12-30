@@ -199,7 +199,7 @@ impl Shell {
         if self.whole.on && !self.discreet && self.leads() {
             // Tiles have their places, and nothing is to be dropped anywhere else.
             let p = &self.prefs;
-            crate::os::snap::away(p.tile || p.bar_side == crate::prefs::Place::Top && !p.snap_bar);
+            crate::os::snap::gently(p.tile || p.bar_side == crate::prefs::Place::Top && !p.snap_bar);
         }
     }
 
@@ -342,6 +342,7 @@ impl Shell {
             }
             agenda::ADDED => self.open_calendar(None),
             crate::shell::items::RUNNING_LOW => self.quick(Page::Power),
+            crate::shell::power::CROWDED => self.sys.explorer_anew(),
             planner::LISTED => {
                 if self.open != Some(Panel::Home) {
                     self.show(Some(Panel::Home));
@@ -367,6 +368,12 @@ impl Shell {
             self.whole.now = None;
         }
         self.settle();
+    }
+    /// With nobody there to see a banner, it is looked for less often.
+    pub fn toasts_rest(&self) {
+        if self.leads() {
+            let _ = self.sys.toast.send(toast::Cmd::Rest(self.asleep || self.locked));
+        }
     }
     pub fn clear_news(&mut self) {
         if self.leads() {

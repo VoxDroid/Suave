@@ -343,6 +343,18 @@ fn pull(s: &mut Shell, id: Id, v: f32) -> bool {
 fn set(s: &mut Shell, o: Opt, n: usize) -> bool {
     s.poke(&Id::Set(o, n))
 }
+/// The row of an event of one's own on the day that is shown.
+fn row_of(s: &Shell, title: &str) -> Id {
+    let key = own(s, title);
+    s.spots.iter().find(|p| matches!(p.0, Id::Entry(k, _) if k == key)).map_or(Id::Entry(key, 0), |p| p.0.clone())
+}
+/// Its cross.
+fn off(row: Id) -> Id {
+    match row {
+        Id::Entry(k, start) => Id::EntryOff(k, start),
+        other => other,
+    }
+}
 /// Every line of the settings can be reached: nothing stands outside the panel.
 fn inside_the_panel(s: &mut Shell) -> bool {
     let left = s.g.w - s.prefs.frame - SETTINGS_W;
@@ -2818,8 +2830,12 @@ impl Tour {
             Check("a wide frame and a deep shadow", |s| pull(s, Id::Slide(Opt::Frame), 1.0) && pull(s, Id::Slide(Opt::Shadow), 1.0) && s.prefs.shadow > 1.9),
             Wait(900),
             Shot("77-round"),
+            Now(|s| s.page_up.go((s.page_h(s.page) - s.quick_h()).max(0.0))),
+            Wait(500),
             Check("instant", |s| pull(s, Id::Slide(Opt::Pace), 1.0) && s.prefs.pace > 2.9),
             Wait(300),
+            Now(|s| s.page_up.go(0.0)),
+            Wait(500),
             Check("back to how it looked", |s| s.poke(&Id::Preset(0)) && s.prefs.pace == 1.0),
             // The bar.
             Check("to the bar again", |s| s.poke(&Id::Go(Page::Bar))),
@@ -4027,7 +4043,7 @@ impl Tour {
                 !s.diary.kept || agenda_on_disk().contains(&line) && agenda_on_disk().starts_with("# the tour's own\n")
             }),
             Check("a click on it puts it back into the field", |s| {
-                let id = Id::Entry(own(s, "dentist with Dr. Lee"));
+                let id = row_of(s, "dentist with Dr. Lee");
                 s.poke(&id) && s.diary.editing.is_some() && s.diary.field.text == "dentist with Dr. Lee 15:00"
             }),
             Now(|s| write(s, " remind 30m")),
@@ -4040,13 +4056,13 @@ impl Tour {
             }),
             Wait(400),
             Check("its cross shows under the pointer", |s| {
-                let id = Id::Entry(own(s, "dentist with Dr. Lee"));
+                let id = row_of(s, "dentist with Dr. Lee");
                 pointed_at(s, id)
             }),
             Wait(400),
             Shot("cal-09-cross"),
             Check("and takes it away", |s| {
-                let id = Id::EntryOff(own(s, "dentist with Dr. Lee"));
+                let id = off(row_of(s, "dentist with Dr. Lee"));
                 s.poke(&id) && !titles(s).contains(&"dentist with Dr. Lee".to_string())
             }),
             Wait(500),
@@ -4059,20 +4075,20 @@ impl Tour {
             }),
             Wait(700),
             Check("one that comes again is under the pointer", |s| {
-                let row = Id::Entry(own(s, "birthday Ana"));
+                let row = row_of(s, "birthday Ana");
                 pointed_at(s, row)
             }),
             Wait(400),
             Check("and asks how much of it is to go", |s| {
                 let key = own(s, "birthday Ana");
-                s.poke(&Id::EntryOff(key)) && s.diary.asked == Some(key)
+                s.poke(&off(row_of(s, "birthday Ana"))) && s.diary.asked.is_some_and(|a| a.0 == key)
             }),
             Wait(400),
             Shot("cal-11-asked"),
             Check("this day only", |s| {
                 let key = own(s, "birthday Ana");
                 let tomorrow = day(s, 1);
-                s.poke(&Id::ThisDay(key)) && s.diary.book.get(key).is_some_and(|e| e.not == [tomorrow])
+                s.poke(&Id::ThisDay(key, tomorrow.number())) && s.diary.book.get(key).is_some_and(|e| e.not == [tomorrow])
             }),
             Wait(400),
             Check("and back", |s| s.poke(&Id::BringBack) && s.diary.book.entries().any(|e| e.title == "birthday Ana" && e.not.is_empty())),
@@ -4083,7 +4099,7 @@ impl Tour {
             Wait(500),
             Now(|s| {
                 s.event(Ev::Leave);
-                let from = mid(s, &Id::Entry(own(s, "lunch with Ana")));
+                let from = mid(s, &row_of(s, "lunch with Ana"));
                 press_at(s, from);
                 s.over_hand(Ev::Move, (from.0 + 30.0, from.1 + 4.0));
                 let to = mid(s, &Id::Day(day(s, 2).number()));
@@ -4307,10 +4323,10 @@ impl Tour {
             Now(|s| {
                 s.clear_news();
                 // Or what has just begun would be said before what is coming.
-                for gone in ["stretch your legs", "quiet one"] {
-                    let key = own(s, gone);
-                    s.diary.book.remove(key);
-                }
+                // And whatever of the made-up day lies ahead at this hour.
+                let today = s.today();
+                let gone: Vec<u32> = s.diary.own(today, today.plus(1)).iter().filter(|h| h.time.is_some()).map(|h| h.key).collect();
+                gone.into_iter().for_each(|k| _ = s.diary.book.remove(k));
                 let was = s.prefs.clone();
                 s.prefs.next_event = true;
                 let mut e = crate::base::agenda::Entry::new("Dentist", crate::base::date::Date::of(s.now + 1200));

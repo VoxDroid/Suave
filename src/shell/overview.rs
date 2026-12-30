@@ -926,8 +926,10 @@ impl Shell {
                 if !up || self.on_bar(x as f32 / k, y as f32 / k) {
                     return false;
                 }
-                if let Some(o) = self.over.as_mut().filter(|o| o.ready) {
-                    o.mean(layout::step(o.desks, 1, o.sel, -d.signum(), 0), None);
+                // A touchpad sends many small pieces of a click.
+                let clicks = self.wheel_clicks(d);
+                if let Some(o) = self.over.as_mut().filter(|o| o.ready && clicks != 0) {
+                    o.mean((o.sel as i32 - clicks).clamp(0, o.desks.max(1) as i32 - 1) as usize, None);
                     o.on = (None, None);
                     self.touch();
                 }

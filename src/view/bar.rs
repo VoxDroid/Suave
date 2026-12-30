@@ -589,7 +589,7 @@ impl Shell {
         }
         // The pill keeps its place, also when it gets longer for the music. One icon less, for the arrow.
         let least = if self.bar_at.upright() { 120.0 } else { 200.0 };
-        let free = left - 6.0 - (long + self.island_w.max(least)) / 2.0 - 12.0;
+        let free = left - 6.0 - (long + self.island_w.max(least)) / 2.0 - super::super::shell::style::MIDDLE_AIR;
         let room = Some(((free / super::whole::TRAY).max(0.0) as usize).saturating_sub(1));
         if self.whole.room != room {
             self.whole.room = room;

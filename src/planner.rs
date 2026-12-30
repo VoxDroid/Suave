@@ -573,7 +573,9 @@ impl Shell {
             return;
         }
         let p = &self.planner;
-        if write_at_close(p.kept, p.loaded, p.unread, p.save_at.is_some(), crate::sys::list_settled) {
+        // One that could not be read before may be free by now.
+        let unread = p.unread && crate::sys::read_list_now().0.is_none();
+        if write_at_close(p.kept, p.loaded, unread, p.unread || p.save_at.is_some(), crate::sys::list_settled) {
             // What somebody else has put into it meanwhile is not lost for that.
             if let (Some(text), base) = crate::sys::read_list_now() {
                 if text != base {

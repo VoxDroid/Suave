@@ -241,6 +241,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         // window while Explorer waits, so nothing is done about it right here.
         WM_SETTINGCHANGE if w.0 as u32 == SPI_SETWORKAREA.0 => soon(h, 100),
         WM_DISPLAYCHANGE => soon(h, 300),
+        // Whoever closes all windows of a program means those that can be seen. Without this one the taskbar would come back with the next Explorer.
+        WM_CLOSE => {}
         _ if m != 0 && m == REBORN.load(Relaxed) => soon(h, 0),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -787,6 +789,7 @@ pub fn guard(args: &[String]) {
         }
         ours = start_apart(&exe, &[again.as_str(), if next.careful { CAREFUL } else { "" }, if next.fell { FELL } else { "" }].join(" "));
     }
+    super::night::put_back();
     drop(post);
 }
 /// It falls whatever is done. It goes on trying, and the person can have done with it.

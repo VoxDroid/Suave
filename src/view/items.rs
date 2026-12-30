@@ -70,7 +70,7 @@ impl Shell {
     pub(super) fn draw_battery(&mut self, b: Battery, a: f32, long: f32) {
         let ink = self.battery_ink(b);
         if self.bar_at.upright() {
-            let (x, y) = self.bar_at.point(self.screen(), a + long / 2.0, self.bar() / 2.0);
+            let (x, y) = self.centre(a + long / 2.0);
             if !self.prefs.percent {
                 return self.cell(b, (x, y), true);
             }

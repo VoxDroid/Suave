@@ -52,6 +52,8 @@ pub enum Cmd {
     Clear,
     /// Ask Windows for the permission, which shows a question to the user. Never done without this.
     Ask,
+    /// The session is locked or the screen is off: nobody would see a banner.
+    Rest(bool),
 }
 
 /// How often to look whether something has changed: while we show the banners, somebody may wait for them, also without touching
@@ -95,17 +97,19 @@ fn run(post: Post<Event>, rx: Receiver<Cmd>) {
         banners: Banners::Unasked,
         trial: false,
     };
+    let mut rest = false;
     loop {
         l.look();
         l.share();
         // Without the permission, or a file to look at, looking takes longer, and nobody waits for it.
-        match rx.recv_timeout(if l.allowed == Some(true) && !l.blind { pace(l.banners == Banners::Ours) } else { AWAY }) {
+        match rx.recv_timeout(if l.allowed == Some(true) && !l.blind && !rest { pace(l.banners == Banners::Ours) } else { AWAY }) {
             Ok(Cmd::Dismiss(id)) => {
                 let _ = l.listener.RemoveNotification(id);
             }
             Ok(Cmd::Clear) => {
                 let _ = l.listener.ClearNotifications();
             }
+            Ok(Cmd::Rest(on)) => rest = on,
             Ok(Cmd::Ask) => {
                 let _ = l.listener.RequestAccessAsync().and_then(|a| a.join());
                 l.allowed = None;
@@ -246,6 +250,9 @@ impl List {
         if !news.is_empty() && self.ours_to_show() {
             for t in news {
                 let app = rows.iter().find(|r| r.0 == t.id).map_or("", |r| &r.1);
+                // Where the database could not be read, the app is known by what the notification itself has said.
+                let known = || self.apps.iter().find(|(_, a)| a.source == t.source && a.name == t.app).map_or("", |(id, _)| id);
+                let app = if app.is_empty() { known() } else { app };
                 if reg::number(reg::Root::User, &format!(r"{SETTINGS}\{app}"), "ShowBanner") != Some(0) {
                     (self.post)(Event::New(t.clone()));
                 }

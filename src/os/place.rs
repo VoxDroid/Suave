@@ -118,6 +118,10 @@ pub fn fresh(h: HWND) -> bool {
 pub fn put(h: HWND, to: Place) -> bool {
     unsafe {
         if marked(h).0 == 0 {
+            // Minimised in the meantime: what it takes up now is nothing to come back to. It is placed once it is there again.
+            if IsIconic(h).as_bool() {
+                return false;
+            }
             let large = IsZoomed(h).as_bool();
             let was = if large { usual(h) } else { outer(h) };
             let mine = std::process::id() as u64 | ((large as u32 * LARGE) as u64) << 32;

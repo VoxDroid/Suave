@@ -6,7 +6,7 @@ use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, asked, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
+use crate::os::{apps, asked, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -28,6 +28,10 @@ pub enum Msg {
     /// The batteries and the power modes, while somebody looks.
     Power(Arc<power::Power>),
     Night(Option<night::Night>),
+    /// This Explorer has nearly nothing left to paint with.
+    Crowded(u32),
+    /// What came of asking for a new one.
+    Anew(explorer::Done),
     /// How busy the graphics card is and what goes over the network, for the bar.
     Gauges(gauges::Gauges),
     /// The weather there, when it was asked for, or why it is not known.
@@ -60,6 +64,8 @@ pub enum Msg {
     Picked(pick::Picked),
     /// The events, the calendars of others and how far reminders have been seen to, as they are on the disk.
     Diary(Box<crate::agenda::Found>),
+    /// A calendar file from another computer.
+    Far(Box<crate::agenda::Copied>),
     /// agenda.txt could not be written, or somebody else has changed it.
     Unwritten,
     /// The same of the to-do list.
@@ -676,10 +682,26 @@ impl Services {
             power::choose(mains, m, self.link.all().post(Msg::Power));
         }
     }
-    /// Turn the night light on or off, choose its warmth, or only ask how it is.
-    pub fn night(&self, on: Option<bool>, warmth: Option<f32>) {
+    /// Turn the night light on or off, choose its warmth, or only see that it is as it was chosen; `itself`: it goes on in the evening.
+    pub fn night(&self, on: Option<bool>, warmth: Option<f32>, itself: bool) {
         if !self.discreet {
-            night::ask(on, warmth, self.link.all().post(Msg::Night));
+            night::ask(on, warmth, itself, self.link.all().post(Msg::Night));
+        }
+    }
+    /// Has Explorer room left for painting? Heard of only if it has not.
+    pub fn explorer_full(&self) {
+        if !self.discreet {
+            self.link.later("room", |l| {
+                if let Some(p) = explorer::full() {
+                    l.tell(Msg::Crowded(p));
+                }
+            });
+        }
+    }
+    /// A new Explorer, because somebody asked for it.
+    pub fn explorer_anew(&self) {
+        if !self.discreet {
+            self.link.later("anew", |l| l.tell(Msg::Anew(explorer::anew())));
         }
     }
     /// This head goes: nothing is wanted by it any more.

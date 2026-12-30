@@ -89,8 +89,15 @@ pub struct Spot {
 /// Two numbers, north and east, or a town of the list, by its name or how it begins.
 pub fn find(text: &str) -> Option<Spot> {
     let text = text.trim();
+    // "52,5 13,4" is written with commas for points where that is the custom.
+    let apart: Vec<&str> = text.split([' ', ';']).filter(|s| !s.is_empty()).collect();
+    let commas = |s: &str| s.split_once(',').is_some_and(|(a, b)| a.ends_with(|c: char| c.is_ascii_digit()) && b.starts_with(|c: char| c.is_ascii_digit()));
+    let german = apart.len() == 2 && apart.iter().all(|s| commas(s));
+    let text = &if german { text.replace(',', ".") } else { text.to_owned() };
     let numbers: Vec<&str> = text.split([',', ' ', ';']).filter(|s| !s.is_empty()).collect();
-    if let [a, b] = numbers[..] {
+    // And "52,5" may be the first half of that, or two whole numbers: nobody can tell.
+    let half = apart.len() == 1 && commas(apart[0]) && !text.contains('.');
+    if let ([a, b], false) = (&numbers[..], half) {
         if let (Ok(north), Ok(east)) = (a.parse::<f32>(), b.parse::<f32>()) {
             let tenth = |v: f32| (v * 10.0).round() / 10.0;
             let fits = north.abs() <= 90.0 && east.abs() <= 180.0;
@@ -123,17 +130,7 @@ pub fn matching(text: &str, most: usize) -> Vec<Spot> {
 }
 /// Without capitals, marks and accents, so that "sao paulo" and "São Paulo" are one.
 fn plain(s: &str) -> String {
-    let flat = |c: char| match c {
-        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-        'é' | 'è' | 'ê' | 'ë' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
-        'ú' | 'ù' | 'û' | 'ü' => 'u',
-        'ç' => 'c',
-        'ñ' => 'n',
-        c => c,
-    };
-    s.to_lowercase().chars().map(flat).filter(|c| c.is_alphanumeric()).collect()
+    s.chars().map(super::find::fold).filter(|c| c.is_alphanumeric()).collect()
 }
 
 #[cfg(test)]
@@ -145,6 +142,9 @@ mod tests {
         assert_eq!(find(" são paulo ").map(|s| s.name), Some("Sao Paulo".into()));
         assert_eq!(find("st louis").map(|s| s.name), Some("St. Louis".into()));
         assert_eq!(find("lisbo").map(|s| s.name), Some("Lisbon".into()));
+        for (theirs, ours) in [("Wrocław", "Wroclaw"), ("Gdańsk", "Gdansk"), ("Poznań", "Poznan"), ("Chișinău", "Chisinau"), ("Zürich", "Zurich")] {
+            assert_eq!(find(theirs).map(|s| s.name).as_deref(), Some(ours));
+        }
         assert_eq!(find("x"), None);
         assert_eq!(find("Nowhereville"), None);
     }
@@ -155,6 +155,10 @@ mod tests {
         assert_eq!(find("-33.87 151.21").map(|s| (s.north, s.east)), Some((-33.9, 151.2)));
         assert_eq!(find("95, 10"), None);
         assert_eq!(find("10, 190"), None);
+        // With commas for points, and the first half of that.
+        assert_eq!(find("52,5 13,4").map(|s| (s.north, s.east)), Some((52.5, 13.4)));
+        assert_eq!(find("52,5"), None);
+        assert_eq!(find("52, 13").map(|s| (s.north, s.east)), Some((52.0, 13.0)));
     }
     #[test]
     fn what_is_offered_begins_like_what_is_typed() {

@@ -87,8 +87,10 @@ pub mod quick {
     /// The name of a group.
     pub const NAME: f32 = 38.0;
     pub const SLIDE: f32 = 46.0;
-    /// A picture with a word below it.
-    pub const TILE: f32 = 58.0;
+    /// A picture with its name below it: the part that is pressed, all of it, and the air between two rows.
+    pub const FACE: f32 = 44.0;
+    pub const TILE: f32 = 66.0;
+    pub const ROWS: f32 = 10.0;
     /// The line about the battery.
     pub const POWER: f32 = 32.0;
     pub const FOOT: f32 = 56.0;
@@ -287,9 +289,10 @@ pub enum Id {
     ToToday,
     DayClose,
     /// One's own event of the chosen day, its cross, and the answers to how much of a repeated one is to go.
-    Entry(u32),
-    EntryOff(u32),
-    ThisDay(u32),
+    /// An event and the day it begins on: one that comes again can stand on a day twice, from the night before and anew.
+    Entry(u32, i64),
+    EntryOff(u32, i64),
+    ThisDay(u32, i64),
     AllDays(u32),
     KeepIt,
     /// Another line of that day, by its place; the button with its web address; a task there.
@@ -424,12 +427,18 @@ pub struct Shell {
     heads_since: Option<Instant>,
     /// When to paint the wallpapers of the other screens.
     stills_at: Option<Instant>,
+    /// When to look at the wallpaper: once for all of a burst of news.
+    paper_at: Option<Instant>,
+    /// Explorer has not given our room back yet.
+    unsettled: bool,
     /// The settings as every head knows them.
     agreed: Prefs,
     /// Whom to tell everything once more, and when.
     greeted: Option<(u32, Instant)>,
     /// What is applied comes from another head, which knows it.
     pub(crate) echo: bool,
+    /// When to tell the windows of the colour that is being pulled at on another screen: not at every step.
+    pub(crate) told_windows: Option<Instant>,
     pub quit: bool,
     /// What was chosen, while we run with less than that because we have fallen.
     pub(crate) real: Option<Prefs>,
@@ -659,8 +668,8 @@ pub struct Shell {
     /// Every how many beats of the screen the music is painted: 60 to 90 times a second is enough for it.
     pub beats: u32,
     pub still: bool,
-    asleep: bool,
-    locked: bool,
+    pub(crate) asleep: bool,
+    pub(crate) locked: bool,
     /// What the wheel has turned since its last whole click.
     wheel: i32,
     /// The screen or the graphics card changed; start over then. Until then there is nothing to draw on.
@@ -771,6 +780,9 @@ impl Shell {
             heads_at: None,
             greeted: None,
             stills_at: None,
+            paper_at: None,
+            unsettled: false,
+            told_windows: None,
             level_quiet: None,
             desk_soon: None,
             waited: 0,
@@ -985,6 +997,7 @@ impl Shell {
             s.side.set(s.side.goal);
         }
         s.items_begin();
+        s.night_look();
         s.gauges_now();
         s.weather_now();
         win::show(show, true);
@@ -1021,6 +1034,8 @@ impl Shell {
             .chain(self.renew)
             .chain(self.heads_at)
             .chain(self.stills_at)
+            .chain(self.paper_at)
+            .chain(self.told_windows)
             .chain(self.greeted.map(|g| g.1))
             .chain(self.recheck)
             .chain(self.save_at)
@@ -1093,6 +1108,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.newer_tick(now);
+        self.power_tick(now);
         self.dock_tick(now);
         self.planner_tick(now);
         self.diary_tick(now);
@@ -1110,6 +1126,12 @@ impl Shell {
             self.heads_at = None;
             self.heads_now();
             self.stills_at = Some(now + Duration::from_millis(800));
+        }
+        if self.paper_at.take_if(|t| *t <= now).is_some() {
+            self.sys.look_at_paper();
+        }
+        if self.told_windows.take_if(|t| *t <= now).is_some() {
+            self.windows_now();
         }
         if self.stills_at.is_some_and(|t| t <= now) {
             self.stills_at = None;
@@ -1635,7 +1657,7 @@ impl Shell {
                     let papers = if self.papers.is_empty() { 0.0 } else { 80.0 };
                     let power = if self.items.battery.is_some() { POWER } else { 0.0 };
                     let warmth = self.current.warming.goal * (SLIDE + 8.0);
-                    60.0 + 8.0 + 2.0 * TILE + 8.0 + 12.0 + SLIDE + light + warmth + power + papers + 12.0 + 46.0
+                    60.0 + 8.0 + 2.0 * TILE + ROWS + 12.0 + SLIDE + light + warmth + power + papers + 12.0 + 46.0
                 }
                 Page::Sound => {
                     let mic = if self.sound.mic.device.is_empty() { 0.0 } else { NAME + SLIDE };
@@ -1889,7 +1911,7 @@ impl Shell {
                 let _ = self.sys.light.send(light::Cmd::Look);
                 // How long the battery lasts is new with every look at it.
                 self.power_changed();
-                self.sys.night(None, None);
+                self.sys.night(None, None, self.prefs.evening);
                 if !self.papers_asked {
                     self.papers_asked = true;
                     self.sys.choices(4);
@@ -2407,7 +2429,7 @@ impl Shell {
             Some(clockwork::Asked::Stopwatch) => out.push(Hit { title: "Start the stopwatch".into(), note: "Timer".into(), what: What::Stopwatch }),
             None => {}
         }
-        if let Some(v) = sum::eval(q) {
+        if let Some(v) = sum::eval(q, ways::decimal_comma()) {
             let s = sum::show(v);
             out.push(Hit { title: s.clone(), note: "Copy".into(), what: What::Copy(s) });
         }
@@ -2471,7 +2493,7 @@ impl Shell {
         if last < 0 {
             return;
         }
-        let i = self.sel.map_or(0, |s| (s as i32 + by).clamp(0, last));
+        let i = self.sel.map_or_else(|| (self.first_seen() as i32).min(last), |s| (s as i32 + by).clamp(0, last));
         self.sel = Some(i as usize);
         if self.grid {
             let y = (i as usize / self.columns()) as f32 * CELL;
@@ -2485,6 +2507,13 @@ impl Shell {
             });
         }
         self.dirty = true;
+    }
+    /// The first app that can be seen whole: in a grid that was rolled down it is not the first of all.
+    fn first_seen(&self) -> usize {
+        if !self.grid || self.scroll.goal <= 0.0 {
+            return 0;
+        }
+        (((self.scroll.goal - 1.0) / CELL).ceil() as usize * self.columns()).min(self.hits.len().saturating_sub(1))
     }
     fn most_scroll(&self) -> f32 {
         ((self.hits.len().div_ceil(self.columns()) as f32 - MOST_ROWS) * CELL).max(0.0)
@@ -2547,7 +2576,7 @@ impl Shell {
                         Some(Id::Dock(app)) => self.dock_press(&app),
                         Some(Id::Hit(k)) => self.pull_press(k),
                         Some(Id::Day(_)) => self.day_press(),
-                        Some(Id::Entry(k)) => self.entry_press(k),
+                        Some(Id::Entry(k, start)) => self.entry_press(k, start),
                         Some(Id::Task(k)) => {
                             if let Some(r) = self.spots.iter().rev().find(|s| s.0 == Id::Task(k)).map(|s| s.1) {
                                 self.planner_press(k, at(x, y).1, r);
@@ -2644,16 +2673,11 @@ impl Shell {
                 // One click of a wheel is 120. Touchpads send many small pieces of it: some things follow each of them, others
                 // wait until they make a whole one.
                 let part = d as f32 / 120.0;
-                if self.wheel.signum() != d.signum() {
-                    self.wheel = 0;
-                }
-                self.wheel += d;
-                let clicks = self.wheel / 120;
-                self.wheel -= clicks * 120;
+                let clicks = self.wheel_clicks(d);
                 match self.under() {
                     Some(Id::Status(Page::Sound) | Id::Volume | Id::Mute) => self.volume_by(part * 0.04),
                     Some(Id::Month | Id::MonthOn | Id::MonthBack | Id::MonthName | Id::ToToday | Id::Day(_) | Id::Cell(_)) => self.diary_wheel(clicks),
-                    Some(Id::Entry(_) | Id::EntryOff(_) | Id::Line(_) | Id::Link(_) | Id::DayTask(_) | Id::ThisDay(_) | Id::AllDays(_) | Id::KeepIt | Id::DayClose) => {
+                    Some(Id::Entry(..) | Id::EntryOff(..) | Id::Line(_) | Id::Link(_) | Id::DayTask(_) | Id::ThisDay(..) | Id::AllDays(_) | Id::KeepIt | Id::DayClose) => {
                         self.lines_wheel(part, self.diary.most)
                     }
                     Some(Id::Warmth) => self.warmth((self.current.night.map_or(0.0, |n| n.warmth) + part * 0.05).clamp(0.0, 1.0)),
@@ -2718,7 +2742,7 @@ impl Shell {
                 self.still = !os::wishes().motion;
                 self.choose_glass();
                 if self.leads() {
-                    self.sys.look_at_paper();
+                    self.paper_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
                 }
                 // The Windows taskbar may have moved.
                 // Not put off again and again by somebody who tells everybody about something all the time.
@@ -2731,6 +2755,9 @@ impl Shell {
                 crate::tiles::again();
                 self.rebuild_soon(400);
                 self.elsewhere = only;
+                // It may come before Windows has put the plain table back, so once more a little later.
+                self.night_look();
+                self.current.look = Instant::now() + Duration::from_secs(3);
             }
             Ev::Power => self.choose_glass(),
             Ev::Battery => self.power_changed(),
@@ -2739,6 +2766,10 @@ impl Shell {
                 self.over_drop();
                 self.bud_drop();
                 self.asleep = on;
+                self.toasts_rest();
+                if !on {
+                    self.night_look();
+                }
                 self.dirty = true;
                 // Over a long pause nothing is taken for granted: the next pictures are painted whole.
                 self.g.spoilt();
@@ -2748,6 +2779,10 @@ impl Shell {
                 self.over_drop();
                 self.bud_drop();
                 self.locked = on;
+                self.toasts_rest();
+                if !on {
+                    self.night_look();
+                }
                 self.dirty = true;
                 self.g.spoilt();
                 self.hear();
@@ -3059,6 +3094,16 @@ impl Shell {
             self.start_key(k, ctrl, shift);
         }
     }
+    /// The whole clicks that have come together with this piece of one.
+    pub(crate) fn wheel_clicks(&mut self, d: i32) -> i32 {
+        if self.wheel.signum() != d.signum() {
+            self.wheel = 0;
+        }
+        self.wheel += d;
+        let clicks = self.wheel / 120;
+        self.wheel -= clicks * 120;
+        clicks
+    }
     pub(crate) fn start_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
         // The keys are for the search again.
         self.deeds(None);
@@ -3071,7 +3116,7 @@ impl Shell {
             VK_LEFT if self.grid => self.select(-1),
             VK_RIGHT if self.grid => self.select(1),
             VK_TAB => self.select(if shift { -1 } else { 1 }),
-            VK_RETURN => self.pick(self.sel.unwrap_or(0)),
+            VK_RETURN => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
             VK_LEFT => self.query.go(if ctrl { To::WordLeft } else { To::Left }, shift),
             VK_RIGHT => self.query.go(if ctrl { To::WordRight } else { To::Right }, shift),
             VK_HOME => self.query.go(To::Start, shift),
@@ -3232,9 +3277,9 @@ impl Shell {
             | Id::Cell(_)
             | Id::ToToday
             | Id::DayClose
-            | Id::Entry(_)
-            | Id::EntryOff(_)
-            | Id::ThisDay(_)
+            | Id::Entry(..)
+            | Id::EntryOff(..)
+            | Id::ThisDay(..)
             | Id::AllDays(_)
             | Id::KeepIt
             | Id::Line(_)
@@ -3526,7 +3571,9 @@ impl Shell {
                     w.title = now;
                 }
                 // The cards of the dock say it too.
-                self.dirty |= self.dock.up;
+                // The piece at the start of the bar is as long as its title, and the music behind all of it begins after that.
+                let longer = was != self.title() && (self.style.bar == BarShape::Islands || self.prefs.reaches());
+                self.dirty |= self.dock.up || longer;
                 if was != self.title() {
                     // One more than there are pictures: the next one counts it down before it is painted.
                     (self.unpainted, self.titling) = (true, crate::gfx::TURNS + 1);
@@ -3761,6 +3808,7 @@ impl Shell {
                 self.list_read(text);
             }
             Msg::Diary(found) => self.diary_read(*found),
+            Msg::Far(copy) => self.far_read(*copy),
             Msg::Unwritten => self.diary_unwritten(),
             Msg::NotesUnwritten => self.list_unwritten(),
             Msg::Fetched(got) => self.diary_fetched(*got),
@@ -3814,6 +3862,8 @@ impl Shell {
             Msg::Vitals(v) => self.vitals_told(v),
             Msg::Power(p) => self.power_told(p),
             Msg::Night(n) => self.night_told(n),
+            Msg::Crowded(p) => self.crowded(p),
+            Msg::Anew(d) => self.anew(d),
             Msg::Gauges(g) => self.gauges_told(g),
             Msg::Weather(about, at, got) => self.weather_told(about, at, got),
             // It is the light of the main screen.
@@ -3830,7 +3880,10 @@ impl Shell {
             }
             Msg::Paper(name, c) => {
                 // Windows takes a moment to have it on all screens.
-                self.stills_at = self.leads().then(|| Instant::now() + Duration::from_millis(1500));
+                // Somebody who tells everybody about something all the time does not put it off for good.
+                if self.leads() {
+                    self.stills_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(1500));
+                }
                 self.told.1 = true;
                 self.paper = name;
                 let (h, s) = c.map_or((self.hue, 0.25), |c| (hue(c), 1.0));
@@ -3901,11 +3954,14 @@ impl Shell {
         }
         self.edge = None;
         self.edge_dock = None;
-        if !edge::settle(Duration::from_millis(400)) {
+        // Waited for once. After that it is only looked at now and then, or a bar beside an Explorer that hangs would stand still half of the time.
+        if !edge::settle(if self.unsettled { Duration::ZERO } else { Duration::from_millis(400) }) {
             // Explorer is busy. Measured now, our own strip would count as somebody else's.
-            self.renew = Some(Instant::now() + Duration::from_millis(400));
+            self.unsettled = true;
+            self.renew = Some(Instant::now() + Duration::from_millis(100));
             return;
         }
+        self.unsettled = false;
         // While a driver restarts there may be no screen, or none that can be drawn on.
         let made = || {
             let m = heads::own_screen(self.beside)?;
