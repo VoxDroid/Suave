@@ -122,9 +122,17 @@ The weather is the one thing besides calendars that is asked of the internet (`o
 `base/towns.rs`, so its name is never sent.
 
 Nobody says by itself how busy a graphics card or a drive is. That is asked of the performance counters of Windows, by a thread that
-lives only while the page is open (`os/vitals.rs`); so do the batteries, each by its driver (`os/power.rs`). Windows has no call for the
-night light either: it keeps it in the registry as a record of a kind it uses for much else, and `os/night.rs` reads and writes that field by
-field. It is only built with the feature `night`, until it has been tried on more than one version of Windows.
+lives only while the page is open (`os/vitals.rs`); so do the batteries, each by its driver (`os/power.rs`).
+
+Windows has no call for its night light, and does not follow everywhere what is written into the registry for it. So Suave has one of its own
+(`os/night.rs`): the table by which the graphics card turns numbers into light, one for each screen. It costs nothing while it is on, and can be
+read back to see that it was taken. How a screen was before is written down first, in `night.txt`, so that a table of a calibration comes
+back as it was, also after a fall. Windows takes no table that keeps less than half of a colour, which is the limit to how warm it gets, and
+leaves open what one does in HDR, so screens in HDR are left alone.
+
+`os/explorer.rs` looks every ten minutes how many of its drawing objects Explorer uses. Versions of Windows are about whose Explorer keeps some
+for good, and with none left it paints no wallpaper. Past half of them it is ended at a moment when nobody sees it, and Windows starts a new
+one: the screens are off or locked, no folder is open, and nothing is being copied. Past nine tenths a banner asks.
 
 The menu of the bar is one more bulge of the outline, out of the bar where it was asked for, with the lines of the dock's menu.
 

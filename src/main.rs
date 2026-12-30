@@ -301,6 +301,7 @@ fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Op
 }
 
 fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
+    let real = tour.is_none();
     win::go_first();
     gfx::wake();
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -339,7 +340,8 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     post.try_iter().for_each(|m| s.message(m));
     s.close();
     // The next one goes on with it, unless there is none: then the screens are as they were.
-    if whole && taskbar::stays() != Some(taskbar::AGAIN) {
+    // Not while another version takes over, which has them in its hand already.
+    if real && taskbar::stays() != Some(taskbar::AGAIN) && !relay::under_way() {
         os::night::put_back();
     }
     if let Some(code) = taskbar::stays() {

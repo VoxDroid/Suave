@@ -662,6 +662,7 @@ fn give_up() {
         return;
     }
     let _ = (0..5).any(|_| crate::setup::give_back().is_ok());
+    super::night::put_back();
 }
 /// The copy that runs, if it is another program than ours: a newer build, or one somebody has downloaded to look at.
 fn stranger(exe: &Path) -> Option<Owned<HANDLE>> {
@@ -789,7 +790,6 @@ pub fn guard(args: &[String]) {
         }
         ours = start_apart(&exe, &[again.as_str(), if next.careful { CAREFUL } else { "" }, if next.fell { FELL } else { "" }].join(" "));
     }
-    super::night::put_back();
     drop(post);
 }
 /// It falls whatever is done. It goes on trying, and the person can have done with it.
@@ -1184,7 +1184,8 @@ mod tests {
     fn ends_with(p: HANDLE) -> u32 {
         let mut code = 0;
         unsafe {
-            assert_eq!(WaitForSingleObject(p, 10_000), WAIT_OBJECT_0);
+            // A new program is looked at for viruses first, and the computer may be busy.
+            assert_eq!(WaitForSingleObject(p, 60_000), WAIT_OBJECT_0);
             GetExitCodeProcess(p, &mut code).unwrap();
         }
         code

@@ -205,27 +205,31 @@ A running one counts beside the clock; a click there opens this page. Neither is
 
 Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</kbd>.
 
-![Quick settings with network, Bluetooth, a row of switches, volume, wallpapers and the buttons to lock, sleep, restart and power](images/quick.webp)
+![Quick settings with six tiles, the volume, wallpapers and a row of small buttons for settings, tools, lock and power](images/quick.webp)
 
 | | |
 |---|---|
 | **Wi-Fi or network** | The round picture switches Wi-Fi; the rest of the tile opens the page |
 | **Bluetooth** | The same for Bluetooth |
 | **Dark** | Dark or light, for Windows and its programs too |
-| **Night light** | Opens the page of the night light in the settings of Windows |
-| **Awake** | While this is on, the screen does not go dark and the computer does not go to sleep by itself |
-| **Quiet** | Do not disturb: notifications wait in their list and show no banner |
-| **Glass** | Solid or glass |
-| **Resources** | [What keeps the computer busy](#resources) |
-| **Power** | [The battery and the power modes](#power) |
-| **Pick colour** | [Colour picker](#the-colour-picker) |
-| **Shortcuts** | All [shortcuts](shortcuts.md) on one sheet |
-| **Settings** | [Settings](settings.md) |
+| **Night light** | [Warmer screens](#night-light). A slider for how warm comes out while it is on |
+| **Do not disturb** | Notifications and reminders wait in their list and show no banner |
+| **Keep awake** | While this is on, the screen does not go dark and the computer does not go to sleep by itself |
 | **Volume** | A slider; the arrow beside it opens the sound page |
 | **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
 | **Wallpapers** | Up to four: the present one, earlier ones and some of those on the computer. A click makes it the wallpaper of Windows |
 | **Lock, sleep, restart** | Sleep and restart ask for a second click |
 | **The last button** | The [session screen](#the-session-screen) |
+| The small buttons | Settings, [resources](#resources), [power modes](#power), [colour picker](#the-colour-picker), all [shortcuts](shortcuts.md); on the right, lock and the [session screen](#ending-the-session) with sleep, restart and shut down. Point at one and its name appears |
+
+### Night light
+
+It takes blue out of the light of your screens, which many find easier on the eyes in the evening. The slider says how much. To have it come on
+by itself at 20:00 and go at 7:00, turn on *Night light from 20:00 to 7:00* in [settings, *Look*](settings.md#look); if you switch it by hand,
+that counts until the next of the two.
+
+It is Suave's own and not the night light of Windows, so use one of the two. A screen in HDR stays as it is. When you quit or remove Suave, every
+screen gets back what it had, a calibration too.
 
 By the keyboard: <kbd>Tab</kbd> or the arrows go from one thing to the next, and a ring shows where you are. <kbd>Enter</kbd> or <kbd>Space</kbd>
 does what a click does, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Backspace</kbd> goes back to the first page. The settings work

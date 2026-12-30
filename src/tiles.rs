@@ -216,8 +216,9 @@ struct Held {
     now: Option<u128>,
     floors: Vec<Floor>,
     hint: Option<Hint>,
-    /// When those beside it have followed the last time.
+    /// When those beside it have followed the last time, and whether they ever have.
     last: Instant,
+    followed: bool,
 }
 struct Hall {
     wish: Wish,
@@ -247,7 +248,8 @@ struct Hall {
     ears: HashMap<(u32, u32), HWINEVENTHOOK>,
     /// Where each was sent, and how often it has gone from there by itself since then.
     stands: HashMap<Id, Place>,
-    strays: HashMap<Id, (u32, Instant)>,
+    /// With whether it has been sent back since it was counted.
+    strays: HashMap<Id, (u32, Instant, bool)>,
     /// What is seen while they go from one place to another. None: they just jump.
     show: Option<Show>,
     /// The next check is on its way.
@@ -362,6 +364,11 @@ impl Hall {
     }
     /// Who is there, who is new, who has gone: and everybody to their place.
     fn look(&mut self) {
+        if self.pulling() {
+            // Those beside it follow the hand, and are not where their plan says. All of that is seen to when it lets go.
+            unsafe { SetTimer(Some(self.window), LOOK, AFTER, None) };
+            return;
+        }
         let floors = self.floors();
         if floors.is_empty() {
             return;
@@ -502,9 +509,17 @@ impl Hall {
             self.ears.entry(t).or_insert_with(hear);
         }
     }
+    /// Is somebody pulling at the edge of a window just now?
+    fn pulling(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| {
+            let is = seen(hwnd(h.who));
+            h.from.w > 0 && alive(h.who) && (h.followed || (is.w, is.h) != (h.from.w, h.from.h))
+        })
+    }
     /// One that has a place has moved. If nobody has asked it to, it goes back; but not for ever, for some insist.
     fn strayed(&mut self, i: Id) {
-        let held = self.held.as_ref().is_some_and(|h| h.who == i);
+        // While one is held, those beside it may be following.
+        let held = self.held.is_some();
         let Some(p) = self.stands.get(&i).copied().filter(|_| !held && there(hwnd(i)) && !zoomed(i)) else { return };
         let is = seen(hwnd(i));
         // It is on its way there, or that is all it can.
@@ -512,8 +527,13 @@ impl Hall {
         if is == p || sent || self.took.get(&i) == Some(&(p, is)) || window::fullscreen(i).is_some() {
             return;
         }
-        let (times, since) = self.strays.get(&i).copied().filter(|s| s.1.elapsed() < STUBBORN.1).unwrap_or((0, Instant::now()));
-        self.strays.insert(i, (times + 1, since));
+        let (times, since, sent) = self.strays.get(&i).copied().filter(|s| s.1.elapsed() < STUBBORN.1).unwrap_or((0, Instant::now(), true));
+        if !sent {
+            // Still the same time: a program may take many steps to get there.
+            unsafe { SetTimer(Some(self.window), LOOK, LULL, None) };
+            return;
+        }
+        self.strays.insert(i, (times + 1, since, false));
         if times >= STUBBORN.0 {
             self.took.insert(i, (p, is));
             return;
@@ -543,6 +563,7 @@ impl Hall {
     fn send(&mut self, i: Id, to: Place, on: Hearth) -> bool {
         // It is we who make it smaller, and not somebody who wants it so.
         self.large.remove(&i);
+        self.strays.entry(i).and_modify(|s| s.2 = true);
         let times = self.asked.get(&i).filter(|a| a.to == to).map_or(0, |a| a.times);
         self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
         put(hwnd(i), to)
@@ -768,11 +789,11 @@ impl Hall {
         let need = self.need();
         let Some(h) = self.held.as_mut().filter(|h| h.from.w > 0 && h.last.elapsed() >= FOLLOW) else { return };
         let (who, from, is) = (h.who, h.from, seen(hwnd(h.who)));
-        if (is.w, is.h) == (from.w, from.h) || zoomed(who) || self.float.contains(&who) {
+        if (is.w, is.h) == (from.w, from.h) && !h.followed || zoomed(who) || self.float.contains(&who) {
             return;
         }
         let (Some(now), Some(f)) = (h.now, h.floors.iter().find(|f| f.id == screen_of(hwnd(who))).copied()) else { return };
-        h.last = Instant::now();
+        (h.last, h.followed) = (Instant::now(), true);
         let Some(mut s) = self.desks.get(&(now, f.number)).cloned() else { return };
         let Laid { places, seams, .. } = s.lay(f.room, &need);
         let Some(was) = places.iter().find(|p| p.0 == who).map(|p| p.1) else { return };
@@ -826,6 +847,9 @@ impl Hall {
     /// Does everybody stand where it was put? One that is larger could not be smaller, whatever it has said, and that is known from now on.
     fn check(&mut self) {
         self.checking = false;
+        if self.pulling() {
+            return self.check_soon();
+        }
         let floors = self.floors();
         let Some(now) = self.here(&floors).1 else { return };
         for f in &floors {
@@ -887,7 +911,7 @@ impl Hall {
             EVENT_SYSTEM_MOVESIZESTART => {
                 let floors = self.floors();
                 let now = self.here(&floors).1;
-                self.held = Some(Held { who: i, from: if zoomed(i) { Place::default() } else { seen(h) }, now, floors, hint: None, last: Instant::now() });
+                self.held = Some(Held { who: i, from: if zoomed(i) { Place::default() } else { seen(h) }, now, floors, hint: None, last: Instant::now(), followed: false });
                 unsafe { SetTimer(Some(self.window), LAND, 16, None) };
             }
             EVENT_SYSTEM_MOVESIZEEND => {
@@ -991,6 +1015,7 @@ fn in_front() -> HWND {
 
 /// The life of the thread, until `over` says so.
 fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
+    crate::win::go_early();
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let Ok(me) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else { return };
@@ -1381,7 +1406,7 @@ mod tests {
     }
     #[test]
     fn where_a_window_would_land_is_where_it_does() {
-        let held = |who, now| Held { who, from: Place::default(), now, floors: vec![FLOOR], hint: None, last: Instant::now() };
+        let held = |who, now| Held { who, from: Place::default(), now, floors: vec![FLOOR], hint: None, last: Instant::now(), followed: false };
         let mut a = tiled(Kind::Spiral, &[1, 2]);
         let [one, two] = places(&a)[..] else { panic!() };
         // Onto the other one: there. Onto nothing: where it was.
@@ -1405,7 +1430,7 @@ mod tests {
     #[test]
     fn one_that_fell_while_it_was_held_is_let_go_of() {
         let mut a = tiled(Kind::Spiral, &[1]);
-        a.held = Some(Held { who: 1, from: Place::default(), now: Some(ONLY), floors: vec![], hint: None, last: Instant::now() });
+        a.held = Some(Held { who: 1, from: Place::default(), now: Some(ONLY), floors: vec![], hint: None, last: Instant::now(), followed: false });
         a.land();
         assert!(a.held.is_none());
         a.land();

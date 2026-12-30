@@ -86,7 +86,7 @@ glass, round or tight. Six looks are one click away, and you can save your own.
 | ![A day with three events and a month, with the song below](docs/images/month.webp) | ![A list of things to do beside the music](docs/images/todo.webp) |
 | **A calendar to work with.** Choose a day, type "dentist 15:00" and get reminded. Other calendars can be read along. | **To do, timer and stopwatch.** Type to add, tick it off. A running timer counts in the bar. |
 | ![Quick settings](docs/images/quick.webp) | ![Notifications](docs/images/news.webp) |
-| **Quick settings.** Network, Bluetooth, dark mode, keep awake, do not disturb, brightness, wallpapers, and a volume of its own for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your choices for single apps still count. |
+| **Quick settings.** Network, Bluetooth, dark mode, night light, do not disturb, keep awake, brightness, wallpapers, and a volume of its own for up to five programs that play. | **Notifications.** They hang from the bar for a moment and wait in a list. Your choices for single apps still count. |
 | ![Search with a sum](docs/images/sum.webp) | ![Settings](docs/images/look.webp) |
 | **Search.** Apps, files, sums, addresses and the web. It forgives a typing mistake, knows initials, and takes `timer 10` or `todo buy milk`. | **Settings that show what they do.** Every change is seen at once, and one button brings back how it was made. |
 | ![Two windows of File Explorer shown above the dock](docs/images/previews.webp) | ![All desktops side by side](docs/images/desktops.webp) |
@@ -190,7 +190,7 @@ target\release\suave.exe
 
 ## What comes next
 
-A switch for the night light, other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
+Other languages, and names for screen readers. Ideas are welcome in the [discussions](https://github.com/VoxDroid/Suave/discussions).
 
 If you like Suave, **a star helps others find it**.
 

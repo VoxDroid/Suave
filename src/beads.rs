@@ -581,6 +581,7 @@ fn later() {
 
 /// The life of the thread.
 fn live() {
+    crate::win::go_early();
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let Ok(me) = GetModuleHandleW(None) else { return };

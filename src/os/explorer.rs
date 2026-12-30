@@ -4,6 +4,7 @@
 //! moment when nobody notices: the screens are off or locked, no folder is open and nothing is being copied. Only if there was
 //! never such a moment it is said, and then it is for the person to choose.
 use super::reg::{self, Root};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::{w, Owned, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0};
@@ -15,6 +16,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// How much of what is allowed may be in use before something is said, and before it begins anew when nobody is there.
 const FULL: f32 = 0.9;
 const EARLY: f32 = 0.5;
+/// Formatting a drive, or giving a folder other owners, is done behind one of these.
+const DIALOG: PCWSTR = w!("#32770");
+/// Not more often than this by itself.
+const REST: Duration = Duration::from_secs(6 * 3600);
 /// Nobody is there after so many ms without a key or the pointer: longer than most films.
 const AWAY: u32 = 3 * 3_600_000;
 /// What Windows allows if nobody has changed it.
@@ -28,7 +33,9 @@ fn pid(h: HWND) -> u32 {
 }
 /// The process of the desktop, if it is Explorer's.
 fn desktop() -> Option<u32> {
-    Some(pid(unsafe { FindWindowW(w!("Progman"), None) }.ok()?)).filter(|p| *p != 0)
+    let p = Some(pid(unsafe { FindWindowW(w!("Progman"), None) }.ok()?)).filter(|p| *p != 0)?;
+    // Another shell may have a desktop of the same name.
+    super::taskbar::program(p)?.file_name()?.eq_ignore_ascii_case("explorer.exe").then_some(p)
 }
 fn part(used: [u32; 2], allowed: [Option<u32>; 2]) -> f32 {
     let one = |k: usize| used[k] as f32 / allowed[k].filter(|q| *q >= 256).unwrap_or(USUAL) as f32;
@@ -67,10 +74,18 @@ fn nobody_there() -> bool {
 /// `dark`: the screens are off or locked, so nobody sees it.
 pub fn see_to(dark: bool) -> Option<u32> {
     let (p, part) = used()?;
-    match need(part, || (dark || nobody_there()) && !has(p, w!("OperationStatusWindow")) && !has(p, w!("CabinetWClass"))) {
+    match need(part, || (dark || nobody_there()) && ![w!("OperationStatusWindow"), w!("CabinetWClass"), DIALOG].iter().any(|c| has(p, *c))) {
         Need::Nothing => None,
         Need::Now => {
-            let _ = anew();
+            // A new one that is as full at once has another reason, and a third would not mend it.
+            static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_none_or(|l| l.elapsed() > REST) {
+                *last = Some(Instant::now());
+                if anew() == Done::Failed {
+                    super::falls::note("Explorer was full and could not be started anew");
+                }
+            }
             None
         }
         Need::Say => Some(p),

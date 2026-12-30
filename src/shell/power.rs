@@ -20,14 +20,14 @@ pub struct Current {
     /// When to see again whether the screens are as they should be, and whether Explorer still has room.
     pub look: Instant,
     pub room: Instant,
-    /// The Explorer it was said of.
-    pub said: u32,
+    /// The Explorer it was said of, and when.
+    pub said: Option<(u32, Instant)>,
     /// How far the line for the warmth has come out.
     pub warming: Spring,
 }
 impl Current {
     pub fn new() -> Current {
-        Current { power: Default::default(), night: None, look: Instant::now() + MINUTE, room: Instant::now() + MINUTE * 3, said: 0, warming: Spring::unit(0.0, 16.0) }
+        Current { power: Default::default(), night: None, look: Instant::now() + MINUTE, room: Instant::now() + MINUTE * 3, said: None, warming: Spring::unit(0.0, 16.0) }
     }
 }
 impl Shell {
@@ -114,9 +114,11 @@ impl Shell {
             self.sys.explorer_full(self.asleep || self.locked);
         }
     }
-    /// Said once of each Explorer, and never by itself done anything about: its folder windows would close.
+    /// Said when somebody is there to read it, and again after some hours. By itself nothing is done about it: folder windows would close.
     pub(super) fn crowded(&mut self, explorer: u32) {
-        if self.leads() && std::mem::replace(&mut self.current.said, explorer) != explorer {
+        let new = self.current.said.is_none_or(|(e, at)| e != explorer || at.elapsed() > MINUTE * 180);
+        if self.leads() && new && !self.hidden_or_unseen() {
+            self.current.said = Some((explorer, Instant::now()));
             self.say("Windows", CROWDED, "The wallpaper may turn black", "Explorer has no room left. Click to start it anew; folder windows close", 30);
         }
     }
@@ -125,7 +127,7 @@ impl Shell {
             Done::Anew => ("Explorer is new", "The wallpaper is back"),
             Done::AtWork => {
                 // It may be asked for again.
-                self.current.said = 0;
+                self.current.said = None;
                 ("Explorer is copying files", "Nothing was done. This comes again in some minutes")
             }
             Done::Failed => ("Explorer could not be started anew", "Signing out and in again helps as well"),

@@ -24,12 +24,15 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 | Colour | `hue` | Every colour comes from one. From the wallpaper, or your own from the line | 0 to 359 degrees | From the wallpaper |
 | Strength | `vivid` | How strong the colour is | 20 to 170 % | 100 % |
 | Dark or light | `mode` | | As Windows, Dark, Light | As Windows |
+| Night light from 20:00 to 7:00 | `night-light-by-itself` | The [night light](guide.md#night-light) comes on in the evening and goes in the morning | on, off | off |
 | Material | `material` | What the frame is made of | Solid, Glass | Solid |
 | Clearness | `clear` | Glass only: from tinted, dark and calm, to frosted liquid glass, bright and full of colour from 80 % up. At 100 % small grey words are harder to read over a white wallpaper | 0 to 100 % | 50 % |
 | Round corners | `round` | How round the corners are | 55 to 145 % | 100 % |
 | Shadow | `shadow` | How deep the shadow is | 0 to 200 % | 100 % |
 | Frame | `frame` | How wide the frame is beside and below the windows | 0 to 20 | 10 |
 | Speed | `pace` | How fast things move | Calm to Instant | Quick |
+
+The night light itself is a tile in [quick settings](guide.md#quick-settings); here it is told to come on by itself.
 
 Glass needs the transparency effects of Windows. It is solid while those are off, while energy saver is on and in a remote
 session.
@@ -280,6 +283,7 @@ its settings while you edit, and start it anew right after:
 | `at-once` | true or false | with `glide` true: no movement | false |
 | `names` | true or false | | true |
 | `update-daily` | true or false | | false |
+| `night-light-by-itself` | true or false | | false |
 
 A "number" may be written with or without a point; a "whole number" without one.
 

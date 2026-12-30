@@ -190,6 +190,7 @@ fn in_hdr() -> Vec<String> {
 
 /// One screen on its way: how it is without us, how warm it is, and how warm it is to be.
 struct Way<'a, L: Lamp> {
+    id: &'a str,
     lamp: &'a L,
     base: Table,
     from: f32,
@@ -207,10 +208,19 @@ fn ways<'a, L: Lamp>(all: &'a [(String, L)], kept: &mut Kept, to: f32) -> Vec<Wa
         }
         // Without a word about it before, there is nothing of ours to take away.
         if known.is_some() || to > 0.0 {
-            out.push(Way { lamp, base, from, to });
+            out.push(Way { id, lamp, base, from, to: to * most(id, None) });
         }
     }
     out
+}
+/// How much of what is asked for this screen takes, once it is known.
+fn most(id: &str, new: Option<f32>) -> f32 {
+    static MOST: Mutex<BTreeMap<String, f32>> = Mutex::new(BTreeMap::new());
+    let mut all = MOST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(n) = new {
+        all.insert(id.into(), n);
+    }
+    all.get(id).copied().unwrap_or(1.0)
 }
 impl<L: Lamp> Way<'_, L> {
     fn go(&self, part: f32) {
@@ -225,7 +235,12 @@ impl<L: Lamp> Way<'_, L> {
         [1.0, 0.75, 0.5].iter().any(|part| {
             let goal = if self.to > 0.0 { warmed(&self.base, self.to * part) } else { self.base };
             self.lamp.set(&goal);
-            self.lamp.get().is_some_and(|now| near(&now, &goal))
+            let taken = self.lamp.get().is_some_and(|now| near(&now, &goal));
+            if taken && *part < 1.0 {
+                // So that it is not asked for more again every minute.
+                most(self.id, Some(most(self.id, None) * part));
+            }
+            taken
         })
     }
 }
@@ -240,8 +255,8 @@ fn turned(since: i64, now: i64) -> Option<bool> {
         now - (now - at).rem_euclid(86_400)
     };
     let (evening, morning) = (last(EVENING), last(MORNING));
-    // A clock that was set back has not seen any of this.
-    (since > now || evening.max(morning) > since).then_some(evening > morning)
+    // A clock that was set back has not seen any of this. By a little it is only set right, or the summer is over.
+    (since > now + 7200 || evening.max(morning) > since).then_some(evening > morning)
 }
 
 /// What is still to be done, and whether somebody is at it. A hand on the slider asks faster than a driver can follow: only the last word
@@ -308,15 +323,16 @@ fn see_to(on: Option<bool>, warmth: Option<f32>, itself: bool) -> Option<Night> 
         return None;
     }
     let taken = walk(&ways, on.is_some() || warmth.is_none());
-    if !kept.night.on && taken == ways.len() {
-        // Those that are not plugged in right now begin anew when they are: a screen forgets its table.
-        kept.screens.clear();
+    if !kept.night.on && !taken.is_empty() {
+        // What is known of those that are not there right now is kept until they are.
+        kept.screens.retain(|id, _| !taken.contains(id));
         kept.save();
     }
-    (taken > 0 || !kept.night.on).then_some(kept.night)
+    // With no screen that answers, as just after waking up, nothing is known yet.
+    (!taken.is_empty() || ways.is_empty() || !kept.night.on).then_some(kept.night)
 }
-/// Take them all there together. Says how many have arrived.
-fn walk<L: Lamp>(ways: &[Way<L>], slowly: bool) -> usize {
+/// Take them all there together. Says which have arrived.
+fn walk<L: Lamp>(ways: &[Way<L>], slowly: bool) -> Vec<String> {
     let begun = Instant::now();
     while slowly && ways.iter().any(|w| !w.still()) {
         let t = begun.elapsed().as_secs_f32() / FADE;
@@ -327,7 +343,7 @@ fn walk<L: Lamp>(ways: &[Way<L>], slowly: bool) -> usize {
         std::thread::sleep(Duration::from_millis(16));
     }
     // One that is as it should be is not touched: this is asked every minute.
-    ways.iter().filter(|w| w.still() && w.to > 0.0 || w.arrive()).count()
+    ways.iter().filter(|w| w.still() && w.to > 0.0 || w.arrive()).map(|w| w.id.to_owned()).collect()
 }
 /// Give every screen back what it had. What was chosen stays written down for the next start.
 pub fn put_back() {
@@ -338,8 +354,9 @@ pub fn put_back() {
     }
     let all = screens();
     let ways = ways(&all, &mut kept, 0.0);
-    if walk(&ways, false) == ways.len() {
-        kept.screens.clear();
+    let done = walk(&ways, false);
+    if !done.is_empty() {
+        kept.screens.retain(|id, _| !done.contains(id));
         kept.save();
     }
 }
@@ -407,13 +424,13 @@ mod tests {
             let all = one(base.map(|v| v & 0xffc0));
             let had = all[0].1.get().unwrap();
             let mut kept = Kept::default();
-            assert_eq!(walk(&ways(&all, &mut kept, 0.8), false), 1);
+            assert_eq!(walk(&ways(&all, &mut kept, 0.8), false).len(), 1);
             assert!(!near(&all[0].1.get().unwrap(), &had));
             // Warmer, from where it is and not on top of it.
             let mut kept = Kept::read(&kept.text());
-            assert_eq!(walk(&ways(&all, &mut kept, 0.9), false), 1);
+            assert_eq!(walk(&ways(&all, &mut kept, 0.9), false).len(), 1);
             assert_eq!(*kept.screens["one"], had);
-            assert_eq!(walk(&ways(&all, &mut kept, 0.0), false), 1);
+            assert_eq!(walk(&ways(&all, &mut kept, 0.0), false).len(), 1);
             assert_eq!(all[0].1.get().unwrap(), had);
         }
     }
@@ -423,11 +440,11 @@ mod tests {
         let mut kept = Kept::default();
         walk(&ways(&all, &mut kept, 0.6), false);
         let sets = all[0].1.sets.get();
-        assert_eq!(walk(&ways(&all, &mut kept, 0.6), true), 1);
+        assert_eq!(walk(&ways(&all, &mut kept, 0.6), true).len(), 1);
         assert_eq!(all[0].1.sets.get(), sets);
         // Windows has put the plain table back, as it does when a screen is plugged in.
         *all[0].1.now.borrow_mut() = plain();
-        assert_eq!(walk(&ways(&all, &mut kept, 0.6), false), 1);
+        assert_eq!(walk(&ways(&all, &mut kept, 0.6), false).len(), 1);
         assert!(all[0].1.get().unwrap()[767] < 50_000);
     }
     #[test]
@@ -437,25 +454,30 @@ mod tests {
         assert!(ways(&all, &mut kept, 0.0).is_empty() && kept.screens.is_empty());
         // Somebody else has put another table there since: that one is theirs, and stays.
         kept.screens.insert("one".into(), Box::new(plain()));
-        assert_eq!(walk(&ways(&all, &mut kept, 0.0), false), 0);
+        assert_eq!(walk(&ways(&all, &mut kept, 0.0), false).len(), 0);
         assert_eq!(all[0].1.sets.get(), 0);
     }
     #[test]
     fn a_table_that_is_refused_gets_less_and_one_that_never_takes_any_is_said() {
         let mut odd = plain();
         odd[512..].iter_mut().for_each(|v| *v = (*v as f32 * 0.8) as u16);
-        let all = one(odd);
-        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false), 1);
+        let all = vec![("odd".to_owned(), Made::new(odd))];
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false).len(), 1);
         assert!(all[0].1.get().unwrap()[767] < odd[767]);
+        // Asked again, it stays as it is and does not swell and shrink every minute.
+        let mut kept = Kept::default();
+        kept.screens.insert("odd".into(), Box::new(odd));
+        let sets = all[0].1.sets.get();
+        assert_eq!((walk(&ways(&all, &mut kept, 1.0), true).len(), all[0].1.sets.get()), (1, sets));
         let mut all = one(plain());
         all[0].1.deaf = true;
-        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false), 0);
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), false).len(), 0);
     }
     #[test]
     fn it_comes_slowly_when_it_is_asked_to() {
         let all = one(plain());
         let begun = Instant::now();
-        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), true), 1);
+        assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), true).len(), 1);
         assert!(begun.elapsed().as_secs_f32() >= FADE && all[0].1.sets.get() > 3);
     }
     #[test]
@@ -484,6 +506,7 @@ mod tests {
         assert_eq!(turned(at(12, 0), at(24 * 3 + 2, 0)), Some(true));
         assert_eq!(turned(0, at(12, 0)), Some(false));
         assert_eq!(turned(at(48, 0), at(22, 0)), Some(true), "the clock was set back");
+        assert_eq!(turned(at(22, 0) + 3, at(22, 0)), None, "it was only set right");
     }
     #[test]
     #[ignore = "looks at the screens of this computer, and changes nothing"]
@@ -501,8 +524,8 @@ mod tests {
         let all = screens();
         let had: Vec<_> = all.iter().map(|(_, s)| s.get().unwrap()).collect();
         let mut kept = Kept::default();
-        let there = walk(&ways(&all, &mut kept, 1.0), true);
-        let back = walk(&ways(&all, &mut kept, 0.0), true);
+        let there = walk(&ways(&all, &mut kept, 1.0), true).len();
+        let back = walk(&ways(&all, &mut kept, 0.0), true).len();
         assert_eq!((there, back), (all.len(), all.len()));
         assert!(all.iter().zip(had).all(|((_, s), had)| near(&s.get().unwrap(), &had)));
     }

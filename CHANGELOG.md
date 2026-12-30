@@ -2,6 +2,21 @@
 
 Each version has its own section. It becomes the text of its release, and Suave shows its first lines before it updates, so the lines are short.
 
+## 0.8.0
+
+- **Night light**: a tile in quick settings makes every screen warmer, a slider says how much, and it can come on by itself in the evening
+  (settings, *Look*)
+- **Quick settings are cleaner**: six equal tiles that say whether they are on, plain sliders, and one row of small buttons for the rest
+- **Tiles that glide are no longer cut off** when a menu, a tip or a window comes or goes meanwhile; they jumped to their end then
+- **A program that puts its window where it stood the last time** no longer lies across the tiles: it goes back to its place
+- **Pull the edge of a tile and its neighbour follows** the hand, not only when you let go
+- **The wallpaper no longer turns black** after many hours: some versions of Windows let Explorer run out of room for drawing. Suave has it begin
+  anew before that, while the screens are off or locked, and asks you if there was no such moment
+- **Reminders of the calendar** keep quiet with do not disturb, and one that you missed waits in the list
+- **"tonight at 8", "tomorrow morning at 6", "3 to 5 jan"** and "on Mondays" are read as you mean them
+- **"This day" on an event that runs over midnight** takes the night you clicked, not the one before
+- Some thirty more faults that an audit of all of the code has found
+
 ## 0.7.1
 
 - **Alt+Tab with the bar at the bottom**: the icons can be clicked again. Since 0.6.0 a click there did nothing, or took another window

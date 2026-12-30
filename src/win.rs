@@ -458,6 +458,11 @@ pub fn go_first() {
     }
 }
 
+/// The threads that move windows of others and what stands on them do little as well, and are watched just as closely.
+pub fn go_early() {
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
 /// Are we the only copy? True until we end, once it has been said.
 pub fn only_one() -> bool {
     thread_local!(static MINE: Cell<bool> = const { Cell::new(false) });

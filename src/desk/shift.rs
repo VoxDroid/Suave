@@ -156,7 +156,15 @@ impl Shift {
     /// All that belongs on the stage, from the lowest to the highest: with those that are on it already, wherever their windows are by now.
     fn cast(&self) -> Vec<HWND> {
         let all = all_windows().into_iter().skip_while(|h| self.below != 0 && id(*h) != self.below);
-        let mut all: Vec<HWND> = all.filter(|h| if self.cards.iter().any(|c| c.h == id(*h)) { alive(*h) } else { beads(*h) || self.shown(*h).is_some() }).collect();
+        let mut all: Vec<HWND> = all
+            .filter(|h| {
+                if self.cards.iter().any(|c| c.h == id(*h)) {
+                    alive(*h) && attribute::<u32>(*h, DWMWA_CLOAKED).unwrap_or(0) == 0
+                } else {
+                    beads(*h) || self.shown(*h).is_some()
+                }
+            })
+            .collect();
         all.reverse();
         all
     }

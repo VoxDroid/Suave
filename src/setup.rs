@@ -297,8 +297,8 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     }
     if moving {
         let _ = std::fs::remove_file(&old);
-        let aside = if was_there { std::fs::rename(&p.exe, &old) } else { Ok(()) };
-        if let Err(e) = aside.and_then(|_| std::fs::rename(&new, &p.exe)) {
+        let aside = if was_there { patiently(|| std::fs::rename(&p.exe, &old)) } else { Ok(()) };
+        if let Err(e) = aside.and_then(|_| patiently(|| std::fs::rename(&new, &p.exe))) {
             return Err(go_back(p, was_there, format!("Suave could not be put in its place: {e}")));
         }
     }
@@ -324,6 +324,18 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     say("  Suave is ready.");
     Ok(())
 }
+/// A virus scanner looks at every program that is new, and holds its file meanwhile.
+fn patiently(what: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    // Held by somebody else, or refused because of that.
+    let held = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    for _ in 0..30 {
+        match what() {
+            Err(e) if held(&e) => unsafe { Sleep(100) },
+            done => return done,
+        }
+    }
+    what()
+}
 /// The new one does not work: the old one again, or else nothing. Says how that went, after `why`.
 fn go_back(p: &Places, was_there: bool, why: String) -> String {
     let as_before = format!("{why}\n  Everything is as it was before.");
@@ -333,8 +345,8 @@ fn go_back(p: &Places, was_there: bool, why: String) -> String {
     if was_there {
         let old = p.beside("old");
         if old.exists() {
-            let _ = std::fs::remove_file(&p.exe);
-            let _ = std::fs::rename(old, &p.exe);
+            let _ = patiently(|| std::fs::remove_file(&p.exe));
+            let _ = patiently(|| std::fs::rename(&old, &p.exe));
         }
         tidy(p, true);
         if (p.start)(&p.exe).is_ok() {
@@ -591,6 +603,7 @@ fn tidy_windows() {
         os::snap::away(false);
         os::place::sweep(false);
         os::dress::sweep(false, Duration::from_secs(3));
+        os::night::put_back();
     }
 }
 /// Is there a Suave that runs?
@@ -825,6 +838,26 @@ mod tests {
         done();
     }
     #[test]
+    fn a_file_that_is_held_for_a_moment_is_waited_for() {
+        let _one = alone();
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = Trial::new("held");
+        let (a, b) = (t.from("one.exe"), t.from("moved.exe"));
+        // Nobody else may touch it.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&a).unwrap();
+        let begun = std::time::Instant::now();
+        let free = std::thread::spawn(move || {
+            unsafe { Sleep(250) };
+            drop(held);
+        });
+        patiently(|| std::fs::rename(&a, &b)).unwrap();
+        assert!(begun.elapsed().as_millis() >= 200 && b.exists());
+        free.join().unwrap();
+        // What is not there is not waited for.
+        let begun = std::time::Instant::now();
+        assert!(patiently(|| std::fs::remove_file(&a)).is_err() && begun.elapsed().as_millis() < 90);
+    }
+    #[test]
     fn one_that_does_not_start_leaves_everything_as_it_was() {
         let _one = alone();
         let t = Trial::new("broken");
@@ -1052,6 +1085,7 @@ mod tests {
     }
     #[test]
     fn why_it_did_not_work_is_kept_until_it_does() {
+        let _one = alone();
         let t = Trial::new("why");
         let said = t.from("new").join("setup-said");
         assert_eq!(first_line(&said), None);
@@ -1088,6 +1122,7 @@ mod tests {
     }
     #[test]
     fn the_installed_copy_is_the_one_in_its_place() {
+        let _one = alone();
         assert!(place().ends_with(r"Programs\Suave\suave.exe"));
         assert!(!installed() && !is_installed_one(0));
         let t = Trial::new("same");
@@ -1107,6 +1142,7 @@ mod tests {
     }
     #[test]
     fn neither_we_nor_programs_from_elsewhere_count_as_running_copies() {
+        let _one = alone();
         let t = Trial::new("running");
         assert!(running(&t.folder).is_empty());
         assert!(!running(std::env::current_exe().unwrap().parent().unwrap()).contains(&std::process::id()));
