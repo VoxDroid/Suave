@@ -232,6 +232,7 @@ fn darken(bgra: &mut [u8], seen: &Seen, dark: bool) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     const SIZE: usize = 48;

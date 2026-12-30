@@ -109,6 +109,7 @@ pub fn clear() {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     // The history of whoever runs the tests is never read: only what is made of answers is tried.

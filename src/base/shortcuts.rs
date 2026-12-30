@@ -492,6 +492,7 @@ pub fn columns(tall: &[f32], n: usize, gap: f32) -> (Vec<usize>, f32) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use crate::os::keys::tests::{Desk, ALL};

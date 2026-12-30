@@ -270,6 +270,7 @@ fn words_from(line: Rect, keys: f32, own: f32, words: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

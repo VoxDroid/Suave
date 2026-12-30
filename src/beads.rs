@@ -1090,6 +1090,7 @@ pub fn trial(args: &[String]) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

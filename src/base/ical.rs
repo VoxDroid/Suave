@@ -74,6 +74,7 @@ pub struct Calendar {
 }
 impl Calendar {
     #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -661,6 +662,7 @@ pub fn happenings(cal: &Calendar, number: usize, from: Date, to: Date, clocks: &
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod tests {
     use super::*;
 

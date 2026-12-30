@@ -937,6 +937,7 @@ pub fn named_day(text: &str) -> Option<(Option<i32>, u8, u8)> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn d(y: i32, m: u8, d: u8) -> Date {
@@ -1663,6 +1664,111 @@ mod tests {
                 (&back.title, back.date, back.last, back.time, back.repeat, back.until, back.remind),
                 (&e.title, e.date, e.last, e.time, e.repeat, e.until, e.remind),
                 "{round}: {e:?} as {t:?}"
+            );
+        }
+    }
+    const SAID: [&str; 56] = [
+        "lunch",
+        "Ana",
+        "tomorrow",
+        "today",
+        "tonight",
+        "at",
+        "on",
+        "in",
+        "next",
+        "every",
+        "until",
+        "for",
+        "remind",
+        "me",
+        "to",
+        "monday",
+        "fri",
+        "jan",
+        "december",
+        "3",
+        "15",
+        "31",
+        "2027",
+        "15:00",
+        "9pm",
+        "noon",
+        "midnight",
+        "-",
+        "to",
+        "10",
+        "minutes",
+        "hours",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "year",
+        "morning",
+        "evening",
+        "before",
+        "from",
+        "no",
+        "reminder",
+        "weekday",
+        "weekend",
+        "\"",
+        "'",
+        ",",
+        "@",
+        "3/4",
+        "25/12",
+        "2027-02-30",
+        "1st",
+        "42nd",
+        "half",
+        "an",
+    ];
+    #[test]
+    fn whatever_is_typed_is_read_into_a_day_and_a_time_that_exist() {
+        use crate::base::chaos::Dice;
+        let mut d_ = Dice::new(15);
+        for round in 0..6000 {
+            let text = d_.words(&SAID, 10);
+            let now = When { base: d(2028, 2, 28), today: d(2028, 2, 28), now: (round % 1440) as u16, month_first: round % 2 == 0 };
+            let p = read(&text, &now);
+            let exists = |x: Date| Date::new(x.y, x.m, x.d) == Some(x);
+            assert!(exists(p.date) && exists(p.last) && p.last >= p.date, "{text:?}: {p:?}");
+            assert!(p.time.is_none_or(|(a, b)| a < 1440 && b.is_none_or(|b| b < 1440)), "{text:?}: {p:?}");
+            assert!(p.until.is_none_or(|u| exists(u) && u >= p.date), "{text:?}: {p:?}");
+            // And it can be said, asked about and looked for without harm.
+            assert!(!said(&p, now.today, true, Some(10)).is_empty());
+            let _ = (day_asked(&text, &now), asked(&text), named_day(&text));
+        }
+    }
+    #[test]
+    fn an_event_that_is_changed_says_the_same_until_something_is_typed() {
+        use crate::base::chaos::Dice;
+        let mut d_ = Dice::new(16);
+        for _ in 0..3000 {
+            let Some(title) = crate::base::agenda::tidy(&d_.words(&SAID, 6)) else { continue };
+            // A title of spaces in a row is made one by typing it, as of any other text that is typed.
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            if title.contains('"') || title.is_empty() {
+                continue;
+            }
+            let date = Date::numbered(19_000 + d_.under(3000) as i64);
+            let mut e = Entry::new(&title, date);
+            e.last = date.plus(*d_.pick(&[0, 0, 3]));
+            let at = d_.under(1440) as u16;
+            e.time = *d_.pick(&[None, Some((at, None)), Some((at, Some(at.saturating_add(30).min(1439))))]);
+            e.repeat = *d_.pick(&[Repeat::Never, Repeat::Daily, Repeat::Days(2), Repeat::Weekdays, Repeat::Weekly(1), Repeat::Monthly(3), Repeat::Yearly(1)]);
+            if e.repeat != Repeat::Never {
+                e.until = *d_.pick(&[None, Some(date.plus(100))]);
+            }
+            e.remind = *d_.pick(&[Remind::Usual, Remind::Never, Remind::Before(0), Remind::Before(45), Remind::Before(1440)]);
+            let typed = typed(&e);
+            let back = read(&typed, &When { base: e.date, today: e.date, now: 0, month_first: false });
+            assert_eq!(
+                (back.title.as_str(), back.date, back.last, back.time, back.repeat, back.until, back.remind),
+                (e.title.as_str(), e.date, e.last, e.time, e.repeat, e.until, e.remind),
+                "typed as {typed:?}"
             );
         }
     }

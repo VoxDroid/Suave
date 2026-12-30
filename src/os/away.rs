@@ -191,6 +191,7 @@ pub fn by_windows() {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use crate::desk::over::tests::{pump, unseen};

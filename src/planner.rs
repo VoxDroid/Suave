@@ -862,6 +862,7 @@ impl Shell {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]
@@ -911,5 +912,19 @@ mod tests {
         assert_eq!(what_was_read(Some("a"), true, "a", here("a")), Read::Known { write_back: false });
         assert_eq!(what_was_read(Some("by hand"), true, "a", here("a new")), Read::New);
         assert_eq!(what_was_read(Some(""), false, "", here("new")), Read::New);
+    }
+    #[test]
+    fn each_head_counts_its_own_words_and_one_that_begins_anew_is_heard_from_nothing() {
+        let (mut mine, mut theirs) = (Words::default(), Words::default());
+        assert_eq!((mine.said(), theirs.heard(2)), (0, 0));
+        let (one, two) = (mine.next(2), mine.next(2));
+        assert_eq!((one, two, mine.said()), (Word(2, 1), Word(2, 2), 2));
+        theirs.hear(one);
+        theirs.hear(two);
+        theirs.hear(Word(3, 7));
+        assert_eq!((theirs.heard(2), theirs.heard(3), theirs.heard(4)), (2, 7, 0));
+        // The screen is gone and comes back: its words begin at one again, and those of others stay.
+        theirs.anew(2);
+        assert_eq!((theirs.heard(2), theirs.heard(3)), (0, 7));
     }
 }

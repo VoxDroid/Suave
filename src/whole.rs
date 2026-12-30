@@ -987,6 +987,7 @@ fn next_of(all: &[(isize, String)], front: isize, by: i32) -> Option<isize> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn tray(chosen: &[bool]) -> Whole {

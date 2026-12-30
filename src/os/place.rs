@@ -294,6 +294,7 @@ fn left_among(all: Vec<HWND>) -> bool {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

@@ -670,6 +670,7 @@ fn run(commands: Receiver<Cmd>, post: Post<Option<Track>>) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

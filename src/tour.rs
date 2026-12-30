@@ -42,6 +42,7 @@ mod icons;
 mod keys;
 mod notes;
 mod power;
+mod reach_all;
 mod shapes;
 mod sky;
 mod vitals;
@@ -5692,7 +5693,8 @@ impl Tour {
                 .chain(mix("mix-bottom", |s| s.set(Opt::Side, 1)))
                 .chain(mix("mix-left", |s| s.set(Opt::Side, 2)))
                 .chain(mix("mix-right", |s| s.set(Opt::Side, 3)))
-                .chain(items()),
+                .chain(items())
+                .chain(reach_all::steps()),
         );
         let mut round = "";
         let mut steps: Vec<Do> = steps
@@ -5702,7 +5704,9 @@ impl Tour {
                     round = r;
                 }
                 // That one is only for those who ask for it.
-                only.map_or(!(["show", "hum", "idle", "tight", "heads", "tab", "glimpse"].contains(&round) || round.starts_with("mix-")), |o| o == round)
+                only.map_or(!(["show", "hum", "idle", "tight", "heads", "tab", "glimpse"].contains(&round) || round.starts_with("mix-") || round.starts_with("all-")), |o| {
+                    o == round
+                })
             })
             .collect();
         steps.push(Check("what was painted in parts is what painting it whole gives", exact));

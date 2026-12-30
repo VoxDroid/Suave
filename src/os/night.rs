@@ -5,7 +5,7 @@
 use super::Post;
 use crate::base::sun::Hours;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -109,11 +109,11 @@ impl Kept {
         }
         k
     }
-    fn load() -> Kept {
-        std::fs::read_to_string(place()).map(|t| Kept::read(&t)).unwrap_or_default()
+    fn load(from: &Path) -> Kept {
+        std::fs::read_to_string(from).map(|t| Kept::read(&t)).unwrap_or_default()
     }
-    fn save(&self) -> bool {
-        super::write_whole(&place(), self.text().as_bytes()).is_ok()
+    fn save(&self, to: &Path) -> bool {
+        super::write_whole(to, self.text().as_bytes()).is_ok()
     }
 }
 fn table(t: &str) -> Option<Table> {
@@ -295,9 +295,13 @@ pub fn ask(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>, post: P
 }
 fn see_to(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>) -> Option<Night> {
     let _one = HAND.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = Kept::load();
+    see_at(&place(), screens, super::now(), (on, warmth, itself))
+}
+/// `file`: where it is written down; `screens`: those there are, asked for only if one of them may have to change.
+fn see_at<L: Lamp>(file: &Path, screens: impl FnOnce() -> Vec<(String, L)>, now: i64, asked: (Option<bool>, Option<f32>, Option<Hours>)) -> Option<Night> {
+    let (on, warmth, itself) = asked;
+    let mut kept = Kept::load(file);
     let was = kept.clone();
-    let now = super::now();
     if let Some(on) = on {
         (kept.night.on, kept.since) = (on, now);
     } else if let Some(on) = itself.and_then(|hours| turned(kept.since, now, hours)) {
@@ -308,7 +312,7 @@ fn see_to(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>) -> Optio
     }
     if !kept.night.on && kept.screens.is_empty() {
         if kept != was {
-            kept.save();
+            kept.save(file);
         }
         return Some(kept.night);
     }
@@ -316,14 +320,14 @@ fn see_to(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>) -> Optio
     let level = kept.night.level();
     let ways = ways(&all, &mut kept, level);
     // First on paper: should we fall right after, somebody still knows how the screens were.
-    if kept != was && !kept.save() {
+    if kept != was && !kept.save(file) {
         return None;
     }
     let taken = walk(&ways, on.is_some() || warmth.is_none());
     if !kept.night.on && !taken.is_empty() {
         // What is known of those that are not there right now is kept until they are.
         kept.screens.retain(|id, _| !taken.contains(id));
-        kept.save();
+        kept.save(file);
     }
     // With no screen that answers, as just after waking up, nothing is known yet.
     (!taken.is_empty() || ways.is_empty() || !kept.night.on).then_some(kept.night)
@@ -345,7 +349,10 @@ fn walk<L: Lamp>(ways: &[Way<L>], slowly: bool) -> Vec<String> {
 /// Give every screen back what it had. What was chosen stays written down for the next start.
 pub fn put_back() {
     let _one = HAND.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = Kept::load();
+    give_back(&place(), screens);
+}
+fn give_back<L: Lamp>(file: &Path, screens: impl FnOnce() -> Vec<(String, L)>) {
+    let mut kept = Kept::load(file);
     if kept.screens.is_empty() {
         return;
     }
@@ -354,11 +361,12 @@ pub fn put_back() {
     let done = walk(&ways, false);
     if !done.is_empty() {
         kept.screens.retain(|id, _| !done.contains(id));
-        kept.save();
+        kept.save(file);
     }
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
@@ -476,6 +484,89 @@ mod tests {
         let begun = Instant::now();
         assert_eq!(walk(&ways(&all, &mut Kept::default(), 1.0), true).len(), 1);
         assert!(begun.elapsed().as_secs_f32() >= FADE && all[0].1.sets.get() > 3);
+    }
+    /// A folder of its own for the file, gone afterwards.
+    struct Desk(PathBuf);
+    impl Desk {
+        fn new(name: &str) -> Desk {
+            let dir = std::env::temp_dir().join(format!("Suave.Test.night.{name}.{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Desk(dir)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("night.txt")
+        }
+        fn kept(&self) -> Kept {
+            Kept::load(&self.file())
+        }
+    }
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    /// The screens are made anew for each look, as Windows gives them: what they show stays.
+    fn these(all: &[(&str, std::rc::Rc<Made>)]) -> impl FnOnce() -> Vec<(String, std::rc::Rc<Made>)> {
+        let all: Vec<_> = all.iter().map(|(id, s)| (id.to_string(), s.clone())).collect();
+        move || all
+    }
+    impl Lamp for std::rc::Rc<Made> {
+        fn get(&self) -> Option<Table> {
+            Made::get(self)
+        }
+        fn set(&self, t: &Table) {
+            Made::set(self, t)
+        }
+    }
+    #[test]
+    fn what_the_screens_had_is_on_disk_before_they_change_and_comes_back() {
+        let desk = Desk::new("back");
+        let screen = std::rc::Rc::new(Made::new(tuned().map(|v| v & 0xffc0)));
+        let had = screen.get().unwrap();
+        let all = [("one", screen.clone())];
+        // Off and never touched: the screens are not even asked for, and nothing is written.
+        let off = see_at(&desk.file(), || -> Vec<(String, std::rc::Rc<Made>)> { panic!("not asked") }, 100, (None, None, None));
+        assert_eq!(off.map(|n| n.on), Some(false));
+        assert!(!desk.file().exists());
+        // A warmth chosen while it is off is only written down.
+        let chosen = see_at(&desk.file(), || -> Vec<(String, std::rc::Rc<Made>)> { panic!("not asked") }, 100, (None, Some(3.0), None));
+        assert_eq!((chosen.map(|n| n.warmth), desk.kept().night.warmth), (Some(1.0), 1.0));
+        // On: what it had is written down.
+        let on = see_at(&desk.file(), these(&all), 200, (Some(true), None, None));
+        assert_eq!(on.map(|n| n.on), Some(true));
+        assert_eq!((*desk.kept().screens["one"], desk.kept().since), (had, 200));
+        assert!(!near(&screen.get().unwrap(), &had));
+        // The end of the program gives it back and forgets it.
+        give_back(&desk.file(), these(&all));
+        assert_eq!(screen.get().unwrap(), had);
+        assert!(desk.kept().screens.is_empty() && desk.kept().night.on, "what was chosen stays for the next start");
+        give_back(&desk.file(), || -> Vec<(String, std::rc::Rc<Made>)> { panic!("nothing to give back") });
+    }
+    #[test]
+    fn a_screen_that_is_away_keeps_its_note_until_it_is_back() {
+        let desk = Desk::new("away");
+        let (a, b) = (std::rc::Rc::new(Made::new(plain())), std::rc::Rc::new(Made::new(plain())));
+        let both = [("a", a.clone()), ("b", b.clone())];
+        see_at(&desk.file(), these(&both), 100, (Some(true), None, None));
+        // The second one is unplugged, and it is turned off.
+        see_at(&desk.file(), these(&both[..1]), 200, (Some(false), None, None));
+        assert_eq!(desk.kept().screens.keys().collect::<Vec<_>>(), ["b"]);
+        assert!(near(&a.get().unwrap(), &plain()));
+        assert!(!near(&b.get().unwrap(), &plain()));
+        // Back again: it gets what it had, though the night light is off.
+        see_at(&desk.file(), these(&both), 300, (None, None, None));
+        assert!(near(&b.get().unwrap(), &plain()));
+        assert!(desk.kept().screens.is_empty());
+    }
+    #[test]
+    fn nothing_is_changed_that_could_not_be_written_down_first() {
+        let desk = Desk::new("shut");
+        // A folder where the file should be: it cannot be written.
+        std::fs::create_dir_all(desk.file().join("in the way")).unwrap();
+        let screen = std::rc::Rc::new(Made::new(plain()));
+        let all = [("one", screen.clone())];
+        assert_eq!(see_at(&desk.file(), these(&all), 100, (Some(true), None, None)), None);
+        assert_eq!(screen.sets.get(), 0);
     }
     #[test]
     fn what_is_written_down_comes_back_and_nonsense_does_no_harm() {

@@ -888,6 +888,7 @@ fn as_they_stood(order: &[App], now: &[App]) -> Vec<App> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

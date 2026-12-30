@@ -232,6 +232,7 @@ impl Drop for Stage {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) mod tests {
     use super::*;
     use crate::base::rect::rect;

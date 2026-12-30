@@ -82,6 +82,7 @@ pub fn smooth(t: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn run(hz: f32, time: f32) -> f32 {

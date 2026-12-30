@@ -908,6 +908,7 @@ impl Services {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]
@@ -917,6 +918,75 @@ mod tests {
             w.say(EAR, head, on, |on| said.borrow_mut().push((head, on)));
         }
         assert_eq!(said.into_inner(), [(0, true), (2, false), (0, true)]);
+    }
+    #[test]
+    fn what_all_heads_are_to_know_is_told_to_each_and_nothing_else() {
+        use crate::os::keys::Key;
+        let spot = || crate::base::towns::Spot { name: "Lisbon".into(), north: 38.7, east: -9.1 };
+        let (done, _) = channel();
+        let all = [
+            Msg::Windows(window::Change::Front),
+            Msg::Apps(Default::default()),
+            Msg::Sound(Default::default()),
+            Msg::Track(None),
+            Msg::Net(Default::default()),
+            Msg::Light(Some(0.5)),
+            Msg::Vitals(Default::default()),
+            Msg::Power(Default::default()),
+            Msg::Night(None),
+            Msg::Gauges(gauges::Gauges { graphics: 0.0, down: 0.0, up: 0.0 }),
+            Msg::Weather(spot(), 0, Err("not to be had")),
+            Msg::Paper(String::new(), None),
+            Msg::Bands([0.0; ear::BANDS]),
+            Msg::Tray(vec![]),
+            Msg::Toast(toast::Event::Refused),
+            Msg::Prefs(Default::default()),
+            Msg::Pins(vec![]),
+            Msg::Leave,
+            Msg::Write(done),
+            Msg::Loud,
+            Msg::Desk(2, 1),
+            Msg::Clocks(None, Default::default()),
+            Msg::Hush,
+            Msg::Seen,
+            Msg::Counted,
+            Msg::Update(crate::newer::Step::Rest, false),
+            Msg::Awake(true),
+        ];
+        for (n, m) in all.iter().enumerate() {
+            let twin = m.twin().unwrap_or_else(|| panic!("the other screens do not hear of number {n}"));
+            assert_eq!(std::mem::discriminant(&twin), std::mem::discriminant(m), "{n}");
+        }
+        // For the one that asked, or for the one that leads: told twice, a key would count twice and a window be moved twice.
+        let own = [
+            Msg::Key(Key::Win),
+            Msg::Small(7),
+            Msg::Tiled(true),
+            Msg::Go(1),
+            Msg::Ask(Ask::List),
+            Msg::List(Word(1, 1), String::new(), String::new()),
+            Msg::Book(Word(1, 1), String::new(), String::new()),
+            Msg::Feeds(Word(1, 1), String::new()),
+            Msg::Listed(1, None),
+            Msg::Away(None),
+            Msg::Icon(String::new(), None),
+            Msg::Files(1, vec![]),
+            Msg::ClipPut(true),
+            Msg::Joined(1),
+            Msg::Parted(1, true),
+            Msg::Above,
+            Msg::Unwritten,
+            Msg::NotesUnwritten,
+            Msg::Hibernate(true),
+            Msg::Chosen(None),
+            Msg::Crowded(1),
+            Msg::Row(vec![]),
+            Msg::Tone(0.0, 0.0),
+            Msg::Picked(None),
+        ];
+        for (n, m) in own.iter().enumerate() {
+            assert!(m.twin().is_none(), "{n}");
+        }
     }
     #[test]
     fn a_word_goes_to_whom_it_is_for() {

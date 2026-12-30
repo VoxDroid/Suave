@@ -121,6 +121,7 @@ impl crate::base::field::Clipboard for Shared {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
 

@@ -968,25 +968,41 @@ pub fn refresh_variables() {
         }
     }
 }
+/// How the files that are dropped onto an app get to it.
+#[derive(Debug, PartialEq)]
+enum With<'a> {
+    /// Each is opened as it would be by itself.
+    Each,
+    /// This is run with them on its line.
+    Run(&'a str),
+    /// An app from the Store, which Windows hands them to.
+    Hand,
+}
+fn how<'a>(id: &'a str, program: Option<&'a str>) -> With<'a> {
+    match program {
+        // File Explorer makes a riddle of several folders on its line; each is opened as a folder is.
+        Some(p) if p.to_ascii_lowercase().ends_with(r"\explorer.exe") => With::Each,
+        // A shortcut hands them on behind what it says itself.
+        Some(_) if id.rsplit_once('.').is_some_and(|(_, e)| same(e, "lnk")) => With::Run(id),
+        Some(p) => With::Run(p),
+        None => With::Hand,
+    }
+}
 /// Open files and folders with an app, as dropping them onto its icon means: handed to its program, or to an app from the Store in
 /// the way Windows has for it. Not on the thread that draws.
 pub fn open_with(id: &str, program: Option<&str>, files: &[String]) {
     refresh_variables();
     window::allow();
-    if let Some(program) = program {
-        // File Explorer makes a riddle of several folders on its line; each is opened as a folder is.
-        if program.to_ascii_lowercase().ends_with(r"\explorer.exe") {
-            for f in files {
-                super::open(f);
-            }
-            return;
+    match how(id, program) {
+        With::Each => files.iter().for_each(|f| _ = super::open(f)),
+        With::Run(run) => {
+            let at = HSTRING::from(folder(program.unwrap_or_default()));
+            unsafe { ShellExecuteW(None, None, &HSTRING::from(run), &HSTRING::from(drops::arguments(files)), &at, SW_SHOWNORMAL) };
         }
-        // A shortcut hands them on behind what it says itself.
-        let run = if id.rsplit_once('.').is_some_and(|(_, e)| same(e, "lnk")) { id } else { program };
-        let at = HSTRING::from(folder(program));
-        unsafe { ShellExecuteW(None, None, &HSTRING::from(run), &HSTRING::from(drops::arguments(files)), &at, SW_SHOWNORMAL) };
-        return;
+        With::Hand => hand(id, files),
     }
+}
+fn hand(id: &str, files: &[String]) {
     let lists: Vec<*const ITEMIDLIST> = files
         .iter()
         .filter_map(|f| {
@@ -1070,10 +1086,25 @@ fn start(id: &str, admin: bool) -> bool {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn app(id: &str, name: &str, exe: &str) -> App {
         App { id: id.into(), name: name.into(), exe: exe.into() }
+    }
+    #[test]
+    fn what_is_dropped_on_an_app_gets_to_it_in_its_own_way() {
+        let program = r"C:\Program Files\Brave\brave.exe";
+        assert_eq!(how("Brave", Some(program)), With::Run(program));
+        // A shortcut says more than its program does, and keeps saying it.
+        let link = r"C:\Users\Ana\Desktop\Notes of one project.LNK";
+        assert_eq!(how(link, Some(program)), With::Run(link));
+        for explorer in [r"C:\Windows\explorer.exe", r"C:\WINDOWS\Explorer.EXE"] {
+            assert_eq!(how(link, Some(explorer)), With::Each);
+        }
+        // A program that only ends like it is not Explorer.
+        assert_eq!(how("x", Some(r"C:\Tools\myexplorer.exe")), With::Run(r"C:\Tools\myexplorer.exe"));
+        assert_eq!(how("Microsoft.Windows.Photos_8wekyb3d8bbwe!App", None), With::Hand);
     }
     fn some() -> Catalogue {
         let apps = vec![

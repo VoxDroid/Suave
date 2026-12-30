@@ -1,6 +1,9 @@
 //! What can be worked out without asking Windows. All of it is tested.
 pub mod agenda;
 pub mod beads;
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub mod chaos;
 pub mod clockwork;
 pub mod colour;
 pub mod corner;

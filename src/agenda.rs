@@ -119,7 +119,10 @@ fn read_feeds(text: &str) -> (Vec<Feed>, Vec<String>) {
 }
 fn written_feeds(feeds: &[Feed], others: &[String]) -> String {
     let feeds = feeds.iter().map(|f| format!("{}\t{}\t{}\t{}", f.colour, if f.hidden { "hidden" } else { "shown" }, f.name.replace(['\t', '\n', '\r'], " "), f.source.kept()));
-    others.iter().cloned().chain(feeds).map(|line| line + "\n").collect()
+    // A line that was not taken because its calendar is there already, or because there are too many, goes behind those that
+    // were: written before them it would be taken in their place the next time, with its own name, colour and whether it is seen.
+    let (spare, first): (Vec<&String>, Vec<&String>) = others.iter().partition(|l| !read_feeds(l).0.is_empty());
+    first.into_iter().cloned().chain(feeds).chain(spare.into_iter().cloned()).map(|line| line + "\n").collect()
 }
 
 /// What was found on the disk.
@@ -1891,6 +1894,7 @@ impl Shell {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]
@@ -1926,5 +1930,39 @@ mod tests {
         let file = cache_file(&feeds[0].source);
         assert!(!file.to_string_lossy().contains("SECRET") && !format!("{:?}", feeds[0]).contains("SECRET"));
         assert_ne!(cache_file(&feeds[0].source), cache_file(&feeds[1].source));
+    }
+    #[test]
+    fn a_line_that_is_not_taken_never_takes_the_place_of_one_that_was() {
+        let again = |text: &str| {
+            let (feeds, others) = read_feeds(text);
+            read_feeds(&written_feeds(&feeds, &others))
+        };
+        // The same calendar twice, as after a hand in the file: the first one counts, also after it has been written.
+        let twice = "# mine\n3\tshown\tTeam\thttps://a.example/x\n5\thidden\tOld\thttps://a.example/x\n";
+        let (feeds, others) = again(twice);
+        assert_eq!(feeds.iter().map(|f| (f.colour, f.hidden, f.called())).collect::<Vec<_>>(), [(3, false, "Team".to_string())]);
+        assert_eq!(others, ["# mine", "5\thidden\tOld\thttps://a.example/x"]);
+        // More than there is room for: the same ones are shown every time.
+        let many: String = (0..20).map(|n| format!("1\tshown\t\thttps://a.example/{n}\n")).collect();
+        let (feeds, rest) = again(&many);
+        assert_eq!(feeds.iter().map(|f| f.called()).collect::<Vec<_>>(), read_feeds(&many).0.iter().map(|f| f.called()).collect::<Vec<_>>());
+        assert_eq!(rest.len(), 20 - MOST_FEEDS);
+    }
+    #[test]
+    fn a_list_of_calendars_that_is_spoilt_loses_no_line() {
+        use crate::base::chaos::Dice;
+        let good = "1\tshown\tTeam\thttps://example.org/team.ics\n2\thidden\t\tC:\\Calendars\\holidays.ics\n# kept as it is\n";
+        let mut d = Dice::new(22);
+        for _ in 0..3000 {
+            let text = String::from_utf8_lossy(&d.spoilt(good.as_bytes())).into_owned();
+            let (feeds, others) = read_feeds(&text);
+            assert!(feeds.len() <= MOST_FEEDS && feeds.iter().all(|f| (1..=COLOURS).contains(&f.colour)));
+            // Every line is either a calendar or kept beside them, and stays so when it is written and read once more.
+            assert_eq!(feeds.len() + others.len(), text.trim_start_matches('\u{feff}').lines().count(), "{text:?}");
+            let written = written_feeds(&feeds, &others);
+            let (again, rest) = read_feeds(&written);
+            assert_eq!((again.len(), rest.len()), (feeds.len(), others.len()), "{text:?} was written as {written:?}");
+            assert_eq!(written_feeds(&again, &rest), written);
+        }
     }
 }

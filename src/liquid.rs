@@ -563,6 +563,7 @@ pub fn mark(r: crate::base::rect::Rect) -> Vec<Bend> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn shape() -> Around {

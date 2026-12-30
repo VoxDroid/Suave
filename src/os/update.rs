@@ -252,6 +252,7 @@ pub struct Checked {
 }
 impl Checked {
     #[cfg(test)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn exe(&self) -> &Path {
         &self.exe
     }
@@ -464,6 +465,7 @@ pub fn command() -> i32 {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use std::io::Read;

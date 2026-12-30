@@ -564,6 +564,7 @@ pub fn short_day(d: Date, today: Date) -> String {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn d(y: i32, m: u8, d: u8) -> Date {
@@ -849,6 +850,53 @@ mod tests {
                 let days = e.occurrences(d(2027, 1, 1), d(2027, 3, 1));
                 assert!(days.windows(2).all(|w| w[0].0 < w[1].0) && days.iter().all(|o| o.0 <= o.1), "{text:?}");
             }
+        }
+    }
+    /// Any title somebody can give an event, made as `tidy` leaves it.
+    fn any_title(d: &mut crate::base::chaos::Dice) -> Option<String> {
+        let words = ["dentist", "call", "Ana", "10:00", "25:99", "9-10", "every", "day", "all", "(all day)", "..", "2027-01-05", "until", "-", "#", "é"];
+        tidy(&d.words(&words, 6))
+    }
+    #[test]
+    fn an_event_written_to_the_file_reads_back_as_it_was() {
+        use crate::base::chaos::Dice;
+        let mut d = Dice::new(13);
+        for _ in 0..6000 {
+            let Some(title) = any_title(&mut d) else { continue };
+            let date = Date::numbered(19_000 + d.under(5000) as i64);
+            let mut e = Entry::new(&title, date);
+            e.last = date.plus(*d.pick(&[0, 0, 1, 30]));
+            let at = d.under(1440) as u16;
+            e.time = *d.pick(&[None, Some((at, None)), Some((at, Some((at + 45) % 1440)))]);
+            e.repeat = *d.pick(&[Repeat::Never, Repeat::Daily, Repeat::Days(3), Repeat::Weekdays, Repeat::Weekly(1), Repeat::Weekly(2), Repeat::Monthly(1), Repeat::Yearly(4)]);
+            if e.repeat != Repeat::Never {
+                e.until = *d.pick(&[None, Some(date.plus(400))]);
+                e.not = d.pick(&[vec![], vec![date.plus(7)], vec![date.plus(7), date.plus(14)]]).clone();
+            }
+            e.remind = *d.pick(&[Remind::Usual, Remind::Never, Remind::Before(0), Remind::Before(15), Remind::Before(90), Remind::Before(2880), Remind::Before(20_160)]);
+            let line = e.line();
+            let back = Entry::read(&line).unwrap_or_else(|| panic!("{line:?} is no event"));
+            let of = |e: &Entry| (e.title.clone(), e.date, e.last, e.time, e.repeat, e.until, e.not.clone(), e.remind);
+            assert_eq!(of(&back), of(&e), "written as {line:?}");
+        }
+    }
+    #[test]
+    fn a_file_of_events_that_is_nonsense_is_kept_as_it_is() {
+        use crate::base::chaos::Dice;
+        let good =
+            "# mine\n2027-01-05 15:00-16:00 dentist [remind 30 min]\n2027-01-08..2027-01-10 holiday\n2027-03-05 birthday Ana [every year] [not 2028-03-05]\nnonsense [every day]\n";
+        let mut d = Dice::new(14);
+        for _ in 0..3000 {
+            let text = String::from_utf8_lossy(&d.spoilt(good.as_bytes())).into_owned();
+            let book = Book::read(&text);
+            // Not one line goes missing, whether it was understood or not.
+            let written = book.written();
+            let lines = |t: &str| t.trim_start_matches('\u{feff}').lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
+            assert_eq!(lines(&written), lines(&text));
+            assert_eq!(Book::read(&written).written(), written);
+            // And whatever is in it can be asked when it happens.
+            let from = Date::new(2027, 1, 1).unwrap();
+            book.entries().for_each(|e| assert!(e.occurrences(from, from.plus(60)).len() <= 61));
         }
     }
 }

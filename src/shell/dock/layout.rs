@@ -245,6 +245,7 @@ pub fn drop_place(others: &[f32], x: f32) -> usize {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]
