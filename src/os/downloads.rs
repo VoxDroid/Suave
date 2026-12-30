@@ -3,7 +3,12 @@
 use super::picture::{self, Picture};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DONT_VERIFY};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{
+    FOLDERID_Downloads, SHGetKnownFolderPath, SHParseDisplayName, ShellExecuteExW, KF_FLAG_DONT_VERIFY, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// No more than these are shown.
 pub const MOST: usize = 12;
@@ -39,6 +44,29 @@ pub struct Listing {
 /// The folder of the downloads, wherever it has been moved to.
 pub fn folder() -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, None) }.ok().map(|p| super::owned(p).into())
+}
+
+/// Open exactly this file or folder, as a double click in Explorer does: by its name alone Windows would also look for a program
+/// of that name with `.exe` or another ending. What Windows asks or warns of, it asks here too. Not on the thread that draws.
+pub fn open(path: &str) {
+    crate::os::apps::refresh_variables();
+    let Some(folder) = Path::new(path).parent() else { return };
+    let folder = HSTRING::from(folder.as_os_str());
+    let mut list = std::ptr::null_mut();
+    if unsafe { SHParseDisplayName(&HSTRING::from(path), None, &mut list, 0, None) }.is_err() || list.is_null() {
+        return;
+    }
+    let mut how = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC,
+        lpDirectory: PCWSTR(folder.as_ptr()),
+        lpIDList: list as _,
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // Nothing to do if Windows says no: it has said why itself.
+    let _ = unsafe { ShellExecuteExW(&mut how) };
+    unsafe { CoTaskMemFree(Some(list as _)) };
 }
 
 /// Still on its way, or a note some program keeps beside a file it has open.

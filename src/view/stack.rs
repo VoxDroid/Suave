@@ -83,13 +83,27 @@ impl Shell {
         self.g.ring(front, radius, 1.0, edge);
     }
 
-    /// The line between the apps and the two places. `gap`: the middle of the room between them, along the dock; `from`: the side of
-    /// the icons that is towards the edge. `seen`: how much of it there is.
-    pub(super) fn dock_line_before(&mut self, gap: f32, from: f32, seen: f32) {
+    /// Where the line between the apps and the two places stands, along the dock, in the room that was made for it, and how much of
+    /// it there is.
+    fn dock_line_at(&self) -> Option<(f32, f32)> {
+        let i = self.slots.iter().position(|s| stack::is_end(&s.id))?;
+        let lead = self.dock_lead(i, |s| s.x);
+        if lead <= 0.01 {
+            return None;
+        }
+        // There is room only behind something, so there is a place before this one.
+        let (c, size) = *self.dock_places().get(i)?;
+        let between = self.dock_space() * self.slots.get(i.checked_sub(1)?)?.there.x + lead;
+        Some((c - size / 2.0 - between / 2.0, lead / stack::DIVIDE))
+    }
+    /// The line. `from`: the side of the icons that is towards the edge. `placed`: for a picture of the dock, where a box comes to
+    /// stand in it.
+    pub(super) fn dock_line(&mut self, from: f32, placed: impl Fn(Rect) -> Rect) {
+        let Some((gap, seen)) = self.dock_line_at() else { return };
         let (dock, screen, icon) = (self.dock_at, self.screen(), self.icon());
         let a = self.g.alpha;
         self.g.alpha = a * seen;
-        self.g.fill(dock.rect(screen, gap - 0.75, 1.5, from + icon * 0.14, icon * 0.72), 0.75, self.theme.dim.faint(0.55));
+        self.g.fill(placed(dock.rect(screen, gap - 0.75, 1.5, from + icon * 0.14, icon * 0.72)), 0.75, self.theme.dim.faint(0.55));
         self.g.alpha = a;
     }
 

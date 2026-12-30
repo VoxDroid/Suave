@@ -128,7 +128,7 @@ pub fn grown(to: Rect, left: bool, from: (f32, f32), s: f32) -> Rect {
 }
 
 /// One place of the grid: a picture with its name under it.
-pub const CELL: (f32, f32) = (96.0, 92.0);
+pub const CELL: (f32, f32) = (116.0, 92.0);
 /// Air around the grid, and below it only a little, as in the other things that swell out of the dock.
 const EDGE: f32 = 12.0;
 const FOOT: f32 = 8.0;
@@ -325,6 +325,7 @@ mod tests {
             }
         }
         assert_eq!((grid(13, 1860.0, 900.0).across, grid(13, 700.0, 300.0).across, grid(2, 1860.0, 900.0).across), (4, 5, 2));
+        assert_eq!(grid(13, 1860.0, 900.0).wide, 488.0);
     }
     #[test]
     fn they_come_one_after_another_and_none_swings_past() {

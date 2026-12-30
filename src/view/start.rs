@@ -58,16 +58,8 @@ impl Shell {
                 order.push(back);
             }
         }
-        // Where the line stands before the two places at the end: in the room that was made for it.
-        let line = self.slots.iter().position(|s| stack::is_end(&s.id)).and_then(|i| {
-            let lead = self.dock_lead(i, |s| s.x);
-            let (c, size) = self.dock_places()[i];
-            (lead > 0.01).then(|| (c - size / 2.0 - (space * self.slots[i - 1].there.x + lead) / 2.0, lead / stack::DIVIDE))
-        });
-        if let Some((gap, seen)) = line {
-            self.g.alpha = smooth(shown);
-            self.dock_line_before(gap, base, seen);
-        }
+        self.g.alpha = smooth(shown);
+        self.dock_line(base, |r| r);
         for (slot, (c, size), base) in order {
             let there = slot.there.x;
             if ghost(&slot.id) {

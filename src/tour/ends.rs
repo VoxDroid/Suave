@@ -225,7 +225,7 @@ pub fn steps() -> Vec<Do> {
         }),
         Wait(500),
         Shot("e-06-fan-keys"),
-        Check("the arrows go up the fan", |s| s.dock.ends.sel == Some(1)),
+        Check("the arrows go up the fan, from where the pointer was", |s| s.dock.ends.sel == Some(5)),
         Now(|s| {
             let id = piled(s, 0);
             let at = mid(s, &id);
@@ -255,7 +255,7 @@ pub fn steps() -> Vec<Do> {
         Check("the menu of the bin says how much is in it", |s| s.end_note() == "12 things, 3.43 MB" && in_sight(s)),
         Check("empty asks first", |s| {
             let id = line_menu(End::Empty);
-            s.poke(&id) && s.emptying() && s.dock.up && s.end_note() == "For good: 12 things, 3.43 MB"
+            s.poke(&id) && s.emptying() && s.dock.up && s.end_note() == "Delete 12 things (3.43 MB) for good?"
         }),
         Check("and a second click that comes at once is not an answer", |s| {
             let id = line_menu(End::Empty);
@@ -419,6 +419,25 @@ pub fn steps() -> Vec<Do> {
         Check("and a straight one", |s| fanned(s) && all_there(s)),
         Now(|s| key(s, ESCAPE)),
         Wait(600),
+        // At the two ends of its side.
+        Now(|s| s.set(Opt::DockShape, 3)),
+        Now(|s| s.set(Opt::DockSpot, 0)),
+        Wait(1200),
+        Now(|s| click(s, STACK, Button::Left)),
+        Wait(1000),
+        Shot("e-22-at-start"),
+        Check("at the start of its side all of them are in sight", |s| fanned(s) && all_there(s)),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| s.set(Opt::DockSpot, 2)),
+        Wait(1200),
+        Now(|s| click(s, STACK, Button::Left)),
+        Wait(1000),
+        Shot("e-22-at-end"),
+        Check("and at its end", |s| fanned(s) && all_there(s)),
+        Now(|s| key(s, ESCAPE)),
+        Wait(600),
+        Now(|s| s.set(Opt::DockSpot, 1)),
         Now(|s| s.set(Opt::DockShape, 0)),
         Wait(900),
         Now(|s| s.g.exact.far = s.g.exact.before),

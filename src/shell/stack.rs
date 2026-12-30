@@ -9,7 +9,7 @@ use crate::base::side::Side;
 use crate::gfx::Kept;
 use crate::motion::Spring;
 use crate::os::bin;
-use crate::os::downloads::{File, Listing};
+use crate::os::downloads::{self, File, Listing};
 use crate::os::picture::Picture;
 use crate::os::{self, apps, clip, window};
 use crate::prefs::StackView;
@@ -323,7 +323,12 @@ impl Shell {
         }
         window::allow();
         os::spawn("open", move || {
-            os::open(&what);
+            // The bin, and the folder before it has been read, are known to Windows by a name of their own.
+            if what.starts_with("shell:") {
+                os::open(&what);
+            } else {
+                downloads::open(&what);
+            }
         });
     }
     /// A file of the stack was chosen; an empty path is the folder.
@@ -407,7 +412,7 @@ impl Shell {
     pub(crate) fn end_note(&self) -> String {
         match self.dock.ends.bin {
             None => "Looking\u{2026}".into(),
-            Some(b) if self.emptying() => format!("For good: {}", bin::words(b)),
+            Some(b) if self.emptying() => bin::question(b),
             Some(b) => bin::words(b),
         }
     }
@@ -472,6 +477,10 @@ impl Shell {
             e.tiles.want(n);
             e.tiles.step(dt);
         }
+    }
+    /// The pointer has come to one of them: the arrow keys go on from there.
+    pub(super) fn piled_point(&mut self, path: &str) {
+        self.dock.ends.sel = items(self.dock.ends.listing.as_ref()).iter().position(|i| i.path() == Some(path));
     }
     /// Where the capsules take clicks: each with a little around it, so that there is no way through between them, and the way up
     /// from the dock.

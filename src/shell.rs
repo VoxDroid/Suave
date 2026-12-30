@@ -2909,6 +2909,9 @@ impl Shell {
             self.settle();
         }
         self.bud_hover();
+        if let (true, Some(Id::Piled(path))) = (moved, self.hot.clone()) {
+            self.piled_point(&path);
+        }
         // The arrows and the pointer choose the same line.
         if let (true, Some(Id::Row(i))) = (moved, &self.hot) {
             if self.menu.up {

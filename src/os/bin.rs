@@ -46,6 +46,11 @@ pub fn size_words(bytes: u64) -> String {
     let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
     format!("{text} {}", UNITS[unit])
 }
+/// What is asked before it is emptied.
+pub fn question(s: State) -> String {
+    let things = if s.items == 1 { "thing" } else { "things" };
+    format!("Delete {} {things} ({}) for good?", s.items, size_words(s.bytes))
+}
 /// How much is in it.
 pub fn words(s: State) -> String {
     match s.items {
@@ -80,5 +85,7 @@ mod tests {
         assert_eq!(words(State::default()), "Nothing in it");
         assert_eq!(words(State { items: 1, bytes: 2048 }), "1 thing, 2 KB");
         assert_eq!(words(State { items: 12, bytes: 3 << 20 }), "12 things, 3 MB");
+        assert_eq!(question(State { items: 12, bytes: 3 << 20 }), "Delete 12 things (3 MB) for good?");
+        assert_eq!(question(State { items: 1, bytes: 10 }), "Delete 1 thing (10 bytes) for good?");
     }
 }
