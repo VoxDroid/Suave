@@ -140,6 +140,10 @@ pub struct Around {
     /// What is not one with the frame, and how.
     pub apart: Apart,
 }
+/// Does what hangs from the far end leave some of its island beside it? Then it swells out of that, and else it is all of it.
+pub fn hangs_from(island: f32, (long, deep): (f32, f32)) -> bool {
+    deep > LEAST && island - long > 2.0 * lean(deep) + 2.0
+}
 /// How long the volume is, along its side.
 pub const LEVEL_LONG: f32 = 250.0;
 /// Deeper than this and a side has no room left for the volume on top of it.
@@ -195,7 +199,11 @@ impl Around {
             Bar::Isles(all) => {
                 for (k, p) in all.into_iter().enumerate() {
                     let sea = (k == 1).then_some((self.apart.sea, self.waves));
-                    pieces[k] = Floater { p, side: self.bar, rim: Rim { thick: p.out + p.deep, sea, ..Default::default() }, own: false };
+                    let mut rim = Rim { thick: p.out + p.deep, sea, ..Default::default() };
+                    if k == 2 && hangs_from(p.to - p.from, self.end) {
+                        rim.swells[1] = Swell { from: p.to - self.end.0, ..hung };
+                    }
+                    pieces[k] = Floater { p, side: self.bar, rim, own: false };
                 }
                 if deep > MENU_AIR + 1.0 && to - from > LEAST {
                     let out = all.iter().map(|p| p.out + p.deep.min(ISLE_MOST)).fold(0.0, f32::max) + MENU_AIR;

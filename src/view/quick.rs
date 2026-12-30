@@ -27,7 +27,7 @@ impl Shell {
         let soft = if self.bar_at == Side::Top { (to_go * 1.5).clamp(0.0, 40.0) } else { 0.0 };
         self.g.clip_soft(self.end_hanging(4.0), 34.0, soft);
         // By the narrowest there is: what is wider is uncovered as the panel widens, and is not made small first.
-        self.grown_end(QUICK_W, p);
+        self.grown_end(self.hung(QUICK_W), p);
         let spots = self.spots.len();
         let y = at.y + self.pad(TOP, END);
         let t = self.page_in.x;
@@ -114,12 +114,12 @@ impl Shell {
     }
     /// Where a page comes to stand.
     fn page_at(&self, page: Page) -> Rect {
-        self.end_box(page.wide(), self.page_h(page).min(self.page_most()))
+        self.end_box(self.hung(page.wide()), self.page_h(page).min(self.page_most()))
     }
     /// `up`: how far the page is scrolled.
     fn leaf(&mut self, page: Page, p: f32, up: f32) {
         let at = self.page_at(page);
-        let (x, w) = (at.x + 18.0, page.wide() - 36.0);
+        let (x, w) = (at.x + 18.0, self.hung(page.wide()) - 36.0);
         let top = at.y + self.pad(TOP, END);
         let y = top - up;
         let end = match page {

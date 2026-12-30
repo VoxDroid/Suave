@@ -586,10 +586,7 @@ impl Hall {
     fn settle(&mut self, k: Hearth, f: &Floor) {
         let need = self.need();
         if let (Some(i), Some(s)) = (self.fronts.get(&k), self.desks.get_mut(&k)) {
-            for i in s.ids().into_iter().filter(|o| o != i && zoomed(*o)) {
-                // On a ribbon it stays as large as the screen, and is glided past. Elsewhere it goes back to its place.
-                s.fill(i, true);
-            }
+            // One that is maximised and no longer in front goes back to its place, and to its share of a ribbon.
             // Whatever has changed, the one in front is seen.
             s.show(*i, f.room, &need);
         }

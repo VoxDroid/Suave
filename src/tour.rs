@@ -1499,6 +1499,35 @@ fn tight() -> Vec<Do> {
         all.extend([Now(shape), Wait(1500), Shot(shot), Check("nothing in the bar touches", apart), Music(true), Wait(1500), Shot(music), Check("nor while music plays", apart)]);
         all.extend([Now(|s| s.set(Opt::Side, 2)), Wait(1500), Check("nor where it stands upright", apart), Now(|s| s.set(Opt::Side, 0)), Music(false), Wait(1300)]);
     }
+    // What stands in the last island stays in it, whatever hangs there, narrower or wider or as good as the same.
+    fn held(s: &mut Shell) -> bool {
+        let (from, to) = s.pieces_along()[2];
+        let long = s.bar_at.length(s.screen());
+        let bar: Vec<_> = s.spots.iter().filter(|p| matches!(p.0, Id::Load | Id::Weather | Id::Status(_) | Id::Battery)).map(|p| p.1).collect();
+        !bar.is_empty() && to <= long && bar.iter().all(|r| r.x >= from - 0.5 && r.right() <= to + 0.5) && (long - s.side.x - from) >= s.style.status - 0.5
+    }
+    fn change(s: &mut Shell, what: impl FnOnce(&mut crate::prefs::Prefs)) {
+        let was = s.prefs.clone();
+        what(&mut s.prefs);
+        s.apply(&was);
+    }
+    fn wider(s: &mut Shell, on: bool) {
+        s.weather.spot = on.then(|| crate::base::towns::find("Lisbon")).flatten();
+        change(s, |p| (p.graphics, p.weather, p.traffic) = (on, on, on));
+    }
+    all.extend([Part("hung"), Now(|s| wider(s, true)), Wait(1400), Shot("hung-0-bar"), Check("everything stands in the last island", held)]);
+    let steps: [(fn(&mut Shell), &str); 4] = [
+        (|s| s.show(Some(Panel::Quick)), "hung-1-quick"),
+        (|s| s.quick(crate::shell::Page::Bar), "hung-2-settings"),
+        (|s| s.quick(crate::shell::Page::Main), "hung-3-back"),
+        (|s| change(s, |p| (p.weather, p.traffic) = (false, false)), "hung-4-nearly-as-wide"),
+    ];
+    for (step, shot) in steps {
+        all.extend([Now(step), Wait(90), Check("also on the way", held), Wait(1100), Check("and with that open", held), Check("as deep as it says", roomy), Shot(shot)]);
+    }
+    all.extend([Now(|s| s.show(None)), Wait(900), Now(|s| wider(s, true)), Wait(1200)]);
+    all.push(Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))));
+    all.extend([Wait(1000), Check("a banner hangs from it as well", held), Shot("hung-5-news"), Now(|s| s.whole.now = None), Now(|s| wider(s, false)), Wait(900)]);
     all
 }
 /// What touches or does not fit on the screen as everything is chosen now, in words.

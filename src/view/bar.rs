@@ -71,7 +71,7 @@ impl Shell {
     fn piece_moving(&self, piece: usize) -> bool {
         match piece {
             0 => self.style.first.moving(),
-            _ => self.quick_w.moving() && self.quick_d.x == 0.0,
+            _ => self.quick_w.moving() && self.quick_d.x == 0.0 || self.style.last.moving(),
         }
     }
     /// A piece that is on its way out takes no clicks.

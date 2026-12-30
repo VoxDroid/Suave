@@ -117,7 +117,7 @@ impl Shell {
                 let (w, h) = self.home_size();
                 self.pill_box_of(w, h)
             }
-            Panel::Quick => self.end_box(self.page.wide(), self.quick_h()),
+            Panel::Quick => self.end_box(self.hung(self.page.wide()), self.quick_h()),
             Panel::Start => self.dock_box_of(self.start_wide(), self.start_h()),
             Panel::Sheet => self.pill_box_of(self.sheet_w(), self.sheet_h()),
             Panel::Session => self.pill_box_of(self.session_w(), self.session_h()),
@@ -152,7 +152,7 @@ impl Shell {
                 self.open.filter(|p| *p != Panel::Start).and_then(|p| self.panel_box(p)),
                 choosing,
                 self.song.as_ref().filter(|_| quiet).map(|_| self.over_bar_box(SONG.0, SONG.1)),
-                self.whole.now.as_ref().filter(|_| self.open.is_none()).map(|_| self.end_box(NEWS.0, NEWS.1)),
+                self.whole.now.as_ref().filter(|_| self.open.is_none()).map(|_| self.end_box(self.hung(NEWS.0), NEWS.1)),
             ];
             return out.into_iter().flatten().any(|b| meet(b, dock.inset(-8.0, -8.0)));
         }
@@ -200,13 +200,13 @@ impl Shell {
         }
         let end = |w, h| to_far_end(bar, screen, bar.to_edge(screen, self.end_box(w, h)));
         if self.whole.now.is_some() && self.open.is_none() {
-            v.push(end(NEWS.0, NEWS.1));
+            v.push(end(self.hung(NEWS.0), NEWS.1));
         }
         if let Some(s) = self.whole.seen() {
             v.push(bar.to_edge(screen, self.over_bar_box(self.switch_w(s.all.len()).0, self.switch_h())));
         }
         if self.open == Some(Panel::Quick) {
-            v.push(end(self.page.wide(), self.quick_h()));
+            v.push(end(self.hung(self.page.wide()), self.quick_h()));
         }
         if self.dock.up {
             // From the face of the dock to a little beyond what has come out.

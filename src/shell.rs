@@ -1726,7 +1726,7 @@ impl Shell {
         // On a small screen the settings reach below the clock, and nothing else can hang from the bar there.
         let bar = self.bar_at;
         let long = bar.length(self.screen());
-        let free = quick == 0.0 || long - self.prefs.frame - bar.turn(self.page.wide(), self.quick_h()).0 - 60.0 > (long + self.island_w) / 2.0 + 12.0;
+        let free = quick == 0.0 || long - self.prefs.frame - bar.turn(self.hung(self.page.wide()), self.quick_h()).0 - 60.0 > (long + self.island_w) / 2.0 + 12.0;
         let hover = self.hot == Some(Id::Island) && free;
         let (w, d) = if choosing {
             self.over_bar_size(self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, self.switch_h())
@@ -1748,15 +1748,19 @@ impl Shell {
         self.pill_w.go(w);
         self.pill_d.go(d);
         let end = if quick > 0.0 {
-            bar.turn(self.page.wide(), self.quick_h())
+            bar.turn(self.hung(self.page.wide()), self.quick_h())
         } else if news {
-            bar.turn(NEWS.0, NEWS.1)
+            bar.turn(self.hung(NEWS.0), NEWS.1)
         } else if self.style.bar == BarShape::Islands {
             (self.style.status, 0.0)
         } else {
             (250.0, 0.0)
         };
         self.quick_w.go(end.0);
+        if self.style.last.x == 0.0 {
+            self.style.last.set(self.style.status);
+        }
+        self.style.last.go(self.style.status);
         self.quick_d.go(end.1);
         let search = if start > 0.0 { self.dock_at.turn(self.start_wide(), self.start_h()) } else { (self.dock_w, 0.0) };
         self.start_w.go(search.0);

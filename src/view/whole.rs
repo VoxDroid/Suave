@@ -142,10 +142,11 @@ impl Shell {
         let p = self.news_in.x;
         let Some(n) = self.whole.now.as_ref().map(|n| n.0.clone()).or_else(|| self.last_news.clone()).filter(|_| p > 0.01) else { return };
         self.g.clip(self.end_hanging(4.0), 34.0);
-        self.grown_end(NEWS.0, p);
+        let wide = self.hung(NEWS.0);
+        self.grown_end(wide, p);
         self.part(p, 0, (0.0, -6.0));
-        let b = self.end_box(NEWS.0, NEWS.1);
-        let r = rect(b.x + 6.0, b.y + self.pad(-4.0, 4.0), NEWS.0 - 12.0, NEWS.1);
+        let b = self.end_box(wide, NEWS.1);
+        let r = rect(b.x + 6.0, b.y + self.pad(-4.0, 4.0), wide - 12.0, NEWS.1);
         self.toast(&n, r, 2);
         let live = self.open.is_none() && self.whole.now.is_some();
         if live {
