@@ -582,6 +582,7 @@ pub fn nap(most: Duration) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

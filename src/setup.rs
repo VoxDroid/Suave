@@ -749,6 +749,7 @@ fn start(exe: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     use std::fs::{create_dir_all, read, write};

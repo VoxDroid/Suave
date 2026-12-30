@@ -1,5 +1,7 @@
 //! Suave: a liquid shell for Windows 11. The bar, the dock and every panel are one shape around the screen.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Only for measuring how much the tests reach, which needs the nightly compiler: there, test code is left out of the count.
+#![cfg_attr(all(test, coverage_nightly), feature(coverage_attribute))]
 mod agenda;
 mod base;
 mod beads;
@@ -184,6 +186,17 @@ fn main() {
     done(run(tour, said("--over"), said("--whole") || setup::installed()).map_err(|e| format!("Suave could not start: {e}")));
 }
 
+/// When measuring what the tests reach, what was counted is written down now: the process is ended so abruptly that it would be lost.
+#[cfg(coverage_nightly)]
+fn counted() {
+    extern "C" {
+        fn __llvm_profile_write_file() -> std::ffi::c_int;
+    }
+    unsafe { __llvm_profile_write_file() };
+}
+#[cfg(not(coverage_nightly))]
+fn counted() {}
+
 /// Wait for so many beats of the screen. Now and then there are none, when the compositor starts anew or the screen changes, and then
 /// nobody else would slow us down.
 fn beat(n: u32) {
@@ -344,6 +357,7 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
     if real && taskbar::stays() != Some(taskbar::AGAIN) && !relay::under_way() {
         os::night::put_back();
     }
+    counted();
     if let Some(code) = taskbar::stays() {
         // By which our guard knows how to go on.
         unsafe {

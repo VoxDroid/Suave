@@ -4190,6 +4190,7 @@ fn watched(seen: bool, page: Page) -> [bool; 4] {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

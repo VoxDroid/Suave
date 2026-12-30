@@ -76,6 +76,7 @@ impl Crowd {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     /// A bar that is so long, with things of these widths: what stands before the middle, in it, and after it.

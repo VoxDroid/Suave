@@ -105,6 +105,7 @@ pub fn line(s: &Shape, f: &Floater) -> Option<Loop> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::super::{outline, soften, Around};
     use super::*;

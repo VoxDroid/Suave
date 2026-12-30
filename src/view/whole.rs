@@ -297,6 +297,7 @@ fn column(side: Side, x: f32, wide: f32, y: f32) -> Rect {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

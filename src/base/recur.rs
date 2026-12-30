@@ -236,6 +236,7 @@ fn month_days(rule: &Rule, start: Date, y: i32, m: u8, out: &mut Vec<i64>) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn d(y: i32, m: u8, d: u8) -> Date {

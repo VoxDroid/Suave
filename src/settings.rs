@@ -565,6 +565,7 @@ impl Shell {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     const SLIDERS: [Opt; 16] = [

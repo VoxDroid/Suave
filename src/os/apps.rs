@@ -1070,6 +1070,7 @@ fn start(id: &str, admin: bool) -> bool {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn app(id: &str, name: &str, exe: &str) -> App {

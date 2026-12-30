@@ -234,6 +234,7 @@ pub fn moved(wins: &mut Vec<Win>, h: isize, to: usize) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     const SCREEN: (f32, f32) = (1920.0, 1080.0);

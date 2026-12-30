@@ -49,6 +49,10 @@ toml = { version = "1.2", default-features = false, features = ["parse", "displa
 [build-dependencies]
 winresource = "0.1"
 
+[lints.rust]
+# Set by the measuring of how much the tests reach, and by nothing else.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)"] }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

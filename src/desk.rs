@@ -990,6 +990,7 @@ pub fn noted_now() -> (usize, usize) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     /// Only looks. Needs a desktop, so not on a build server.

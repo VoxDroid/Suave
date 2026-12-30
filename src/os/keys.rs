@@ -539,6 +539,7 @@ fn still_to_let_go(sent: usize, of: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeSet;

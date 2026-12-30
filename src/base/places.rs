@@ -159,6 +159,7 @@ pub fn spots(all: &[Found], most: usize) -> Vec<Spot> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     /// As the service has answered, shortened.

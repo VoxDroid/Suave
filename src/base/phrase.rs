@@ -937,6 +937,7 @@ pub fn named_day(text: &str) -> Option<(Option<i32>, u8, u8)> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn d(y: i32, m: u8, d: u8) -> Date {

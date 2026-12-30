@@ -1228,6 +1228,7 @@ pub fn fly(args: &[String]) {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     const ROOM: Room = Room { at: Place { x: 0, y: 0, w: 1010, h: 500 }, gap: 10 };

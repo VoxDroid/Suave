@@ -547,6 +547,7 @@ fn within(need: (i32, i32), room: Room) -> bool {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     const ROOM: Room = Room { at: Place { x: 10, y: 64, w: 1900, h: 940 }, gap: 10 };

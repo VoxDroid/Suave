@@ -397,6 +397,7 @@ impl Parser<'_> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn eval(s: &str) -> Option<f64> {

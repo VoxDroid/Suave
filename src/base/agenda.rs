@@ -564,6 +564,7 @@ pub fn short_day(d: Date, today: Date) -> String {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn d(y: i32, m: u8, d: u8) -> Date {

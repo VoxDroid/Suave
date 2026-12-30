@@ -203,6 +203,7 @@ pub fn convert(typed: &str, comma: bool) -> Option<(String, &'static str)> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn is(typed: &str, want: &str) {

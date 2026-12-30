@@ -249,6 +249,7 @@ pub fn clock_there(city: &str, here: i64, there: i64, h24: bool) -> (String, Str
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     #[test]

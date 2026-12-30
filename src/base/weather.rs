@@ -181,6 +181,7 @@ pub fn wind(kmh: f32, miles: bool) -> String {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod tests {
     use super::*;
     /// As the service answers, but shorter and made up.

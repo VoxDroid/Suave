@@ -133,6 +133,7 @@ pub fn notes(changelog: &str, from: Version, to: Version) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
     fn v(s: &str) -> Version {
