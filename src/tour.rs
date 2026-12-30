@@ -5396,6 +5396,7 @@ impl Tour {
                         position: 83.0,
                         length: 214.0,
                         at: Instant::now(),
+                        speed: 1.0,
                         next: true,
                         previous: true,
                         seek: true,
