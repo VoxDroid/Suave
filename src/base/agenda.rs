@@ -361,10 +361,13 @@ impl Book {
             return None;
         }
         e.title = tidy(&e.title)?;
+        Some(self.push(e))
+    }
+    fn push(&mut self, mut e: Entry) -> u32 {
         self.next += 1;
         (e.key, e.raw) = (self.next, None);
         self.lines.push(Line::Entry(e));
-        Some(self.next)
+        self.next
     }
     /// The one with this key says this from now on, and keeps its place.
     pub fn replace(&mut self, key: u32, mut e: Entry) -> bool {
@@ -398,7 +401,9 @@ impl Book {
                 old.remove(i);
                 continue;
             }
-            more |= read.add(e).is_some();
+            // What is in the book already is not dropped for want of room: the file may have filled it meanwhile.
+            read.push(e);
+            more = true;
         }
         // What was known and is not here any more was taken away here, or has become another one.
         for o in old {
@@ -666,6 +671,22 @@ mod tests {
         let k = b.add(Entry::new(&"é".repeat(500), d(2027, 1, 1))).unwrap();
         assert_eq!(b.get(k).unwrap().title.chars().count(), LONGEST);
         assert!(!b.replace(k, Entry::new("", d(2027, 1, 1))) && b.remove(k) && !b.remove(k));
+    }
+    #[test]
+    fn a_full_book_loses_nothing_that_was_changed_here() {
+        let known: String = (0..MOST).map(|k| format!("2027-01-05 e{k}\n")).collect();
+        let mut book = Book::read(&known);
+        let first = book.entries().next().unwrap().key;
+        assert!(book.replace(first, Entry::new("changed", d(2027, 1, 5))));
+        assert!(book.take_over(&known, &known));
+        assert_eq!(book.len(), MOST);
+        assert!(book.written().contains("2027-01-05 changed\n") && !book.written().contains("2027-01-05 e0\n"));
+        // Added here while the file was filled elsewhere: both stay.
+        let known: String = (1..MOST).map(|k| format!("2027-01-05 e{k}\n")).collect();
+        let mut book = Book::read(&known);
+        book.add(Entry::new("here", d(2027, 1, 6))).unwrap();
+        book.take_over(&known, &format!("{known}2027-01-07 there\n"));
+        assert_eq!(book.len(), MOST + 1);
     }
     #[test]
     fn reminders_fall_where_they_should() {
