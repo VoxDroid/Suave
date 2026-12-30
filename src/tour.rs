@@ -680,6 +680,16 @@ fn all_reachable(s: &mut Shell) -> bool {
     }
     off.is_empty()
 }
+/// The `n`th file of the folder in SUAVE_SLOW, for measuring by hand what large files do to the card of Quick Look.
+fn glance_one(s: &mut Shell, n: usize) {
+    let Some(at) = std::env::var_os("SUAVE_SLOW") else { return };
+    let mut all: Vec<_> = std::fs::read_dir(at).into_iter().flatten().flatten().map(|e| e.path().to_string_lossy().into_owned()).collect();
+    all.sort();
+    if let Some(f) = all.get(n) {
+        println!("asked for {f} at {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap());
+        s.glance_at(f, rect(900.0, 700.0, 200.0, 40.0));
+    }
+}
 /// What the open panel offers to click lies in the box it was said to stand in.
 fn contents_inside(s: &mut Shell) -> bool {
     let Some(b) = s.open.and_then(|p| s.panel_box(p)) else { return false };
@@ -2194,6 +2204,41 @@ impl Tour {
             Part("rest"),
             Now(|s| s.show(None)),
             Wait(1000),
+            Round("slow-files"),
+            Until(|s| !s.apps.apps.is_empty()),
+            Now(|s| {
+                s.set(Opt::Shape, 3);
+                s.set(Opt::Material, 1);
+                s.prefs.clear = 1.0;
+                s.settle();
+            }),
+            Wait(2500),
+            Part("one"),
+            Now(|s| glance_one(s, 0)),
+            Wait(3500),
+            Now(|s| _ = s.glance_close()),
+            Wait(700),
+            Part("two"),
+            Now(|s| glance_one(s, 1)),
+            Wait(3500),
+            Now(|s| _ = s.glance_close()),
+            Wait(700),
+            Part("three"),
+            Now(|s| glance_one(s, 2)),
+            Wait(3500),
+            Now(|s| _ = s.glance_close()),
+            Wait(700),
+            Part("many"),
+            Now(|s| glance_one(s, 3)),
+            Wait(60),
+            Now(|s| glance_one(s, 4)),
+            Wait(60),
+            Now(|s| glance_one(s, 5)),
+            Wait(3500),
+            Now(|s| _ = s.glance_close()),
+            Wait(700),
+            Part("rest"),
+            Wait(500),
             Round("hands"),
             Now(|s| s.sys.measure(false)),
             Until(|s| !s.apps.apps.is_empty()),

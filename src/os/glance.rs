@@ -205,4 +205,29 @@ mod tests {
         assert!(matches!(seen(&a), Content::Words(_)));
         std::fs::remove_file(file).unwrap();
     }
+    /// How long each file of the folder in SUAVE_SLOW takes to answer, by its ending and size, never by its name.
+    #[test]
+    #[ignore = "for measuring by hand"]
+    fn how_long_files_take() {
+        let Some(at) = std::env::var_os("SUAVE_SLOW") else { return };
+        let mut all: Vec<_> = std::fs::read_dir(at).unwrap().flatten().filter(|e| e.path().is_file()).collect();
+        all.sort_by_key(|e| std::cmp::Reverse(e.metadata().and_then(|m| m.modified()).ok()));
+        for e in all.into_iter().take(24) {
+            let path = e.path().to_string_lossy().into_owned();
+            let ending = path.rsplit('.').next().unwrap_or_default().to_owned();
+            let time = |f: &mut dyn FnMut()| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_millis()
+            };
+            let mut a = About::default();
+            let told = time(&mut || a = about(&path));
+            let lines = time(&mut || _ = first_lines(&path));
+            let load = time(&mut || _ = downloads::is_picture(&a.name).then(|| picture::load(&path, 640)));
+            let mut there = false;
+            let thumb = time(&mut || there = thumbnail(&path, 640).is_some());
+            let icon = time(&mut || _ = crate::os::apps::icon(&path, 96));
+            println!("{ending:6} {:6} MB  about {told:5}  read {lines:5}  decode {load:5}  thumbnail {thumb:5} {there:5}  icon {icon:5}  ms", a.size >> 20);
+        }
+    }
 }
