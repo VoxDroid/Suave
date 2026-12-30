@@ -309,7 +309,7 @@ mod tests {
         let bare = menu(&Offer::default(), 2000.0);
         assert_eq!(bare, [Row::Head, Row::Gap, Row::Act(Act::New), Row::Act(Act::Pin)]);
         let at = places(&all);
-        assert!(at.windows(2).all(|w| w[0].bottom() == w[1].y) && at.last().map(|r| r.bottom() + FOOT) == Some(tall(&all)));
+        assert!(at.windows(2).all(|w| w[0].bottom() == w[1].y) && at.last().map(|r| r.bottom() + FOOT + AIR / 2.0) == Some(tall(&all)));
     }
     #[test]
     fn the_arrows_go_round_the_lines_that_can_be_chosen() {
