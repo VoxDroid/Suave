@@ -151,7 +151,7 @@ fn made_up(s: &Shell, desks: usize) -> Vec<Win> {
     let (w, h) = (s.g.w, s.g.h);
     let win = |n: isize, desk: usize, name: &str, title: &str, x: f32, y: f32, wide: f32, tall: f32| -> Win {
         let at: Rect = rect((x * w).round(), (y * h).round(), (wide * w).round(), (tall * h).round());
-        Win { h: n, desk: Some(desk), at, through: false, title: title.into(), app: app(name) }
+        Win { h: n, desk: Some(desk), at, rest: None, through: false, title: title.into(), app: app(name) }
     };
     let mut all = vec![
         win(3, 0, "Calculator", "Calculator", 0.66, 0.46, 0.2, 0.46),

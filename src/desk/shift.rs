@@ -74,9 +74,14 @@ fn beads(h: HWND) -> bool {
     let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
     String::from_utf16_lossy(&b[..n]) == "Suave.Beads" && unsafe { IsWindowVisible(h) }.as_bool()
 }
+/// Beads that are seen, with where they are.
+pub(super) fn beads_at(h: HWND) -> Option<(isize, RECT)> {
+    let seen = beads(h) && attribute::<u32>(h, DWMWA_CLOAKED).unwrap_or(0) == 0;
+    seen.then(|| (id(h), outer(id(h))))
+}
 impl Kit {
     /// A live picture of a window as it is, on another.
-    fn pin(&self, h: isize, on: &IDCompositionVisual2) -> Result<(IDCompositionVisual2, Live)> {
+    pub(super) fn pin(&self, h: isize, on: &IDCompositionVisual2) -> Result<(IDCompositionVisual2, Live)> {
         let all = outer(h);
         unsafe {
             let (mut v, mut thumb) = (std::ptr::null_mut(), 0isize);

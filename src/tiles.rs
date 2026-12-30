@@ -63,6 +63,15 @@ static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// The windows that have a place, for the one who listens to the keys.
 static PLACED: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
+/// Those of ribbons of which some wait beside their screen: the number of the screen, and where along the ribbon each stands. For all
+/// desktops, where none of them may lie behind another.
+static RIBBONS: Mutex<Vec<(Id, u32, i32)>> = Mutex::new(vec![]);
+/// The windows of the ribbons of a screen that has more of them than it can show, from the start of the ribbon to its end.
+pub fn ribbons(screen: u32) -> Vec<isize> {
+    let mut all: Vec<(Id, u32, i32)> = RIBBONS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|r| r.1 == screen).copied().collect();
+    all.sort_by_key(|r| r.2);
+    all.into_iter().map(|r| r.0).collect()
+}
 const NEWS: u32 = WM_APP + 1;
 const AGAIN: u32 = WM_APP + 2;
 const TOLD: u32 = WM_APP + 3;
@@ -493,6 +502,12 @@ impl Hall {
     }
     fn publish(&self) {
         *PLACED.lock().unwrap_or_else(|e| e.into_inner()) = self.desks.values().flat_map(|s| s.ids()).collect();
+        let along = |(k, s): (&Hearth, &Plan)| {
+            let beyond = self.beyond.get(k).filter(|b| !b.is_empty())?;
+            let place = |i: Id| beyond.get(&i).or_else(|| self.stands.get(&i)).map(|p| (i, k.1, p.x));
+            Some(s.ids().into_iter().filter_map(place).collect::<Vec<_>>())
+        };
+        *RIBBONS.lock().unwrap_or_else(|e| e.into_inner()) = self.desks.iter().filter_map(along).flatten().collect();
     }
     /// Hear when one that is maximised comes back: the others may have moved on below it.
     fn listen(&mut self) {
@@ -630,6 +645,7 @@ impl Hall {
         self.stands.extend(laid.all());
         self.tuck(&laid);
         self.listen();
+        self.publish();
     }
     /// Those that wait stand behind those that are seen.
     fn tuck(&self, laid: &Laid) {
@@ -1089,6 +1105,7 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
         let hall = HALL.with(|h| h.borrow_mut().take());
         ears.into_iter().chain(hall.into_iter().flat_map(|h| h.ears.into_values())).for_each(|e| _ = UnhookWinEvent(e));
         PLACED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        RIBBONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         place::sweep(true);
         let _ = DestroyWindow(window);
     }
@@ -1381,6 +1398,21 @@ mod tests {
                 assert!(a.laid(K, ROOM).places.iter().any(|p| p.0 == 1), "the one in front is seen");
             }
         }
+    }
+    #[test]
+    fn a_ribbon_that_is_longer_than_its_screen_is_told_in_its_order() {
+        let mut a = tiled(Kind::Ribbon, &[11, 12, 13, 14]);
+        a.fronts.insert((ONLY, 1), 13);
+        a.settle(K, &FLOOR);
+        assert_eq!(ribbons(1), [11, 12, 13, 14]);
+        assert_eq!(ribbons(2), Vec::<isize>::new(), "another screen has its own");
+        // One that fits on its screen has nothing that waits, and neither has another layout.
+        let mut b = tiled(Kind::Ribbon, &[11, 12]);
+        b.settle(K, &FLOOR);
+        assert!(ribbons(1).is_empty());
+        let mut c = tiled(Kind::Main, &[11, 12, 13, 14]);
+        c.settle(K, &FLOOR);
+        assert!(ribbons(1).is_empty());
     }
     #[test]
     fn a_window_dropped_onto_another_changes_places_with_it() {
