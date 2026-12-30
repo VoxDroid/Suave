@@ -99,6 +99,8 @@ Files are not looked for inside Windows, the program folders, `AppData` and a fe
 
 ### Quick Look
 
+![A picture shown large above the search, and its file chosen in the list](images/quick-look.webp)
+
 Choose a file with the arrows and press <kbd>Space</kbd>: a card grows out of its line with its picture, the first page of a
 document where Windows can draw one, or the first lines of a file of words, and below it the name, the kind, the size and when it
 was last written. The arrows go on to the next file, <kbd>Space</kbd> or <kbd>Esc</kbd> puts the card away, and <kbd>Enter</kbd>
@@ -130,6 +132,8 @@ A right click on an app in the search turns the field into what can be done with
 in a file also *As administrator* and *Open folder*.
 
 ### What you copied
+
+![The last things that were copied, in the search](images/clipboard.webp)
 
 Press <kbd>Ctrl</kbd>+<kbd>H</kbd> in the search, or type `clip` and take *Clipboard history*. The last things you copied stand above the
 field, the newest next to it, texts and pictures. Type to find one; <kbd>Enter</kbd> or a click puts it back on the clipboard, for you to
@@ -184,6 +188,8 @@ An installed Suave adds **Pin to Suave's dock** to the right click menu of Explo
 options*). What you pin to the taskbar of Windows joins the dock too.
 
 ### Downloads and the Recycle Bin
+
+![The newest downloads fanned out above the dock, with the Recycle Bin at its end](images/stack.webp)
 
 Two more places can stand at the end of the dock, beyond a thin line. Both are off as made: turn them on in the settings,
 *Dock*, at the foot of the page under *At its end*.
@@ -368,6 +374,8 @@ The volume keys change the volume in steps of 2 %, and the level shows at the ri
 ## Notifications
 
 ![Three notifications in a list under the bell](images/news.webp)
+
+![Three stacks of notifications, two of them with more below](images/stacks.webp)
 
 A new one hangs from the bar for a few seconds. Click it to open its app, or the cross to put it away. It stays longer while the
 pointer is on it, and one that comes meanwhile waits its turn.

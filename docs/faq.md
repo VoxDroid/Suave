@@ -71,7 +71,7 @@ While it is installed it is your shell, and there is nothing else to go to. Whoe
 back at once. `suave.exe --restart` starts it anew, and [removing it](install.md#remove) is the way out.
 
 **Why Rust?**
-What it gives is one native program of less than 3 MB that needs no runtime installed beside it.
+What it gives is one native program of little more than 3 MB that needs no runtime installed beside it.
 
 **Where do I ask something else?**
 See [SUPPORT.md](../SUPPORT.md): [discussions](https://github.com/VoxDroid/Suave/discussions) for questions and ideas,
