@@ -4,6 +4,7 @@ pub mod clips;
 pub mod daylight;
 pub mod desktop;
 pub mod dock;
+pub mod glance;
 pub mod heads;
 pub mod items;
 pub mod overview;
@@ -11,6 +12,7 @@ pub mod power;
 pub mod reach;
 pub mod search;
 pub mod sky;
+pub mod stack;
 pub mod vitals;
 use crate::agenda::{self, Diary};
 mod places;
@@ -207,6 +209,10 @@ pub enum Id {
     Clear,
     Switch(usize),
     Dock(String),
+    /// A file of the Downloads stack, by its path; an empty one is the folder itself.
+    Piled(String),
+    /// The card of Quick Look.
+    Glance,
     /// A window in what swells out of the dock, and the cross on it.
     Card(isize),
     CardClose(isize),
@@ -590,6 +596,8 @@ pub struct Shell {
     pub slots: Vec<Slot>,
     pub near: bool,
     pub dock: dock::Docking,
+    /// The card of Quick Look.
+    pub glance: glance::Glance,
     pub items: items::Items,
     pub menu: barmenu::BarMenu,
     region: Vec<(i32, i32, i32, i32)>,
@@ -944,6 +952,7 @@ impl Shell {
             slots: vec![],
             near: false,
             dock: Default::default(),
+            glance: Default::default(),
             items: Default::default(),
             menu: Default::default(),
             region: vec![],
@@ -1366,14 +1375,16 @@ impl Shell {
         let near = self.near && !pulled && self.open != Some(Panel::Start);
         let icon = self.icon();
         // While the pointer is on what stands above an icon, the icons keep still, and with them what stands there.
-        let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| s.app.clone());
+        let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| stack::place_of(&s.app).to_owned());
         let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
         let screen = self.screen();
         let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| self.dock_at.of(screen, m).0);
         let space = self.dock_space();
-        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space;
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space + self.dock_leads(|s| s.goal);
         let mut at = self.dock_mid() - rest / 2.0;
-        for s in &mut self.slots {
+        let leads: Vec<f32> = (0..self.slots.len()).map(|i| self.dock_lead(i, |s| s.goal)).collect();
+        for (s, lead) in self.slots.iter_mut().zip(leads) {
+            at += lead;
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + space);
             let focus = at_pointer.or(held).filter(|_| s.there.goal > 0.0);
@@ -1387,6 +1398,7 @@ impl Shell {
     pub fn restless(&mut self) -> bool {
         self.tick();
         self.swell();
+        self.ends_look();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
     /// Is what stands beside the pill on the screen and still moving on its own, though nothing is heard?
@@ -1463,10 +1475,12 @@ impl Shell {
             || self.over_moving()
             || self.whole.flick.as_ref().is_some_and(|f| f.x.moving())
             || !self.still && self.starting.is_some()
+            || self.dock.ends.tiles.moving()
             || own
                 .into_iter()
                 .chain(self.dock.springs())
                 .chain(self.menu.springs())
+                .chain(self.glance.springs())
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
                 .chain(self.style.springs())
                 .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
@@ -1485,6 +1499,7 @@ impl Shell {
             ("slide", self.slide.as_ref().is_some_and(|s| s.heading().is_some())),
             ("overview", self.over_moving()),
             ("starting", self.starting.is_some()),
+            ("fan", self.dock.ends.tiles.moving()),
             ("arcs", !self.lent && self.lingering > 0),
             ("unpainted", self.unpainted),
             ("settling", self.settling()),
@@ -1494,6 +1509,7 @@ impl Shell {
             ("cpu or memory", self.cpu.moving() || self.memory.moving() || self.graphics.moving()),
             ("dock", self.dock.springs().into_iter().any(|s| s.moving())),
             ("menu", self.menu.springs().into_iter().any(|s| s.moving())),
+            ("glance", self.glance.springs().into_iter().any(|s| s.moving())),
             ("slots", self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]).any(|s| s.moving())),
             ("style", self.style.springs().into_iter().any(|s| s.moving())),
             ("music", self.music_in.moving()),
@@ -1651,6 +1667,7 @@ impl Shell {
             .chain(self.diary.springs_mut())
             .chain(self.dock.springs_mut())
             .chain(self.menu.springs_mut())
+            .chain(self.glance.springs_mut())
             .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
             .chain(self.style.springs_mut())
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
@@ -1660,6 +1677,9 @@ impl Shell {
         {
             s.step(dt * pace);
         }
+        self.glance.rest();
+        // They set out one after another, and so are told the time themselves.
+        self.ends_step(dt * pace);
         // Music keeps its own time.
         for s in self.levels.iter_mut().chain([&mut self.music_in]) {
             s.step(dt);
@@ -1748,6 +1768,7 @@ impl Shell {
             let dock: HashSet<&str> = self.slots.iter().map(|s| s.id.as_str()).filter(|_| !self.icon_dress.0.plain()).collect();
             self.icons.iter_mut().filter(|i| !dock.contains(i.0.as_str())).filter_map(|i| i.1.as_mut()).for_each(Kept::undress);
             self.whole.senders.values_mut().for_each(Kept::let_go);
+            self.dock.ends.let_go();
             self.papers.iter_mut().for_each(|p| p.1.let_go());
             self.tune.rest();
             self.g.rest(self.leads());
@@ -1764,7 +1785,8 @@ impl Shell {
     pub fn dock_share(&self) -> f32 {
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
-        let room = self.opening_of(self.dock_at).1 - 122.0;
+        let line = if self.slots.iter().any(|s| s.there.goal > 0.0 && stack::is_end(&s.id)) { stack::DIVIDE } else { 0.0 };
+        let room = self.opening_of(self.dock_at).1 - 122.0 - line;
         room / n
     }
     pub fn dock_h(&self) -> f32 {
@@ -1773,6 +1795,7 @@ impl Shell {
     pub fn dock_room(&self) -> f32 {
         let space = self.dock_space();
         let apps = self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + space)).sum::<f32>() - space + 32.0 + 2.0 * self.dock_air();
+        let apps = apps + self.dock_leads(|s| s.x);
         apps.max(EMPTY * self.dock_empty())
     }
     /// How much of the dock is empty: 1 with no place in it, and nothing once there is one.
@@ -2010,6 +2033,10 @@ impl Shell {
             self.diary.typing = None;
             self.news_leave();
         }
+        if p != was {
+            self.glance_close();
+        }
+        self.glance.aimed = false;
         self.open = p;
         // Nobody has used a key in it yet.
         (self.by_key, self.reach, self.reach_was) = (false, None, None);
@@ -2271,6 +2298,8 @@ impl Shell {
     pub fn make_room(&mut self, tasks: &[App]) {
         let first = self.slots.is_empty();
         let mut old = std::mem::take(&mut self.slots);
+        // The stack and the Recycle Bin stand beyond all apps.
+        let ends = self.take_ends(&mut old, first);
         for t in tasks {
             let mut s = match old.iter().position(|s| s.id == t.id) {
                 Some(i) => old.remove(i),
@@ -2289,6 +2318,7 @@ impl Shell {
             let at = s.at.min(self.slots.len());
             self.slots.insert(at, s);
         }
+        self.slots.extend(ends);
         for (i, s) in self.slots.iter_mut().enumerate() {
             s.at = i;
         }
@@ -2605,6 +2635,9 @@ impl Shell {
         self.grid_apps().into_iter().take(MOST_ROWS as usize * self.columns()).map(|a| a.id.clone()).collect()
     }
     pub fn find(&mut self) {
+        // Something was written: Space is a space until a file is chosen with the arrows again.
+        self.glance.aimed = false;
+        self.glance_close();
         let q = self.query.text.trim().to_string();
         self.search += 1;
         // Other words, other answers: a question that stood is taken back.
@@ -2620,7 +2653,11 @@ impl Shell {
             self.mark = None;
         } else {
             if q.chars().count() >= 2 && self.prefs.files {
-                self.sys.find(self.search, &q);
+                // A tour asks the index nothing: the names of somebody's files are nobody's business, nor are they to come into
+                // its pictures.
+                if !self.discreet {
+                    self.sys.find(self.search, &q);
+                }
             } else {
                 self.files.clear();
             }
@@ -2892,7 +2929,8 @@ impl Shell {
                     return self.deeds(None);
                 }
                 // So does the menu of the dock, and then what was clicked is done. The dock sees to it itself.
-                if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_))) {
+                // The card of Quick Look stands beside the files it is of, and a click on it is not elsewhere.
+                if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_) | Id::Glance)) {
                     self.turn(None, true);
                 }
                 // And the menu of the bar. The click that opened it, made again, only closes it.
@@ -2916,6 +2954,9 @@ impl Shell {
                         (Button::Right, Id::Island) => self.clock_deed(2),
                         // How long nothing is to disturb is chosen where the notifications are.
                         (Button::Right, Id::Set(Opt::Quiet, _)) if self.open != Some(Panel::Quick) || self.page != Page::News => self.quick(Page::News),
+                        (Button::Right, Id::Piled(path)) => self.file_menu(&path),
+                        (_, Id::Piled(_)) => {}
+                        (_, Id::Dock(id)) if stack::is_end(&id) => self.end_middle(&id),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -3242,6 +3283,9 @@ impl Shell {
             self.settle();
         }
         self.bud_hover();
+        if let (true, Some(Id::Piled(path))) = (moved, self.hot.clone()) {
+            self.piled_point(&path);
+        }
         // The arrows and the pointer choose the same line.
         if let (true, Some(Id::Row(i))) = (moved, &self.hot) {
             if self.menu.up {
@@ -3406,7 +3450,7 @@ impl Shell {
     /// The new one, and can everything be seen by now? Then whoever has stood in for us can go.
     pub fn arrive(&mut self) {
         let Some((_, since)) = &self.heir else { return };
-        let icons = !self.slots.is_empty() && self.slots.iter().all(|s| self.icons.contains_key(&s.id));
+        let icons = !self.slots.is_empty() && self.slots.iter().all(|s| stack::is_end(&s.id) || self.icons.contains_key(&s.id));
         if since.elapsed() > Duration::from_millis(1500)
             || since.elapsed() > Duration::from_millis(300) && icons && self.told == (true, true) && !self.dock_d.moving() && !self.tint.moving() && !self.dirty
         {
@@ -3436,6 +3480,9 @@ impl Shell {
         }
         if k == VK_ESCAPE && self.dock.deeds.is_some() {
             return self.deeds(None);
+        }
+        if k == VK_ESCAPE && self.glance_close() {
+            return;
         }
         if k == VK_ESCAPE {
             // First what was typed into the list, then the panel.
@@ -3500,26 +3547,41 @@ impl Shell {
         let step = if self.grid { self.columns() as i32 } else { 1 };
         // In the list the best answer is at the bottom, next to the field.
         let down = if self.grid { step } else { -step };
-        match k {
-            VK_DOWN => self.select(down),
-            VK_UP => self.select(-down),
-            VK_LEFT if self.grid => self.select(-1),
-            VK_RIGHT if self.grid => self.select(1),
-            VK_TAB => self.select(if shift { -1 } else { 1 }),
-            VK_RETURN => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
+        let chosen = match k {
+            VK_DOWN => Some(down),
+            VK_UP => Some(-down),
+            VK_LEFT if self.grid => Some(-1),
+            VK_RIGHT if self.grid => Some(1),
+            VK_TAB => Some(if shift { -1 } else { 1 }),
+            _ => None,
+        };
+        match (chosen, k) {
+            (Some(by), _) => {
+                self.select(by);
+                self.glance.aimed = true;
+                self.glance_follow();
+            }
+            (None, VK_RETURN) => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
             // Backspace in an empty field leads back to the apps.
-            VK_BACK if self.clips.is_some() && self.query.is_empty() => self.clips_close(),
+            (None, VK_BACK) if self.clips.is_some() && self.query.is_empty() => self.clips_close(),
             // Delete with nothing behind the caret takes the chosen one out of the history.
-            VK_DELETE if !shift && self.clips.is_some() && self.query.caret == self.query.text.chars().count() && self.query.selected().is_empty() => {
+            (None, VK_DELETE) if !shift && self.clips.is_some() && self.query.caret == self.query.text.chars().count() && self.query.selected().is_empty() => {
                 if let Some(i) = self.sel {
                     self.clip_remove(i);
                 }
             }
-            VK_H if ctrl && self.clips.is_none() => self.clips_open(),
-            VK_H if ctrl => self.clips_close(),
+            (None, VK_H) if ctrl && self.clips.is_none() => self.clips_open(),
+            (None, VK_H) if ctrl => self.clips_close(),
+            // On a file that the arrows chose it is Quick Look and no letter.
+            (None, VK_SPACE) if self.glance_space() => self.no_space = true,
             _ => {
-                if self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) == Some(Did::Changed) {
-                    self.find();
+                if let Some(did) = self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) {
+                    // Whoever moves in the field or writes means it again, and no file.
+                    self.glance.aimed = false;
+                    self.glance_close();
+                    if did == Did::Changed {
+                        self.find();
+                    }
                 }
             }
         }
@@ -3610,6 +3672,8 @@ impl Shell {
             Id::Battery => self.quick(Page::Power),
             Id::Listening => self.quick(Page::Sound),
             Id::Deed(n) => self.deed(n),
+            Id::Piled(path) => self.piled(&path),
+            Id::Dock(id) if stack::is_end(&id) => self.end_click(&id),
             Id::Dock(id) => {
                 self.dock_done(&id);
                 // One that asks for attention: to the window that asks, wherever that is.
@@ -3825,6 +3889,7 @@ impl Shell {
             | Id::Primary
             | Id::Zero
             | Id::Lap => self.planner_act(&id),
+            Id::Glance => {}
             Id::Volume | Id::Light | Id::Warmth | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) | Id::Reach => {}
         }
         self.dirty = true;
@@ -4064,6 +4129,10 @@ impl Shell {
             Msg::Icon(id, p) => {
                 self.icons.insert(id, p.and_then(Kept::new));
             }
+            Msg::Downloads(listing) => return self.downloads_told(listing),
+            Msg::Thumb(path, at, p) => return self.thumb_told(path, at, p),
+            Msg::Bin(state) => return self.bin_told(state),
+            Msg::Glance(look) => return self.glance_told(*look),
             Msg::Sound(mut s) => {
                 // While the hand is on it, the hand knows better than an answer that is on its way.
                 match self.down {
@@ -4329,6 +4398,7 @@ impl Shell {
                     self.files = v.into_iter().map(|f| Hit { note: if f.folder { "Folder" } else { "File" }.into(), title: f.name, what: What::File(f.path) }).collect();
                     let q = self.query.text.trim().to_string();
                     self.keeping(|s| s.rank(&q));
+                    self.glance_follow();
                     self.settle();
                 }
             }
@@ -4446,6 +4516,7 @@ impl Shell {
         self.fly = None;
         self.over = None;
         self.bud_drop();
+        self.glance = Default::default();
         self.barmenu_drop();
         self.whole.paint(&g);
         self.g = g;

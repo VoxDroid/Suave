@@ -669,6 +669,10 @@ pub fn icon(id: &str, px: i32) -> Option<Picture> {
 /// `patient`: also from a server, for as long as that takes.
 fn find_icon(id: &str, px: i32, patient: bool) -> Option<Picture> {
     let away = |path: &str| !patient && remote(path);
+    // Ours, which no file stands behind.
+    if let Some(what) = id.strip_prefix('\u{3}') {
+        return made_of(what, px).map(|p| shrunk(p.trimmed(), px as u32));
+    }
     if away(id) {
         return from_afar(id, px);
     }
@@ -820,9 +824,22 @@ fn for_kind(path: &str, px: i32) -> Option<Picture> {
 }
 /// What Windows shows for a program that has no icon.
 fn plain(px: i32) -> Option<Picture> {
+    stock(SIID_APPLICATION, px)
+}
+/// One of the icons Windows keeps for its own things.
+fn stock(which: SHSTOCKICONID, px: i32) -> Option<Picture> {
     let mut i = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
-    unsafe { SHGetStockIconInfo(SIID_APPLICATION, SHGSI_ICONLOCATION, &mut i) }.ok()?;
+    unsafe { SHGetStockIconInfo(which, SHGSI_ICONLOCATION, &mut i) }.ok()?;
     in_file(&expand(&super::text(&i.szPath)), i.iIcon, px)
+}
+/// The two of the Recycle Bin, and that of a kind of file, as `bin` and `downloads` ask for them.
+fn made_of(what: &str, px: i32) -> Option<Picture> {
+    match what {
+        "bin" => stock(SIID_RECYCLER, px),
+        "bin-full" => stock(SIID_RECYCLERFULL, px),
+        // Only the end of the name counts, and no file is looked at.
+        kind => for_kind(&format!("a.{}", kind.strip_prefix("kind.")?), px).or_else(|| plain(px)),
+    }
 }
 fn in_module(m: HMODULE, index: i32, px: i32) -> Option<Picture> {
     /// Counts down to the one that is wanted.

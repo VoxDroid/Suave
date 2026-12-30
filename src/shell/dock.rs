@@ -4,7 +4,7 @@
 pub mod carry;
 pub mod layout;
 
-use super::{Id, Panel, Shell};
+use super::{stack, Id, Panel, Shell};
 use crate::base::drops::{self, Thing};
 use crate::base::pins;
 use crate::base::rect::{rect, Rect};
@@ -109,6 +109,8 @@ pub struct Docking {
     pub pins: Option<Vec<String>>,
     /// The live pictures, while they are seen.
     pub stage: Option<Peek>,
+    /// The Downloads stack and the Recycle Bin.
+    pub ends: stack::Ends,
     /// The windows the stage has pictures of.
     filled: Vec<isize>,
     /// The stage could not be made or has been tried: not again for this rest.
@@ -142,6 +144,7 @@ impl Default for Docking {
             deeds_of: String::new(),
             deeds_in: Spring::unit(0.0, 28.0),
             pins: None,
+            ends: Default::default(),
             stage: None,
             filled: vec![],
             tried: false,
@@ -169,7 +172,9 @@ impl Shell {
         let mut x = self.dock_mid() - (self.dock_w - 32.0 - 2.0 * self.dock_air()) / 2.0;
         self.slots
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
+                x += self.dock_lead(i, |s| s.x);
                 let size = s.size.x * icon * s.there.x;
                 let c = x + size / 2.0 + s.shift.x;
                 x += size + space * s.there.x;
@@ -180,11 +185,13 @@ impl Shell {
     /// The middle of every place in the dock when nothing grows and nothing moves.
     pub fn dock_rests(&self) -> Vec<f32> {
         let (icon, space) = (self.icon(), self.dock_space());
-        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space;
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space + self.dock_leads(|s| s.goal);
         let mut at = self.dock_mid() - rest / 2.0;
         self.slots
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
+                at += self.dock_lead(i, |s| s.goal);
                 let c = at + icon / 2.0;
                 at += s.there.goal * (icon + space);
                 c
@@ -223,6 +230,9 @@ impl Shell {
         layout::previews(self.bud_windows(app).len(), wide, deep)
     }
     pub fn bud_rows(&self, app: &str) -> Vec<Row> {
+        if stack::mine(app) {
+            return stack::rows(app, self.dock.ends.bin);
+        }
         let recent = self.dock.jumps.as_ref().filter(|j| j.0 == app).map_or(0, |j| j.1.len());
         let offer = Offer { recent, windows: self.bud_windows(app).len(), file: self.apps.program(app).is_some(), place: drops::is_path(app) };
         layout::menu(&offer, self.bud_room().1)
@@ -231,6 +241,8 @@ impl Shell {
     pub fn bud_size(&self, s: &Shown) -> (f32, f32) {
         if s.menu {
             (layout::MENU, layout::tall(&self.bud_rows(&s.app)))
+        } else if s.app == stack::STACK {
+            self.stack_size()
         } else {
             let p = self.bud_previews(&s.app);
             (p.wide, p.deep)
@@ -244,8 +256,8 @@ impl Shell {
         let slim = self.icon() + 16.0;
         if self.dock.up {
             let Some(shown) = self.dock.shown.clone() else { return };
-            let slot = self.slots.iter().position(|s| s.id == shown.app && s.there.goal > 0.0);
-            let gone = !shown.menu && self.bud_windows(&shown.app).is_empty();
+            let slot = self.slots.iter().position(|s| s.id == stack::place_of(&shown.app) && s.there.goal > 0.0);
+            let gone = !shown.menu && !stack::mine(&shown.app) && self.bud_windows(&shown.app).is_empty();
             let Some(slot) = slot.filter(|_| !gone) else { return self.bud_close() };
             let (w, h) = self.bud_size(&shown);
             let (long, deep) = self.dock_at.turn(w, h);
@@ -279,7 +291,7 @@ impl Shell {
             return;
         }
         let out = self.dock.h.x > 1.0;
-        let at = self.slots.iter().position(|s| s.id == app).and_then(|i| self.dock_places().get(i).map(|p| p.0));
+        let at = self.slots.iter().position(|s| s.id == stack::place_of(app)).and_then(|i| self.dock_places().get(i).map(|p| p.0));
         let slim = self.icon() + 16.0;
         let mid = self.dock_mid();
         let d = &mut self.dock;
@@ -298,6 +310,7 @@ impl Shell {
         d.shown = Some(next);
         d.sel = None;
         d.up = true;
+        self.glance_close();
         // Only the title of the window in front is heard of as it changes; the others are asked for now.
         if !self.discreet {
             let windows = self.bud_windows(app);
@@ -315,6 +328,7 @@ impl Shell {
         }
         self.dock.up = false;
         self.dock.sel = None;
+        self.glance_close();
         self.touch();
         self.bud_aim();
         self.settle();
@@ -335,7 +349,7 @@ impl Shell {
         if d.flown.x >= 1.0 {
             d.flight = None;
         }
-        if !d.up && d.shown.is_some() && d.h.x == 0.0 && d.come.x == 0.0 {
+        if !d.up && d.shown.is_some() && d.h.x == 0.0 && d.come.x == 0.0 && !d.ends.tiles.moving() {
             (d.shown, d.was) = (None, None);
             self.forget_jumps();
             self.bud_dark();
@@ -380,6 +394,8 @@ impl Shell {
     }
     /// Everything of the dock that comes out goes back in without a movement.
     pub fn bud_drop(&mut self) {
+        self.dock.ends.tiles = Default::default();
+        self.dock.ends.let_go();
         self.dock_let_go();
         self.pull_cancel();
         self.carry_out();
@@ -427,13 +443,15 @@ impl Shell {
         let (along, out) = self.dock_at.of(screen, mouse);
         let (middle, far) = self.dock_at.of(screen, b.middle());
         let (long, deep) = self.dock_at.turn(b.w, b.h);
-        self.dock.up && (along - middle).abs() < long / 2.0 + 8.0 && out <= far + deep / 2.0 + 8.0 && out > self.dock_lift() + self.dock_h() - 4.0
+        let in_bud = (along - middle).abs() < long / 2.0 + 8.0 && out <= far + deep / 2.0 + 8.0 && out > self.dock_lift() + self.dock_h() - 4.0;
+        // A fan stands outside the bud, which is then nothing.
+        self.dock.up && (in_bud && long > 0.0 || self.on_fan())
     }
     /// Resting on an icon, or gone from it.
     pub fn bud_hover(&mut self) {
         // A menu has the dock to itself, and so has every panel.
         if self.open.is_some() || self.over.is_some() || self.whole.switch.is_some() || self.dock.drag.as_ref().is_some_and(|d| d.on) {
-            if self.dock.up && !self.dock.shown.as_ref().is_some_and(|s| s.menu) {
+            if self.dock.up && !self.dock.shown.as_ref().is_some_and(|s| s.menu || stack::mine(&s.app)) {
                 self.bud_close();
             }
             self.dock.hover = Hover::Idle;
@@ -492,6 +510,10 @@ impl Shell {
     // ---------------------------------------------------------------- pulling icons about
 
     pub fn dock_press(&mut self, app: &str) {
+        // The two at the end stay where they are.
+        if stack::is_end(app) {
+            return;
+        }
         let Some((x, y)) = self.mouse.map(|m| self.dock_at.of(self.screen(), m)) else { return };
         let Some(i) = self.slots.iter().position(|s| s.id == app) else { return };
         let at = self.dock_places().get(i).map_or(x, |p| p.0);
@@ -541,7 +563,7 @@ impl Shell {
         }
         self.close_up(&app, false);
         let rests = self.dock_rests();
-        let others: Vec<f32> = self.slots.iter().zip(rests).filter(|(s, _)| s.there.goal > 0.0 && s.id != app).map(|(_, c)| c).collect();
+        let others: Vec<f32> = self.slots.iter().zip(rests).filter(|(s, _)| s.there.goal > 0.0 && s.id != app && !stack::is_end(&s.id)).map(|(_, c)| c).collect();
         let to = layout::drop_place(&others, x - grab);
         let shown: Vec<String> = was.1.iter().map(|t| t.id.clone()).collect();
         let (order, new) = pins::moved(&was.0, &shown, &app, to);
@@ -673,13 +695,15 @@ impl Shell {
 
     /// A right click on an icon; on the same one again it closes.
     pub fn dock_menu(&mut self, app: &str) {
-        if self.open == Some(Panel::Menu) && self.dock.shown.as_ref().is_some_and(|s| s.app == app) {
+        if self.open == Some(Panel::Menu) && self.dock.shown.as_ref().is_some_and(|s| s.app == app && s.menu) {
             return self.show(None);
         }
         if self.hidden || self.leaving.is_some() {
             return;
         }
-        if self.dock.jumps.as_ref().is_none_or(|j| j.0 != app) {
+        if stack::is_end(app) {
+            self.ends_look_again();
+        } else if self.dock.jumps.as_ref().is_none_or(|j| j.0 != app) {
             // Those of the menu that gives way go when the answer comes, or its lines would jump on its way out.
             self.sys.jumps(app);
         }
@@ -688,6 +712,9 @@ impl Shell {
         self.bud_open(app, true);
     }
     pub fn dock_key(&mut self, k: VIRTUAL_KEY) {
+        if self.stack_out() {
+            return self.stack_key(k);
+        }
         let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
         let by = match k {
             VK_UP => -1,
@@ -702,6 +729,9 @@ impl Shell {
     /// A line of the menu was chosen.
     pub fn bud_row(&mut self, row: Row) {
         let Some(app) = self.dock.shown.as_ref().filter(|s| s.menu).map(|s| s.app.clone()) else { return };
+        if stack::mine(&app) {
+            return self.end_row(&app, row);
+        }
         let exe = self.apps.exe(&app).map(str::to_owned);
         // What stands for itself is shown where it lies.
         let exe = exe.or_else(|| drops::is_path(&app).then(|| app.clone()));

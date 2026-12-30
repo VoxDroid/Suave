@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 mod asks;
 mod day;
+mod ends;
 mod glimpse;
 mod heads;
 mod icons;
@@ -5705,6 +5706,7 @@ impl Tour {
                 .chain(glimpse::steps())
                 .chain(keys::steps())
                 .chain(asks::steps())
+                .chain(ends::steps())
                 .chain(looks())
                 .chain(heads::heads())
                 .chain(tight())

@@ -106,6 +106,9 @@ Names of days and months are in English.
 | How much | `swell` | How much larger the icon under the pointer gets | 10 to 80 % | 42 % |
 | Names under the pointer | `labels` | The name of the app | on, off | on |
 | Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
+| Downloads folder | `dock-downloads` | Your newest downloads as a stack at the end of the dock; at the foot of the page, under *At its end* | on, off | off |
+| Its files come out as | `stack-view` | A fan, or a grid; a grid also where there is no room for a fan | Fan, Grid | Fan |
+| Recycle Bin | `dock-bin` | The Recycle Bin at the end of the dock | on, off | off |
 
 At the bar's side the dock stands on the inner side of the bar and floats there, whatever *Its shape* says, with *Gap to the
 bar* of air between the two. The other settings of a floating dock hold for it. It goes away while a panel of the bar would
@@ -280,6 +283,9 @@ its settings while you edit, and start it anew right after:
 | `swell` | number | 0.1 to 0.8 | 0.42 |
 | `labels` | true or false | | true |
 | `marks` | word | `"lines"`, `"dots"` | `"lines"` |
+| `dock-downloads` | true or false | | false |
+| `dock-bin` | true or false | | false |
+| `stack-view` | word | `"fan"`, `"grid"` | `"fan"` |
 | `columns` | whole number | 4 to 7 | 5 |
 | `files` | true or false | | true |
 | `web` | true or false | | true |

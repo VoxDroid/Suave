@@ -104,6 +104,7 @@ pub const SUAVE: &[Group] = &[
             ("Arrows", "Choose an answer"),
             ("Tab | Shift Tab", "Next, previous"),
             ("Enter", "Open it"),
+            ("Space", "Quick Look, on a chosen file"),
             ("Ctrl LeftRight", "A word at a time"),
             ("Shift LeftRight", "Mark text"),
             ("Ctrl Back", "Delete a word"),

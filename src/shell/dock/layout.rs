@@ -66,6 +66,17 @@ pub enum Act {
     Pin,
     Close,
 }
+/// What can be done with one of the two places at the end of the dock, or with a file of the stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Open,
+    /// The folder a file is in, with the file marked.
+    Show,
+    Copy,
+    /// The Recycle Bin, which asks first.
+    Empty,
+    Remove,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     /// The picture and the name of the app.
@@ -79,16 +90,20 @@ pub enum Row {
     /// A line of the menu of the bar, and one keyboard layout in its list.
     Bar(Deed),
     Tongue(usize),
+    /// How much is in the Recycle Bin, and what can be done with it or with the stack.
+    Note,
+    Place(End),
 }
 impl Row {
     pub fn chooses(self) -> bool {
-        matches!(self, Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) | Row::Tongue(_))
+        matches!(self, Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) | Row::Tongue(_) | Row::Place(_))
     }
     fn height(self) -> f32 {
         match self {
             Row::Head => 40.0,
             Row::Name(_) => 28.0,
-            Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) => 34.0,
+            Row::Recent(_) | Row::Window(_) | Row::Act(_) | Row::Bar(_) | Row::Place(_) => 34.0,
+            Row::Note => 24.0,
             // The language, and the keyboard below it.
             Row::Tongue(_) => 44.0,
             Row::Gap => 10.0,

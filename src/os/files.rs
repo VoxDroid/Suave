@@ -215,10 +215,12 @@ pub fn search(query: &str, most: usize) -> Vec<File> {
 /// Empty the Recycle Bins of every drive. It has been asked twice by then, so Windows does not ask again; how far it has
 /// come it shows by itself where that takes a while.
 pub fn empty_bin() {
-    super::spawn("bin", || {
-        // An empty one answers with an error, which is no news.
-        let _ = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION) };
-    });
+    super::spawn("bin", empty_bin_here);
+}
+/// The same on this thread, which must not be the one that draws.
+pub fn empty_bin_here() {
+    // An empty one answers with an error, which is no news.
+    let _ = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION) };
 }
 
 #[cfg(test)]
