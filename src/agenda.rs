@@ -243,7 +243,7 @@ pub enum Typing {
 pub struct Told {
     book: String,
     feeds: String,
-    copies: Vec<(Source, Option<Arc<Calendar>>, i64, Option<&'static str>)>,
+    copies: Vec<Copied>,
     until: i64,
     /// agenda.txt, and the list of calendars, could not be read.
     unread: (bool, bool),

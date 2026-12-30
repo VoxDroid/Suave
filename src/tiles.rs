@@ -224,6 +224,8 @@ struct Hall {
     wish: Wish,
     desks: HashMap<Hearth, Plan>,
     manager: Option<IVirtualDesktopManager>,
+    /// When that was asked for the last time.
+    anew: Instant,
     /// How the others stood around those that are away for a while, minimised for example: so they come back to their place.
     away: HashMap<(Id, Hearth), Plan>,
     /// The least each can be: as it says, and as it has shown. In pixels, at this scale.
@@ -330,8 +332,9 @@ impl Hall {
     fn here(&mut self, floors: &[Floor]) -> (Vec<(HWND, Hearth)>, Option<u128>) {
         let all: Vec<HWND> = every().into_iter().filter(|h| tested(*h) && there(*h) && place::tiles(*h)).collect();
         let mut on: Vec<Option<u128>> = all.iter().map(|h| self.desk(*h)).collect();
-        if !all.is_empty() && on.iter().all(|d| d.is_none()) && desk::shown().is_some() {
-            // Nobody has an answer: Explorer may have begun anew, and the one we ask is still of the old one.
+        if !all.is_empty() && on.iter().all(|d| d.is_none()) && self.anew.elapsed() > Duration::from_secs(1) && desk::shown().is_some() {
+            // Nobody has an answer: Explorer may have begun anew, and the one we ask is still of the old one. Another one takes a while to be had.
+            self.anew = Instant::now();
             self.manager = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
             on = all.iter().map(|h| self.desk(*h)).collect();
         }
@@ -1030,6 +1033,7 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
             wish,
             desks: HashMap::new(),
             manager,
+            anew: Instant::now(),
             away: HashMap::new(),
             least: HashMap::new(),
             took: HashMap::new(),
@@ -1246,6 +1250,7 @@ mod tests {
             wish: Wish { gap: 10.0, kind, ink: 0, speed: 0.0 },
             desks: HashMap::new(),
             manager: None,
+            anew: Instant::now(),
             away: HashMap::new(),
             least: HashMap::new(),
             took: HashMap::new(),

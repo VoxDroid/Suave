@@ -514,7 +514,7 @@ impl Line<'_> {
         // "tonight at 8": the part of the day that was named says which half of it is meant.
         let half = |mut c: Clock| {
             if let (Some(pm), None, false) = (self.part, c.pm, c.exact) {
-                c.pm = Some(pm).filter(|_| (1..=12).contains(&c.h));
+                c.pm = (1..=12).contains(&c.h).then_some(pm);
             }
             c
         };

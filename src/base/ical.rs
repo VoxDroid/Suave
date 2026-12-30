@@ -335,7 +335,7 @@ fn rule(value: &str, zones: &mut Vec<String>) -> Option<(Rule, Option<Stamp>)> {
     }
     r.freq = freq?;
     // Each once, or every one of them would be worked out for all the others.
-    r.byday.sort_unstable_by_key(|d| (d.0, d.1 as u8));
+    r.byday.sort_unstable_by_key(|d| (d.0, d.1));
     r.byday.dedup();
     r.bymonthday.sort_unstable();
     r.bymonthday.dedup();
