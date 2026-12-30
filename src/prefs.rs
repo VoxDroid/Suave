@@ -310,6 +310,8 @@ pub fn own_fits(s: &str) -> bool {
 }
 pub const OWN_LONGEST: usize = 300;
 const ZONE_LONGEST: usize = 128;
+/// The names of a town and its region, in letters of any script, and where it is.
+const TOWN_LONGEST: usize = 512;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -750,7 +752,7 @@ impl Prefs {
         if self.own.len() > OWN_LONGEST {
             self.own.clear();
         }
-        if self.town.len() > ZONE_LONGEST {
+        if self.town.len() > TOWN_LONGEST {
             self.town.clear();
         }
         if self.zone.len() > ZONE_LONGEST || self.zone_name.len() > ZONE_LONGEST {

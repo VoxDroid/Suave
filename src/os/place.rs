@@ -187,6 +187,13 @@ fn put_back(large: bool, small: bool, zoomed: bool, visible: bool, restores: boo
 }
 /// Back to where it was before we came.
 pub fn back(h: HWND) {
+    lay_back(h, true);
+}
+/// The same for one that has no room among the others: maximised it would lie over all of them.
+pub fn aside(h: HWND) {
+    lay_back(h, false);
+}
+fn lay_back(h: HWND, may_fill: bool) {
     let (who, how) = marked(h);
     // A film that fills the screen is left in peace. Its note stays, for the next one who cleans up.
     if who == 0 || super::window::fullscreen(super::id(h)).is_some() {
@@ -194,7 +201,7 @@ pub fn back(h: HWND) {
     }
     unsafe {
         let was = on_a_screen(unpack(GetPropW(h, WAS).0 as usize as u64));
-        let large = how & LARGE != 0;
+        let large = may_fill && how & LARGE != 0;
         if MonitorFromRect(&corners(was), MONITOR_DEFAULTTONEAREST) != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
             // Somebody has taken it to another screen, and there it stays.
             if large && !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() {

@@ -1753,12 +1753,11 @@ impl Shell {
         } else if news {
             bar.turn(self.hung(NEWS.0), NEWS.1)
         } else if self.style.bar == BarShape::Islands {
-            // As wide as what mostly opens there: it then only has to come out.
-            (self.style.status.min(bar.turn(Page::Main.wide(), self.quick_h()).0), 0.0)
+            (self.style.status.min(250.0), 0.0)
         } else {
             (250.0, 0.0)
         };
-        self.quick_w.go(self.hung_along(end.0));
+        self.quick_w.go(if end.1 > 0.0 { self.hung_along(end.0) } else { end.0 });
         if self.style.last.x == 0.0 {
             self.style.last.set(self.style.status);
         }
@@ -1799,7 +1798,7 @@ impl Shell {
         // apart. Three pieces are seen whether or not anything hangs on them.
         let pieces = self.style.bar == BarShape::Islands;
         let quiet = self.prefs.music.form().is_none() || self.music_in.x == 0.0;
-        for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, pieces), (&mut self.pill_w, &self.pill_d, !quiet || pieces)] {
+        for (w, d, seen) in [(&mut self.start_w, &self.start_d, false), (&mut self.quick_w, &self.quick_d, false), (&mut self.pill_w, &self.pill_d, !quiet || pieces)] {
             if d.x == 0.0 && d.goal == 0.0 && !seen {
                 w.set(w.goal);
             }

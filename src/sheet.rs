@@ -89,7 +89,7 @@ impl Shell {
             return pill;
         }
         // On a small screen the sheet and the panel at the right would run into each other while one gives way to the other.
-        let room = self.bar_at.length(self.screen()) - 2.0 * (self.side.x + self.quick_w.x + 70.0);
+        let room = self.bar_at.length(self.screen()) - 2.0 * (self.side.x + self.quick_w.x.max(self.last_now()) + 70.0);
         pill - (pill - room).max(0.0) * (self.quick_d.x / 40.0).min(1.0)
     }
     pub fn sheet_scroll(&mut self, by: f32) {

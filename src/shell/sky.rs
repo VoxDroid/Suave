@@ -123,7 +123,7 @@ impl Weather {
             None => {}
         }
         let exact = self.answers().first().is_some_and(|s| s.name.eq_ignore_ascii_case(text) || s.name.starts_with(|c: char| c.is_ascii_digit() || c == '-'));
-        let worth = !exact && text.chars().filter(|c| c.is_alphabetic()).count() >= crate::base::places::LEAST;
+        let worth = !exact && text.chars().any(char::is_alphabetic) && !crate::base::places::tries(text).is_empty();
         worth.then(|| (format!("Look up \u{201c}{text}\u{201d} online"), true))
     }
     /// How high all of that is.

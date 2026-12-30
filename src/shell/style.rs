@@ -248,7 +248,7 @@ impl Shell {
         }
     }
     /// What stands in the last piece keeps its body, whatever hangs from it.
-    fn last_now(&self) -> f32 {
+    pub(crate) fn last_now(&self) -> f32 {
         if self.style.bar == BarShape::Islands {
             self.style.last.x
         } else {

@@ -1,5 +1,5 @@
 //! Where the larger towns are, roughly, so that no name has to be sent anywhere to find out. A tenth of a degree is some ten
-//! kilometres, which is all the weather is asked about. Whoever is not here writes the two numbers instead.
+//! kilometres, which is all the weather is asked about. One that is not here can be looked up (`places.rs`), or written as two numbers.
 
 /// Name, degrees north and degrees east.
 #[rustfmt::skip]

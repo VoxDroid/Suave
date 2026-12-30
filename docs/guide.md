@@ -260,13 +260,14 @@ you open it. The button below opens the Task Manager.
 
 ### The weather
 
-Turn on *Weather* in [settings, *Bar*](settings.md#bar), and type a town: some 350 are known, or write two numbers, north and east, as `38.7, -9.1`.
+Turn on *Weather* in [settings, *Bar*](settings.md#bar), and type a town. Some 350 are known. Any other is looked up when you press <kbd>Enter</kbd> or *Look up*; with a region or
+a country behind it, as `Springfield, Illinois`, the right one comes first. Two numbers, north and east, work as well: `38.7, -9.1`.
 
 ![The weather in the bar and its page, with the next hours and days](images/weather.webp)
 
 The page shows how it is now, the next 24 hours with how likely rain is as columns, and six days. <kbd>°C</kbd> and <kbd>°F</kbd> begin as they are usual in
 the country Windows is set to. The forecast comes from [Open-Meteo](https://open-meteo.com), every half hour while the bar can be seen. What goes
-out are the two numbers of the town and nothing else; see [privacy](../PRIVACY.md).
+out for it are the two numbers of the town, and its name only if you look it up; see [privacy](../PRIVACY.md).
 
 ### Power
 
