@@ -24,6 +24,8 @@ const BUTTON: f32 = 40.0;
 const SAID: f32 = 24.0;
 const CHIP: f32 = 38.0;
 const CHIP_PITCH: f32 = 44.0;
+/// The small screen on which a corner is chosen.
+const LITTLE_SCREEN: f32 = 120.0;
 const FIELD_H: f32 = 36.0;
 /// Between a line and a block of choices that belong to no line of their own.
 const AIR: f32 = 6.0;
@@ -70,7 +72,7 @@ impl Shell {
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
-            Page::Desks => SET + SAID + 2.0 * SET + NAME + 2.0 * CHIP_PITCH + AIR + 3.0 * CHIP_PITCH + SAID + FOOT,
+            Page::Desks => SET + SAID + 2.0 * SET + NAME + LITTLE_SCREEN + AIR + 3.0 * CHIP_PITCH + SAID + FOOT,
             Page::Titles => 7.0 * SET + 2.0 * AIR + 5.0 * SAID,
             Page::About => self.about_h(),
             _ => 0.0,
@@ -247,6 +249,29 @@ impl Shell {
             self.spot(id, r);
         }
         y + all.len().div_ceil(n) as f32 * CHIP_PITCH
+    }
+    /// A small screen with what each of its corners does written into it. The one that is chosen is lit.
+    fn little_screen(&mut self, r: Rect, shown: usize, hot: [prefs::Hot; 4]) {
+        let t = self.theme;
+        self.g.fill(r, 18.0, t.raised);
+        // A dock in the middle of the lower edge, so that it is seen for a screen.
+        self.g.fill(rect(r.cx() - 34.0, r.bottom() - 13.0, 68.0, 6.0), 3.0, t.higher);
+        self.g.fill(rect(r.cx() - 16.0, r.y + 7.0, 32.0, 6.0), 3.0, t.higher);
+        for (n, does) in hot.into_iter().enumerate() {
+            let id = Id::Set(Opt::HotOf, n);
+            let words = prefs::Hot::WORDS[does.at()];
+            let long = self.g.width(words, 13.0, 600).ceil() + 30.0;
+            let (right, below) = (n % 2 == 1, n >= 2);
+            let b = rect(if right { r.right() - 8.0 - long } else { r.x + 8.0 }, if below { r.bottom() - 8.0 - CHIP } else { r.y + 8.0 }, long, CHIP);
+            let (pointed, down) = self.feel(&id);
+            let o = self.anim(&id, 2, (n == shown) as u8 as f32, false);
+            let nothing = does == prefs::Hot::Nothing;
+            self.g.fill(b.inset(down * 1.5, down * 1.5), 12.0, t.higher.mix(t.held, o));
+            let ink = if nothing { t.dim.mix(t.text, pointed) } else { t.text }.mix(t.on_held, o);
+            self.g.text(words, b, 13.0, 600, ink, Centre);
+            // All of that quarter belongs to it.
+            self.spot(&id, rect(if right { r.cx() } else { r.x }, if below { r.cy() } else { r.y }, r.w / 2.0, r.h / 2.0));
+        }
     }
     pub(super) fn action(&mut self, id: Id, r: Rect, glyph: char, words: &str, strong: f32) {
         let t = self.theme;
@@ -644,9 +669,8 @@ impl Shell {
         y = self.group("Corners of the screen", "", x, y, w);
         let shown = self.settings.corner;
         let hot = self.prefs.corners_hot();
-        let which: Vec<(Id, &str, bool)> = prefs::CORNERS.iter().enumerate().map(|(n, s)| (Id::Set(Opt::HotOf, n), *s, usize::from(shown) == n)).collect();
-        // Two by two, as the corners lie on the screen.
-        y = self.chips(&which, 2, x, y, w) + AIR;
+        self.little_screen(rect(x, y, w, LITTLE_SCREEN - 8.0), usize::from(shown), hot);
+        y += LITTLE_SCREEN + AIR;
         let on = hot[usize::from(shown)].at();
         let does: Vec<(Id, &str, bool)> = prefs::Hot::WORDS.iter().enumerate().map(|(n, s)| (Id::Set(Opt::Hot(shown), n), *s, on == n)).collect();
         y = self.chips(&does, 3, x, y, w);
