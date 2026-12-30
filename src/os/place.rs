@@ -260,6 +260,8 @@ fn adopt_among(all: Vec<HWND>) {
 /// Put back whatever a Suave that is gone has moved, and with `ours` what this one has.
 pub fn sweep(ours: bool) {
     sweep_among(every(), ours);
+    // And what it has put down to show the desktop comes up.
+    super::away::sweep(false);
 }
 fn sweep_among(all: Vec<HWND>, ours: bool) {
     // From the lowest up, so that the one in front stays there.

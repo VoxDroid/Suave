@@ -404,7 +404,8 @@ impl Hall {
                     Some(o) => o == k,
                     // Of a desktop that is not seen nothing can be said, as long as the window lives.
                     // One with a film over the whole screen comes back to its place.
-                    None => alive(i) && (Some(k.0) != now || window::fullscreen(i).is_some()),
+                    // One that is down to show the desktop keeps its place as well.
+                    None => alive(i) && (Some(k.0) != now || window::fullscreen(i).is_some() || os::away::is(i)),
                 };
                 if !there {
                     s.close(i);
@@ -655,7 +656,7 @@ impl Hall {
         let order: HashMap<Id, usize> = every().into_iter().enumerate().map(|(n, h)| (id(h), n)).collect();
         let Some((lowest, low)) = laid.places.iter().filter(|p| there(hwnd(p.0))).filter_map(|p| Some((*order.get(&p.0)?, p.0))).max() else { return };
         let held = self.held.as_ref().map(|h| h.who);
-        for (i, ..) in laid.hidden.iter().filter(|h| Some(h.0) != held && order.get(&h.0).is_some_and(|n| *n < lowest)) {
+        for (i, ..) in laid.hidden.iter().filter(|h| Some(h.0) != held && there(hwnd(h.0)) && order.get(&h.0).is_some_and(|n| *n < lowest)) {
             under(hwnd(*i), hwnd(low));
         }
     }
@@ -1232,7 +1233,7 @@ pub fn fly(args: &[String]) {
     while f.up() {
         let dt = last.elapsed().as_secs_f32().min(0.034);
         last = Instant::now();
-        if !f.step(dt).is_empty() {
+        if f.step(dt).iter().any(|b| b.1 == crate::desk::fly::Landed::Gone) {
             plain(h, false);
         }
         if pictures == 2 {

@@ -187,6 +187,7 @@ While an own address does not fit, Google is used.
 |---|---|---|---|---|
 | Changing desktops | `glide`, `at-once` | *Glide*: the windows glide, the wallpaper and bar stay. *At once*: no movement. *Windows*: left to Windows | Glide, At once, Windows | Glide |
 | Names in all desktops | `names` | The names under the desktops | on, off | on |
+| Corners of the screen | `corner-top-left`, `corner-top-right`, `corner-bottom-left`, `corner-bottom-right` | What happens when the pointer rests in that corner for a moment | Nothing, All desktops, [Desktop](guide.md#the-desktop-and-the-corners), Search, Quick settings, Notifications, Lock; in the file `nothing`, `desks`, `desktop`, `search`, `quick`, `news`, `lock` | Nothing |
 | Show all desktops | | Opens [all desktops](guide.md#all-desktops-at-once) | | |
 | Snap bar of Windows at the top | `snap-bar` | Windows lets a bar of layouts down from the upper edge while you drag a window there. Under a bar at the top only its lip would be seen, so Suave turns it off. While windows tile it is always off. Explorer only looks at this when it starts, so a change counts from the next sign-in on | on, off | off |
 

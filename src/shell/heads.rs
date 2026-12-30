@@ -238,7 +238,7 @@ impl Shell {
                 self.switching = self.elsewhere();
                 self.switching
             }
-            Key::Next | Key::Back | Key::Step(..) | Key::Close => self.switching,
+            Key::Next | Key::Back | Key::Step(..) | Key::Close | Key::Quit | Key::Small => self.switching,
             Key::Choose | Key::Cancel => self.switching.take(),
             _ => None,
         }

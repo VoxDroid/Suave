@@ -965,7 +965,15 @@ impl Shell {
                 }
                 true
             }
-            // Typing is searching. The search comes out over the miniatures, and Escape leads back to them.
+            // Typing is searching. The search comes out over the miniatures, and Escape leads back to them. A digit alone is rarely
+            // meant for that: it is the desktop with this number.
+            Ev::Char(c @ '1'..='9') => {
+                let n = c as usize - '1' as usize;
+                if up && self.over.as_ref().is_some_and(|o| o.ready && n < o.desks) {
+                    self.over_leave(Some(n), None);
+                }
+                true
+            }
             Ev::Char(c) => {
                 if up && !c.is_control() && !c.is_whitespace() {
                     self.show(Some(Panel::Start));

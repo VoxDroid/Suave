@@ -802,6 +802,10 @@ impl Slide {
             kit: Kit::new(area, scale, gpu, true)?,
         })
     }
+    /// As fast as every other movement: 1 is as it was made.
+    pub fn pace(&mut self, pace: f32) {
+        self.camera.follow_at(SPEED * pace);
+    }
     /// Glide to that desktop, also in the middle of another movement. `false` if it cannot be done; nothing has happened then.
     pub fn go(&mut self, to: usize, desks: &Desks) -> bool {
         let rests = !self.up;

@@ -3,6 +3,7 @@ pub mod agenda;
 pub mod beads;
 pub mod clockwork;
 pub mod colour;
+pub mod corner;
 pub mod damage;
 pub mod date;
 pub mod drops;

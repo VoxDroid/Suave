@@ -247,7 +247,7 @@ impl Shell {
     fn come_up(&mut self, h: isize) {
         self.bud_close();
         if !self.discreet {
-            window::show(h);
+            self.bring_up(h);
             self.look_soon(120);
         }
     }

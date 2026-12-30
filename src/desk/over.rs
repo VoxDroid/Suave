@@ -232,7 +232,7 @@ impl Drop for Stage {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::base::rect::rect;
     use windows::Win32::Graphics::Direct3D::*;
