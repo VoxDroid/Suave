@@ -3685,7 +3685,7 @@ impl Tour {
                 file(s, "- [ ] by hand again\n");
                 s.add_task("from the search");
             }),
-            Wait(1200),
+            Wait(2600),
             Check("and stays when something is added", |s| !s.planner.kept || on_disk() == "- [ ] by hand again\n- [ ] from the search\n"),
             Now(|s| {
                 s.planner.kept = false;
