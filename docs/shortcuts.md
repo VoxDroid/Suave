@@ -8,6 +8,9 @@ also behind the keyboard button of quick settings. On keyboards where `/` is not
 
 ![The sheet of all shortcuts](images/keys.webp)
 
+On screen, the lines of *Panels* and *Dock and desktops* that open something light up under the pointer, and a click does what they
+say.
+
 While Suave only runs beside the taskbar, its one key is <kbd>Alt</kbd>+<kbd>Space</kbd>. The Windows key, volume and switching
 keys below are Suave's once it is installed, or started with `--whole`.
 

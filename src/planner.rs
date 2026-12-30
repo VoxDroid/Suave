@@ -4,7 +4,7 @@
 use crate::base::clockwork::{spoken, tenths, written, Stopwatch, Timer, LONGEST};
 use crate::base::field::{Field, Take};
 use crate::base::rect::Rect;
-use crate::base::todo::List;
+use crate::base::todo::{List, Task};
 use crate::motion::Spring;
 use crate::os::clip;
 use crate::os::toast::Toast;
@@ -99,6 +99,8 @@ pub struct Planner {
     pub grab: Option<Grab>,
     /// The line ticked last, which passes over the others on its way.
     pub ticked: Option<u32>,
+    /// What was taken out last, with where it was: it can be brought back while the panel is open.
+    pub removed: Vec<(usize, Task)>,
     pub timer: Option<Timer>,
     pub watch: Stopwatch,
     /// The stopwatch is up on the third page, not the timer.
@@ -151,6 +153,7 @@ impl Default for Planner {
             scroll: Spring::px(0.0, 24.0),
             grab: None,
             ticked: None,
+            removed: vec![],
             timer: None,
             watch: Stopwatch::default(),
             stop: false,
@@ -469,6 +472,7 @@ impl Shell {
         self.planner.field = Field::default();
         self.planner.typed.clear();
         self.planner.grab = None;
+        self.planner.removed.clear();
         self.planner.turn.set(1.0);
         let done = self.planner.timer.is_some_and(|t| t.done(Instant::now()));
         if open {
@@ -666,12 +670,18 @@ impl Shell {
                 }
             }
             Id::TaskOff(k) => {
-                if self.planner.list.remove(*k) {
+                let taken = self.planner.list.take(|t| t.key == *k);
+                if !taken.is_empty() {
+                    self.planner.removed = taken;
                     self.list_changed();
                 }
             }
             Id::ClearDone => {
-                self.planner.list.clear_done();
+                self.planner.removed = self.planner.list.take(|t| t.done);
+                self.list_changed();
+            }
+            Id::BringTask => {
+                self.planner.list.put_back(std::mem::take(&mut self.planner.removed));
                 self.list_changed();
             }
             Id::NewTask => {

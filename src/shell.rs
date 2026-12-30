@@ -24,6 +24,7 @@ use crate::base::phrase;
 use crate::base::rect::Rect;
 use crate::base::side::Side;
 use crate::base::sum;
+use crate::base::tint::Dress;
 use crate::base::{clockwork, pins, todo};
 use crate::desk::fly::{self, Fly};
 use crate::desk::shift::{Move, Shift};
@@ -199,6 +200,10 @@ pub enum Id {
     Hush,
     Note(u32),
     NoteOff(u32),
+    /// A stack of the notifications of one app: itself, the button that gathers it up again, and the cross that puts all of it away.
+    Stack(String),
+    StackLess(String),
+    StackOff(String),
     Clear,
     Switch(usize),
     Dock(String),
@@ -274,6 +279,10 @@ pub enum Id {
     TaskOff(u32),
     NewTask,
     ClearDone,
+    /// The task that was removed last comes back.
+    BringTask,
+    /// A line of the sheet of shortcuts that does what it says, by its keys.
+    Do(&'static str),
     /// Timer or stopwatch.
     Counting(bool),
     Length(u32),
@@ -482,7 +491,9 @@ pub struct Shell {
     pub theme: Theme,
     from: Theme,
     pub(crate) to: Theme,
-    tint: Spring,
+    pub(crate) tint: Spring,
+    /// What the app icons are dressed in now, and what they were in before: while the theme fades over, so do they.
+    pub(crate) icon_dress: (Dress, Dress),
     pub dark: bool,
     /// What Windows says, which is not what is worn when something else was chosen.
     pub windows_dark: bool,
@@ -516,6 +527,15 @@ pub struct Shell {
     pub page_was: Page,
     pub page_in: Spring,
     pub page_up: Spring,
+    /// How far a list is stretched past its end; it comes back by itself. Only one is pushed at a time.
+    pub stretch: Spring,
+    /// And how far the page before was, which goes as it was.
+    pub page_up_was: f32,
+    /// It was to be tidied while something was up: that is still to be done.
+    pub rest_owed: bool,
+    /// The search was open since the last tidying; the icons of the first page of its grid have been asked for.
+    found_icons: bool,
+    warmed: bool,
     pub vitals: vitals::Chart,
     pub current: power::Current,
     pub weather: sky::Weather,
@@ -774,7 +794,9 @@ impl Shell {
             Mode::Auto => daylight::dark_at(&prefs, os::now(), os::ahead()),
             mode => mode == Mode::Dark,
         };
-        let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
+        let (first_hue, first_strength) = (prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
+        let theme = Theme::new(dark, first_hue, first_strength);
+        let dress = Dress::new(prefs.icons_look, dark, first_hue, first_strength);
         let bar_at = prefs.bar_side.side();
         let dock_at = prefs.dock_side.side(bar_at);
         // With as much air below what floats as above it. A dock that is kept clear on the bar's side is in it from the start,
@@ -844,6 +866,7 @@ impl Shell {
             from: theme,
             to: theme,
             tint: Spring::unit(1.0, 9.0),
+            icon_dress: (dress, dress),
             dark,
             windows_dark,
             night: Spring::unit(dark as u8 as f32, 9.0),
@@ -868,6 +891,11 @@ impl Shell {
             page_was: Page::Main,
             page_in: Spring::unit(1.0, 20.0),
             page_up: Spring::px(0.0, 24.0),
+            page_up_was: 0.0,
+            stretch: Spring::px(0.0, 16.0),
+            rest_owed: false,
+            found_icons: false,
+            warmed: false,
             vitals: vitals::Chart::new(),
             current: power::Current::new(),
             weather: sky::Weather::new(),
@@ -1220,6 +1248,12 @@ impl Shell {
             self.level_until = None;
             self.level_d.go(0.0);
         }
+        // Nor does it go from under the pointer.
+        if self.hot == Some(Id::Island) && self.song_in.goal > 0.0 {
+            if let Some(s) = &mut self.song {
+                s.until = s.until.max(now + Duration::from_millis(900));
+            }
+        }
         if self.song.as_ref().is_some_and(|s| s.until <= now) {
             self.song = None;
             self.settle();
@@ -1382,6 +1416,7 @@ impl Shell {
             &self.rise,
             &self.page_in,
             &self.page_up,
+            &self.stretch,
             &self.vitals.flow,
             &self.current.warming,
             &self.tab,
@@ -1416,6 +1451,7 @@ impl Shell {
             || !self.falling.is_empty()
             || self.desktop_moves()
             || self.over_moving()
+            || self.whole.flick.as_ref().is_some_and(|f| f.x.moving())
             || !self.still && self.starting.is_some()
             || own
                 .into_iter()
@@ -1451,6 +1487,7 @@ impl Shell {
             ("slots", self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]).any(|s| s.moving())),
             ("style", self.style.springs().into_iter().any(|s| s.moving())),
             ("music", self.music_in.moving()),
+            ("a pulled notification", self.whole.flick.as_ref().is_some_and(|f| f.x.moving())),
             ("diary", self.diary.springs().into_iter().any(|s| s.moving())),
         ]
         .into_iter()
@@ -1545,6 +1582,7 @@ impl Shell {
             s.1.held = held;
             s.1.step(dt);
         });
+        self.flick_step(dt * self.prefs.pace);
         let landed = self.slide.as_mut().is_some_and(|s| s.heading().is_some() && !s.step(dt));
         if landed {
             // Only now may we step aside for a film over there.
@@ -1568,6 +1606,7 @@ impl Shell {
             &mut self.rise,
             &mut self.page_in,
             &mut self.page_up,
+            &mut self.stretch,
             &mut self.vitals.flow,
             &mut self.current.warming,
             &mut self.tab,
@@ -1673,13 +1712,34 @@ impl Shell {
     /// Things have come to rest: what only stands by to be quick again goes.
     pub fn tidy(&mut self) {
         self.diary_rest();
-        // Somebody who stops typing for a moment has not left: what an open panel shows stays on the card.
-        if self.open.is_none() {
+        // Somebody who stops to read for a moment has not left: what is being looked at stays on the card, laid out and in
+        // memory, and it is tidied once it has closed.
+        self.rest_owed = self.open.is_some() || self.over.is_some() || self.near;
+        if !self.rest_owed {
+            // Those of files that were found are some megabytes; those of the apps are wanted again in a moment.
+            if std::mem::take(&mut self.found_icons) {
+                let apps = self.apps.apps.iter().map(|a| a.id.as_str()).chain(self.apps.pins.iter().map(String::as_str));
+                let shown = self.tasks.iter().map(|t| t.id.as_str()).chain(self.slots.iter().map(|s| s.id.as_str()));
+                let keep: HashSet<&str> = apps.chain(shown).collect();
+                self.icons.retain(|k, _| keep.contains(k.as_str()));
+                self.asked.retain(|k| keep.contains(k.as_str()));
+            }
+            // Once, when all is still after the start: the first page of the search has its pictures when it is first opened.
+            if !self.warmed && !self.apps.apps.is_empty() {
+                self.warmed = true;
+                for id in self.first_page() {
+                    self.want(&id);
+                }
+            }
             self.icons.values_mut().flatten().for_each(Kept::let_go);
+            // Only what stands in the dock keeps its dressed pixels, for it is drawn again in a moment.
+            let dock: HashSet<&str> = self.slots.iter().map(|s| s.id.as_str()).filter(|_| !self.icon_dress.0.plain()).collect();
+            self.icons.iter_mut().filter(|i| !dock.contains(i.0.as_str())).filter_map(|i| i.1.as_mut()).for_each(Kept::undress);
+            self.whole.senders.values_mut().for_each(Kept::let_go);
             self.papers.iter_mut().for_each(|p| p.1.let_go());
             self.tune.rest();
+            self.g.rest(self.leads());
         }
-        self.g.rest(self.leads());
     }
 
     // ---------------------------------------------------------------- shape
@@ -1730,7 +1790,7 @@ impl Shell {
                 Page::Power => self.power_deep(),
                 Page::Weather => self.weather_deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
-                Page::News => HEAD + SET * if self.prefs.quiet { 2.0 } else { 1.0 } + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
+                Page::News => HEAD + SET * if self.prefs.quiet { 2.0 } else { 1.0 } + 6.0 + self.news_deep(),
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
             }
     }
@@ -1742,7 +1802,9 @@ impl Shell {
         if self.bar_at.upright() {
             self.g.h - 2.0 * self.prefs.frame - 60.0
         } else {
-            self.g.h - self.bar() - 80.0
+            // A dock across from the bar has its own air as well, or a slit of the wallpaper shows between the two.
+            let dock = if self.dock_at == self.bar_at.across() { self.dock_lift_goal() + self.dock_h() + 14.0 } else { 0.0 };
+            self.g.h - self.bar() - dock.max(80.0)
         }
     }
     /// The programs whose loudness can be set.
@@ -1927,17 +1989,14 @@ impl Shell {
     pub fn turn(&mut self, p: Option<Panel>, back: bool) {
         let was = self.open;
         self.hand_back = None;
-        if was == Some(Panel::Start) && self.icons.len() > 600 {
-            // Icons of files that were found once.
-            let apps: HashSet<&str> = self.apps.apps.iter().map(|a| a.id.as_str()).chain(self.tasks.iter().map(|t| t.id.as_str())).collect();
-            self.icons.retain(|k, _| apps.contains(k.as_str()));
-            self.asked.retain(|k| apps.contains(k.as_str()));
-        }
+        // What was found in it is let go once all is still, not while it can still be seen going.
+        self.found_icons |= was == Some(Panel::Start);
         if was == Some(Panel::Home) && p != was {
             self.planner_turn(false);
         }
         if was == Some(Panel::Quick) && p != was {
             self.diary.typing = None;
+            self.news_leave();
         }
         self.open = p;
         // Nobody has used a key in it yet.
@@ -2024,6 +2083,7 @@ impl Shell {
         self.page = p;
         self.page_in.set(if seen { 0.0 } else { 1.0 });
         self.page_in.go(1.0);
+        self.page_up_was = self.page_up.x;
         self.page_up.set(0.0);
         self.armed = None;
         // What was typed on the page before is over, or the next Escape would go to a field that is not there.
@@ -2043,8 +2103,10 @@ impl Shell {
         }
         if p == Page::News {
             self.whole.unseen = 0;
-            self.whole.now = None;
+            (self.whole.now, self.whole.next) = (None, None);
             self.sys.tell_others(Msg::Seen);
+        } else {
+            self.news_leave();
         }
         // The page of the bar shows the looks of the music moving.
         self.hear();
@@ -2505,6 +2567,16 @@ impl Shell {
 
     // ---------------------------------------------------------------- search
 
+    /// The apps as they stand in the grid: the pinned ones first, then all by name.
+    fn grid_apps(&self) -> Vec<&apps::App> {
+        let rank = |a: &apps::App| (self.apps.pins.iter().position(|p| *p == a.id).unwrap_or(usize::MAX), folded(&a.name));
+        let mut all: Vec<&apps::App> = self.apps.apps.iter().collect();
+        all.sort_by_cached_key(|a| rank(a));
+        all
+    }
+    fn first_page(&self) -> Vec<String> {
+        self.grid_apps().into_iter().take(MOST_ROWS as usize * self.columns()).map(|a| a.id.clone()).collect()
+    }
     pub fn find(&mut self) {
         let q = self.query.text.trim().to_string();
         self.search += 1;
@@ -2516,10 +2588,7 @@ impl Shell {
         self.grid = q.is_empty();
         if self.grid {
             self.files.clear();
-            let rank = |a: &apps::App| (self.apps.pins.iter().position(|p| *p == a.id).unwrap_or(usize::MAX), folded(&a.name));
-            let mut all: Vec<&apps::App> = self.apps.apps.iter().collect();
-            all.sort_by_cached_key(|a| rank(a));
-            self.hits = all.into_iter().map(|a| Hit { title: a.name.clone(), note: String::new(), what: What::App(a.id.clone()) }).collect();
+            self.hits = self.grid_apps().into_iter().map(|a| Hit { title: a.name.clone(), note: String::new(), what: What::App(a.id.clone()) }).collect();
             self.sel = None;
             self.mark = None;
         } else {
@@ -2727,6 +2796,7 @@ impl Shell {
                     self.dirty = true;
                     self.dock_let_go();
                     self.pull_cancel();
+                    self.flick_release();
                 }
             }
             Ev::Press(b, x, y) => {
@@ -2752,6 +2822,7 @@ impl Shell {
                         Some(Id::Dock(app)) => self.dock_press(&app),
                         Some(Id::Hit(k)) => self.pull_press(k),
                         Some(Id::Day(_)) => self.day_press(),
+                        Some(id @ (Id::News | Id::Note(_) | Id::Stack(_))) => self.flick_press(id),
                         Some(Id::Entry(k, start)) => self.entry_press(k, start),
                         Some(Id::Task(k)) => {
                             if let Some(r) = self.spots.iter().rev().find(|s| s.0 == Id::Task(k)).map(|s| s.1) {
@@ -2773,7 +2844,7 @@ impl Shell {
                 }
                 win::let_go();
                 self.dirty = true;
-                if self.pull_release() || self.dock_drop() {
+                if self.pull_release() || self.dock_drop() || self.flick_release() {
                     // The hand may have left the dock with it, and nobody else says so.
                     return self.pointer(self.mouse);
                 }
@@ -2812,6 +2883,10 @@ impl Shell {
                             self.launch(&id);
                         }
                         (Button::Middle, Id::Card(h) | Id::CardClose(h)) => self.close_one(h),
+                        // A notification goes without aiming at its small cross.
+                        (Button::Middle, Id::News | Id::Hush | Id::Later) => self.flick_away(Id::News),
+                        (Button::Middle, Id::Note(n) | Id::NoteOff(n)) => self.flick_away(Id::Note(n)),
+                        (Button::Middle, Id::Stack(k) | Id::StackOff(k)) => self.flick_away(Id::Stack(k)),
                         (Button::Middle, Id::Switch(i)) => {
                             if let Some(s) = &mut self.whole.switch {
                                 s.at = i;
@@ -2860,7 +2935,7 @@ impl Shell {
                     }
                     Some(Id::Warmth) => self.warmth((self.current.night.map_or(0.0, |n| n.warmth) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
-                    Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone) => self.planner_wheel(part, clicks),
+                    Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone | Id::BringTask) => self.planner_wheel(part, clicks),
                     Some(Id::Length(_) | Id::Minus | Id::Plus | Id::Primary) if self.open == Some(Panel::Home) => self.planner_wheel(part, clicks),
                     Some(Id::Dock(app)) => self.dock_wheel(&app, clicks),
                     Some(Id::Card(_) | Id::CardClose(_)) if self.dock.shown.as_ref().is_some_and(|s| !s.menu) => {
@@ -2879,13 +2954,16 @@ impl Shell {
                         self.dirty = true;
                     }
                     _ if self.open == Some(Panel::Start) && self.grid => {
-                        self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
+                        let to = self.pushed(self.scroll.goal - d as f32 / 120.0 * CELL, self.most_scroll());
+                        self.scroll.go(to);
                         self.sel = None;
                         self.dirty = true;
                     }
                     _ if self.open == Some(Panel::Quick) => {
                         let most = self.page_h(self.page) - self.quick_h();
-                        self.page_up.go((self.page_up.goal - d as f32 / 120.0 * 90.0).clamp(0.0, most.max(0.0)));
+                        let to = self.pushed(self.page_up.goal - d as f32 / 120.0 * 90.0, most.max(0.0));
+                        self.page_up.go(to);
+                        self.dirty = true;
                     }
                     _ => {}
                 }
@@ -3035,6 +3113,17 @@ impl Shell {
         }
         self.touch();
     }
+    /// Where a list that is pushed to `to` comes to stand, when it can be scrolled `most`. What is past an end only stretches it a
+    /// little.
+    pub fn pushed(&mut self, to: f32, most: f32) -> f32 {
+        let held = to.clamp(0.0, most);
+        if most > 0.5 && to != held && !self.still {
+            self.stretch.set(stretched(self.stretch.x, to - held));
+            self.stretch.go(0.0);
+            self.dirty = true;
+        }
+        held
+    }
     /// Something has moved under the pointer: see what is there now.
     pub(crate) fn point_again(&mut self) {
         let hot = self.under();
@@ -3085,6 +3174,7 @@ impl Shell {
                 self.settle();
             }
         }
+        self.news_hold();
         let mut near = self.open != Some(Panel::Start) && at.is_some_and(|(x, y)| self.dock_band(x, y));
         // A dock on the bar's side waits until the pointer rests there: it is also on the way to the bar.
         if near && !self.near && self.stacked() && self.dock_d.goal == 0.0 {
@@ -3110,6 +3200,9 @@ impl Shell {
     }
     /// The button is held on something that can be pulled.
     fn drag(&mut self) {
+        if self.flick_pull() {
+            return;
+        }
         if let (Some(Id::Task(_)), Some((_, y))) = (&self.down, self.mouse) {
             return self.planner_drag(y);
         }
@@ -3422,13 +3515,7 @@ impl Shell {
                     self.answer(&t);
                 }
             }
-            Id::Hush => {
-                if self.whole.now.as_ref().is_some_and(|n| n.0.source == planner::RANG) {
-                    self.hush_timer();
-                }
-                self.whole.now = None;
-                self.settle();
-            }
+            Id::Hush => self.hush(),
             Id::Note(id) => {
                 if let Some(t) = self.whole.news.iter().find(|t| t.id == id).cloned() {
                     self.show(None);
@@ -3440,6 +3527,8 @@ impl Shell {
                     self.put_away(&t);
                 }
             }
+            Id::Stack(k) | Id::StackLess(k) => self.spread(&k),
+            Id::StackOff(k) => self.put_away_pile(&k),
             Id::Clear => self.clear_news(),
             Id::Switch(i) => {
                 if let Some(s) = &mut self.whole.switch {
@@ -3452,6 +3541,7 @@ impl Shell {
             Id::Back => self.quick(Page::Main),
             Id::Sheet => self.show(Some(Panel::Sheet)),
             Id::Half(n) => self.sheet_half(n),
+            Id::Do(keys) => self.sheet_do(keys),
             Id::Update => self.newer_click(),
             Id::Desk(i) => {
                 self.go_to_desk(i);
@@ -3673,6 +3763,7 @@ impl Shell {
             | Id::TaskOff(_)
             | Id::NewTask
             | Id::ClearDone
+            | Id::BringTask
             | Id::Counting(_)
             | Id::Length(_)
             | Id::Minus
@@ -3702,7 +3793,7 @@ impl Shell {
     fn picked(&mut self, found: pick::Picked) {
         let Some((c, copied)) = found else { return };
         let value = pick::hex(c);
-        if let Some(b) = self.g.bitmap(&pick::swatch(c, (36.0 * self.monitor.scale) as u32)) {
+        if let Some(b) = Kept::new(pick::swatch(c, (36.0 * self.monitor.scale) as u32)) {
             self.whole.senders.insert(planner::PICKED.into(), b);
         }
         let title = if copied { format!("{value} copied") } else { format!("Could not copy {value}") };
@@ -3742,6 +3833,7 @@ impl Shell {
         let (h, s) = self.colouring();
         self.from = self.from.mix(&self.to, crate::motion::smooth(self.tint.x));
         self.to = Theme::new(self.dark, h, s);
+        self.icon_dress = (Dress::new(self.prefs.icons_look, self.dark, h, s), self.icon_dress.0);
         self.tint.set(0.0);
         self.tint.go(1.0);
         self.night.go(self.dark as u8 as f32);
@@ -3756,6 +3848,10 @@ impl Shell {
         }
         let (h, s) = self.colouring();
         self.to = Theme::new(self.dark, h, s);
+        let dress = Dress::new(self.prefs.icons_look, self.dark, h, s);
+        if dress != self.icon_dress.0 {
+            self.icon_dress = (dress, dress);
+        }
         if !self.tint.moving() {
             // As good as there. Whatever else goes by the colour, like the glass, hears of it this way.
             self.from = self.to;
@@ -4052,7 +4148,7 @@ impl Shell {
             Msg::Hush => self.hushed(),
             Msg::Away(Some(t)) => self.put_away(&t),
             Msg::Away(None) => self.clear_news(),
-            Msg::Seen => (self.whole.unseen, self.whole.now) = (0, None),
+            Msg::Seen => (self.whole.unseen, self.whole.now, self.whole.next) = (0, None, None),
             Msg::Counted => self.whole.unseen = 0,
             Msg::Awake(on) if self.leads() => self.stay_awake(on),
             Msg::Awake(on) => self.awake = on,
@@ -4265,10 +4361,20 @@ impl Shell {
             return;
         };
         self.lost = false;
+        // Icons are read as large as the screen wants them.
+        let same_size = m.scale == self.monitor.scale;
         let old = (std::mem::replace(&mut self.show, show), std::mem::replace(&mut self.input, input));
-        // Pictures belong to the device they were made on.
-        self.icons.clear();
-        self.asked.clear();
+        // Pictures belong to the device they were made on. Those of the icons are still in memory, and as large as they were
+        // wanted: they only go to the new one when next drawn, instead of letters standing there until they are read again.
+        if same_size {
+            self.icons.retain(|_, k| k.is_some());
+            self.icons.values_mut().flatten().for_each(Kept::let_go);
+            let icons = &self.icons;
+            self.asked.retain(|k| icons.contains_key(k));
+        } else {
+            self.icons.clear();
+            self.asked.clear();
+        }
         self.papers.clear();
         self.papers_asked = false;
         self.clips = None;
@@ -4354,6 +4460,12 @@ impl Shell {
 fn watched(seen: bool, page: Page) -> [bool; 4] {
     [page == Page::Load, page == Page::Power, matches!(page, Page::Net | Page::Blue | Page::Power), page == Page::Sound].map(|on| on && seen)
 }
+/// How far a list gives, and how much of a push past its end it takes: the further it is, the less.
+const GIVE: f32 = 26.0;
+fn stretched(was: f32, past: f32) -> f32 {
+    let taken = past * 0.15 * (1.0 - (was / GIVE).abs().min(1.0) * if was * past > 0.0 { 1.0 } else { 0.0 });
+    (was + taken).clamp(-GIVE, GIVE)
+}
 
 #[cfg(test)]
 mod tests {
@@ -4390,5 +4502,16 @@ mod tests {
         }
         assert_eq!(sure(until, now + Duration::from_millis(1200)), Sure::Yes);
         assert_eq!(sure(until, now + ASKED), Sure::Ask);
+    }
+    #[test]
+    fn a_list_gives_less_the_further_it_is_pushed_and_never_past_its_give() {
+        let one = stretched(0.0, 90.0);
+        let two = stretched(one, 90.0) - one;
+        assert!(one > 10.0 && two > 0.0 && two < one);
+        let far = (0..50).fold(0.0, |x, _| stretched(x, 90.0));
+        assert!(far <= GIVE && far > GIVE - 1.0);
+        // Pushed back the other way it goes at once.
+        assert!(stretched(far, -90.0) < far - 10.0);
+        assert_eq!(stretched(0.0, -1.0e6), -GIVE);
     }
 }

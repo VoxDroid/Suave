@@ -59,11 +59,29 @@ impl List {
         self.tasks.insert(to, t);
         true
     }
-    pub fn remove(&mut self, key: u32) -> bool {
-        self.at(key).map(|i| self.tasks.remove(i)).is_some()
+    /// Takes these out, and says where each of them was, so that they can be brought back.
+    pub fn take(&mut self, gone: impl Fn(&Task) -> bool) -> Vec<(usize, Task)> {
+        let (mut taken, mut at) = (vec![], 0);
+        self.tasks.retain(|t| {
+            at += 1;
+            let out = gone(t);
+            if out {
+                taken.push((at - 1, t.clone()));
+            }
+            !out
+        });
+        taken
     }
-    pub fn clear_done(&mut self) {
-        self.tasks.retain(|t| !t.done);
+    /// Back to where they were, as far as their own kind reaches, and as many as there is room for.
+    pub fn put_back(&mut self, taken: Vec<(usize, Task)>) {
+        for (at, t) in taken {
+            if self.full() || self.at(t.key).is_some() {
+                continue;
+            }
+            let open = self.open();
+            let (from, past) = if t.done { (open, self.tasks.len()) } else { (0, open) };
+            self.tasks.insert(at.clamp(from, past), t);
+        }
     }
     /// Pull it to this place, as far as its own kind reaches. Says whether anything moved.
     pub fn move_to(&mut self, key: u32, to: usize) -> bool {
@@ -162,7 +180,7 @@ mod tests {
         let mut here = List::read(known);
         let (a, b) = (here.tasks[0].key, here.tasks[1].key);
         here.toggle(a);
-        here.remove(b);
+        here.take(|t| t.key == b);
         assert!(here.take_over(known, "- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n"));
         let mut all: Vec<String> = here.written().lines().map(str::to_string).collect();
         all.sort();
@@ -170,7 +188,7 @@ mod tests {
         // Of two that are alike one goes, not both.
         let mut here = List::read("- [ ] a\n- [ ] a\n");
         let first = here.tasks[0].key;
-        here.remove(first);
+        here.take(|t| t.key == first);
         assert!(here.take_over("- [ ] a\n- [ ] a\n", "- [ ] a\n- [ ] a\n"));
         assert_eq!(here.written(), "- [ ] a\n");
         // Only put in another order there: that order counts, and there is nothing to say.
@@ -194,9 +212,28 @@ mod tests {
         l.toggle(b);
         assert_eq!(texts(&l), [("c", false), ("d", false), ("b", false), ("a", true)]);
         assert_eq!(l.open(), 3);
-        l.clear_done();
+        l.take(|t| t.done);
         assert_eq!(l.tasks.len(), 3);
-        assert!(l.remove(c) && !l.remove(c) && !l.toggle(c));
+        assert!(l.take(|t| t.key == c).len() == 1 && l.take(|t| t.key == c).is_empty() && !l.toggle(c));
+    }
+    #[test]
+    fn what_was_taken_out_comes_back_to_where_it_was() {
+        let mut l = List::default();
+        let keys: Vec<u32> = ["a", "b", "c", "d"].iter().map(|t| l.add(t).unwrap()).collect();
+        l.toggle(keys[0]);
+        l.toggle(keys[2]);
+        let was = l.clone();
+        let done = l.take(|t| t.done);
+        assert_eq!(texts(&l), [("b", false), ("d", false)]);
+        l.put_back(done.clone());
+        assert_eq!(l, was);
+        // Brought back twice it is there once.
+        l.put_back(done);
+        assert_eq!(l, was);
+        let one = l.take(|t| t.key == keys[1]);
+        l.add("e");
+        l.put_back(one);
+        assert_eq!(texts(&l), [("b", false), ("d", false), ("e", false), ("a", true), ("c", true)]);
     }
     #[test]
     fn pulled_ones_stay_among_their_kind() {

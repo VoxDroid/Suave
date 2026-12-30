@@ -69,7 +69,7 @@ know: choose *More info*, then *Run anyway*. This line ends it, with the folder 
 
 The bar and the dock stand at the **top, bottom, left or right**. The bar is part of the **frame**, a **straight** strip, a **floating** piece
 or three **islands**, and the dock can have a shape of its own. Take the colour of your wallpaper or any other, dark or light, solid or liquid
-glass, round or tight. Six looks are one click away, and you can save your own.
+glass, round or tight. Eight looks are one click away, the app icons can be dark, tinted or clear, and you can save your own.
 
 **Liquid glass**, blurred live over whatever is behind it. One slider goes from tinted, dark and calm, to frosted, bright and full of colour:
 

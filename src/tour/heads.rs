@@ -122,7 +122,7 @@ pub(super) fn heads() -> Vec<Do> {
                 s.add_task(&format!("here {i}"));
                 if i % 4 == 3 {
                     let k = s.planner.list.tasks.iter().find(|t| t.text == format!("here {}", i - 2)).map(|t| t.key).unwrap_or(0);
-                    s.planner.list.remove(k);
+                    s.planner.list.take(|t| t.key == k);
                     s.list_changed();
                 }
                 std::thread::sleep(Duration::from_millis(7));

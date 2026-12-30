@@ -245,7 +245,7 @@ impl Shell {
         let n = self.columns();
         let cw = w / n as f32;
         let place = |k: usize, up: f32| rect(view.x + (k % n) as f32 * cw, view.y + (k / n) as f32 * CELL - up, cw, CELL);
-        let up = self.scroll.x;
+        let up = self.scroll.x + self.stretch.x;
         // Relative to the scrolled page, so that it does not lag behind while scrolling.
         let to = self.sel.filter(|k| *k < self.hits.len()).map(|k| place(k, 0.0).inset(3.0, 2.0));
         self.place(0.0, -up);
@@ -298,7 +298,7 @@ impl Shell {
             let ink = |plain: Colour| plain.mix(t.on_held, on).mix(t.on_accent, sure);
             match &h.what {
                 What::App(id) => self.picture(id, pic),
-                What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.picture(id, pic),
+                What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.file_picture(id, pic),
                 other => {
                     let g = match other {
                         What::Copy(_) => i::SUM,
@@ -422,7 +422,8 @@ impl Shell {
             }
         };
         self.g.clip(side.toward(r, 30.0), 24.0);
-        self.g.alpha = smooth(d / LEVEL.0 * 2.0 - 1.0);
+        // What is in it comes with the box, a hair behind, rather than when it is half out.
+        self.g.alpha = smooth(d / LEVEL.0 * 1.5 - 0.15);
         // It comes out with its inner face first.
         let c = if side == Side::Right { r.x + LEVEL.0 / 2.0 + 2.0 } else { r.right() - LEVEL.0 / 2.0 - 2.0 };
         let v = if self.sound.out.muted { 0.0 } else { self.shown_volume.x };

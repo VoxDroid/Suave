@@ -21,10 +21,17 @@ impl Shell {
             return;
         }
         let at = self.page_at(self.page);
-        // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife.
-        let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h() - self.page_up.x);
-        let soft = if self.bar_at == Side::Top { (to_go * 1.5).clamp(0.0, 40.0) } else { 0.0 };
-        self.g.clip_soft(self.end_hanging(4.0), 34.0, soft);
+        // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife. With the bar
+        // elsewhere, only what is left to scroll does, at the end of the panel.
+        let left = self.page_h(self.page) - self.quick_h() - self.page_up.x;
+        let to_go = if self.bar_at == Side::Top { (self.quick_d.goal - self.quick_d.x).abs().max(left) } else { left };
+        let soft = (to_go * 1.5).clamp(0.0, 40.0);
+        let mut shown = self.end_hanging(4.0);
+        if self.bar_at != Side::Top && self.page_h(self.page) > self.quick_h() {
+            let end = self.end_box(self.hung(self.page.wide()), self.quick_h()).bottom();
+            shown.h = shown.h.min(end - shown.y).max(0.0);
+        }
+        self.g.clip_soft(shown, 34.0, soft);
         // By the narrowest there is: what is wider is uncovered as the panel widens, and is not made small first.
         self.grown_end(self.hung(QUICK_W), p);
         let spots = self.spots.len();
@@ -41,15 +48,15 @@ impl Shell {
             if self.veil.0 > 0.01 {
                 let (kept, pulled) = (self.spots.len(), self.tracks.len());
                 if beside {
-                    self.setting(self.page_was, p, at.x + 18.0, y - 14.0 * way * t, 0.0);
+                    self.setting(self.page_was, p, at.x + 18.0, y - 14.0 * way * t, self.page_up_was);
                 } else {
-                    self.leaf(self.page_was, p, 0.0);
+                    self.leaf(self.page_was, p, self.page_up_was);
                 }
                 self.spots.truncate(kept);
                 self.tracks.truncate(pulled);
             }
         }
-        let up = self.page_up.x;
+        let up = self.page_up.x + self.stretch.x;
         if beside {
             self.veil = (smooth(t * 1.5 - 0.5), 0.0);
             self.setting(self.page, p, at.x + 18.0, y + 14.0 * way * (1.0 - t), up);

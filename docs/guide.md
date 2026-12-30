@@ -27,7 +27,7 @@ This is about the installed Suave. [Beside the taskbar](install.md#try-it-withou
 1. Press <kbd>Win</kbd> and type the name of an app. <kbd>Enter</kbd> starts it. Try a sum too, or `timer 10`.
 2. Click the **time** in the bar. The home panel flows out, with your music, the month, a to-do list and a timer.
 3. Click the **sliders** at the end of the bar for quick settings, and the **gear** in there for everything you can change. On the page
-   *Look*, try the six looks: one click each, and *Suave* is how it was made.
+   *Look*, try the eight looks: one click each, and *Suave* is how it was made.
 4. Right click an app in the **dock** to pin it, or drag one in.
 5. Press <kbd>Win</kbd>+<kbd>/</kbd> to see every shortcut.
 
@@ -228,7 +228,7 @@ says so, and on Monday otherwise. It needs no account.
 ![The to-do list with four lines and the field for a new one](images/todo.webp)
 
 Type and press <kbd>Enter</kbd> to add a line. Click a line to tick it; click again to take the tick away. The cross removes it,
-pulling moves it, and *Clear done* removes the ticked ones. It holds up to 100 lines of 200 characters. The list is the file
+pulling moves it, and *Clear done* removes the ticked ones. *Bring it back* undoes the last of these while the panel is open. It holds up to 100 lines of 200 characters. The list is the file
 [`todo.txt`](settings.md#todotxt), which you can also edit.
 
 ### Timer and stopwatch
@@ -336,10 +336,15 @@ The volume keys change the volume in steps of 2 %, and the level shows at the ri
 ![Three notifications in a list under the bell](images/news.webp)
 
 A new one hangs from the bar for a few seconds. Click it to open its app, or the cross to put it away. It stays longer while the
-pointer is on it.
+pointer is on it, and one that comes meanwhile waits its turn.
 
-The bell, or <kbd>Win</kbd>+<kbd>N</kbd>, opens the list, which shows the newest six. A cross removes one and *Clear* removes all,
-in Windows too.
+The bell, or <kbd>Win</kbd>+<kbd>N</kbd>, opens the list. Those of one app lie as a stack, with the edges of the others under the newest and how
+many more there are. A click spreads them out, *Show less* gathers them up again, and the cross of the stack removes all of them. The list
+shows the six apps that spoke last. A cross removes one and *Clear* removes all, in Windows too. While the pointer is on the list, what comes
+waits, so that nothing moves under your hand.
+
+A notification can also be flicked away: pull it to the side, or click it with the middle button. The one that hangs from the bar stays in
+the list; one that is flicked out of the list is gone.
 
 Your "do not disturb", the rules of Windows for being quiet and your choice for single apps still count. While Suave shows the
 banners, the settings of Windows say that "do not disturb" is on; that is how Windows' own banners are kept away. It is as you had
@@ -421,7 +426,7 @@ Click the dropper in quick settings. A loupe follows the pointer on every screen
 While something plays, it moves beside the clock as bars, the low notes near the clock. You can have it as silk that flows
 out from the clock, an aurora, beads, a tide that stands in the bar, dots, blocks, or a liquid along the edge of the frame instead, or not at all, and choose its colour,
 size and liveliness: [settings, *Bar*](settings.md#bar). A new song says its name
-in the pill for a moment.
+in the pill for a moment; a click on it opens the player.
 
 Suave listens to what the computer plays only while a song plays and something of it can be seen. What comes out of the listening
 is the height of 28 bars; no sound is kept.
@@ -433,6 +438,14 @@ Turn them on in [settings, *App windows*](settings.md#app-windows).
 
 The beads are closed while nobody is near. When the pointer comes they open and say what they do: the left one minimises, the middle one
 maximises, and the lit one closes. The title bar around them works as always: pull it, or press it twice.
+
+## Looks
+
+[Settings, *Look*](settings.md#look) has eight looks that are one click away, and each thing they are made of on its own.
+
+The **icons** of apps may stay as their makers drew them, or be made to fit, wherever they stand: the dock, the search, the switcher, the
+menus and the notifications. *Dark* turns white tiles dark and keeps the colours. *Tinted* draws each icon in shades of the one colour of
+everything else, keeping its shapes. *Clear* makes them pale and see-through, which suits glass. The look fades over like a change of colour.
 
 ## Films and games
 

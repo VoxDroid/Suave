@@ -38,7 +38,9 @@ mod asks;
 mod day;
 mod glimpse;
 mod heads;
+mod icons;
 mod keys;
+mod notes;
 mod power;
 mod shapes;
 mod sky;
@@ -314,6 +316,11 @@ const NEXT_PAGE: u16 = 0x22;
 /// The settings as they are made, whatever an earlier run has left.
 fn as_made(s: &mut Shell) {
     let was = std::mem::take(&mut s.prefs);
+    s.apply(&was);
+}
+fn set_glass(s: &mut Shell, on: bool) {
+    let was = s.prefs.clone();
+    s.prefs.material = if on { Material::Glass } else { Material::Solid };
     s.apply(&was);
 }
 /// A few apps in the dock, with windows that nobody has, and the dock up.
@@ -1980,6 +1987,13 @@ impl Tour {
             Wait(1200),
             Shot("15-music-liquid"),
             Now(|s| s.prefs.music = crate::prefs::Music::Bars),
+            Part("a new song"),
+            Now(next_song),
+            Wait(900),
+            Check("a click on the new song opens the player", |s| s.poke(&Id::Island) && s.open == Some(Panel::Home)),
+            Wait(900),
+            Now(|s| s.show(None)),
+            Wait(600),
             Music(false),
             Wait(900),
             Round("whole"),
@@ -2034,6 +2048,8 @@ impl Tour {
             Wait(700),
             Shot("23-news-list"),
             Check("the list is as deep as it says", roomy),
+            Check("those of one app spread out", |s| s.poke(&Id::Stack("Messages".into()))),
+            Wait(700),
             Check("one can be put away", |s| s.poke(&Id::NoteOff(2)) && s.whole.news.len() == 3),
             Check("or all of them", |s| s.poke(&Id::Clear) && s.whole.news.is_empty()),
             Wait(400),
@@ -2496,6 +2512,19 @@ impl Tour {
                 s.settle();
             }),
             Wait(500),
+            Check("a line that does something lights under the pointer", |s| {
+                rest_over(s, Id::Do("Win A"));
+                s.hot == Some(Id::Do("Win A"))
+            }),
+            Wait(300),
+            Shot("47-sheet-line"),
+            Check("and a click does it", |s| s.poke(&Id::Do("Win A")) && s.open == Some(Panel::Quick)),
+            Wait(900),
+            Check("back to the sheet", |s| {
+                s.show(Some(Panel::Sheet));
+                s.open == Some(Panel::Sheet)
+            }),
+            Wait(900),
             Check("the other name can be clicked", |s| s.poke(&Id::Half(1)) && s.sheet.part == 1),
             Wait(70),
             Shot("33-sheet-turning"),
@@ -3070,6 +3099,9 @@ impl Tour {
                 lined_up(s);
             }),
             Wait(1200),
+            // The rest of the page is further down.
+            Now(|s| s.page_up.go((s.page_h(s.page) - s.quick_h()).max(0.0))),
+            Wait(500),
             Check("tight corners", |s| pull(s, Id::Slide(Opt::Round), 0.0) && s.prefs.round < 0.6),
             Check("and a thin frame", |s| pull(s, Id::Slide(Opt::Frame), 0.2) && s.prefs.frame == 4.0),
             Wait(900),
@@ -3939,6 +3971,20 @@ impl Tour {
             Wait(300),
             Shot("69-cross"),
             Check("its cross takes it away", |s| {
+                let cross = Id::TaskOff(s.planner.list.tasks[1].key);
+                s.poke(&cross) && s.planner.list.tasks.len() == 3
+            }),
+            Wait(600),
+            Shot("69-taken"),
+            Check("it can be brought back to where it was", |s| {
+                let was: Vec<String> = s.planner.removed.iter().map(|t| t.1.text.clone()).collect();
+                s.poke(&Id::BringTask) && s.planner.list.tasks.len() == 4 && s.planner.list.tasks[1].text == was[0]
+            }),
+            Wait(600),
+            Now(|s| rest_over(s, Id::Task(s.planner.list.tasks[1].key))),
+            Wait(300),
+            Shot("69-brought-back"),
+            Check("and taken away again", |s| {
                 let cross = Id::TaskOff(s.planner.list.tasks[1].key);
                 s.poke(&cross) && s.planner.list.tasks.len() == 3
             }),
@@ -5516,6 +5562,8 @@ impl Tour {
                 .chain(shapes::shapes())
                 .chain(vitals::steps())
                 .chain(day::steps())
+                .chain(notes::steps())
+                .chain(icons::steps())
                 .chain(power::steps())
                 .chain(sky::steps())
                 .chain(glimpse::steps())
