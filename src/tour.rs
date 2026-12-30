@@ -1504,7 +1504,10 @@ fn tight() -> Vec<Do> {
         let (from, to) = s.pieces_along()[2];
         let long = s.bar_at.length(s.screen());
         let bar: Vec<_> = s.spots.iter().filter(|p| matches!(p.0, Id::Load | Id::Weather | Id::Status(_) | Id::Battery)).map(|p| p.1).collect();
-        !bar.is_empty() && to <= long && bar.iter().all(|r| r.x >= from - 0.5 && r.right() <= to + 0.5) && (long - s.side.x - from) >= s.style.status - 0.5
+        !bar.is_empty()
+            && to <= long
+            && bar.iter().map(|r| if s.bar_at.upright() { (r.y, r.bottom()) } else { (r.x, r.right()) }).all(|r| r.0 >= from - 0.5 && r.1 <= to + 0.5)
+            && to - from >= s.style.status - 0.5
     }
     fn change(s: &mut Shell, what: impl FnOnce(&mut crate::prefs::Prefs)) {
         let was = s.prefs.clone();
@@ -1523,11 +1526,40 @@ fn tight() -> Vec<Do> {
         (|s| change(s, |p| (p.weather, p.traffic) = (false, false)), "hung-4-nearly-as-wide"),
     ];
     for (step, shot) in steps {
+        // On the way there as well, and on every side and with news.
         all.extend([Now(step), Wait(90), Check("also on the way", held), Wait(1100), Check("and with that open", held), Check("as deep as it says", roomy), Shot(shot)]);
     }
     all.extend([Now(|s| s.show(None)), Wait(900), Now(|s| wider(s, true)), Wait(1200)]);
     all.push(Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))));
-    all.extend([Wait(1000), Check("a banner hangs from it as well", held), Shot("hung-5-news"), Now(|s| s.whole.now = None), Now(|s| wider(s, false)), Wait(900)]);
+    all.extend([Wait(1000), Check("a banner hangs from it as well", held), Shot("hung-5-news"), Now(|s| s.whole.now = None), Wait(900)]);
+    let sides: [(fn(&mut Shell), [&str; 3]); 3] = [
+        (|s| s.set(Opt::Side, 1), ["hung-6-below", "hung-6-below-half", "hung-6-below-news"]),
+        (|s| s.set(Opt::Side, 2), ["hung-7-left", "hung-7-left-half", "hung-7-left-news"]),
+        (|s| s.set(Opt::Side, 3), ["hung-8-right", "hung-8-right-half", "hung-8-right-news"]),
+    ];
+    for (side, [open, half, news]) in sides {
+        all.extend([
+            Now(side),
+            Wait(1500),
+            Now(|s| s.show(Some(Panel::Quick))),
+            Wait(110),
+            Shot(half),
+            Wait(1100),
+            Check("on this side as well", held),
+            Shot(open),
+            Now(|s| s.show(None)),
+            Wait(900),
+        ]);
+        all.extend([
+            Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))),
+            Wait(1100),
+            Check("and with news", held),
+            Shot(news),
+            Now(|s| s.whole.now = None),
+            Wait(900),
+        ]);
+    }
+    all.extend([Now(|s| s.set(Opt::Side, 0)), Now(|s| wider(s, false)), Wait(1200)]);
     all
 }
 /// What touches or does not fit on the screen as everything is chosen now, in words.

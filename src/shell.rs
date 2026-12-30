@@ -1753,11 +1753,12 @@ impl Shell {
         } else if news {
             bar.turn(self.hung(NEWS.0), NEWS.1)
         } else if self.style.bar == BarShape::Islands {
-            (self.style.status, 0.0)
+            // As wide as what mostly opens there: it then only has to come out.
+            (self.style.status.min(bar.turn(Page::Main.wide(), self.quick_h()).0), 0.0)
         } else {
             (250.0, 0.0)
         };
-        self.quick_w.go(end.0);
+        self.quick_w.go(self.hung_along(end.0));
         if self.style.last.x == 0.0 {
             self.style.last.set(self.style.status);
         }

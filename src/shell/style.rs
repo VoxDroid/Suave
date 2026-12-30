@@ -247,19 +247,29 @@ impl Shell {
             1.0
         }
     }
-    /// What stands in the last piece keeps its body, whatever hangs from it. With nothing out the piece has the length of what hung last.
+    /// What stands in the last piece keeps its body, whatever hangs from it.
     fn last_now(&self) -> f32 {
-        if self.style.bar == BarShape::Islands && self.quick_d.x > 0.0 {
+        if self.style.bar == BarShape::Islands {
             self.style.last.x
         } else {
             0.0
         }
     }
     fn last_goal(&self) -> f32 {
-        if self.style.bar == BarShape::Islands && self.quick_d.goal > 0.0 {
+        if self.style.bar == BarShape::Islands {
             self.style.last.goal
         } else {
             0.0
+        }
+    }
+    /// How far along the bar something reaches that hangs from the far end. Where the bar stands upright its height is what it is, and only
+    /// the liquid behind it goes a little further.
+    pub(super) fn hung_along(&self, long: f32) -> f32 {
+        let more = self.style.status - long;
+        if self.style.bar == BarShape::Islands && (0.0..=STEP).contains(&more) {
+            self.style.status
+        } else {
+            long
         }
     }
     /// How wide something is that hangs from the far end. A little narrower than the piece, it would leave a step there, so then it is as wide.
