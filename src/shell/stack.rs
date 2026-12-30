@@ -260,7 +260,9 @@ impl Shell {
         e.waiting = None;
         e.thumbs.retain(|path, t| l.files.iter().any(|f| f.path == *path && f.at == t.0));
         if e.listing.as_ref() != Some(&l) {
-            e.sel = None;
+            // What was chosen stays chosen, wherever it stands now.
+            let was = e.sel.and_then(|k| items(e.listing.as_ref()).get(k).and_then(Item::path).map(str::to_owned));
+            e.sel = was.and_then(|p| items(Some(&l)).iter().position(|i| i.path() == Some(p.as_str())));
         }
         e.listing = Some(l);
         self.ends_changed();
@@ -357,9 +359,11 @@ impl Shell {
                 match sure(self.armed.as_ref().filter(|a| a.0 == row).map(|a| a.1), Instant::now()) {
                     Sure::Ask => {
                         self.armed = Some((row, Instant::now() + ASKED));
+                        // The number in the question is that of now.
+                        self.sys.bin();
                         return self.touch();
                     }
-                    Sure::Wait => return,
+                    Sure::Wait => return self.armed = Some((row, Instant::now() + ASKED)),
                     Sure::Yes => {}
                 }
                 self.armed = None;
@@ -522,6 +526,11 @@ impl Shell {
             VK_TAB if crate::win::held(VK_SHIFT) => -1,
             VK_TAB => 1,
             VK_SPACE => return self.glance_piled(true),
+            // The one on the card is meant, if there is one, wherever the pointer lies.
+            VK_RETURN if !self.glance.path.is_empty() => {
+                let path = self.glance.path.clone();
+                return self.piled(&path);
+            }
             VK_RETURN => {
                 let at = self.dock.ends.sel.or_else(|| step(&items, None, 1));
                 if let Some(path) = at.and_then(|k| items.get(k)).and_then(Item::path).map(str::to_owned) {

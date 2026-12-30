@@ -2759,7 +2759,15 @@ impl Shell {
         }
         match h.what {
             What::App(id) => self.launch(&id),
-            What::File(p) | What::Web(p) => {
+            What::File(p) => {
+                window::allow();
+                // Exactly this one, and not a program of the same name beside it. A drive by itself has nothing beside it.
+                os::spawn("open", move || match std::path::Path::new(&p).parent() {
+                    Some(_) => os::downloads::open(&p),
+                    None => _ = os::open(&p),
+                });
+            }
+            What::Web(p) => {
                 window::allow();
                 os::spawn("open", move || {
                     os::open(&p);
@@ -3599,7 +3607,8 @@ impl Shell {
                     self.armed = Some((id, Instant::now() + ASKED));
                     return self.touch();
                 }
-                Sure::Wait => return,
+                // Somebody who presses again and again has not read it: the wait begins anew.
+                Sure::Wait => return self.armed = Some((id, Instant::now() + ASKED)),
                 // A tour must not end the day of the one who watches.
                 Sure::Yes if self.discreet && !matches!(id, Id::Reset | Id::ClipClear) => return self.armed = None,
                 Sure::Yes => self.armed = None,
@@ -3874,7 +3883,7 @@ impl Shell {
             }
             Id::EmptyBin => {
                 self.show(None);
-                crate::os::files::empty_bin();
+                self.sys.empty_bin();
             }
             Id::Pick => self.pick_colour(),
             Id::Rail(_)

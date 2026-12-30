@@ -138,6 +138,8 @@ impl Shell {
     fn glance_ask(&mut self) {
         let g = &mut self.glance;
         g.asking.retain(|a| a.1.elapsed() < PATIENCE);
+        // Also when it is on its way already: somebody may have gone past it and come back.
+        crate::os::glance::want(&g.path);
         // An arrow that is held goes through many files.
         if g.path.is_empty() || g.asking.len() >= AT_ONCE || g.asking.iter().any(|a| a.0 == g.path) {
             return;
