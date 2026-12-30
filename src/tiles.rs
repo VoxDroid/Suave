@@ -884,7 +884,10 @@ impl Hall {
                 continue;
             }
             self.took.insert(i, (p, is));
-            refused.push(i);
+            // One that stayed smaller lies over nobody.
+            if is.w > p.w || is.h > p.h {
+                refused.push(i);
+            }
             let l = self.least.entry(i).or_insert((f.scale, (120, 120)));
             let more = larger_than(p, is, f.room.at, l.1);
             if more != l.1 && answers(hwnd(i)) {

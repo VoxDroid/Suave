@@ -21,7 +21,6 @@ impl Shell {
             return;
         }
         let at = self.page_at(self.page);
-        let right = at.right();
         // A longer page is uncovered from the top; its end comes out of the dark instead of from behind a knife.
         let to_go = (self.quick_d.goal - self.quick_d.x).abs().max(self.page_h(self.page) - self.quick_h() - self.page_up.x);
         let soft = if self.bar_at == Side::Top { (to_go * 1.5).clamp(0.0, 40.0) } else { 0.0 };
@@ -35,14 +34,14 @@ impl Shell {
         // From one page of the settings to another the list stays, and only what is beside it changes.
         let beside = self.page.setting().is_some() && self.page_was.setting().is_some() && t < 1.0;
         if beside {
-            self.page_list(p, right - SETTINGS_W + 18.0, y);
+            self.page_list(p, at.x + 18.0, y);
         }
         if t < 1.0 {
             self.veil = (smooth(1.0 - t * 2.2), if beside { 0.0 } else { -34.0 * way * t });
             if self.veil.0 > 0.01 {
                 let (kept, pulled) = (self.spots.len(), self.tracks.len());
                 if beside {
-                    self.setting(self.page_was, p, right - SETTINGS_W + 18.0, y - 14.0 * way * t, 0.0);
+                    self.setting(self.page_was, p, at.x + 18.0, y - 14.0 * way * t, 0.0);
                 } else {
                     self.leaf(self.page_was, p, 0.0);
                 }
@@ -53,7 +52,7 @@ impl Shell {
         let up = self.page_up.x;
         if beside {
             self.veil = (smooth(t * 1.5 - 0.5), 0.0);
-            self.setting(self.page, p, right - SETTINGS_W + 18.0, y + 14.0 * way * (1.0 - t), up);
+            self.setting(self.page, p, at.x + 18.0, y + 14.0 * way * (1.0 - t), up);
         } else {
             self.veil = (smooth(t * 1.5 - 0.5), 34.0 * way * (1.0 - t));
             self.leaf(self.page, p, up);

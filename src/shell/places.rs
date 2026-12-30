@@ -151,8 +151,8 @@ impl Shell {
             let out = [
                 self.open.filter(|p| *p != Panel::Start).and_then(|p| self.panel_box(p)),
                 choosing,
-                self.song.as_ref().filter(|_| quiet).map(|_| self.over_bar_box(SONG.0, SONG.1)),
-                self.whole.now.as_ref().filter(|_| self.open.is_none()).map(|_| self.end_box(self.hung(NEWS.0), NEWS.1)),
+                (quiet && self.song_in.goal > 0.0).then(|| self.over_bar_box(SONG.0, SONG.1)),
+                (self.news_in.goal > 0.0).then(|| self.end_box(self.hung(NEWS.0), NEWS.1)),
             ];
             return out.into_iter().flatten().any(|b| meet(b, dock.inset(-8.0, -8.0)));
         }
@@ -186,7 +186,7 @@ impl Shell {
             Some(Panel::Start) => v.extend(self.panel_box(Panel::Start).map(|b| self.search_reach(b))),
             _ => {}
         }
-        if self.song.is_some() {
+        if self.song_in.goal > 0.0 {
             v.push(bar.to_edge(screen, self.over_bar_box(SONG.0, SONG.1)));
         }
         if self.open != Some(Panel::Start) {

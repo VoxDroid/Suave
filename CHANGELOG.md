@@ -4,14 +4,14 @@ Each version has its own section. It becomes the text of its release, and Suave 
 
 ## 0.8.1
 
-- **Every small town has weather now**: type its name and press <kbd>Enter</kbd> to look it up, with a region or a country behind it if there are
+- **Small towns have weather now**: type the name and press <kbd>Enter</kbd> or *Look up*, with a region or a country behind it if there are
   several. Only then does its name go out, to the same weather service
 - **Islands keep their glass** behind every widget when quick settings, a page or a notification opens below them
 - **A maximised window goes back to its tile** when you go on to another one, on the ribbon too, where it stayed as wide as the screen
 - **Tiles keep their widths** when windows are minimised and come back, also when all of them were
 - **A window dragged by its title to a screen of another scale** no longer pulls its neighbours along
 - **Windows that need more room than there is** no longer lie over each other for good when the screen gets smaller
-- **A notification waits** while the switcher or the song needs its place on a small screen; both lost their glass before
+- **A notification waits** while the switcher needs its place on a small screen, and the song waits for a notification; both lost their glass before
 - **What stepped back on a small screen** comes back as soon as you make room for it in the bar
 - **The weather is asked again at once** when the internet is back after signing in or waking, not five minutes later
 - The bar no longer jumps when the battery goes from 100 to 99 %

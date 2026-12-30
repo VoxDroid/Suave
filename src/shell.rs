@@ -1755,7 +1755,8 @@ impl Shell {
         } else if news {
             bar.turn(self.hung(NEWS.0), NEWS.1)
         } else if self.style.bar == BarShape::Islands {
-            (self.style.status.min(250.0), 0.0)
+            // Not longer than the piece is by now, which glides.
+            (self.style.status.min(250.0).min(if self.style.last.x > 0.0 { self.style.last.x } else { 250.0 }), 0.0)
         } else {
             (250.0, 0.0)
         };

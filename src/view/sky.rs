@@ -120,7 +120,7 @@ impl Shell {
             let id = Id::TownPick(n);
             let (hot, down) = self.feel(&id);
             // Enter takes the first.
-            let first = if n == 0 && typing { 1.0 } else { 0.0 };
+            let first = if n == 0 && typing && !self.weather.seeks_first() { 1.0 } else { 0.0 };
             self.g.fill(r.inset(down * 1.5, down * 1.5), 19.0, t.raised.mix(t.higher, hot).mix(t.held, first));
             self.g.text(name, r.inset(8.0, 0.0), 12.5, 600, t.text.mix(t.on_held, first), Centre);
             self.spot(&id, r);
@@ -130,7 +130,7 @@ impl Shell {
             let r = rect(x, y + 6.0, w, 38.0);
             if live {
                 let (hot, down) = self.feel(&Id::TownSeek);
-                let first = if answers.is_empty() && typing { 1.0 } else { 0.0 };
+                let first = if typing && self.weather.seeks_first() { 1.0 } else { 0.0 };
                 self.g.fill(r.inset(down * 1.5, down * 1.5), 19.0, t.raised.mix(t.higher, hot).mix(t.held, first));
                 self.g.text(&words, r.inset(14.0, 0.0), 13.0, 600, t.text.mix(t.on_held, first), Centre);
                 self.spot(&Id::TownSeek, r);

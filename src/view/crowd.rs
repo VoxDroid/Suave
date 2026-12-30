@@ -62,13 +62,15 @@ impl Crowd {
             self.before = Some((first, last));
             return true;
         }
-        match self.given.last() {
-            Some((f, l)) if first >= 0.0 && last >= 0.0 && first - f >= SPARE && last - l >= SPARE => {
-                self.given.pop();
-                self.gone.pop();
+        // The last to go is the first to come back, but one that still has no room does not keep the others away.
+        let fits = |g: &(f32, f32)| first >= 0.0 && last >= 0.0 && first - g.0 >= SPARE && last - g.1 >= SPARE;
+        match self.given.iter().rposition(fits) {
+            Some(k) => {
+                self.given.remove(k);
+                self.gone.remove(k);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 }
@@ -136,6 +138,34 @@ mod tests {
         // Again, and where nothing has changed nothing is tried.
         assert_eq!(rest(true).1, [Step::Figures]);
         assert_eq!(rest(true).0, 0);
+    }
+    #[test]
+    fn whatever_is_wanted_it_comes_to_rest_and_nothing_touches_that_need_not() {
+        let mut seed = 7u32;
+        let mut any = |most: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 16) % most) as f32
+        };
+        let mut c = Crowd::default();
+        for n in 0..4000 {
+            let (long, w) = (500.0 + any(1500), [any(200), any(90), any(90), any(120), any(100), any(300), any(120), any(300)]);
+            c.wants(n);
+            let left = |c: &Crowd| {
+                let has = |s: Step, w: f32| if c.without(s) { 0.0 } else { w };
+                let rings = if c.without(Step::Rings) { 0.0 } else { w[3] + has(Step::Figures, w[0]) };
+                let middle = 80.0 + has(Step::Date, w[1]) + has(Step::Soon, w[2]);
+                (long / 2.0 - middle / 2.0 - 40.0 - has(Step::Desktops, w[5]), long / 2.0 - middle / 2.0 - w[7] - rings - has(Step::Weather, w[6]) - has(Step::Figures, w[4]))
+            };
+            let rests = (0..60).any(|_| {
+                let (f, l) = left(&c);
+                !c.see(f, l)
+            });
+            assert!(rests, "{n} {long} {w:?} {c:?}");
+            let (f, l) = left(&c);
+            assert!(l >= 0.0 || LAST.iter().all(|s| c.without(*s)), "{n}: {l} {c:?}");
+            assert!(f >= 0.0 || FIRST.iter().all(|s| c.without(*s)), "{n}: {f} {c:?}");
+            assert_eq!(c.gone.len(), c.given.len());
+        }
     }
     #[test]
     fn a_leap_from_one_screen_to_another_comes_to_rest_too() {

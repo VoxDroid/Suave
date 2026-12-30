@@ -132,6 +132,13 @@ impl Weather {
         let worth = !exact && text.chars().any(char::is_alphabetic) && !crate::base::places::tries(text).is_empty();
         worth.then(|| (format!("Look up \u{201c}{text}\u{201d} online"), true))
     }
+    /// Does Enter look it up? Where the first town only has a word like this in the middle of its name, somebody means another one.
+    pub fn seeks_first(&self) -> bool {
+        let plain = |s: &str| s.chars().map(crate::base::find::fold).filter(|c| c.is_alphanumeric()).collect::<String>();
+        let told = matches!(self.found(), Some(Some(Ok(all))) if !all.is_empty());
+        let begins = |s: &Spot| plain(&s.name).starts_with(&plain(&self.town.text));
+        self.seek_line().is_some() && !told && !self.answers().first().is_some_and(begins)
+    }
     /// How high all of that is.
     fn offered(&self) -> f32 {
         (self.answers().len().div_ceil(self.abreast()) + self.seek_line().is_some() as usize) as f32 * CHIPS
@@ -195,10 +202,7 @@ impl Shell {
     }
     /// One of the towns that are offered.
     pub(crate) fn town_pick(&mut self, n: usize) {
-        let Some(s) = self.weather.answers().into_iter().nth(n) else {
-            // Enter, and nothing in the list: then it is to be looked up.
-            return self.town_seek();
-        };
+        let Some(s) = self.weather.answers().into_iter().nth(n) else { return };
         let was = self.prefs.clone();
         (self.prefs.town, self.prefs.weather) = (s.kept(), true);
         self.weather.town = Field::default();
@@ -206,6 +210,14 @@ impl Shell {
         self.apply(&was);
         self.settle();
         self.touch();
+    }
+    /// Enter in the field. While an answer is on its way, or if there was none, nothing else is taken in its place.
+    pub(crate) fn town_enter(&mut self) {
+        if self.weather.seeks_first() {
+            self.town_seek();
+        } else {
+            self.town_pick(0);
+        }
     }
     pub(crate) fn town_seek(&mut self) {
         if !self.weather.seek_line().is_some_and(|l| l.1) {

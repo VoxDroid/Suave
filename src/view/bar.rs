@@ -367,7 +367,7 @@ impl Shell {
             self.turning("date", &date, true, words(x + a + 9.0, b + 2.0).moved(0.0, (SIZES.0 - SIZES.1) * 0.35), SIZES.1, 500, t.dim, Left);
         }
         self.clock_box = r;
-        self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song.is_some() { self.lift() + SONG.1 } else { self.bar() }));
+        self.spot(&Id::Island, self.strip(r.x, r.w, 0.0, if self.song_in.goal > 0.0 { self.lift() + SONG.1 } else { self.bar() }));
         if !near.is_empty() {
             let at = words(x + a + b + 14.0, soon - 14.0).moved(0.0, (SIZES.0 - SIZES.1) * 0.35);
             self.g.fill(rect(at.x - 8.0, cy - 1.5, 3.0, 3.0), 1.5, t.accent);

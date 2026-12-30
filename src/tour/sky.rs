@@ -143,9 +143,21 @@ pub fn steps() -> Vec<Do> {
             s.message(Msg::Weather(at, crate::shell::sky::greenwich(), Err("Could not be reached")));
             s.weather.degrees() == "29\u{b0}" && s.weather.failed.is_some()
         }),
+        Now(|s| type_in(s, "York")),
+        Wait(400),
+        Check("one whose name is only a part of another is looked up", |s| {
+            let offered = s.weather.answers().iter().any(|a| a.name == "New York");
+            key(s, ENTER);
+            let asked = matches!(&s.weather.sought, Some((t, None)) if t == "York");
+            key(s, ENTER);
+            offered && asked && s.prefs.town == "Lisbon"
+        }),
+        Now(|s| (0..4).for_each(|_| key(s, 0x08))),
         Now(|s| type_in(s, "Springfield I")),
         Wait(700),
-        Check("a town that is not in the list can be looked up", |s| roomy(s) && s.weather.answers().is_empty() && there(s, Id::TownSeek) && s.weather.sought.is_none()),
+        Check("a town that is not in the list can be looked up", |s| {
+            roomy(s) && s.weather.answers().is_empty() && there(s, Id::TownSeek) && !matches!(&s.weather.sought, Some((t, _)) if t == "Springfield I")
+        }),
         Shot("a4b-look-up"),
         Now(|s| key(s, ENTER)),
         Wait(400),

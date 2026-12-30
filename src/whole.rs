@@ -258,7 +258,9 @@ impl Shell {
             self.touch();
         }
         if self.whole.now.as_ref().is_some_and(|n| n.1 <= now) {
-            if matches!(self.hot, Some(Id::News | Id::Hush | Id::Later)) {
+            // Nor does it end while it waits for the switcher, unseen.
+            let waits = self.whole.seen().is_some() && self.news_in.goal == 0.0;
+            if waits || matches!(self.hot, Some(Id::News | Id::Hush | Id::Later)) {
                 self.whole.now.as_mut().unwrap().1 = now + Duration::from_secs_f32(self.prefs.stays / 3.0);
             } else {
                 self.whole.now = None;

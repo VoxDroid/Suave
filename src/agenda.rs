@@ -1836,7 +1836,7 @@ impl Shell {
             q.insert(&c.to_string());
         }
         match key {
-            Some((VK_RETURN, ..)) if typing == Typing::Town => return self.town_pick(0),
+            Some((VK_RETURN, ..)) if typing == Typing::Town => return self.town_enter(),
             Some((VK_RETURN, ..)) => {
                 let id = if typing == Typing::Address { Id::FeedField } else { Id::ZonePick(0) };
                 return self.diary_act(&id);
