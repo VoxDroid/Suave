@@ -141,20 +141,41 @@ impl Default for Newer {
     }
 }
 
+/// What the button of the About page does.
+#[derive(Debug, PartialEq)]
+enum Click {
+    Nothing,
+    /// To the page of the releases, where it is had by hand.
+    Page,
+    /// The one that leads does it, so that it is done once.
+    Lead,
+    Fetch(Release),
+    Look,
+}
+fn click(step: &Step, installed: bool, leads: bool) -> Click {
+    match step {
+        s if s.busy() => Click::Nothing,
+        // Installing is more than somebody asks for who only has a look.
+        Step::Out(_) | Step::Failed(Some(_), _) if !installed => Click::Page,
+        _ if !leads => Click::Lead,
+        Step::Out(r) | Step::Failed(Some(r), _) => Click::Fetch(r.clone()),
+        _ => Click::Look,
+    }
+}
+
 impl Shell {
     /// The button on the About page. The one that leads does the asking and the fetching, so that there is one of each however many
     /// screens there are.
     pub fn newer_click(&mut self) {
-        match self.newer.step.clone() {
-            s if s.busy() => return,
-            // Installing is more than somebody asks for who only has a look.
-            Step::Out(_) | Step::Failed(Some(_), _) if !self.newer.installed => return self.page_of_releases(RELEASES.into()),
-            _ if !self.leads() => return self.sys.lead(Msg::Ask(Ask::Newer)),
-            Step::Out(r) | Step::Failed(Some(r), _) => {
+        match click(&self.newer.step, self.newer.installed, self.leads()) {
+            Click::Nothing => return,
+            Click::Page => return self.page_of_releases(RELEASES.into()),
+            Click::Lead => return self.sys.lead(Msg::Ask(Ask::Newer)),
+            Click::Fetch(r) => {
                 self.newer.step = Step::Fetching(r.clone(), 0);
                 self.fetch_newer(r);
             }
-            _ => {
+            Click::Look => {
                 self.newer.step = Step::Looking;
                 self.sys.update(|link| {
                     let step = match update::look(&Source::github(), update::own()) {
@@ -307,6 +328,20 @@ mod tests {
         let found = Step::Out(release(1));
         // Not while something is under way, and not over the same version, whose notes are there.
         assert_eq!(every().map(|now| news(&now, &found)), [true, false, true, false, false, false, false, true, true]);
+    }
+    #[test]
+    fn a_click_fetches_only_for_an_installed_copy_and_only_the_one_that_leads_asks() {
+        let r = release(1);
+        // In the order of `every`: rest, looking, newest, out, fetching, starting, failed to fetch, failed to look, out.
+        let of = |installed, leads| every().map(|s| click(&s, installed, leads));
+        let (look, busy) = (|| Click::Look, || Click::Nothing);
+        let fetch = |p| Click::Fetch(release(p));
+        assert_eq!(of(true, true), [look(), busy(), look(), Click::Fetch(r.clone()), busy(), busy(), fetch(1), look(), fetch(2)]);
+        // A copy that is only looked at is never replaced: it is shown where the newer one is.
+        assert_eq!(of(false, true), [look(), busy(), look(), Click::Page, busy(), busy(), Click::Page, look(), Click::Page]);
+        let lead = || Click::Lead;
+        assert_eq!(of(true, false), [lead(), busy(), lead(), lead(), busy(), busy(), lead(), lead(), lead()]);
+        assert_eq!(of(false, false), [lead(), busy(), lead(), Click::Page, busy(), busy(), Click::Page, lead(), Click::Page]);
     }
     #[test]
     fn a_download_is_drawn_in_steps_and_its_end_always() {

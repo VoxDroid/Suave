@@ -149,29 +149,29 @@ fn main() {
     // A tour takes nothing away from the copy that runs.
     if tour.is_none() {
         for _ in 0..PATIENCE {
-            if let Some(other) = win::other() {
-                if said(taskbar::WATCHED) {
-                    std::process::exit(taskbar::SURPLUS);
-                }
-                if said("--restart") {
-                    if !win::restart_other(other) {
+            let other = win::other();
+            match turn(said, other.is_some(), || other.is_some_and(setup::is_installed_one)) {
+                Turn::Leave(code) => std::process::exit(code),
+                Turn::Restart => {
+                    if !other.is_some_and(win::restart_other) {
                         eprintln!("Suave cannot be reached.");
                         std::process::exit(1);
                     }
                     return;
                 }
-                if said("--quit") && setup::is_installed_one(other) {
+                Turn::Stays => {
                     eprintln!("Suave is the shell of this computer and stays. To start it anew: suave.exe --restart . To remove it: suave.exe --uninstall");
                     std::process::exit(1);
                 }
-                return win::ask_other(other, said("--quit"));
-            }
-            if said("--quit") {
-                // One that has fallen is not there for a moment, but its guard is.
-                if let (false, Ok(exe)) = (setup::installed(), std::env::current_exe()) {
-                    taskbar::dismiss(&exe);
+                Turn::Ask(quit) => return other.map_or((), |other| win::ask_other(other, quit)),
+                Turn::Dismiss => {
+                    // One that has fallen is not there for a moment, but its guard is.
+                    if let (false, Ok(exe)) = (setup::installed(), std::env::current_exe()) {
+                        taskbar::dismiss(&exe);
+                    }
+                    return;
                 }
-                return;
+                Turn::Try => {}
             }
             if win::only_one() {
                 break;
@@ -196,6 +196,35 @@ fn counted() {
 }
 #[cfg(not(coverage_nightly))]
 fn counted() {}
+
+/// What a start does about the copy that may run already.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    /// End with this number.
+    Leave(i32),
+    /// The one that runs is to end and start again.
+    Restart,
+    /// It was asked to quit, and is the installed shell, which does not.
+    Stays,
+    /// The one that runs is asked: to quit, or else to open its search.
+    Ask(bool),
+    /// None runs and it was to quit: what is left of one, its guard, is sent away.
+    Dismiss,
+    /// None runs: be the one.
+    Try,
+}
+/// `there`: another copy runs; `installed_one`: it is the installed one, which is only looked at when somebody wants it gone.
+fn turn(said: impl Fn(&str) -> bool, there: bool, installed_one: impl FnOnce() -> bool) -> Turn {
+    match there {
+        // Started by a guard that is not needed: whatever else was said, it only goes.
+        true if said(taskbar::WATCHED) => Turn::Leave(taskbar::SURPLUS),
+        true if said("--restart") => Turn::Restart,
+        true if said("--quit") && installed_one() => Turn::Stays,
+        true => Turn::Ask(said("--quit")),
+        false if said("--quit") => Turn::Dismiss,
+        false => Turn::Try,
+    }
+}
 
 /// Wait for so many beats of the screen. Now and then there are none, when the compositor starts anew or the screen changes, and then
 /// nobody else would slow us down.
@@ -371,4 +400,35 @@ fn run(mut tour: Option<Tour>, over: bool, whole: bool) -> Result<()> {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+
+    fn with(words: &[&str], there: bool, installed: bool) -> Turn {
+        turn(|a| words.contains(&a), there, || installed)
+    }
+    #[test]
+    fn a_start_beside_one_that_runs_asks_it_and_the_installed_shell_does_not_quit() {
+        assert_eq!(with(&[], false, false), Turn::Try);
+        assert_eq!(with(&[], true, false), Turn::Ask(false));
+        // A start of the installed one by hand opens its search, and nothing more.
+        assert_eq!(with(&[], true, true), Turn::Ask(false));
+        assert_eq!(with(&["--quit"], true, false), Turn::Ask(true));
+        assert_eq!(with(&["--quit"], true, true), Turn::Stays);
+        assert_eq!(with(&["--restart"], true, true), Turn::Restart);
+        assert_eq!(with(&["--quit"], false, true), Turn::Dismiss);
+        assert_eq!(with(&["--restart"], false, false), Turn::Try);
+        // What a guard starts when it is not needed goes, whatever it was started with before.
+        assert_eq!(with(&[taskbar::WATCHED, "--quit"], true, true), Turn::Leave(taskbar::SURPLUS));
+        assert_eq!(with(&[taskbar::WATCHED], false, false), Turn::Try);
+    }
+    #[test]
+    fn whether_it_is_the_installed_one_is_only_asked_when_that_counts() {
+        for words in [&[][..], &["--restart"]] {
+            assert_ne!(turn(|a| words.contains(&a), true, || panic!("not asked")), Turn::Stays);
+        }
+    }
 }

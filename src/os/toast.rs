@@ -184,6 +184,26 @@ impl Known {
         self.owed.iter().any(|o| o.0 == id && o.2)
     }
 }
+/// Put what a look has brought into the list. `ids`: the numbers there are now, in order; `wanted`: those of them that were asked for;
+/// `fetched`: what came of asking, nothing if it failed. Gives back what is news, and whether the list is to be told again.
+fn sift(known: &mut Known, all: &mut Vec<Toast>, ids: &[u32], wanted: &[u32], fetched: Option<Vec<Toast>>, first: bool) -> (Vec<Toast>, bool) {
+    let had = all.len();
+    all.retain(|t| ids.binary_search(&t.id).is_ok());
+    let failed = fetched.is_none();
+    let mut new = fetched.unwrap_or_default();
+    new.sort_by_key(|t| (t.at, t.id));
+    // Those that were there before us are no news, also when the listener was slow to give them.
+    let news: Vec<Toast> = new.iter().filter(|t| !first && !known.old(t.id)).cloned().collect();
+    if !failed {
+        known.read(wanted, |i| new.iter().any(|t| t.id == i), first);
+    }
+    if !first && new.is_empty() && all.len() == had {
+        return (news, false);
+    }
+    all.extend(new);
+    all.sort_by_key(|t| std::cmp::Reverse((t.at, t.id)));
+    (news, true)
+}
 /// What we know about an app.
 struct App {
     name: String,
@@ -247,8 +267,6 @@ impl List {
         let ids: Vec<u32> = rows.iter().map(|r| r.0).collect();
         let wanted = self.known.wanted(&ids);
         rows.retain(|r| wanted.binary_search(&r.0).is_ok());
-        let had = self.all.len();
-        self.all.retain(|t| ids.binary_search(&t.id).is_ok());
         let fetched = if rows.is_empty() { Ok(vec![]) } else { self.fetch(&rows) };
         let failed = fetched.is_err();
         if failed {
@@ -258,13 +276,10 @@ impl List {
                 return;
             }
         }
-        let mut new = fetched.unwrap_or_default();
         self.begun = true;
-        new.sort_by_key(|t| (t.at, t.id));
-        // Those that were there before us are no news, also when the listener was slow to give them.
-        let news: Vec<&Toast> = new.iter().filter(|t| !first && !self.known.old(t.id)).collect();
+        let (news, tell) = sift(&mut self.known, &mut self.all, &ids, &wanted, fetched.ok(), first);
         if !news.is_empty() && self.ours_to_show() {
-            for t in news {
+            for t in &news {
                 let app = rows.iter().find(|r| r.0 == t.id).map_or("", |r| &r.1);
                 // Where the database could not be read, the app is known by what the notification itself has said.
                 let known = || self.apps.iter().find(|(_, a)| a.source == t.source && a.name == t.app).map_or("", |(id, _)| id);
@@ -274,14 +289,9 @@ impl List {
                 }
             }
         }
-        if !failed {
-            self.known.read(&wanted, |i| new.iter().any(|t| t.id == i), first);
-        }
-        if !first && new.is_empty() && self.all.len() == had {
+        if !tell {
             return;
         }
-        self.all.extend(new);
-        self.all.sort_by_key(|t| std::cmp::Reverse((t.at, t.id)));
         let all = &self.all;
         self.apps.retain(|_, a| all.iter().any(|t| t.source == a.source));
         (self.post)(Event::All(self.all.clone()));
@@ -463,7 +473,11 @@ fn stamp() -> Option<(u64, u32)> {
 }
 /// The numbers of all notifications and the ids of their apps, from the database.
 fn kept() -> Option<Vec<(u32, String)>> {
-    let path = CString::new(database()?.to_str()?).ok()?;
+    kept_at(&database()?)
+}
+/// Nothing where it cannot be read to its end: a list that is only half there would take notifications away.
+fn kept_at(path: &std::path::Path) -> Option<Vec<(u32, String)>> {
+    let path = CString::new(path.to_str()?).ok()?;
     let lib = Library(unsafe { LoadLibraryExW(w!("winsqlite3.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?);
     type Db = *mut c_void;
     // SAFETY: the functions as sqlite.org describes them. They are only used while the library is loaded.
@@ -685,6 +699,97 @@ mod tests {
             let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(self.0.key.as_str())) };
             let _ = std::fs::remove_dir_all(self.0.memory.parent().unwrap());
         }
+    }
+    fn came(id: u32, at: i64) -> Toast {
+        Toast { id, app: "Ana".into(), source: "ana".into(), title: id.to_string(), body: String::new(), icon: None, at }
+    }
+    fn ids(all: &[Toast]) -> Vec<u32> {
+        all.iter().map(|t| t.id).collect()
+    }
+    #[test]
+    fn only_what_came_after_the_first_look_is_news() {
+        let (mut known, mut all) = (Known::default(), vec![]);
+        // The first look: all of them were there before, and are told as the list.
+        let wanted = known.wanted(&[1, 2]);
+        let (news, tell) = sift(&mut known, &mut all, &[1, 2], &wanted, Some(vec![came(2, 20), came(1, 10)]), true);
+        assert_eq!((ids(&news), tell, ids(&all)), (vec![], true, vec![2, 1]));
+        // One more: that one is news, and the newest stands first.
+        let wanted = known.wanted(&[1, 2, 3]);
+        assert_eq!(wanted, [3]);
+        let (news, tell) = sift(&mut known, &mut all, &[1, 2, 3], &wanted, Some(vec![came(3, 30)]), false);
+        assert_eq!((ids(&news), tell, ids(&all)), (vec![3], true, vec![3, 2, 1]));
+        // Nothing changed: nothing is told.
+        let (news, tell) = sift(&mut known, &mut all, &[1, 2, 3], &[], Some(vec![]), false);
+        assert_eq!((ids(&news), tell), (vec![], false));
+        // One was put away elsewhere: the list is told, and there is no news.
+        let (news, tell) = sift(&mut known, &mut all, &[1, 3], &[], Some(vec![]), false);
+        assert_eq!((ids(&news), tell, ids(&all)), (vec![], true, vec![3, 1]));
+    }
+    #[test]
+    fn one_that_the_listener_is_slow_with_is_asked_again_and_news_only_if_it_is_new() {
+        let (mut known, mut all) = (Known::default(), vec![]);
+        let wanted = known.wanted(&[1]);
+        sift(&mut known, &mut all, &[1], &wanted, Some(vec![]), true);
+        // It comes with one that is new.
+        let wanted = known.wanted(&[1, 2]);
+        assert_eq!(wanted, [1, 2]);
+        let (news, tell) = sift(&mut known, &mut all, &[1, 2], &wanted, Some(vec![came(1, 1), came(2, 2)]), false);
+        // The old one is listed but was there before us; the new one is news.
+        assert_eq!((ids(&news), tell, ids(&all)), (vec![2], true, vec![2, 1]));
+    }
+    #[test]
+    fn a_look_that_failed_takes_nothing_for_read() {
+        let (mut known, mut all) = (Known::default(), vec![came(1, 1)]);
+        known.seen.push(1);
+        let wanted = known.wanted(&[1, 2]);
+        let (news, tell) = sift(&mut known, &mut all, &[1, 2], &wanted, None, false);
+        assert_eq!((ids(&news), tell), (vec![], false));
+        // It is asked for again, as often as before.
+        assert_eq!(known.wanted(&[1, 2]), [2]);
+        assert!(known.owed.is_empty());
+        // What has gone meanwhile is still taken away.
+        assert!(sift(&mut known, &mut all, &[2], &[2], None, false).1 && all.is_empty());
+    }
+    /// Write a database with these words, as Windows keeps one.
+    fn database_of(path: &std::path::Path, sql: &str) {
+        let lib = Library(unsafe { LoadLibraryExW(w!("winsqlite3.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.unwrap());
+        type Db = *mut c_void;
+        unsafe {
+            let open: unsafe extern "system" fn(*const c_char, *mut Db) -> i32 = std::mem::transmute(lib.get(s!("sqlite3_open")).unwrap());
+            let close: unsafe extern "system" fn(Db) -> i32 = std::mem::transmute(lib.get(s!("sqlite3_close")).unwrap());
+            let exec: unsafe extern "system" fn(Db, *const c_char, *const c_void, *const c_void, *const c_void) -> i32 = std::mem::transmute(lib.get(s!("sqlite3_exec")).unwrap());
+            let mut db = std::ptr::null_mut();
+            let name = CString::new(path.to_str().unwrap()).unwrap();
+            assert_eq!(open(name.as_ptr(), &mut db), 0);
+            let sql = CString::new(sql).unwrap();
+            assert_eq!(exec(db, sql.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null()), 0);
+            assert_eq!(close(db), 0);
+        }
+    }
+    #[test]
+    fn the_notifications_are_read_from_the_database_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("Suave.Test.db.{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("wpndatabase.db");
+        assert_eq!(kept_at(&file), None, "there is none");
+        database_of(
+            &file,
+            "CREATE TABLE Notification(Id INTEGER, HandlerId INTEGER, Type TEXT);\
+             CREATE TABLE NotificationHandler(RecordId INTEGER, PrimaryId TEXT);\
+             INSERT INTO NotificationHandler VALUES (1, 'Ana.Mail'), (2, NULL);\
+             INSERT INTO Notification VALUES (7, 1, 'toast'), (8, 2, 'toast'), (9, 1, 'tile'), (10, 3, 'toast');",
+        );
+        // Only the toasts, and of one that does not say which app it is the number all the same.
+        let mut rows = kept_at(&file).unwrap();
+        rows.sort();
+        assert_eq!(rows, [(7, "Ana.Mail".into()), (8, String::new())]);
+        // Something else than what was expected there: no answer, and not an empty one.
+        let other = dir.join("other.db");
+        database_of(&other, "CREATE TABLE Something(Id INTEGER);");
+        assert_eq!(kept_at(&other), None);
+        std::fs::write(&other, b"this is no database, though it has a name like one").unwrap();
+        assert_eq!(kept_at(&other), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn banners_come_back_as_they_were() {
@@ -954,5 +1059,17 @@ mod tests {
     fn a_moment_is_told_as_the_clock_on_the_wall() {
         let utc = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         assert!((local((utc + 11_644_473_600) * 10_000_000) - now()).abs() <= 1);
+    }
+    #[test]
+    fn whatever_a_program_calls_itself_gives_a_name_without_harm() {
+        use crate::base::chaos::Dice;
+        let parts = ["Microsoft", ".", "!", "_", "App", "{6D809377-6AF0-444B-8957-A3773F02200E}", "\\", "exe", "8wekyb3d8bbwe", "Ana", BALLOON, "@", ",", "-", "é", "9"];
+        let mut d = Dice::new(20);
+        for _ in 0..3000 {
+            let id = d.words(&parts, 8);
+            let name = plain(&id);
+            assert!(name.chars().count() <= id.chars().count() + 1, "{id:?} is called {name:?}");
+            let _ = (behind(&id), spelled(&id));
+        }
     }
 }
