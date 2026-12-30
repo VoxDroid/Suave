@@ -2907,7 +2907,8 @@ impl Shell {
         let hot = self.under();
         if hot != self.hot {
             if let (Some(Id::Hit(i)), true) = (&hot, moved) {
-                self.sel = Some(*i);
+                // What is under the pointer may be what was drawn before the last letter: that row may be gone.
+                self.sel = Some(*i).filter(|i| *i < self.hits.len()).or(self.sel);
             } else if self.grid && moved && matches!(self.hot, Some(Id::Hit(_))) {
                 self.sel = None;
             }
