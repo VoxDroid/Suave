@@ -7,6 +7,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **The search does things**: lock, sleep, empty the bin, wifi off; it turns 70 f into c and knows the time in tokyo
 - **Clipboard history**: Ctrl+H in the search shows what Windows has kept, and Suave keeps none of it
 - **App icons can be dark, tinted or clear**, and there are two new looks, *Crystal* and *Mono*
+- **The dock can end with your Downloads**, which fan out of it, **and with the Recycle Bin** (settings, *Dock*)
+- **Quick Look**: the space bar shows a file of the search or of the Downloads without opening it
 - **Notifications of one app lie in a stack**; a click spreads it, and a flick sends one away
 - **Show the desktop** with Win+D: the windows glide aside, and back to where they were
 - **Hot corners**: give each corner of the screen something to do (settings, *Desktops*)
