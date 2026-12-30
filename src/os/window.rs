@@ -118,6 +118,8 @@ impl Windows {
     }
     /// What is known about one window, also one on another desktop.
     pub fn about(&self, id: isize) -> Window {
+        // The picture Windows shows of one that hangs belongs to Windows; what is asked is who hangs.
+        let id = if class_is_ghost(hwnd(id)) { super::id(twin(hwnd(id), false)) } else { id };
         if let Some(k) = self.known.iter().find(|k| k.id == id) {
             return k.window();
         }
@@ -539,6 +541,22 @@ pub fn caption(id: isize) -> String {
 pub fn front() -> isize {
     let h = unsafe { GetForegroundWindow() };
     id(if class_is_ghost(h) { twin(h, false) } else { h })
+}
+/// The desktop itself, which reaches over all screens.
+pub fn desktop() -> isize {
+    id(unsafe { GetShellWindow() })
+}
+/// Nothing at all, or the desktop: Windows may give that to any screen, whichever somebody is at.
+pub fn nowhere(id: isize) -> bool {
+    id == 0 || id == desktop() || matches!(class(hwnd(id)).as_str(), "Progman" | "WorkerW") && whose(hwnd(id)).1 == whose(unsafe { GetShellWindow() }).1
+}
+/// Can the keyboard go back to it without taking anybody to another desktop? `same`: the desktop is the one it was used on.
+pub fn kept_here(id: isize, same: bool) -> bool {
+    same && exists(id) && !cloaked(hwnd(id))
+}
+/// Does a window take what it is told, such as to be minimised? Those of an administrator take nothing from us.
+pub fn takes_orders(id: isize) -> bool {
+    super::place::reach(twin(hwnd(id), true))
 }
 /// Is it a window of a program with a frame, or one that fills a screen: something somebody works in, and not the desktop?
 pub fn worked_in(id: isize) -> bool {
@@ -967,6 +985,16 @@ mod tests {
         assert!(screen.is_none_or(|s| !covers(id(h), &s, (-30_000, -30_000, 30_000, 30_000))));
         let _ = unsafe { (DestroyWindow(dialog), DestroyWindow(h)) };
         assert!(!exists(id(h)) && whose(h) == (0, 0));
+    }
+    #[test]
+    fn the_desktop_is_no_place_on_a_screen_and_the_keyboard_stays_where_somebody_is() {
+        let h = quiet(WS_OVERLAPPEDWINDOW);
+        // A film stays behind on its screen when the click was on the desktop, whichever screen Windows says that is on.
+        assert!(nowhere(0) && nowhere(desktop()) && !nowhere(id(h)));
+        assert!(kept_here(id(h), true) && !kept_here(id(h), false) && !kept_here(0, true));
+        assert!(takes_orders(id(h)));
+        let _ = unsafe { DestroyWindow(h) };
+        assert!(!kept_here(id(h), true) && !takes_orders(id(h)));
     }
     #[test]
     fn a_window_is_asked_to_minimise_and_close_as_its_buttons_would() {

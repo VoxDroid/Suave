@@ -96,7 +96,7 @@ impl Shell {
         let cells = o.cells(w);
         let plus = self.over_plus_of(o);
         // The miniatures lead, what is written on them follows, and it leaves first. It makes way for a panel that lies over it.
-        let panels = self.start_in.x.max(self.quick_in.x).max(self.home_in.x);
+        let panels = self.start_in.x.max(self.quick_in.x).max(self.home_in.x).max(self.sheet.coming.x).max(self.ending.coming.x);
         let seen = smooth((q - 0.55) / 0.4) * (1.0 - panels * 2.5).max(0.0);
         let dragging = o.held().is_some();
         // What is written below a window in the hand would be written on it.

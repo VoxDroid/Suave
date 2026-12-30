@@ -2630,6 +2630,11 @@ impl Tour {
                 s.open.is_none() && s.over_up()
             }),
             Wait(500),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(900),
+            Check("nothing under the sheet of shortcuts takes a click", |s| s.over_up() && !s.spots.iter().any(|p| matches!(p.0, Id::Over(_)))),
+            Now(|s| s.show(None)),
+            Wait(600),
             Check("and once more leaves", |s| {
                 key(s, ESCAPE);
                 !s.over_up()
@@ -4380,7 +4385,17 @@ impl Tour {
             Wait(1500),
             Shot("cal-28-reminder"),
             Check("a reminder hangs from the bar", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title == "stretch your legs" && n.0.source.starts_with(crate::agenda::REMIND))),
-            Check("Later puts it off ten minutes", |s| s.poke(&Id::Later) && s.whole.now.is_none() && s.diary.later.len() == 1 && s.diary.later[0].0 == s.now + 600),
+            // It hangs over all desktops as well, and there it is the same button.
+            Now(|s| many(s, 2)),
+            Wait(800),
+            Now(|s| {
+                let at = mid(s, &Id::Later);
+                click_at(s, at, Button::Left);
+            }),
+            Check("Later puts it off ten minutes, and all desktops stay", |s| {
+                s.over_up() && s.whole.now.is_none() && s.diary.later.len() == 1 && s.diary.later[0].0 == s.now + 600
+            }),
+            Now(|s| s.over_drop()),
             Wait(400),
             Now(|s| {
                 s.diary.later.clear();

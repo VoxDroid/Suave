@@ -556,6 +556,8 @@ pub struct Shell {
     pub front: isize,
     /// The last window in front that was not ours.
     pub before: isize,
+    /// The desktop that was shown when it was.
+    before_on: usize,
     pub tasks: Vec<App>,
     pub starting: Option<(String, Instant)>,
     pub apps: apps::Catalogue,
@@ -876,6 +878,7 @@ impl Shell {
             wins: vec![],
             front: 0,
             before: 0,
+            before_on: 0,
             tasks: vec![],
             starting: None,
             apps: Default::default(),
@@ -1138,7 +1141,7 @@ impl Shell {
         if self.hand_back.is_some_and(|t| t <= now) {
             self.hand_back = None;
             if self.open.is_none() && window::front() == self.input && window::exists(self.before) {
-                window::focus(self.before);
+                self.give_back();
             }
         }
         if self.recheck.is_some_and(|t| t <= now) {
@@ -1936,7 +1939,7 @@ impl Shell {
             win::focus(self.input);
         } else if was.is_some() && p.is_none() && self.over.is_none() && window::front() == self.input && window::exists(self.before) {
             if back {
-                window::focus(self.before);
+                self.give_back();
             } else {
                 self.hand_back = Some(Instant::now() + Duration::from_millis(2500));
             }
@@ -2038,6 +2041,7 @@ impl Shell {
         // Most of what Windows reports changes nothing that is shown.
         let title = self.title();
         self.wins = wins;
+        let theirs = !window::own(self.front) && self.front != 0;
         self.dirty |= before != self.before || title != self.title() || self.whole.switch.is_some();
         self.whole.compare(&self.wins);
         self.relay();
@@ -2048,6 +2052,9 @@ impl Shell {
             n,
             self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).or_else(|| self.desk_soon.filter(|d| d.1 > Instant::now()).map(|d| d.0)).unwrap_or(now),
         ));
+        if theirs {
+            self.before_on = self.desks.1;
+        }
         self.over_refresh();
         let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
         let full = !gliding && !self.discreet && self.over.is_none() && self.open.is_none() && self.whole.switch.is_none() && self.filled();
@@ -2075,10 +2082,21 @@ impl Shell {
         self.dock_w = self.dock_room();
         self.settle();
     }
+    /// The keyboard goes back to the window it was taken from. Not to one on another desktop: Windows would follow it there, and whoever has
+    /// gone to this one meant to. Then the window used last here gets it, or the desktop.
+    pub(crate) fn give_back(&mut self) {
+        if window::kept_here(self.before, self.before_on == self.desks.1) {
+            return window::focus(self.before);
+        }
+        let there = self.stack().into_iter().find(|w| !w.minimised).map(|w| w.id);
+        window::focus(there.unwrap_or_else(window::desktop));
+    }
     /// Does something fill our screen: the window in front, or the one that did before somebody went on on another screen?
     fn filled(&mut self) -> bool {
         let fills = |h: isize| window::fullscreen(h) == Some(self.monitor.id);
-        let film = if fills(self.front) { Some(self.front) } else { self.film.filter(|f| fills(*f) && os::screen_of(self.front) != self.monitor.id) };
+        // The desktop reaches over all screens, so which one Windows gives it to says nothing about where somebody is.
+        let here = !window::nowhere(self.front) && os::screen_of(self.front) == self.monitor.id;
+        let film = if fills(self.front) { Some(self.front) } else { self.film.filter(|f| fills(*f) && !here) };
         self.film = film;
         film.is_some()
     }
@@ -2194,7 +2212,8 @@ impl Shell {
         }
     }
     fn fly_off(&mut self, h: isize) -> Option<()> {
-        let (at, all) = fly::sizes(h)?;
+        // A program of an administrator takes no orders from us: its window would stay while its picture flew away.
+        let (at, all) = fly::sizes(h).filter(|_| window::takes_orders(h))?;
         let n = self.tasks.iter().position(|t| t.windows.contains(&h)).and_then(|t| self.slots.iter().position(|s| s.id == self.tasks[t].id))?;
         let (mid, size) = *self.dock_places().get(n)?;
         // Into the icon; or to where it is behind the edge, while the dock is away.

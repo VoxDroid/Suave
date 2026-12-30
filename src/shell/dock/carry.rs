@@ -409,7 +409,7 @@ impl Shell {
     }
     fn pull_done(&mut self) {
         if !self.discreet && window::front() == self.input && window::exists(self.before) {
-            window::focus(self.before);
+            self.give_back();
         }
         self.settle();
     }

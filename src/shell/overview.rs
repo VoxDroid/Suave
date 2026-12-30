@@ -9,7 +9,7 @@ use crate::base::rect::{rect, Rect};
 use crate::desk::over::{Look, Stage};
 use crate::desk::{self, Seen, View};
 use crate::motion::{smooth, Spring};
-use crate::os::{self, keys, window};
+use crate::os::{keys, window};
 use crate::theme::Theme;
 use crate::win::{self, Button, Ev};
 use layout::{Grid, Onto, Over, Win, Zone};
@@ -17,7 +17,6 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
 
 /// How fast the camera follows: between the panels and the glide from desktop to desktop.
 const SPEED: f32 = 20.0;
@@ -606,7 +605,7 @@ impl Shell {
             if switched {
                 // The keyboard cannot stay with us, and nobody else there has it.
                 if ours {
-                    window::focus(there.unwrap_or_else(|| os::id(unsafe { GetShellWindow() })));
+                    window::focus(there.unwrap_or_else(window::desktop));
                 }
                 if let Some(d) = &self.links {
                     d.landed();
@@ -630,9 +629,9 @@ impl Shell {
         }
     }
     /// The keyboard goes back to the window it was taken from.
-    fn over_hand_back(&self) {
+    fn over_hand_back(&mut self) {
         if window::exists(self.before) {
-            window::focus(self.before);
+            self.give_back();
         }
     }
     /// The desktop it is going to, so that the bar does not believe the registry before that.
@@ -873,7 +872,7 @@ impl Shell {
                     return false;
                 }
                 self.mouse = Some((x, y));
-                if matches!(self.under(), Some(Id::News | Id::Hush)) {
+                if matches!(self.under(), Some(Id::News | Id::Hush | Id::Later)) {
                     // A notification hangs over the miniatures.
                     return false;
                 }
@@ -896,7 +895,7 @@ impl Shell {
             }
             Ev::Release(b, x, y) => {
                 let (x, y) = units(x, y);
-                if !up || self.on_bar(x, y) && !busy || matches!(self.down, Some(Id::News | Id::Hush)) {
+                if !up || self.on_bar(x, y) && !busy || matches!(self.down, Some(Id::News | Id::Hush | Id::Later)) {
                     return false;
                 }
                 win::let_go();
