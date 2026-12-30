@@ -5,6 +5,7 @@ use crate::motion::Spring;
 use crate::prefs::Marks;
 use crate::shell::dock::carry::ghost;
 use crate::shell::search::verb_id;
+use crate::shell::stack;
 
 impl Shell {
     pub(super) fn draw_dock(&mut self) {
@@ -57,6 +58,16 @@ impl Shell {
                 order.push(back);
             }
         }
+        // Where the line stands before the two places at the end: in the room that was made for it.
+        let line = self.slots.iter().position(|s| stack::is_end(&s.id)).and_then(|i| {
+            let lead = self.dock_lead(i, |s| s.x);
+            let (c, size) = self.dock_places()[i];
+            (lead > 0.01).then(|| (c - size / 2.0 - (space * self.slots[i - 1].there.x + lead) / 2.0, lead / stack::DIVIDE))
+        });
+        if let Some((gap, seen)) = line {
+            self.g.alpha = smooth(shown);
+            self.dock_line_before(gap, base, seen);
+        }
         for (slot, (c, size), base) in order {
             let there = slot.there.x;
             if ghost(&slot.id) {
@@ -78,7 +89,7 @@ impl Shell {
             // An app that asks for attention stands on a plate until somebody looks, and so does one whose windows are out.
             let calls = self.dock.calling(&slot.id).is_some();
             let called = self.anim(&id, 5, calls as u8 as f32, false);
-            let out = self.anim(&id, 7, (self.dock.up && self.dock.shown.as_ref().is_some_and(|s| s.app == slot.id)) as u8 as f32, false);
+            let out = self.anim(&id, 7, (self.dock.up && self.dock.shown.as_ref().is_some_and(|s| stack::place_of(&s.app) == slot.id)) as u8 as f32, false);
             let plate = at(c - size / 2.0 - 3.0, size + 6.0, base - 3.0, size + 6.0);
             for (seen, colour) in [(out, t.raised), (called, t.held), (lit, t.held)] {
                 if seen > 0.01 {
@@ -130,7 +141,7 @@ impl Shell {
             }
         }
         // Not where something else stands, or an icon is in the hand.
-        if let Some((name, c, top, hot, _)) = label.filter(|l| !self.dock.up && self.dock.h.x < 8.0 && (l.4 || pulled.is_none())) {
+        if let Some((name, c, top, hot, _)) = label.filter(|l| !self.dock.up && self.dock.h.x < 8.0 && self.dock.ends.tiles.tiles.is_empty() && (l.4 || pulled.is_none())) {
             let w = self.g.width(&name, 13.0, 600) + 26.0;
             // Beyond the icon, away from the edge; beside it where the dock stands upright. Never past the end of the screen.
             let out = top + 13.0 - (1.0 - hot) * 5.0;

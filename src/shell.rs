@@ -8,6 +8,7 @@ pub mod power;
 pub mod reach;
 pub mod search;
 pub mod sky;
+pub mod stack;
 pub mod vitals;
 use crate::agenda::{self, Diary};
 mod places;
@@ -193,6 +194,8 @@ pub enum Id {
     Clear,
     Switch(usize),
     Dock(String),
+    /// A file of the Downloads stack, by its path; an empty one is the folder itself.
+    Piled(String),
     /// A window in what swells out of the dock, and the cross on it.
     Card(isize),
     CardClose(isize),
@@ -1281,14 +1284,16 @@ impl Shell {
         let near = self.near && !pulled && self.open != Some(Panel::Start);
         let icon = self.icon();
         // While the pointer is on what stands above an icon, the icons keep still, and with them what stands there.
-        let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| s.app.clone());
+        let held = self.dock.shown.as_ref().filter(|_| self.dock.up && !pulled).map(|s| stack::place_of(&s.app).to_owned());
         let held = held.and_then(|a| self.slots.iter().position(|s| s.id == a)).and_then(|i| self.dock_rests().get(i).copied());
         let screen = self.screen();
         let at_pointer = self.mouse.filter(|_| near && !self.on_bud()).map(|m| self.dock_at.of(screen, m).0);
         let space = self.dock_space();
-        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space;
+        let rest = self.slots.iter().map(|s| s.there.goal * (icon + space)).sum::<f32>() - space + self.dock_leads(|s| s.goal);
         let mut at = self.dock_mid() - rest / 2.0;
-        for s in &mut self.slots {
+        let leads: Vec<f32> = (0..self.slots.len()).map(|i| self.dock_lead(i, |s| s.goal)).collect();
+        for (s, lead) in self.slots.iter_mut().zip(leads) {
+            at += lead;
             let c = at + icon / 2.0;
             at += s.there.goal * (icon + space);
             let focus = at_pointer.or(held).filter(|_| s.there.goal > 0.0);
@@ -1302,6 +1307,7 @@ impl Shell {
     pub fn restless(&mut self) -> bool {
         self.tick();
         self.swell();
+        self.ends_look();
         !self.hidden && !self.unseen() && !self.lost && (self.busy() || self.waving() && !self.still || self.humming())
     }
     /// Is what stands beside the pill on the screen and still moving on its own, though nothing is heard?
@@ -1374,6 +1380,7 @@ impl Shell {
             || !self.falling.is_empty()
             || self.over_moving()
             || !self.still && self.starting.is_some()
+            || self.dock.ends.tiles.moving()
             || own
                 .into_iter()
                 .chain(self.dock.springs())
@@ -1396,6 +1403,7 @@ impl Shell {
             ("slide", self.slide.as_ref().is_some_and(|s| s.heading().is_some())),
             ("overview", self.over_moving()),
             ("starting", self.starting.is_some()),
+            ("fan", self.dock.ends.tiles.moving()),
             ("arcs", !self.lent && self.lingering > 0),
             ("unpainted", self.unpainted),
             ("settling", self.settling()),
@@ -1563,6 +1571,8 @@ impl Shell {
         {
             s.step(dt * pace);
         }
+        // They set out one after another, and so are told the time themselves.
+        self.ends_step(dt * pace);
         // Music keeps its own time.
         for s in self.levels.iter_mut().chain([&mut self.music_in]) {
             s.step(dt);
@@ -1628,6 +1638,7 @@ impl Shell {
         // Somebody who stops typing for a moment has not left: what an open panel shows stays on the card.
         if self.open.is_none() {
             self.icons.values_mut().flatten().for_each(Kept::let_go);
+            self.dock.ends.let_go();
             self.papers.iter_mut().for_each(|p| p.1.let_go());
             self.tune.rest();
         }
@@ -1644,7 +1655,8 @@ impl Shell {
     pub fn dock_share(&self) -> f32 {
         let n = self.slots.iter().filter(|s| s.there.goal > 0.0).count().max(1) as f32;
         // Some air at both ends, and room for those that grow under the pointer.
-        let room = self.opening_of(self.dock_at).1 - 122.0;
+        let line = if self.slots.iter().any(|s| s.there.goal > 0.0 && stack::is_end(&s.id)) { stack::DIVIDE } else { 0.0 };
+        let room = self.opening_of(self.dock_at).1 - 122.0 - line;
         room / n
     }
     pub fn dock_h(&self) -> f32 {
@@ -1653,6 +1665,7 @@ impl Shell {
     pub fn dock_room(&self) -> f32 {
         let space = self.dock_space();
         let apps = self.slots.iter().map(|s| s.there.x * (s.size.x * self.icon() + space)).sum::<f32>() - space + 32.0 + 2.0 * self.dock_air();
+        let apps = apps + self.dock_leads(|s| s.x);
         apps.max(EMPTY * self.dock_empty())
     }
     /// How much of the dock is empty: 1 with no place in it, and nothing once there is one.
@@ -2118,6 +2131,8 @@ impl Shell {
     pub fn make_room(&mut self, tasks: &[App]) {
         let first = self.slots.is_empty();
         let mut old = std::mem::take(&mut self.slots);
+        // The stack and the Recycle Bin stand beyond all apps.
+        let ends = self.take_ends(&mut old, first);
         for t in tasks {
             let mut s = match old.iter().position(|s| s.id == t.id) {
                 Some(i) => old.remove(i),
@@ -2136,6 +2151,7 @@ impl Shell {
             let at = s.at.min(self.slots.len());
             self.slots.insert(at, s);
         }
+        self.slots.extend(ends);
         for (i, s) in self.slots.iter_mut().enumerate() {
             s.at = i;
         }
@@ -2651,6 +2667,9 @@ impl Shell {
                         (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
                         // Here a menu for the bar can take over: see `agenda::CLOCK_DEEDS`. Until then, a new event.
                         (Button::Right, Id::Island) => self.clock_deed(2),
+                        (Button::Right, Id::Piled(path)) => self.file_menu(&path),
+                        (_, Id::Piled(_)) => {}
+                        (_, Id::Dock(id)) if stack::is_end(&id) => self.end_middle(&id),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -3051,7 +3070,7 @@ impl Shell {
     /// The new one, and can everything be seen by now? Then whoever has stood in for us can go.
     pub fn arrive(&mut self) {
         let Some((_, since)) = &self.heir else { return };
-        let icons = !self.slots.is_empty() && self.slots.iter().all(|s| self.icons.contains_key(&s.id));
+        let icons = !self.slots.is_empty() && self.slots.iter().all(|s| stack::is_end(&s.id) || self.icons.contains_key(&s.id));
         if since.elapsed() > Duration::from_millis(1500)
             || since.elapsed() > Duration::from_millis(300) && icons && self.told == (true, true) && !self.dock_d.moving() && !self.tint.moving() && !self.dirty
         {
@@ -3247,6 +3266,8 @@ impl Shell {
             Id::Battery => self.quick(Page::Power),
             Id::Listening => self.quick(Page::Sound),
             Id::Deed(n) => self.deed(n),
+            Id::Piled(path) => self.piled(&path),
+            Id::Dock(id) if stack::is_end(&id) => self.end_click(&id),
             Id::Dock(id) => {
                 self.dock_done(&id);
                 // One that asks for attention: to the window that asks, wherever that is.
@@ -3672,6 +3693,9 @@ impl Shell {
             Msg::Icon(id, p) => {
                 self.icons.insert(id, p.and_then(Kept::new));
             }
+            Msg::Downloads(listing) => return self.downloads_told(listing),
+            Msg::Thumb(path, at, p) => return self.thumb_told(path, at, p),
+            Msg::Bin(state) => return self.bin_told(state),
             Msg::Sound(mut s) => {
                 // While the hand is on it, the hand knows better than an answer that is on its way.
                 match self.down {

@@ -2,7 +2,8 @@
 use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
 use crate::prefs::{
-    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Layout, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Titles,
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Layout, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, StackView,
+    Titles,
 };
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
@@ -65,7 +66,7 @@ impl Shell {
             }
             Page::Dock => {
                 let said = if self.on_the_bar() { SAID } else { 0.0 };
-                SHAPE_CARD + 8.0 + said + self.picture_h() + NAME + 9.0 * SET + NAME + self.dock_lines() as f32 * SET
+                SHAPE_CARD + 8.0 + said + self.picture_h() + NAME + 9.0 * SET + NAME + 3.0 * SET + NAME + self.dock_lines() as f32 * SET
             }
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
@@ -499,6 +500,12 @@ impl Shell {
             y = self.switch_line(Opt::DockLine, "Line around it", q.dock_line, x, y, w);
         }
         self.part(p, 3, FROM);
+        y = self.group("At its end", "", x, y, w);
+        y = self.switch_line(Opt::Downloads, "Downloads folder", q.downloads, x, y, w);
+        let from = y;
+        self.muted(q.downloads, |s| _ = s.choose(Opt::Stack, "Its files come out as", StackView::WORDS, x, from, w));
+        y += SET;
+        y = self.switch_line(Opt::Bin, "Recycle Bin", q.bin, x, y, w);
         y = self.group("The dock", "", x, y, w);
         y = self.choose(Opt::DockSide, "Side", DockPlace::WORDS, x, y, w);
         y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);

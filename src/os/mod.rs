@@ -3,8 +3,10 @@
 pub mod apps;
 pub mod asked;
 pub mod battery;
+pub mod bin;
 pub mod clip;
 pub mod consent;
+pub mod downloads;
 pub mod drag;
 pub mod dress;
 pub mod edge;

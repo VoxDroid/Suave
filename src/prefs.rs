@@ -173,6 +173,10 @@ choice!(
     DockShape, Bar { Bar = "As the bar", Attached = "Attached", Straight = "Straight", Floating = "Floating" }
 );
 choice!(
+    /// How the files of the Downloads stack come out.
+    StackView, Fan { Fan = "Fan", Grid = "Grid" }
+);
+choice!(
     /// Where the dock's icons stand along its side.
     DockSpot, Middle { Start = "Start", Middle = "Middle", End = "End" }
 );
@@ -381,6 +385,10 @@ pub struct Prefs {
     /// A floating dock as long as its side, not only as its icons.
     pub dock_long: bool,
     pub dock_spot: DockSpot,
+    /// The Downloads folder and the Recycle Bin at the end of the dock, and how the files of the first come out.
+    pub downloads: bool,
+    pub bin: bool,
+    pub stack: StackView,
     /// How much of a floating dock's body there is: all of it, some as glass, or none.
     pub dock_body: f32,
     /// A thin line around a floating dock.
@@ -512,6 +520,7 @@ settings!(
     glide "glide", at_once "at-once", names "names", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
     bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
+    downloads "dock-downloads", bin "dock-bin", stack "stack-view",
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
@@ -563,6 +572,9 @@ impl Default for Prefs {
             dock_space: 10.0,
             dock_long: false,
             dock_spot: Default::default(),
+            downloads: false,
+            bin: false,
+            stack: Default::default(),
             dock_body: 1.0,
             dock_line: false,
             music_colour: Default::default(),

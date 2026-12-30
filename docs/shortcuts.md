@@ -108,6 +108,8 @@ While choosing a window:
 | Middle click on a dock app | New window |
 | Click on the app in front, in the dock | Minimise |
 | Drag in the dock | Move an app |
+| Right click on a file of the Downloads stack | Open, show in folder, copy |
+| Right click on Downloads or the Recycle Bin in the dock | Its menu |
 | Right click on an app in search | Pin |
 
 ## In search
@@ -162,6 +164,7 @@ These are not on the sheet.
 | Month | <kbd>←</kbd> <kbd>→</kbd> turn the months, <kbd>Home</kbd> returns to this one |
 | Timer | <kbd>Enter</kbd> or <kbd>Space</kbd> start and pause, <kbd>↑</kbd> <kbd>↓</kbd> a minute more or less, <kbd>←</kbd> <kbd>→</kbd> timer or stopwatch |
 | Menu of a dock app | Arrows or <kbd>Tab</kbd> choose, <kbd>Enter</kbd> does it |
+| Downloads stack | Arrows or <kbd>Tab</kbd> choose a file, <kbd>Enter</kbd> opens it, <kbd>Esc</kbd> closes it |
 
 ## Keys of Windows that Suave takes
 

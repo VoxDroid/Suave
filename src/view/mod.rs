@@ -20,6 +20,7 @@ mod settings;
 mod shapes;
 mod sheet;
 mod sky;
+mod stack;
 mod start;
 mod vitals;
 mod whole;
@@ -113,6 +114,8 @@ mod i {
         CALENDAR 0xE787
         CLOCK 0xE917
         TRASH 0xE74D
+        COPY 0xE8C8
+        OPEN 0xE8A7
         TILES 0xE8A9
         LIST 0xE9D5
         TIMER 0xE916
@@ -154,7 +157,11 @@ impl Shell {
         self.fit = ((0.0, 0.0), 1.0);
         // Around the opening there is one line, and the frame is all beyond it; what floats follows, each a line of its own.
         let (mut edge, mut dock) = (vec![], 0..0);
-        for l in outline(&self.shape()) {
+        let mut lines = outline(&self.shape());
+        // The capsules of the fan are of the same stuff, and lie on it as whatever floats.
+        let after = lines.len().min(1);
+        lines.splice(after..after, self.fan_loops());
+        for l in lines {
             let mut bends = soften(&l.corners);
             if let (false, Some(first)) = (edge.is_empty(), bends.first_mut()) {
                 first.new = true;
@@ -186,6 +193,7 @@ impl Shell {
         self.veil = (1.0, 0.0);
         self.draw_dock();
         self.draw_bud();
+        self.draw_fan();
         self.draw_home();
         self.draw_sheet();
         self.draw_session();
@@ -305,9 +313,15 @@ impl Shell {
         self.g.straight();
     }
     pub fn name(&self, id: &str) -> String {
+        if let Some(name) = crate::shell::stack::title(id) {
+            return name;
+        }
         self.apps.name(id).map(str::to_owned).or_else(|| self.called.get(id).cloned()).unwrap_or_else(|| stem(id))
     }
     fn picture(&mut self, id: &str, r: Rect) {
+        if crate::shell::stack::mine(id) {
+            return self.end_picture(id, r);
+        }
         if let Some(b) = self.icons.get(id).and_then(Option::as_ref).and_then(|k| self.g.kept(k)) {
             return self.g.image(b, r);
         }

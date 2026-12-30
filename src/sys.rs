@@ -7,7 +7,8 @@ use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
 use crate::os::{
-    apps, asked, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post,
+    apps, asked, bin, downloads, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals,
+    window, Post,
 };
 use crate::{ear, win};
 use std::cell::Cell;
@@ -21,6 +22,10 @@ pub enum Msg {
     Windows(window::Change),
     Apps(apps::Catalogue),
     Icon(String, Option<Picture>),
+    /// The newest downloads, the small picture of one of them, and what is in the Recycle Bin.
+    Downloads(downloads::Listing),
+    Thumb(String, u64, Option<Picture>),
+    Bin(bin::State),
     Sound(sound::Sound),
     Track(Option<media::Track>),
     Net(net::Net),
@@ -778,6 +783,37 @@ impl Services {
     pub fn choose_calendar(&self) {
         let link = self.link.clone();
         crate::os::feeds::choose(move |found| link.tell(Msg::Chosen(found)));
+    }
+    /// Read the folder of the downloads and say what is newest in it, and after that the small pictures, but for those in `have`
+    /// with their times. A tour reads only a folder that it has made up.
+    pub fn downloads(&self, folder: Option<std::path::PathBuf>, have: Vec<(String, u64)>, px: u32) {
+        if self.discreet && folder.is_none() {
+            return;
+        }
+        self.link.later("downloads", move |l| {
+            let Some(folder) = folder.or_else(downloads::folder) else { return };
+            let listing = downloads::list(&folder);
+            let files = listing.files.clone();
+            l.tell(Msg::Downloads(listing));
+            for f in files.iter().filter(|f| downloads::has_thumb(f) && !have.iter().any(|h| h.0 == f.path && h.1 == f.at)) {
+                l.tell(Msg::Thumb(f.path.clone(), f.at, downloads::thumb(f, px)));
+            }
+        });
+    }
+    /// What is in the Recycle Bin. A tour does not look: what somebody has thrown away is nobody's business.
+    pub fn bin(&self) {
+        if !self.discreet {
+            self.link.later("bin", |l| _ = bin::query().map(|s| l.tell(Msg::Bin(s))));
+        }
+    }
+    /// Empty it, and say what is in it then. Never on a tour.
+    pub fn empty_bin(&self) {
+        if !self.discreet {
+            self.link.later("bin", |l| {
+                files::empty_bin_here();
+                _ = bin::query().map(|s| l.tell(Msg::Bin(s)));
+            });
+        }
     }
     pub fn ask_hibernate(&self) {
         self.link.later("power", |l| l.tell(Msg::Hibernate(session::can_hibernate())));

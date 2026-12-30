@@ -162,6 +162,30 @@ pulled out of the search into the dock. Nothing you drop is moved or deleted.
 An installed Suave adds **Pin to Suave's dock** to the right click menu of Explorer and the desktop (in Windows 11 behind *Show more
 options*). What you pin to the taskbar of Windows joins the dock too.
 
+### Downloads and the Recycle Bin
+
+Two more places can stand at the end of the dock, beyond a thin line. Both are off as made: turn them on in the settings,
+*Dock*, under *At its end*.
+
+**Downloads** shows the newest file in your Downloads folder, lying on two sheets. A click lets the twelve newest files fan out
+of the icon, the newest nearest, with *Open folder* at the far end. Where there is no room for a fan, on a small screen for one,
+they swell out as a grid instead, and you can choose the grid for good.
+
+- **Click** a file to open it, or *Open folder*. Another click on the icon, a click elsewhere or <kbd>Esc</kbd> puts them away.
+- **Right click** a file to open it, show it in its folder, or copy it, to paste it somewhere else.
+- The arrows or <kbd>Tab</kbd> choose a file, and <kbd>Enter</kbd> opens it.
+- A right click on the icon opens the folder or removes it from the dock; a middle click goes straight to the folder.
+
+Hidden files, and downloads that have not finished (`.crdownload`, `.part`, `.tmp` and the like), are left out. A file that lies
+only in the cloud is shown by the icon of its kind and is not fetched until you open it.
+
+**Recycle Bin** looks empty or full. A click opens it. Its right click menu says how many things it holds and how large they
+are, and has *Empty the Recycle Bin*, which asks once more before it deletes them for good. Nothing can be dragged into it
+from the dock.
+
+The folder and the bin are looked at when the dock comes out or the pointer comes to it, and when you click them. Nothing
+watches them in between.
+
 ### Its side and its shape
 
 ![Four shapes of the bar and the dock](images/shapes.webp)

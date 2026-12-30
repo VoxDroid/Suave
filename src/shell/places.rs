@@ -214,7 +214,10 @@ impl Shell {
             let (along, out) = dock.of(screen, b.middle());
             let (long, deep) = dock.turn(b.w, b.h);
             let from = self.dock_lift() + self.dock_h() - 8.0;
-            v.push(dock.rect(screen, along - long / 2.0, long, from, out + deep / 2.0 + 4.0 - from));
+            if long > 0.0 {
+                v.push(dock.rect(screen, along - long / 2.0, long, from, out + deep / 2.0 + 4.0 - from));
+            }
+            v.extend(self.fan_hits());
         }
         if self.over_up() {
             // Every click is for it, also beside the miniatures.

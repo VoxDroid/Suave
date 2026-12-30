@@ -6,6 +6,7 @@ pub mod colour;
 pub mod damage;
 pub mod date;
 pub mod drops;
+pub mod fan;
 pub mod field;
 pub mod find;
 pub mod flat;

@@ -4,7 +4,7 @@ use crate::base::field::{Field, Take};
 use crate::os::clip;
 use crate::prefs::{
     self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach,
-    MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
+    MusicSize, Place, Prefs, Reminding, StackView, Titles, OWN_LONGEST,
 };
 use crate::shell::{Id, Page, Shell};
 use std::time::{Duration, Instant};
@@ -66,6 +66,10 @@ pub enum Opt {
     DockSpace,
     DockLong,
     DockSpot,
+    /// The Downloads stack and the Recycle Bin at the end of the dock, and how the files of the first come out.
+    Downloads,
+    Bin,
+    Stack,
     DockBody,
     DockLine,
     FirstDay,
@@ -257,6 +261,9 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::DockShape => p.dock_shape = DockShape::nth(n),
         Opt::DockLong => p.dock_long = n == 1,
         Opt::DockSpot => p.dock_spot = DockSpot::nth(n),
+        Opt::Downloads => flip(&mut p.downloads),
+        Opt::Bin => flip(&mut p.bin),
+        Opt::Stack => p.stack = StackView::nth(n),
         Opt::DockLine => flip(&mut p.dock_line),
         Opt::FirstDay => p.first_day = FirstDay::nth(n),
         Opt::MonthSize => p.month_size = MonthSize::nth(n),
@@ -295,6 +302,7 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::DockShape => p.dock_shape.at(),
         Opt::DockLong => p.dock_long as usize,
         Opt::DockSpot => p.dock_spot.at(),
+        Opt::Stack => p.stack.at(),
         Opt::FirstDay => p.first_day.at(),
         Opt::MonthSize => p.month_size.at(),
         Opt::Reminders => p.reminders.at(),
@@ -363,6 +371,9 @@ impl Shell {
             self.whole.now = None;
         }
         self.items_chosen(was);
+        if (p.downloads, p.bin, p.stack) != (was.downloads, was.bin, was.stack) {
+            self.ends_chosen();
+        }
         if (p.material, p.dock_body, p.dock_shape) != (was.material, was.dock_body, was.dock_shape) {
             self.choose_glass();
         }
@@ -631,6 +642,7 @@ mod tests {
             (Opt::DockShape, 4),
             (Opt::DockLong, 2),
             (Opt::DockSpot, 3),
+            (Opt::Stack, 2),
             (Opt::FirstDay, 4),
             (Opt::MonthSize, 2),
             (Opt::Reminders, 7),
@@ -677,6 +689,8 @@ mod tests {
             Opt::Tile,
             Opt::WindowLine,
             Opt::DockRoom,
+            Opt::Downloads,
+            Opt::Bin,
         ] {
             let mut p = Prefs::default();
             chosen(&mut p, o, 0);
