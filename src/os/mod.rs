@@ -51,6 +51,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHR
 use windows::Win32::System::Console::{FreeConsole, GetConsoleMode, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimePreciseAsFileTime};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -163,6 +164,24 @@ pub fn now() -> i64 {
 fn pretended(t: i64) -> i64 {
     static BY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *BY.get_or_init(|| std::env::var("SUAVE_CLOCK").ok().and_then(|v| v.parse::<i64>().ok()).map_or(0, |v| v - t.rem_euclid(86_400)))
+}
+/// By how many seconds the clock on the wall is ahead of Greenwich: whole quarters of an hour.
+pub fn ahead() -> i64 {
+    let world = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    // Between the two looks at the clock a second may have passed. A tour that pretends the time keeps the zone.
+    let wall = since_1970(&unsafe { GetLocalTime() });
+    (wall - world + 450).div_euclid(900) * 900
+}
+/// When that was by the clock on the wall, in seconds as `now` counts them; `at`: in steps of 100 ns since 1601 in Greenwich. By the
+/// rules of that day, also when the clock has been put forward or back since.
+pub fn wall(at: i64) -> Option<i64> {
+    let ft = FILETIME { dwLowDateTime: at as u32, dwHighDateTime: (at >> 32) as u32 };
+    let (mut world, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        FileTimeToSystemTime(&ft, &mut world).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &world, &mut here).ok()?;
+    }
+    Some(since_1970(&here))
 }
 fn since_1970(t: &SYSTEMTIME) -> i64 {
     // Days since 1970: years begin in March here, so that the leap day is the last of the year.

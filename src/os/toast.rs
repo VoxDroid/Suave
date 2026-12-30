@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use windows::core::{s, w, Result, HSTRING, PCSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
@@ -91,6 +91,7 @@ fn run(post: Post<Event>, rx: Receiver<Cmd>) {
         begun: false,
         blind: true,
         stamp: None,
+        unsure: 0,
         known: Known::default(),
         all: vec![],
         apps: HashMap::new(),
@@ -132,6 +133,17 @@ fn pace(ours: bool) -> Duration {
     } else {
         LATER
     }
+}
+
+/// Is what was just read all there is for this stamp of the database? Not when the database did not answer: the listener may not have
+/// the newest yet, so it is looked at again, a few times. A database that never answers is not asked about for ever.
+fn settled(stamp: Option<(u64, u32)>, from_the_database: bool, unsure: &mut u8) -> Option<(u64, u32)> {
+    *unsure = if from_the_database { 0 } else { *unsure + 1 };
+    if *unsure == 0 || *unsure >= Known::TRIES {
+        *unsure = 0;
+        return stamp;
+    }
+    None
 }
 
 /// Which notifications have been read. A look may fall between the moment one is written into the database and the one where the
@@ -190,6 +202,8 @@ struct List {
     blind: bool,
     /// Of the database, when it was last read.
     stamp: Option<(u64, u32)>,
+    /// How often in a row the database did not answer, and the listener was asked in its place.
+    unsure: u8,
     known: Known,
     all: Vec<Toast>,
     /// By app id.
@@ -221,11 +235,13 @@ impl List {
             return;
         }
         let first = !self.begun;
-        let Some(mut rows) = kept().or_else(|| self.numbers().ok()) else {
+        let asked = kept();
+        let surely = asked.is_some();
+        let Some(mut rows) = asked.or_else(|| self.numbers().ok()) else {
             self.blind = true;
             return;
         };
-        self.stamp = stamp;
+        self.stamp = settled(stamp, surely, &mut self.unsure);
         rows.sort_unstable();
         rows.dedup_by_key(|r| r.0);
         let ids: Vec<u32> = rows.iter().map(|r| r.0).collect();
@@ -307,8 +323,11 @@ impl List {
         }
         let app = self.apps.entry(aumid.clone()).or_insert_with(|| {
             let name = info.and_then(|i| i.DisplayInfo().ok()?.DisplayName().ok()).map(|n| n.to_string()).filter(|n| !n.is_empty());
-            let name = name.or_else(|| registered(&aumid, "DisplayName").map(|n| spelled(&n))).unwrap_or_else(|| plain(&aumid));
-            App { name, icon: icon(&aumid).map(Arc::new), source: behind(&aumid).unwrap_or(aumid) }
+            let program = behind(&aumid);
+            // A balloon is known by its program, not by the number Explorer made up for it.
+            let known_by = program.as_deref().unwrap_or(&aumid);
+            let name = name.or_else(|| registered(&aumid, "DisplayName").map(|n| spelled(&n))).unwrap_or_else(|| plain(known_by));
+            App { name, icon: icon(known_by).map(Arc::new), source: program.unwrap_or(aumid) }
         });
         let mut lines = lines.into_iter();
         let title = lines.next().unwrap_or_default();
@@ -346,10 +365,14 @@ fn share_by(s: &Switch, banners: &mut Banners, trial: &mut bool, able: bool, wis
         if *banners == Banners::Ours {
             s.bring_back();
         }
-        *banners = Banners::Windows;
+        // What the user has taken back stays theirs, also when we could not see for a while.
+        if *banners != Banners::Given {
+            *banners = Banners::Windows;
+        }
     } else if *banners == Banners::Ours {
+        // Somebody has turned them on in the settings, with or without a notification since: then they are theirs.
         // Nobody has written down all that the switch does. Should it count as a rule to be quiet as well, we would keep quiet too.
-        if std::mem::take(trial) && !free {
+        if s.now() != Some(0) || std::mem::take(trial) && !free {
             s.bring_back();
             *banners = Banners::Given;
         }
@@ -363,8 +386,11 @@ fn ours_by(s: &Switch, banners: &mut Banners, limited: impl Fn() -> bool) -> boo
         return false;
     }
     let _turn = turn();
-    // Somebody has turned them on again in the settings. Then it is Windows that shows them, and we do not fight about it.
-    if s.now() != Some(0) {
+    // Given back by `banners` in the meantime: Windows shows this one, and they are taken again at the next look.
+    if s.was().is_none() {
+        *banners = Banners::Windows;
+    } else if s.now() != Some(0) {
+        // Somebody has turned them on again in the settings. Then it is Windows that shows them, and we do not fight about it.
         s.bring_back();
         *banners = Banners::Given;
     }
@@ -372,10 +398,7 @@ fn ours_by(s: &Switch, banners: &mut Banners, limited: impl Fn() -> bool) -> boo
 }
 /// In steps of 100 ns since 1601 in Greenwich, as `os::now` counts.
 fn local(at: i64) -> i64 {
-    let utc = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    // The clock on the wall is ahead by a whole number of quarters of an hour; between the two looks at it a second may have passed.
-    let ahead = (now() - utc + 450).div_euclid(900) * 900;
-    at.div_euclid(10_000_000) - 11_644_473_600 + ahead
+    super::wall(at).unwrap_or_else(now)
 }
 /// Does a rule of Windows keep banners away just now: a presentation, a game, certain hours? Takes some ms.
 fn limited() -> bool {
@@ -385,7 +408,12 @@ fn limited() -> bool {
 /// "Do not disturb", by such a rule or because the user has turned it on. Takes some ms.
 pub fn quiet() -> bool {
     let s = Switch::real();
-    s.now() == Some(0) && s.was().is_none() || limited()
+    // Not in the middle of a change of ours, or our own zero would pass for the user's.
+    let theirs = {
+        let _turn = turn();
+        s.now() == Some(0) && s.was().is_none()
+    };
+    theirs || limited()
 }
 
 /// The program behind a balloon: Explorer names the app after the line in the settings of the icon.
@@ -559,7 +587,7 @@ impl Switch {
         let read = |s: String| if s.trim() == NOTHING { Some(None) } else { s.trim().parse().ok().map(Some) };
         let file = std::fs::read_to_string(&self.memory);
         // A file that cannot be read still says that it was us. Then there was most likely no value, as nearly everywhere.
-        let some = file.is_ok().then_some(None);
+        let some = (!matches!(&file, Err(e) if e.kind() == std::io::ErrorKind::NotFound)).then_some(None);
         file.ok().and_then(read).or_else(|| reg::text(reg::Root::User, &self.key, &self.mark()).and_then(read)).or(some)
     }
     /// Returns whether it is us who keep the banners away now. If the user does, it is not.
@@ -628,6 +656,7 @@ impl Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
 
     /// A key and a file of our own, gone afterwards whatever happens.
@@ -719,6 +748,13 @@ mod tests {
             p.bring_back();
             assert_eq!((p.now(), p.clean()), (Some(3), true), "{name}");
         }
+        // A file that is no text says it as well.
+        let p = Place::new("no text");
+        assert!(p.put_away());
+        reg::remove(&p.key, "V.Suave");
+        std::fs::write(&p.memory, [0xFF, 0xFE, 0x80]).unwrap();
+        p.bring_back();
+        assert_eq!((p.now(), p.clean()), (None, true));
         // With nothing readable left it is still ours, and not a wish of the user.
         let p = Place::new("both");
         assert!(p.put_away());
@@ -819,8 +855,37 @@ mod tests {
         assert_eq!((d.banners, d.place.now()), (Banners::Given, Some(1)));
         assert!(d.place.clean());
         assert_eq!(d.share(true, true, false), (Banners::Given, Some(1)));
-        // Also after we could not see for a while does a new look start with Windows.
-        assert_eq!(d.share(false, true, false).0, Banners::Windows);
+        // Also after we could not see for a while, or the shell did not want them.
+        assert_eq!(d.share(false, true, false), (Banners::Given, Some(1)));
+        assert_eq!(d.share(true, false, false), (Banners::Given, Some(1)));
+        assert_eq!(d.share(true, true, false), (Banners::Given, Some(1)));
+        // Turned on in the settings while nothing came in: theirs as well, also when they then choose to be quiet.
+        let mut d = Desk::new("taken quietly");
+        d.share(true, true, false);
+        d.place.set(1);
+        assert_eq!(d.share(true, true, false), (Banners::Given, Some(1)));
+        d.place.set(0);
+        assert_eq!(d.share(true, true, false), (Banners::Given, Some(0)));
+        assert!(!d.ours(false) && d.place.clean());
+    }
+    #[test]
+    fn given_back_from_outside_is_not_taken_for_the_user() {
+        let mut d = Desk::new("outside and a note");
+        d.place.set(1);
+        d.share(true, true, false);
+        // As `banners(true)` and then `banners(false)` leave it, before the thread has looked: a notification comes in first.
+        d.place.bring_back();
+        assert!(!d.ours(false), "Windows shows this one");
+        assert_eq!(d.banners, Banners::Windows);
+        assert_eq!(d.share(true, true, false), (Banners::Ours, Some(0)));
+    }
+    #[test]
+    fn what_the_database_did_not_say_is_asked_again_a_few_times() {
+        let (stamp, mut unsure) = (Some((5, 6)), 0);
+        assert_eq!(settled(stamp, true, &mut unsure), stamp);
+        assert_eq!(settled(stamp, false, &mut unsure), None);
+        assert_eq!(settled(stamp, true, &mut unsure), stamp);
+        assert_eq!([0; 4].map(|_| settled(stamp, false, &mut unsure).is_some()), [false, false, true, false]);
     }
     #[test]
     fn if_putting_them_away_keeps_us_quiet_too_they_go_back() {
