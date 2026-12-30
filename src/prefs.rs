@@ -145,6 +145,12 @@ choice!(
     /// How windows share the screen while they tile.
     Layout, Spiral { Spiral = "Spiral", Main = "Main", Ribbon = "Ribbon" }
 );
+choice!(
+    /// What a corner of the screen does when the pointer rests in it.
+    Hot, Nothing { Nothing = "Nothing", Desks = "All desktops", Desktop = "Desktop", Search = "Search", Quick = "Quick settings", News = "Notifications", Lock = "Lock" }
+);
+/// The corners, in the order they are written down and shown.
+pub const CORNERS: [&str; 4] = ["Top left", "Top right", "Bottom left", "Bottom right"];
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
     /// The side of the screen the bar stands at.
@@ -441,6 +447,11 @@ pub struct Prefs {
     /// There at once instead of gliding.
     pub at_once: bool,
     pub names: bool,
+    /// The corners of a screen, as in `CORNERS`.
+    pub hot_top_left: Hot,
+    pub hot_top_right: Hot,
+    pub hot_bottom_left: Hot,
+    pub hot_bottom_right: Hot,
     // The calendar.
     pub first_day: FirstDay,
     pub month_size: MonthSize,
@@ -527,7 +538,7 @@ settings!(
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent", graphics "graphics", traffic "network-speed", weather "weather", town "weather-town", degrees "degrees",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
     labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
-    glide "glide", at_once "at-once", names "names", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
+    glide "glide", at_once "at-once", names "names", hot_top_left "corner-top-left", hot_top_right "corner-top-right", hot_bottom_left "corner-bottom-left", hot_bottom_right "corner-bottom-right", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
     bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
@@ -617,6 +628,10 @@ impl Default for Prefs {
             glide: true,
             at_once: false,
             names: true,
+            hot_top_left: Default::default(),
+            hot_top_right: Default::default(),
+            hot_bottom_left: Default::default(),
+            hot_bottom_right: Default::default(),
             first_day: Default::default(),
             month_size: Default::default(),
             week_numbers: false,
@@ -726,6 +741,14 @@ fn once(key: &str, word: &str) -> Option<f32> {
 }
 
 impl Prefs {
+    /// What the corners do, as in `CORNERS`.
+    pub fn corners_hot(&self) -> [Hot; 4] {
+        [self.hot_top_left, self.hot_top_right, self.hot_bottom_left, self.hot_bottom_right]
+    }
+    pub fn heat(&mut self, corner: usize, with: Hot) {
+        let all = [&mut self.hot_top_left, &mut self.hot_top_right, &mut self.hot_bottom_left, &mut self.hot_bottom_right];
+        all.into_iter().nth(corner).into_iter().for_each(|c| *c = with);
+    }
     /// Every line on its own, so that one mistake does not cost all the others.
     fn read(s: &str) -> Self {
         Self::default().onto(s, None)

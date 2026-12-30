@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 pub mod apps;
 pub mod asked;
+pub mod away;
 pub mod battery;
 pub mod clip;
 pub mod consent;

@@ -90,7 +90,7 @@ pub fn answers(h: HWND) -> bool {
     unsafe { !IsHungAppWindow(h).as_bool() && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, None).0 != 0 }
 }
 /// Of a program with more rights than we have nothing can be moved.
-fn reach(h: HWND) -> bool {
+pub fn reach(h: HWND) -> bool {
     const TRY: PCWSTR = w!("Suave.Reach");
     marked(h).0 != 0 || unsafe { SetPropW(h, TRY, Some(HANDLE(1 as _))).map(|_| _ = RemovePropW(h, TRY)) }.is_ok()
 }
@@ -260,6 +260,8 @@ fn adopt_among(all: Vec<HWND>) {
 /// Put back whatever a Suave that is gone has moved, and with `ours` what this one has.
 pub fn sweep(ours: bool) {
     sweep_among(every(), ours);
+    // And what it has put down to show the desktop comes up.
+    super::away::sweep(false);
 }
 fn sweep_among(all: Vec<HWND>, ours: bool) {
     // From the lowest up, so that the one in front stays there.

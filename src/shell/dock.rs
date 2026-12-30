@@ -29,6 +29,16 @@ const CALLED: Duration = Duration::from_secs(4);
 /// From the bud to the sides at the ends of the dock: enough for a gap that looks meant, with round corners on both of its sides.
 const MARGIN: f32 = 48.0;
 
+/// Which window the wheel leads to: up is back in their order, down is on. `here` is the one in front, `last` the one used last of an app
+/// that is not in front.
+fn turned(all: &[isize], here: Option<usize>, last: Option<isize>, clicks: i32) -> Option<isize> {
+    let n = all.len() as i32;
+    match here {
+        Some(at) => all.get((at as i32 - clicks).rem_euclid(n.max(1)) as usize).copied().filter(|h| *h != all[at]),
+        None => last.or_else(|| all.first().copied()),
+    }
+}
+
 /// What the bud holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
@@ -750,6 +760,26 @@ impl Shell {
             apps::launch_as_admin(&app);
         });
     }
+    /// The wheel over an app brings its windows forward one after the other, and their cards say which it is.
+    pub fn dock_wheel(&mut self, app: &str, clicks: i32) {
+        let Some(all) = self.tasks.iter().find(|t| t.id == app).map(|t| t.windows.clone()) else { return };
+        if clicks == 0 || all.is_empty() || self.open.is_some() {
+            return;
+        }
+        let here = all.iter().position(|w| *w == self.before && !self.wins.iter().any(|x| x.id == *w && x.minimised));
+        // From another app it is the one that was used last.
+        let last = here.is_none().then(|| self.stack().iter().map(|w| w.id).find(|w| all.contains(w))).flatten();
+        let Some(h) = turned(&all, here, last, clicks) else { return };
+        self.dock.hover = Hover::Open(app.into());
+        self.bud_open(app, false);
+        // The next notch goes on from here, also before Windows has said a word.
+        self.before = h;
+        if !self.discreet {
+            self.bring_up(h);
+            self.look_soon(120);
+        }
+        self.touch();
+    }
     /// The card or line of a window was clicked.
     pub fn go_to_window(&mut self, h: isize) {
         if let Some(app) = self.dock.shown.as_ref().map(|s| s.app.clone()) {
@@ -761,7 +791,7 @@ impl Shell {
         self.bud_close();
         self.dock.calls.retain(|c| c.0 != h);
         if !self.discreet {
-            window::show(h);
+            self.bring_up(h);
             self.look_soon(120);
         }
     }
@@ -842,5 +872,19 @@ impl Shell {
         if n != self.dock.calls.len() {
             self.touch();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_wheel_goes_through_the_windows_of_an_app_and_around() {
+        let all = [10, 20, 30];
+        assert_eq!([-1, -2, -3, 1].map(|c| turned(&all, Some(0), None, c)), [Some(20), Some(30), None, Some(30)]);
+        // From elsewhere first to the one that was used last; an app with one window that is in front has nowhere to go.
+        assert_eq!((turned(&all, None, Some(30), -1), turned(&all, None, None, 1)), (Some(30), Some(10)));
+        assert_eq!((turned(&all[..1], Some(0), None, -1), turned(&all[..1], None, None, -1)), (None, Some(10)));
+        assert_eq!(turned(&[], None, None, 1), None);
     }
 }

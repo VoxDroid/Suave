@@ -21,7 +21,7 @@ use crate::os::tongue::Tongue;
 use crate::os::tray::{Icon, Which};
 use crate::os::update::Release;
 use crate::os::window::Window;
-use crate::prefs::{Dated, Engine, Marks, Material, Mode, Prefs};
+use crate::prefs::{Dated, Engine, Hot, Marks, Material, Mode, Prefs};
 use crate::settings::Opt;
 use crate::shell::barmenu::{Deed, Kind as Menu};
 use crate::shell::dock::layout::{Act, Row};
@@ -153,7 +153,7 @@ fn made_up(s: &Shell, desks: usize) -> Vec<Win> {
     let (w, h) = (s.g.w, s.g.h);
     let win = |n: isize, desk: usize, name: &str, title: &str, x: f32, y: f32, wide: f32, tall: f32| -> Win {
         let at: Rect = rect((x * w).round(), (y * h).round(), (wide * w).round(), (tall * h).round());
-        Win { h: n, desk: Some(desk), at, through: false, title: title.into(), app: app(name) }
+        Win { h: n, desk: Some(desk), at, rest: None, through: false, title: title.into(), app: app(name) }
     };
     let mut all = vec![
         win(3, 0, "Calculator", "Calculator", 0.66, 0.46, 0.2, 0.46),
@@ -188,6 +188,8 @@ const BACK: u16 = 0x08;
 const END: u16 = 0x23;
 /// The window that somebody has clicked, or how many there were.
 static CHOSEN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Where the windows stood before the desktop was shown.
+static STOOD: std::sync::Mutex<Vec<(isize, windows::Win32::Foundation::RECT)>> = std::sync::Mutex::new(vec![]);
 use std::sync::atomic::Ordering::Relaxed;
 fn middle_of(s: &Shell, id: &Id) -> Option<(i32, i32)> {
     let r = s.spots.iter().rev().find(|s| s.0 == *id)?.1;
@@ -392,6 +394,31 @@ fn docked(s: &mut Shell) {
     opened(s, 5, "Paint", "A map.png - Paint");
     s.relay();
     s.settle();
+}
+/// The wheel, turned over an app of the dock.
+fn spin(s: &mut Shell, by: i32, name: &str) {
+    let (at, k) = (icon_at(s, name), s.monitor.scale);
+    s.over_hand(Ev::Move, at);
+    s.event(Ev::Wheel(by, (at.0 * k) as i32, (at.1 * k) as i32));
+}
+/// A ribbon of five windows, two of them seen: the others wait behind those.
+fn ribbon(s: &Shell) -> Vec<Win> {
+    let wide = ((s.g.w - 30.0) / 2.0).round();
+    let half = |right: bool| rect(if right { 20.0 + wide } else { 10.0 }, 54.0, wide, s.g.h - 64.0);
+    let room = rect(20.0, 0.0, s.g.w - 40.0, s.g.h);
+    let rests = crate::shell::overview::layout::side_by_side(&[half(false); 5], 10.0, room);
+    let mut all = made_up(s, 3);
+    let app = all.swap_remove(0).app;
+    let win = |(n, rest): (usize, Rect)| Win {
+        h: n as isize + 1,
+        desk: Some(0),
+        at: half(n > 2),
+        rest: Some(rest),
+        through: false,
+        title: format!("Window {}", n + 1),
+        app: app.clone(),
+    };
+    rests.into_iter().enumerate().map(win).collect()
 }
 fn mid(s: &Shell, id: &Id) -> (f32, f32) {
     s.spots.iter().rev().find(|p| p.0 == *id).map_or((-1.0, -1.0), |p| p.1.middle())
@@ -2346,6 +2373,56 @@ impl Tour {
             Check("the middle button closes one and the others stay", |s| s.whole.switch.as_ref().is_some_and(|w| w.all.len() as isize == CHOSEN.load(Relaxed) - 1)),
             Now(|s| s.on_key(Key::Cancel)),
             Wait(400),
+            // There is no wallpaper on the desktop of a tour, so a picture stands in for it.
+            Now(|s| {
+                let (w, h) = (s.stage.2 as u32, s.stage.3 as u32);
+                let paper = Picture { w, h, bgra: vec![0x50; (w * h * 4) as usize] };
+                s.stills.extend(crate::desk::still(s.g.device(), &paper).map(|t| (s.monitor.id, t)));
+                *STOOD.lock().unwrap() = s.stack().iter().filter(|w| !w.minimised).filter_map(|w| Some((w.id, crate::desk::fly::sizes(w.id)?.0))).collect();
+                s.on_key(Key::Desktop);
+            }),
+            Check("the windows are on their way out, over themselves", |s| s.desktop_moves() && crate::os::away::here().is_empty()),
+            Until(|s| !s.desktop_moves()),
+            Check("then they are down, and nothing of the stage is left", |s| {
+                let (down, stood) = (crate::os::away::here().len(), STOOD.lock().unwrap().len());
+                println!("down {down} of {stood}, {}", s.stirs());
+                down == stood && stood >= 3 && !s.desktop_moves()
+            }),
+            Wait(300),
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Wait(300),
+            Check("and back they are, each where it was", |_| {
+                let stood = STOOD.lock().unwrap();
+                crate::os::away::here().is_empty() && stood.iter().all(|w| crate::desk::fly::sizes(w.0).is_some_and(|now| now.0 == w.1))
+            }),
+            // Asked for again before they are down, they turn round and nothing has happened to them.
+            Now(|s| s.on_key(Key::Desktop)),
+            Wait(60),
+            Now(|s| s.on_key(Key::Desktop)),
+            Until(|s| !s.desktop_moves()),
+            Check("turned round on their way, none has gone down", |_| {
+                let stood = STOOD.lock().unwrap();
+                crate::os::away::here().is_empty() && stood.iter().all(|w| crate::desk::fly::sizes(w.0).is_some_and(|now| now.0 == w.1))
+            }),
+            Now(|s| {
+                s.stills.clear();
+                s.on_key(Key::Next);
+            }),
+            Wait(60),
+            Now(|s| s.on_key(Key::Next)),
+            Wait(700),
+            Now(|s| s.on_key(Key::Small)),
+            Wait(700),
+            Shot("81-switcher-small"),
+            Check("M puts the chosen window down and chooses another", |s| {
+                s.whole.switch.as_ref().is_some_and(|w| w.all.last().is_some_and(|x| x.minimised) && !w.all[w.at].minimised)
+            }),
+            Now(|s| s.on_key(Key::Quit)),
+            Wait(600),
+            Check("Q closes every window of the app", |s| s.whole.switch.is_none()),
+            Now(|s| s.on_key(Key::Cancel)),
+            Wait(400),
             Round("idle"),
             // As in earnest: Windows shows what it can show by itself.
             Now(|s| s.humming_only = true),
@@ -2636,6 +2713,11 @@ impl Tour {
                 s.open.is_none() && s.over_up()
             }),
             Wait(500),
+            Now(|s| s.show(Some(Panel::Sheet))),
+            Wait(900),
+            Check("nothing under the sheet of shortcuts takes a click", |s| s.over_up() && !s.spots.iter().any(|p| matches!(p.0, Id::Over(_)))),
+            Now(|s| s.show(None)),
+            Wait(600),
             Check("and once more leaves", |s| {
                 key(s, ESCAPE);
                 !s.over_up()
@@ -2672,6 +2754,76 @@ impl Tour {
             Wait(700),
             Check("asked again it goes away", |s| s.over.is_none()),
             Now(|s| s.wear(true)),
+            Wait(600),
+            Now(|s| many(s, 3)),
+            Wait(900),
+            Check("a number is the desktop with that number", |s| {
+                s.event(Ev::Char('3'));
+                !s.over_up() && s.desks.1 == 2
+            }),
+            Wait(900),
+            Now(|s| {
+                let w = ribbon(s);
+                s.overview_made_up(2, 0, w);
+            }),
+            Wait(900),
+            Shot("51-over-ribbon"),
+            Check("every window of a long ribbon can be pointed at by itself", |s| {
+                let at: Vec<f32> = (1..=5).map(|h| s.over_spot(Zone::Window(h, 0)).0).collect();
+                at[0] > 0.0 && at.windows(2).all(|p| p[1] > p[0] + 20.0)
+            }),
+            Now(|s| point(s, Zone::Window(4, 0))),
+            Wait(400),
+            Shot("51-over-ribbon-hover"),
+            Now(|s| s.over_drop()),
+            Wait(600),
+            // The corners.
+            Check("a corner is given something to do", |s| {
+                s.set(Opt::Hot(0), Hot::Desks.at());
+                s.prefs.hot_top_left == Hot::Desks
+            }),
+            Now(|s| s.event(Ev::Move(0, 0))),
+            Wait(90),
+            Shot("52-corner-swells"),
+            Check("it is not there at once", |s| !s.over_up() && s.swelling.goal == 1.0),
+            Wait(900),
+            Check("resting in the corner shows all desktops", |s| s.over_up() && s.swelling.x == 0.0),
+            Now(|s| s.event(Ev::Move(1, 1))),
+            Wait(600),
+            Check("staying there does nothing more", |s| s.over_up()),
+            Now(|s| {
+                s.event(Ev::Move(300, 300));
+                s.event(Ev::Move(0, 0));
+            }),
+            Wait(900),
+            Check("and coming again takes them away", |s| !s.over_up()),
+            Wait(600),
+            Check("the lower right one the search", |s| {
+                s.set(Opt::Hot(3), Hot::Search.at());
+                s.prefs.hot_bottom_right == Hot::Search
+            }),
+            Now(|s| {
+                let k = s.monitor.scale;
+                s.event(Ev::Move((s.g.w * k) as i32 - 1, (s.g.h * k) as i32 - 1));
+            }),
+            Wait(90),
+            Shot("52-corner-swells-below"),
+            Wait(900),
+            Check("there is the search", |s| s.open == Some(Panel::Start)),
+            Now(|s| {
+                s.show(None);
+                s.event(Ev::Leave);
+            }),
+            Wait(600),
+            Check("and back to nothing", |s| {
+                s.set(Opt::Hot(0), 0);
+                s.set(Opt::Hot(3), 0);
+                s.prefs.corners_hot() == [Hot::Nothing; 4]
+            }),
+            Now(|s| s.event(Ev::Move(0, 0))),
+            Wait(400),
+            Check("a corner that is given nothing does nothing", |s| !s.over_up() && s.swelling.goal == 0.0 && s.open.is_none()),
+            Now(|s| s.event(Ev::Leave)),
             Wait(600),
             Round("reach"),
             Until(|s| !s.apps.apps.is_empty()),
@@ -3112,6 +3264,9 @@ impl Tour {
             Wait(800),
             Check("there at once", |s| set(s, Opt::Turn, 1) && s.prefs.glide && s.prefs.at_once),
             Check("or left to Windows", |s| set(s, Opt::Turn, 2) && !s.prefs.glide),
+            Check("a corner of the screen is chosen", |s| set(s, Opt::HotOf, 1)),
+            Wait(400),
+            Check("and given something to do", |s| set(s, Opt::Hot(1), 2) && s.prefs.hot_top_right == Hot::Desktop),
             Wait(500),
             Shot("90-windows-turns"),
             Check("all desktops can be shown from there", |s| s.poke(&Id::AllDesks) && s.over_up()),
@@ -3375,6 +3530,28 @@ impl Tour {
             Check("leaving takes a moment", |s| s.dock.up),
             Wait(900),
             Check("and then nothing is left", put_away),
+            Now(docked),
+            Wait(600),
+            Now(|s| {
+                s.before = NOBODY + 1;
+                rest_on(s, "File Explorer");
+            }),
+            Check("the wheel over an icon goes on to its next window, and shows which", |s| {
+                spin(s, -120, "File Explorer");
+                s.before == NOBODY + 2 && out(s, "File Explorer", false)
+            }),
+            Wait(900),
+            Shot("57-wheel"),
+            Check("and back", |s| {
+                spin(s, 120, "File Explorer");
+                s.before == NOBODY + 1
+            }),
+            Now(|s| {
+                s.event(Ev::Leave);
+                s.before = 0;
+            }),
+            Wait(1200),
+            Check("and it goes when the pointer does", put_away),
             Now(docked),
             Wait(600),
             Now(|s| {
@@ -4386,7 +4563,17 @@ impl Tour {
             Wait(1500),
             Shot("cal-28-reminder"),
             Check("a reminder hangs from the bar", |s| s.whole.now.as_ref().is_some_and(|n| n.0.title == "stretch your legs" && n.0.source.starts_with(crate::agenda::REMIND))),
-            Check("Later puts it off ten minutes", |s| s.poke(&Id::Later) && s.whole.now.is_none() && s.diary.later.len() == 1 && s.diary.later[0].0 == s.now + 600),
+            // It hangs over all desktops as well, and there it is the same button.
+            Now(|s| many(s, 2)),
+            Wait(800),
+            Now(|s| {
+                let at = mid(s, &Id::Later);
+                click_at(s, at, Button::Left);
+            }),
+            Check("Later puts it off ten minutes, and all desktops stay", |s| {
+                s.over_up() && s.whole.now.is_none() && s.diary.later.len() == 1 && s.diary.later[0].0 == s.now + 600
+            }),
+            Now(|s| s.over_drop()),
             Wait(400),
             Now(|s| {
                 s.diary.later.clear();

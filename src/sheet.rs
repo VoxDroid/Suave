@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 const WIDE: f32 = 1280.0;
 const NARROW: f32 = 340.0;
 /// A longer half is scrolled. The lists are never less deep than it takes to say that nothing was found.
-const TALLEST: f32 = 780.0;
+const TALLEST: f32 = 840.0;
 const LEAST: f32 = 160.0;
 /// Air at the sides, and between the columns.
 pub const SIDE: f32 = 32.0;

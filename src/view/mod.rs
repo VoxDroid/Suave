@@ -181,6 +181,8 @@ impl Shell {
             self.g.shape(ring, self.theme.dim.faint(0.55), Some(1.2));
         }
         self.draw_overview();
+        // Before what is in the bar, which it must not cover.
+        self.draw_corner();
         // What stands in the bar comes in with it, out of its side.
         let flow = smooth(self.bar_in.x) * smooth(self.rise.x);
         self.veil.0 = smooth(flow * 2.5 - 1.5);
@@ -205,6 +207,21 @@ impl Shell {
         self.g.straight();
         self.g.alpha = 1.0;
         Ok(())
+    }
+
+    /// A soft swelling grows out of a corner of the screen while the pointer rests in it.
+    fn draw_corner(&mut self) {
+        let s = self.swelling.x;
+        if s <= 0.01 {
+            return;
+        }
+        let (w, h) = (self.g.w, self.g.h);
+        let (x, y) = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)][self.swelling_at.min(3)];
+        let round = |r: f32| rect(x - r, y - r, 2.0 * r, 2.0 * r);
+        let (body, accent) = (self.theme.body, self.theme.accent);
+        // Large enough to come out of the frame and not only to lie on it.
+        self.g.fill(round(46.0 * s), 46.0 * s, body);
+        self.g.fill(round(18.0 * s), 18.0 * s, accent.faint(s));
     }
 
     /// While music plays this is all that happens, for hours. The rest of the picture is right already.

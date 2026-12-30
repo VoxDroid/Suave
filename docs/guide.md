@@ -137,6 +137,8 @@ and when you touch the lower edge of the screen. It does not keep room for itsel
 
 - **Click** an app to start it or bring it forward. A click on the app in front minimises it; where that app has several
   windows, the click goes to the next one instead.
+- A minimised window flies into its icon, and **comes back out of it** by the same way.
+- **Turn the wheel** over an open app to go through its windows. The pictures above it mark the one you are on.
 - **Middle click** opens one more window.
 - **Rest** on an app to see its windows live. Click a picture to go there; the cross or a middle click closes that window. When
   there are too many for pictures, you get a list of their titles.
@@ -360,6 +362,9 @@ the picture above has stand-ins.
   another one.
 - *New desktop* adds one.
 - Arrows or the wheel choose a desktop, <kbd>Tab</kbd> a window on it, <kbd>Enter</kbd> goes there.
+- A number from <kbd>1</kbd> to <kbd>9</kbd> goes straight to that desktop.
+- On a [ribbon](shortcuts.md#windows-as-tiles) with more windows than fit on the screen, they stand side by side here, so
+  that every one of them can be seen and clicked.
 - Start typing to search. <kbd>Esc</kbd>, or a click beside the desktops, goes back.
 
 This needs Windows 11 24H2 or later. On an older one Windows shows its own view instead.
@@ -370,11 +375,27 @@ Hold <kbd>Alt</kbd> and press <kbd>Tab</kbd>. The windows of this desktop stand 
 of the chosen one below.
 
 - <kbd>Tab</kbd> steps on, <kbd>Shift</kbd>+<kbd>Tab</kbd> back, as do the right and left arrows.
-- <kbd>Del</kbd> or <kbd>W</kbd> closes the chosen window.
+- <kbd>Del</kbd> or <kbd>W</kbd> closes the chosen window, <kbd>Q</kbd> every window of its app.
+- <kbd>M</kbd> minimises the chosen window into the dock.
 - <kbd>Esc</kbd> changes nothing.
 - Let go of <kbd>Alt</kbd>, or click an icon, to switch.
 
 A quick press changes to the window before without showing anything.
+
+<kbd>Alt</kbd>+<kbd>`</kbd>, the key above <kbd>Tab</kbd>, goes to the next window of the app in front, with nothing shown;
+with <kbd>Shift</kbd> to the one before. It is the key at that place, whatever is written on it. On Japanese keyboards and with
+<kbd>AltGr</kbd> it is left to Windows.
+
+## The desktop and the corners
+
+<kbd>Win</kbd>+<kbd>D</kbd> moves all windows out past the sides of the screen and shows the desktop; the same keys bring them
+back to where they were, maximised ones and tiles too. Opening a window, or choosing one in the dock or in the switcher,
+brings them back as well. While they are away they are minimised, so none can be lost: should Suave stop, it brings them up
+when it starts again.
+
+In [settings, *Desktops*](settings.md#desktops), each corner of the screen can be given something to do: all desktops, the
+desktop, search, quick settings, notifications or lock. Rest the pointer in the corner for a moment; a soft swelling says that
+it is coming. Nothing happens while a button is held, or over a film or a game. All four do nothing until you say so.
 
 ## The session screen
 

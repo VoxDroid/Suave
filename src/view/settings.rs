@@ -70,7 +70,7 @@ impl Shell {
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
             Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
-            Page::Desks => SET + SAID + 2.0 * SET + FOOT,
+            Page::Desks => SET + SAID + 2.0 * SET + NAME + 2.0 * CHIP_PITCH + AIR + 3.0 * CHIP_PITCH + SAID + FOOT,
             Page::Titles => 7.0 * SET + 2.0 * AIR + 5.0 * SAID,
             Page::About => self.about_h(),
             _ => 0.0,
@@ -640,6 +640,22 @@ impl Shell {
         let (on, tile) = (self.prefs.snap_bar, self.prefs.tile);
         self.muted(!tile, |s| y = s.switch_line(Opt::SnapBar, "Snap bar of Windows at the top", on && !tile, x, y, w));
         self.part(p, 3, FROM);
+        // One corner at a time: which, and then what it does.
+        y = self.group("Corners of the screen", "", x, y, w);
+        let shown = self.settings.corner;
+        let hot = self.prefs.corners_hot();
+        let which: Vec<(Id, &str, bool)> = prefs::CORNERS.iter().enumerate().map(|(n, s)| (Id::Set(Opt::HotOf, n), *s, usize::from(shown) == n)).collect();
+        // Two by two, as the corners lie on the screen.
+        y = self.chips(&which, 2, x, y, w) + AIR;
+        let on = hot[usize::from(shown)].at();
+        let does: Vec<(Id, &str, bool)> = prefs::Hot::WORDS.iter().enumerate().map(|(n, s)| (Id::Set(Opt::Hot(shown), n), *s, on == n)).collect();
+        y = self.chips(&does, 3, x, y, w);
+        let set = hot.iter().filter(|h| **h != prefs::Hot::Nothing).count();
+        let words = match set {
+            0 => "Rest the pointer in a corner and it can do something",
+            _ => "Rest the pointer in a corner for a moment",
+        };
+        y = self.said(words, x, y, w);
         self.action(Id::AllDesks, rect(x, y + 12.0, w, FOOT - 12.0), i::DESKS, "Show all desktops", 0.0);
         y + FOOT
     }

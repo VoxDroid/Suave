@@ -5,7 +5,6 @@ use super::*;
 use crate::base::agenda as words;
 use crate::base::units;
 use crate::base::verbs::{self, Deed, Place, Switch, Verb};
-use crate::os::keys;
 
 impl Shell {
     /// In the order they are given; an app whose name fits what was typed goes before them.
@@ -151,9 +150,8 @@ impl Shell {
                 }
                 Deed::ShowDesktop => {
                     self.turn(None, true);
-                    // Windows does it best itself.
                     if !self.discreet {
-                        keys::press(&[VK_LWIN, VK_D]);
+                        self.show_desktop();
                     }
                 }
                 Deed::Shortcuts => self.show(Some(Panel::Sheet)),

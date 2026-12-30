@@ -127,6 +127,10 @@ impl Shell {
             self.windows_now();
             self.tiles_now();
             crate::desk::fly::wear(Some(self.sys.small()));
+            if !self.discreet {
+                // What one that fell has put down comes back up.
+                crate::os::spawn("away", || crate::os::away::sweep(false));
+            }
         }
     }
     /// Somebody takes over in a moment: only what is in our own hands is let go. What was changed in Windows stays, and the notes of how
@@ -135,6 +139,7 @@ impl Shell {
         if self.whole.on {
             keys::take(Take::default(), std::sync::Arc::new(|_| {}));
             tray::stop();
+            crate::os::away::sweep(true);
         }
     }
     pub fn end_whole(&mut self) {
@@ -145,6 +150,7 @@ impl Shell {
             crate::os::snap::away(false);
             crate::os::tabs::back();
             crate::desk::fly::wear(None);
+            crate::os::away::sweep(true);
             crate::tiles::off();
             crate::beads::off();
         }
@@ -482,6 +488,7 @@ impl Shell {
                 }
             }
             Key::Overview => self.overview(),
+            Key::Desktop => self.show_desktop(),
             Key::Win | Key::Search => {
                 self.unhide();
                 self.show(Some(Panel::Start));
@@ -526,13 +533,13 @@ impl Shell {
             Key::Choose => {
                 if let Some(s) = self.whole.switch.take() {
                     if let Some(w) = s.all.get(s.at) {
-                        window::show(w.id);
+                        self.bring_up(w.id);
                     }
                     self.settle();
                     self.look_soon(60);
                 } else if let Some(id) = self.whole.clicked.take().filter(|(id, front)| id != front && window::lead(window::front()) == *front).map(|c| c.0) {
                     // Clicked while Alt was still held, and it did not come. Whoever has gone elsewhere since then is left there.
-                    window::show(id);
+                    self.bring_up(id);
                 }
             }
             Key::Cancel => {
@@ -541,6 +548,9 @@ impl Shell {
                 // Back behind the film, if there is one.
                 self.look_soon(60);
             }
+            Key::Quit => self.switch_quit(),
+            Key::Small => self.switch_small(),
+            Key::Same(by) => self.same_app(by),
             Key::Close => {
                 if let Some(s) = &mut self.whole.switch {
                     if s.at < s.all.len() {
@@ -569,7 +579,55 @@ impl Shell {
         let to = ((was + by) * 50.0).round().clamp(0.0, 50.0) / 50.0;
         self.volume_by(if by > 0.0 { (to - was).max(f32::EPSILON) } else { (to - was).min(0.0) });
     }
-    /// The first press goes to the window before this one, every other one step on, and around at the ends.
+    /// Q in the switcher: every window of the chosen app is closed.
+    fn switch_quit(&mut self) {
+        let Some(s) = &self.whole.switch else { return };
+        let owners: Vec<(isize, String)> = s.all.iter().map(|w| (w.id, self.apps.owner(&w.app, &w.exe))).collect();
+        let Some((gone, at)) = without_app(&owners, s.at) else { return };
+        gone.iter().for_each(|h| window::close(*h));
+        if let Some(s) = &mut self.whole.switch {
+            s.all.retain(|w| !gone.contains(&w.id));
+            s.at = at;
+            if s.all.is_empty() {
+                self.whole.switch = None;
+            }
+        }
+        self.settle();
+    }
+    /// M in the switcher: the chosen window goes down into the dock. It goes to the end of the row, and the next one is chosen: letting
+    /// Alt go must not bring it up again.
+    fn switch_small(&mut self) {
+        let Some(s) = &mut self.whole.switch else { return };
+        if s.all.get(s.at).is_none_or(|w| w.minimised) {
+            return;
+        }
+        let mut w = s.all.remove(s.at);
+        w.minimised = true;
+        let h = w.id;
+        s.all.push(w);
+        if s.all.get(s.at).is_none_or(|w| w.minimised) {
+            s.at = s.all.iter().position(|w| !w.minimised).unwrap_or(s.at);
+        }
+        if s.all.iter().all(|w| w.minimised) {
+            self.whole.switch = None;
+        }
+        self.put_down(h);
+        self.settle();
+    }
+    /// Alt and the key above Tab: the next window of the app in front, in the order they were opened, without showing anything else.
+    fn same_app(&mut self, by: i32) {
+        if self.open.is_some() || self.over.is_some() {
+            return;
+        }
+        let front = window::lead(window::front());
+        let here: Vec<(isize, String)> = self.wins.iter().filter(|w| !w.minimised || w.id == front).map(|w| (w.id, self.apps.owner(&w.app, &w.exe))).collect();
+        if let Some(next) = next_of(&here, front, by) {
+            if !self.discreet {
+                window::show(next);
+            }
+            self.look_soon(60);
+        }
+    }
     /// A word on the key that turns it on and off. Not over something that is said only once, such as a reminder.
     pub(crate) fn say_tiled(&mut self, on: bool) {
         if self.whole.now.as_ref().is_some_and(|n| n.0.source != TILED) {
@@ -612,12 +670,39 @@ impl Shell {
     }
 }
 
+/// The windows of the app of the one at `at`, and where the choice stands once they are gone.
+fn without_app(all: &[(isize, String)], at: usize) -> Option<(Vec<isize>, usize)> {
+    let app = &all.get(at)?.1;
+    let gone = all.iter().filter(|w| w.1 == *app).map(|w| w.0).collect();
+    let stay = all.iter().filter(|w| w.1 != *app).count();
+    Some((gone, all[..at].iter().filter(|w| w.1 != *app).count().min(stay.saturating_sub(1))))
+}
+/// The window of the same app that is `by` places on from `front`, around at the ends. None where there is no other.
+fn next_of(all: &[(isize, String)], front: isize, by: i32) -> Option<isize> {
+    let app = &all.iter().find(|w| w.0 == front)?.1;
+    let same: Vec<isize> = all.iter().filter(|w| w.1 == *app).map(|w| w.0).collect();
+    let at = same.iter().position(|h| *h == front)?;
+    same.get((at as i32 + by).rem_euclid(same.len() as i32) as usize).copied().filter(|h| *h != front)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn tray(chosen: &[bool]) -> Whole {
         let icon = |(n, c): (usize, &bool)| Icon { which: Which::Window(n as isize, 0), tip: String::new(), picture: None, exe: String::new(), hidden: false, chosen: *c };
         Whole { tray: chosen.iter().enumerate().map(icon).collect(), ..Default::default() }
+    }
+    #[test]
+    fn the_windows_of_one_app_are_known_among_the_others() {
+        let all: Vec<(isize, String)> = [(1, "a"), (2, "b"), (3, "a"), (4, "a"), (5, "b")].map(|w| (w.0, w.1.into())).into();
+        assert_eq!([1, -1].map(|by| next_of(&all, 3, by)), [Some(4), Some(1)]);
+        assert_eq!((next_of(&all, 4, 1), next_of(&all, 2, -1), next_of(&all, 9, 1), next_of(&all[..2], 1, 1)), (Some(1), Some(5), None, None));
+        // Without them the choice stands on the one that came after, or on the last.
+        assert_eq!(without_app(&all, 2), Some((vec![1, 3, 4], 1)));
+        assert_eq!(without_app(&all, 0), Some((vec![1, 3, 4], 0)));
+        assert_eq!(without_app(&all, 4), Some((vec![2, 5], 2)));
+        assert_eq!(without_app(&all[..1], 0), Some((vec![1], 0)));
+        assert_eq!(without_app(&all, 7), None);
     }
     #[test]
     fn what_finds_no_room_in_the_bar_is_behind_the_arrow() {

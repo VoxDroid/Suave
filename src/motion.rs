@@ -23,6 +23,10 @@ impl Spring {
     pub fn go(&mut self, goal: f32) {
         self.goal = goal;
     }
+    /// Follow faster or slower from now on.
+    pub fn follow_at(&mut self, speed: f32) {
+        self.speed = speed;
+    }
     pub fn set(&mut self, x: f32) {
         (self.x, self.goal, self.v) = (x, x, 0.0);
     }

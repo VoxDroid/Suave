@@ -49,6 +49,7 @@ pub const SUAVE: &[Group] = &[
             ("Win Shift 1-9", "One more window of it"),
             ("Win Ctrl LeftRight", "The desktop beside this one"),
             ("Win Tab", "All desktops at once"),
+            ("Win D", "Show the desktop, and back"),
             ("Win T", "Windows tile, or stand freely"),
         ],
     ),
@@ -68,6 +69,7 @@ pub const SUAVE: &[Group] = &[
         &[
             ("Arrows", "Choose a desktop"),
             ("Wheel", "Choose a desktop too"),
+            ("1-9", "Go to that desktop"),
             ("Tab | Shift Tab", "Choose a window on it"),
             ("Enter | Click", "Go there"),
             ("Del | MiddleClick", "Close that window"),
@@ -75,8 +77,11 @@ pub const SUAVE: &[Group] = &[
             ("Esc | RightClick", "Go back"),
         ],
     ),
-    everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before")]),
-    within(CHOOSING, &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")]),
+    everywhere("Switching windows", &[("Alt Tab", "Choose the next window"), ("Alt Shift Tab", "Choose the one before"), ("Alt `", "Next window of this app")]),
+    within(
+        CHOOSING,
+        &[("LeftRight", "Step along"), ("Del | W", "Close that window"), ("Q | M", "Quit the app, or minimise"), ("Esc", "Change nothing"), ("Alt", "Let go to switch to it")],
+    ),
     everywhere("Volume keys", &[("VolUp | VolDown", "Louder, quieter"), ("Mute", "Sound off and on")]),
     within(
         "With the mouse",
@@ -135,7 +140,6 @@ pub const WINDOWS: &[Group] = &[
     everywhere(
         "All windows",
         &[
-            ("Win D", "Show the desktop, and back"),
             ("Win ,", "Peek at the desktop"),
             ("Win M", "Minimise all windows"),
             ("Win Shift M", "Bring them back"),
@@ -361,7 +365,7 @@ pub fn caps(token: &'static str) -> Option<([Cap; 4], usize)> {
         "Ctrl" | "Alt" | "Shift" | "Tab" | "Esc" | "Enter" | "Space" | "Del" | "Ins" | "Home" | "End" | "PgUp" | "PgDn" | "PrtScn" | "Pause" => one(Word(token)),
         "Copilot" | "Mute" | "Click" | "Wheel" | "Drag" => one(Word(token)),
         "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "F9" | "F10" | "F11" | "F12" => one(Word(token)),
-        _ if token.len() == 1 && token.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"/.,;".contains(&b)) => one(Word(token)),
+        _ if token.len() == 1 && token.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"/.,;`".contains(&b)) => one(Word(token)),
         _ => None,
     }
 }
@@ -541,6 +545,7 @@ mod tests {
             "Minus" => vec![0xBD],
             "." => vec![0xBE],
             "/" => vec![0xBF],
+            "`" => vec![0xC0],
             "Click" | "RightClick" | "MiddleClick" | "Drag" | "Wheel" => vec![],
             f if f.len() > 1 && f.starts_with('F') => vec![0x6F + f[1..].parse::<u16>().unwrap()],
             one if one.len() == 1 => vec![one.as_bytes()[0].into()],
@@ -563,6 +568,8 @@ mod tests {
                     hands.keys(&[0x12, 0x09, -0x09]);
                 }
                 let keys: Vec<i32> = chord.iter().copied().chain(chord.iter().rev().map(|k| -k)).collect();
+                // The hook knows this one by where it is on the keyboard.
+                hands.above_tab(chord.contains(&0xC0));
                 hands.keys(&keys)
             })
             .collect()
@@ -608,7 +615,8 @@ mod tests {
             Some(Key::News) => Key::Sheet,
             Some(Key::Sheet) => Key::Menu,
             Some(Key::Menu) => Key::Overview,
-            Some(Key::Overview) => Key::App(0),
+            Some(Key::Overview) => Key::Desktop,
+            Some(Key::Desktop) => Key::App(0),
             Some(Key::App(n)) if n < 8 => Key::App(n + 1),
             Some(Key::App(_)) => Key::More(0),
             Some(Key::More(n)) if n < 8 => Key::More(n + 1),
@@ -616,11 +624,14 @@ mod tests {
             Some(Key::Desk(-1)) => Key::Desk(1),
             Some(Key::Desk(_)) => Key::Next,
             Some(Key::Next) => Key::Back,
-            Some(Key::Back) => Key::Step(1, 0),
+            Some(Key::Back) => Key::Same(1),
+            Some(Key::Same(_)) => Key::Step(1, 0),
             Some(Key::Step(..)) => Key::Choose,
             Some(Key::Choose) => Key::Cancel,
             Some(Key::Cancel) => Key::Close,
-            Some(Key::Close) => Key::Louder,
+            Some(Key::Close) => Key::Quit,
+            Some(Key::Quit) => Key::Small,
+            Some(Key::Small) => Key::Louder,
             Some(Key::Louder) => Key::Quieter,
             Some(Key::Quieter) => Key::Mute,
             Some(Key::Mute) => Key::Tiling,

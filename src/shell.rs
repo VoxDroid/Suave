@@ -2,6 +2,7 @@
 pub mod barmenu;
 pub mod clips;
 pub mod daylight;
+pub mod desktop;
 pub mod dock;
 pub mod heads;
 pub mod items;
@@ -15,6 +16,7 @@ use crate::agenda::{self, Diary};
 mod places;
 pub mod style;
 use crate::base::colour::Colour;
+use crate::base::corner;
 use crate::base::date::Date;
 use crate::base::field::{Did, Field, Take};
 use crate::base::find::{address, fits, folded, score};
@@ -39,7 +41,7 @@ use crate::os::tray::Which;
 use crate::os::window::{self, Change, Window, Windows};
 use crate::os::{self, apps, clip, edge, light, load, media, net, session, sound, taskbar, ways, Screen};
 use crate::planner::{self, Planner};
-use crate::prefs::{BarShape, Clock, Dock, Material, Mode, Music, Prefs};
+use crate::prefs::{BarShape, Clock, Dock, Hot, Material, Mode, Music, Prefs};
 use crate::row::{row, steady, App};
 use crate::settings::{Opt, Settings};
 use crate::sheet::Sheet;
@@ -53,6 +55,7 @@ use dock::layout::{Hover, Row};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::Result;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -576,6 +579,8 @@ pub struct Shell {
     pub front: isize,
     /// The last window in front that was not ours.
     pub before: isize,
+    /// The desktop that was shown when it was.
+    before_on: usize,
     pub tasks: Vec<App>,
     pub starting: Option<(String, Instant)>,
     pub apps: apps::Catalogue,
@@ -586,12 +591,22 @@ pub struct Shell {
     slide: Option<Slide>,
     /// The same on the other screens, and what is behind their windows: Windows gives a live picture of the main one's wallpaper only.
     along: Vec<(isize, Slide)>,
-    stills: Vec<(isize, windows::Win32::Graphics::Direct3D11::ID3D11Texture2D)>,
+    pub(crate) stills: Vec<(isize, windows::Win32::Graphics::Direct3D11::ID3D11Texture2D)>,
     /// Windows on their way to their tiles, and who waits to hear that this can be seen: after so many pictures more.
     pub(crate) shifts: Vec<(isize, Shift)>,
     /// Windows that fly into the dock, and those that wait until their picture stands in their place: after so many pictures more.
     fly: Option<Fly>,
     falling: Vec<(isize, u8)>,
+    /// What was seen of those that were put down, and all of each, as they stood.
+    stood: Vec<(isize, RECT, RECT)>,
+    /// While windows go aside to show the desktop, and while they come back.
+    desktop: Option<desktop::Desktop>,
+    /// The windows there were when the desktop was shown.
+    known: Option<Vec<isize>>,
+    /// The pointer in a corner of the screen, what grows there while it rests, and which corner that is.
+    corner: corner::Rest,
+    pub swelling: Spring,
+    pub swelling_at: usize,
     shifting: Vec<(std::sync::mpsc::Sender<bool>, u8)>,
     pub over: Option<overview::Overview>,
     pub lead: Spring,
@@ -903,6 +918,7 @@ impl Shell {
             wins: vec![],
             front: 0,
             before: 0,
+            before_on: 0,
             tasks: vec![],
             starting: None,
             apps: Default::default(),
@@ -916,6 +932,12 @@ impl Shell {
             shifts: vec![],
             fly: None,
             falling: vec![],
+            stood: vec![],
+            desktop: None,
+            known: None,
+            corner: Default::default(),
+            swelling: Spring::unit(0.0, speed::SMALL),
+            swelling_at: 0,
             shifting: vec![],
             over: None,
             lead: Spring::unit(desks.1 as f32, 30.0),
@@ -1071,6 +1093,7 @@ impl Shell {
             .chain(self.leaving)
             .chain(self.whole.due())
             .chain(self.hand_back)
+            .chain(self.corner.due())
             .chain(self.metered().then_some(self.measure_at))
             .chain(self.weather_due())
             .chain(self.dock_due())
@@ -1136,6 +1159,7 @@ impl Shell {
             self.take_edge();
         }
         self.whole_tick(now);
+        self.corner_tick(now);
         self.newer_tick(now);
         self.daylight_tick();
         self.power_tick(now);
@@ -1170,7 +1194,7 @@ impl Shell {
         if self.hand_back.is_some_and(|t| t <= now) {
             self.hand_back = None;
             if self.open.is_none() && window::front() == self.input && window::exists(self.before) {
-                window::focus(self.before);
+                self.give_back();
             }
         }
         if self.recheck.is_some_and(|t| t <= now) {
@@ -1382,6 +1406,7 @@ impl Shell {
             &self.planner.scroll,
             &self.ending.coming,
             &self.ending.light,
+            &self.swelling,
         ];
         self.dirty
             || self.slide.as_ref().is_some_and(|s| s.heading().is_some())
@@ -1389,6 +1414,7 @@ impl Shell {
             || self.along.iter().any(|s| s.1.heading().is_some())
             || self.fly.as_ref().is_some_and(|f| f.up())
             || !self.falling.is_empty()
+            || self.desktop_moves()
             || self.over_moving()
             || !self.still && self.starting.is_some()
             || own
@@ -1485,8 +1511,11 @@ impl Shell {
         let toning = self.night.moving() || self.tint.moving();
         self.dirty = false;
         self.shifts.iter_mut().for_each(|s| _ = s.1.step(dt));
-        for (h, _) in self.fly.as_mut().map(|f| f.step(dt)).unwrap_or_default() {
-            fly::plain(h, false);
+        for (h, landed) in self.fly.as_mut().map(|f| f.step(dt * self.prefs.pace)).unwrap_or_default() {
+            match landed {
+                fly::Landed::Out => self.shown_up(h),
+                fly::Landed::Gone => fly::plain(h, false),
+            }
         }
         self.falling.retain_mut(|(h, left)| {
             if *left == 0 {
@@ -1510,6 +1539,7 @@ impl Shell {
                 self.along.iter_mut().filter(|s| s.1.heading().is_some_and(|h| h != to)).for_each(|s| _ = s.1.along(to, d, 0, None));
             }
         }
+        self.desktop_step(dt);
         let held = self.slide.as_ref().is_some_and(|s| s.waits());
         self.along.iter_mut().for_each(|s| {
             s.1.held = held;
@@ -1565,6 +1595,7 @@ impl Shell {
             &mut self.planner.scroll,
             &mut self.ending.coming,
             &mut self.ending.light,
+            &mut self.swelling,
         ];
         for s in springs
             .into_iter()
@@ -1861,7 +1892,8 @@ impl Shell {
         let px: Vec<_> = if self.hidden || self.leaving.is_some() {
             vec![]
         } else {
-            v.iter().map(|b| ((b.x * k) as i32, (b.y * k) as i32, (b.right() * k).ceil() as i32, (b.bottom() * k).ceil() as i32)).collect()
+            let hot = corner::boxes((self.stage.2, self.stage.3)).into_iter().zip(self.prefs.corners_hot()).filter(|c| c.1 != Hot::Nothing).map(|c| c.0);
+            v.iter().map(|b| ((b.x * k) as i32, (b.y * k) as i32, (b.right() * k).ceil() as i32, (b.bottom() * k).ceil() as i32)).chain(hot).collect()
         };
         if px != self.region {
             win::touch_only(self.input, &px);
@@ -1973,7 +2005,7 @@ impl Shell {
             win::focus(self.input);
         } else if was.is_some() && p.is_none() && self.over.is_none() && window::front() == self.input && window::exists(self.before) {
             if back {
-                window::focus(self.before);
+                self.give_back();
             } else {
                 self.hand_back = Some(Instant::now() + Duration::from_millis(2500));
             }
@@ -2078,6 +2110,7 @@ impl Shell {
         // Most of what Windows reports changes nothing that is shown.
         let title = self.title();
         self.wins = wins;
+        let theirs = !window::own(self.front) && self.front != 0;
         self.dirty |= before != self.before || title != self.title() || self.whole.switch.is_some();
         self.whole.compare(&self.wins);
         self.relay();
@@ -2088,6 +2121,10 @@ impl Shell {
             n,
             self.slide.as_ref().and_then(|s| s.heading()).or_else(|| self.over_heading()).or_else(|| self.desk_soon.filter(|d| d.1 > Instant::now()).map(|d| d.0)).unwrap_or(now),
         ));
+        if theirs {
+            self.before_on = self.desks.1;
+            self.desktop_watch();
+        }
         self.over_refresh();
         let gliding = self.slide.as_ref().is_some_and(|s| s.heading().is_some());
         let full = !gliding && !self.discreet && self.over.is_none() && self.open.is_none() && self.whole.switch.is_none() && self.filled();
@@ -2103,6 +2140,7 @@ impl Shell {
                 self.shifts.clear();
                 self.shifting.clear();
                 self.along.clear();
+                self.desktop_end();
                 for (h, _) in std::mem::take(&mut self.falling) {
                     window::minimise(h);
                 }
@@ -2115,10 +2153,21 @@ impl Shell {
         self.dock_w = self.dock_room();
         self.settle();
     }
+    /// The keyboard goes back to the window it was taken from. Not to one on another desktop: Windows would follow it there, and whoever has
+    /// gone to this one meant to. Then the window used last here gets it, or the desktop.
+    pub(crate) fn give_back(&mut self) {
+        if window::kept_here(self.before, self.before_on == self.desks.1) {
+            return window::focus(self.before);
+        }
+        let there = self.stack().into_iter().find(|w| !w.minimised).map(|w| w.id);
+        window::focus(there.unwrap_or_else(window::desktop));
+    }
     /// Does something fill our screen: the window in front, or the one that did before somebody went on on another screen?
     fn filled(&mut self) -> bool {
         let fills = |h: isize| window::fullscreen(h) == Some(self.monitor.id);
-        let film = if fills(self.front) { Some(self.front) } else { self.film.filter(|f| fills(*f) && os::screen_of(self.front) != self.monitor.id) };
+        // The desktop reaches over all screens, so which one Windows gives it to says nothing about where somebody is.
+        let here = !window::nowhere(self.front) && os::screen_of(self.front) == self.monitor.id;
+        let film = if fills(self.front) { Some(self.front) } else { self.film.filter(|f| fills(*f) && !here) };
         self.film = film;
         film.is_some()
     }
@@ -2219,7 +2268,7 @@ impl Shell {
         }
     }
     /// Minimise a window: it flies into the icon of its program in the dock.
-    fn put_down(&mut self, h: isize) {
+    pub(crate) fn put_down(&mut self, h: isize) {
         // Into the dock of its own screen.
         if let Some(n) = self.head_of(os::screen_of(h)).filter(|_| self.leads()) {
             self.sys.heads().one(n, Msg::Small(h));
@@ -2228,18 +2277,77 @@ impl Shell {
         if self.discreet || self.falling.iter().any(|f| f.0 == h) {
             return;
         }
+        // One on its way out of the dock goes back into it.
+        if self.fly.as_mut().is_some_and(|f| f.turn(h, false)) {
+            if !window::minimised(h) {
+                self.falling.push((h, 2));
+            }
+            self.dirty = true;
+            return;
+        }
         let sent = !self.still && !self.hidden && self.fly_off(h).is_some();
         if !sent {
             window::minimise(h);
         }
     }
     fn fly_off(&mut self, h: isize) -> Option<()> {
-        let (at, all) = fly::sizes(h)?;
+        // A program of an administrator takes no orders from us: its window would stay while its picture flew away.
+        let (at, all) = fly::sizes(h).filter(|_| window::takes_orders(h))?;
+        self.fly_between(h, at, all, false)?;
+        // Kept to come back to, for later nobody can say it as exactly.
+        self.stood.retain(|s| s.0 != h && window::exists(s.0));
+        self.stood.push((h, at, all));
+        fly::plain(h, true);
+        win::raise(self.input);
+        self.falling.push((h, 2));
+        self.dirty = true;
+        Some(())
+    }
+    /// Its picture goes out of its icon in the dock to where it will stand. None: then it just comes.
+    fn fly_out(&mut self, h: isize) -> Option<()> {
+        if self.still || self.hidden || self.discreet || !window::kept_here(h, true) || !window::takes_orders(h) {
+            return None;
+        }
+        let (mut at, all) = window::will_stand(h)?;
+        if let Some(s) = self.stood.iter().find(|s| s.0 == h && s.2 == all) {
+            at = s.1;
+        }
+        self.fly_between(h, at, all, true)?;
+        fly::plain(h, true);
+        win::raise(self.input);
+        self.dirty = true;
+        Some(())
+    }
+    /// Bring a window up. One that is minimised comes out of its icon in the dock, as it went in.
+    pub(crate) fn bring_up(&mut self, h: isize) {
+        // One that is down to show the desktop brings the others along.
+        if self.desktop_wants(h) {
+            return;
+        }
+        // One that was about to go down stays.
+        self.falling.retain(|f| f.0 != h);
+        if self.fly.as_mut().is_some_and(|f| f.turn(h, true)) {
+            fly::plain(h, true);
+            self.dirty = true;
+            return;
+        }
+        if !window::minimised(h) || self.fly_out(h).is_none() {
+            window::show(h);
+        }
+    }
+    /// Its picture has come out of the dock: now the window itself.
+    fn shown_up(&mut self, h: isize) {
+        window::show(h);
+        self.look_soon(60);
+        self.look_soon(260);
+    }
+    /// A picture of the window flies between its place and the icon of its program; `out`: out of the dock.
+    fn fly_between(&mut self, h: isize, at: RECT, all: RECT, out: bool) -> Option<()> {
         let n = self.tasks.iter().position(|t| t.windows.contains(&h)).and_then(|t| self.slots.iter().position(|s| s.id == self.tasks[t].id))?;
         let (mid, size) = *self.dock_places().get(n)?;
         // Into the icon; or to where it is behind the edge, while the dock is away.
-        let out = if self.dock_d.goal > 0.0 { self.dock_lift_goal() + (self.dock_h() - size) / 2.0 } else { -size };
-        let r = self.dock_at.rect(self.screen(), mid - size / 2.0, size.max(1.0), out, size.max(1.0));
+        let lift = if self.dock_d.goal > 0.0 { self.dock_lift_goal() + (self.dock_h() - size) / 2.0 } else { -size };
+        let r = self.dock_at.rect(self.screen(), mid - size / 2.0, size.max(1.0), lift, size.max(1.0));
         let (k, (x, y)) = (self.monitor.scale, (self.stage.0 as f32, self.stage.1 as f32));
         let icon = [x + r.x * k, y + r.y * k, x + r.right() * k, y + r.bottom() * k].map(|v| v.round() as i32);
         if self.fly.is_none() {
@@ -2249,13 +2357,8 @@ impl Shell {
             let (r, b) = (all.iter().map(|s| s.x + s.w).max()?, all.iter().map(|s| s.y + s.h).max()?);
             self.fly = Fly::new((l, t, r - l, b - t), k, self.g.device()).ok();
         }
-        let icon = windows::Win32::Foundation::RECT { left: icon[0], top: icon[1], right: icon[2], bottom: icon[3] };
-        self.fly.as_mut()?.go(h, at, all, icon, false, 8.0 * k, self.show).ok()?;
-        fly::plain(h, true);
-        win::raise(self.input);
-        self.falling.push((h, 2));
-        self.dirty = true;
-        Some(())
+        let icon = RECT { left: icon[0], top: icon[1], right: icon[2], bottom: icon[3] };
+        self.fly.as_mut()?.go(h, at, all, icon, out, 8.0 * k, self.show).ok()
     }
     /// The windows of the other screens go along. Before those of the main one, which has the desktops changed.
     fn glide_along(&mut self, to: usize) {
@@ -2268,6 +2371,7 @@ impl Shell {
             }
             let (face, skin) = win::on_screen(s.id);
             if let Some(a) = self.along.iter_mut().find(|a| a.0 == s.id) {
+                a.1.pace(self.prefs.pace);
                 a.1.along(to, &d, face, Some(&still));
             }
             if skin != 0 {
@@ -2300,6 +2404,8 @@ impl Shell {
         if to >= n || to == now {
             return;
         }
+        // What is on its way aside or back arrives first: the windows of this desktop are not to be spoken to from another.
+        self.desktop_end();
         if (self.still || self.prefs.at_once) && self.prefs.glide {
             if let Some(d) = &self.links {
                 // No animations are wished: there at once.
@@ -2316,8 +2422,12 @@ impl Shell {
         if self.prefs.glide && self.slide.is_some() {
             self.glide_along(to);
         }
+        let pace = self.prefs.pace;
         let gliding = match (&mut self.slide, &self.links) {
-            (Some(s), Some(d)) if self.prefs.glide => s.go(to, d),
+            (Some(s), Some(d)) if self.prefs.glide => {
+                s.pace(pace);
+                s.go(to, d)
+            }
             _ => false,
         };
         if gliding {
@@ -2595,6 +2705,12 @@ impl Shell {
             Ev::Pin if !self.apps.apps.is_empty() => return self.sys.asked(),
             _ => {}
         }
+        // Before anybody takes it for their own: a corner is a corner under all desktops as well.
+        match e {
+            Ev::Move(x, y) => self.corner_point(Some((x, y))),
+            Ev::Leave => self.corner_point(None),
+            _ => {}
+        }
         if self.over_event(&e) {
             return;
         }
@@ -2746,6 +2862,11 @@ impl Shell {
                     Some(Id::Light) => self.brightness((self.light.unwrap_or(1.0) + part * 0.05).clamp(0.0, 1.0)),
                     Some(Id::Task(_) | Id::TaskOff(_) | Id::NewTask | Id::ClearDone) => self.planner_wheel(part, clicks),
                     Some(Id::Length(_) | Id::Minus | Id::Plus | Id::Primary) if self.open == Some(Panel::Home) => self.planner_wheel(part, clicks),
+                    Some(Id::Dock(app)) => self.dock_wheel(&app, clicks),
+                    Some(Id::Card(_) | Id::CardClose(_)) if self.dock.shown.as_ref().is_some_and(|s| !s.menu) => {
+                        let app = self.dock.shown.as_ref().map(|s| s.app.clone()).unwrap_or_default();
+                        self.dock_wheel(&app, clicks);
+                    }
                     Some(Id::Desk(_) | Id::NewDesk) => {
                         let (n, now) = self.desks;
                         self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
@@ -2870,6 +2991,49 @@ impl Shell {
             Ev::End => self.quit = true,
             Ev::Carried(_) | Ev::Over(..) | Ev::Out | Ev::Dropped(..) | Ev::Pin => {}
         }
+    }
+    /// Is the pointer in a corner of the screen that does something? In pixels of the screen.
+    fn corner_point(&mut self, at: Option<(i32, i32)>) {
+        let hot = self.prefs.corners_hot();
+        let on = at.filter(|_| !self.hidden && self.leaving.is_none()).and_then(|at| corner::at((self.stage.2, self.stage.3), at)).filter(|c| hot[*c] != Hot::Nothing);
+        // The buttons are only asked about where it matters.
+        let held = on.is_some() && self.pulled_along();
+        if self.corner.moved(on, held, Instant::now()) {
+            self.corner_swells();
+        }
+    }
+    /// Is a button of the mouse held, so that something may be on its way to the corner?
+    fn pulled_along(&self) -> bool {
+        self.down.is_some() || !self.discreet && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(win::down_now)
+    }
+    fn corner_swells(&mut self) {
+        if let Some(c) = self.corner.filling() {
+            self.swelling_at = c;
+        }
+        self.swelling.go(self.corner.filling().is_some() as u8 as f32);
+        self.dirty = true;
+    }
+    fn corner_tick(&mut self, now: Instant) {
+        if self.corner.due().is_none_or(|t| t > now) {
+            return;
+        }
+        let taken = self.corner.take(self.pulled_along(), now);
+        self.corner_swells();
+        if let Some(c) = taken {
+            self.corner_does(self.prefs.corners_hot()[c]);
+        }
+    }
+    fn corner_does(&mut self, what: Hot) {
+        match what {
+            Hot::Nothing => {}
+            Hot::Desks => self.overview(),
+            Hot::Desktop => self.show_desktop(),
+            Hot::Search => self.show(Some(Panel::Start)),
+            Hot::Quick => self.quick(Page::Main),
+            Hot::News => self.quick(Page::News),
+            Hot::Lock => self.act(Id::Lock),
+        }
+        self.touch();
     }
     /// Something has moved under the pointer: see what is there now.
     pub(crate) fn point_again(&mut self) {
@@ -3320,13 +3484,13 @@ impl Shell {
                 // A click on the app in front puts it away; with several windows it goes through them.
                 let small = self.wins.iter().any(|w| w.id == self.before && w.minimised);
                 match t.windows.iter().position(|w| *w == self.before).filter(|_| !small) {
-                    Some(k) if t.windows.len() > 1 => window::show(t.windows[(k + 1) % t.windows.len()]),
+                    Some(k) if t.windows.len() > 1 => self.bring_up(t.windows[(k + 1) % t.windows.len()]),
                     Some(_) => self.put_down(self.before),
                     None if t.windows.is_empty() => self.launch(&id),
                     None => {
                         // Coming from another app: the one that was used last.
                         let last = self.stack().iter().map(|w| w.id).find(|w| t.windows.contains(w)).unwrap_or(t.windows[0]);
-                        window::show(last);
+                        self.bring_up(last);
                     }
                 }
                 self.look_soon(120);
@@ -4053,6 +4217,7 @@ impl Shell {
                 self.shifts.clear();
                 self.along.clear();
                 self.stills.clear();
+                self.desktop_end();
                 self.fly = None;
                 self.recheck = Some(Instant::now() + Duration::from_millis(400));
                 return self.look();
@@ -4113,6 +4278,7 @@ impl Shell {
         self.along.clear();
         self.stills.clear();
         self.shifts.clear();
+        self.desktop_end();
         self.fly = None;
         self.over = None;
         self.bud_drop();

@@ -97,6 +97,9 @@ pub enum Opt {
     TileLayout,
     TileGap,
     DockRoom,
+    /// What the corner does that is being set, and which one that is.
+    Hot(u8),
+    HotOf,
 }
 
 /// How Suave changes desktops, as it is offered.
@@ -239,6 +242,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Stays => p.stays = prefs::STAYS[n.min(prefs::STAYS.len() - 1)],
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
+        Opt::Hot(k) => p.heat(k.into(), prefs::Hot::nth(n)),
         Opt::Daily => flip(&mut p.update_daily),
         // Left to the hand, at two hours of the clock, or with the sun.
         Opt::Evening => (p.evening, p.by_sun) = (n > 0, n >= 2),
@@ -301,6 +305,7 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
         Opt::Turn => p.at_once as usize,
         Opt::Side => p.bar_side.at(),
         Opt::Screens => p.screens.at(),
+        Opt::Hot(k) => p.corners_hot().get(usize::from(k)).map_or(0, |h| h.at()),
         Opt::TileLayout => p.tile_layout.at(),
         Opt::DockSide => p.dock_side.at(),
         Opt::Shape => p.bar_shape.at(),
@@ -333,6 +338,8 @@ pub struct Settings {
     pub saved: bool,
     /// What saving or loading came to.
     pub said: Option<&'static str>,
+    /// The corner of the screen whose doing is shown.
+    pub corner: u8,
 }
 
 impl Shell {
@@ -457,6 +464,11 @@ impl Shell {
     }
     /// One of the answers was clicked.
     pub fn set(&mut self, o: Opt, n: usize) {
+        if o == Opt::HotOf {
+            // Nothing is changed, only shown.
+            self.settings.corner = n.min(prefs::CORNERS.len() - 1) as u8;
+            return self.touch();
+        }
         let was = self.prefs.clone();
         chosen(&mut self.prefs, o, n);
         let homeless = o == Opt::Weather && self.prefs.weather && self.prefs.town.is_empty();
@@ -655,6 +667,8 @@ mod tests {
             (Opt::FirstDay, 4),
             (Opt::MonthSize, 2),
             (Opt::Reminders, 7),
+            (Opt::Hot(0), 7),
+            (Opt::Hot(3), 7),
         ] {
             for n in 0..answers {
                 let mut p = Prefs::default();

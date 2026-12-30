@@ -41,6 +41,7 @@ keys below are Suave's once it is installed, or started with `--whole`.
 | <kbd>Win</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Open, show or hide a dock app |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | The desktop beside this one |
 | <kbd>Win</kbd>+<kbd>Tab</kbd> | All desktops at once |
+| <kbd>Win</kbd>+<kbd>D</kbd> | Show the desktop, and bring the windows back |
 
 ## Windows as tiles
 
@@ -66,6 +67,7 @@ windows that wait beside the screen, and bring them in.
 |---|---|
 | Arrows | Choose a desktop |
 | Wheel | Choose a desktop too |
+| <kbd>1</kbd> to <kbd>9</kbd> | Go to that desktop |
 | <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Choose a window on it |
 | <kbd>Enter</kbd> or a click | Go there |
 | <kbd>Del</kbd> or a middle click | Close that window |
@@ -78,6 +80,7 @@ windows that wait beside the screen, and bring them in.
 |---|---|
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | Choose the next window, with a live picture of it |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Choose the one before |
+| <kbd>Alt</kbd>+<kbd>`</kbd>, the key above <kbd>Tab</kbd> | The next window of the same app, with <kbd>Shift</kbd> the one before |
 
 While choosing a window:
 
@@ -85,6 +88,8 @@ While choosing a window:
 |---|---|
 | <kbd>←</kbd> <kbd>→</kbd> | Step along |
 | <kbd>Del</kbd> or <kbd>W</kbd> | Close that window |
+| <kbd>Q</kbd> | Close all windows of the app |
+| <kbd>M</kbd> | Minimise that window into the dock |
 | <kbd>Esc</kbd> | Change nothing |
 | <kbd>Alt</kbd> | Let go to switch to it |
 
@@ -101,6 +106,8 @@ While choosing a window:
 |---|---|
 | Wheel on the speaker | Volume |
 | Wheel on the dots | Desktop |
+| Wheel on a dock app | Its windows, one after the other |
+| A corner of the screen | What it was given in the settings, *Desktops* |
 | Wheel on the calendar | Month |
 | Wheel on the brightness slider | Brightness |
 | Right click on a dock app | Its menu |
@@ -177,6 +184,8 @@ While it is installed, or runs with `--whole`, Suave answers these in place of W
 | <kbd>Win</kbd>+<kbd>Tab</kbd> | Only where Suave can show all desktops (Windows 11 24H2 or later) |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Not when changing desktops is left to *Windows* in the settings |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | And the keys while choosing |
+| <kbd>Alt</kbd> and the key above <kbd>Tab</kbd> | Not on Japanese keyboards, where it switches the way of writing |
+| <kbd>Win</kbd>+<kbd>D</kbd> | |
 | Volume up, down, mute | |
 | <kbd>Win</kbd>+<kbd>T</kbd> | Windows tile, or stand as they like again |
 | <kbd>Win</kbd>+<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>, also with <kbd>Shift</kbd> or <kbd>Alt</kbd> | Only while windows tile, and only while the one in front does. For any other window they snap as always |
@@ -189,7 +198,7 @@ While a full-screen game is in front, only <kbd>Win</kbd> alone and <kbd>Alt</kb
 ## Keys that stay with Windows
 
 Every other shortcut with the Windows key works as before: <kbd>Win</kbd>+<kbd>E</kbd>, <kbd>I</kbd>, <kbd>R</kbd>,
-<kbd>D</kbd>, <kbd>L</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>.</kbd>, the arrows for snapping (while windows do not tile), <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
+<kbd>L</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>.</kbd>, the arrows for snapping (while windows do not tile), <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
 <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> and <kbd>F4</kbd> for desktops, and the rest. So do <kbd>Alt</kbd>+<kbd>F4</kbd>,
 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>.
 
