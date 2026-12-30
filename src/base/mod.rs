@@ -20,6 +20,7 @@ pub mod release;
 pub mod shortcuts;
 pub mod side;
 pub mod sum;
+pub mod tint;
 pub mod todo;
 pub mod towns;
 pub mod unsaved;

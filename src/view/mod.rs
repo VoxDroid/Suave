@@ -27,6 +27,7 @@ mod whole;
 use crate::base::colour::Colour;
 use crate::base::date::{DAYS, MONTHS};
 use crate::base::rect::{rect, Rect};
+use crate::base::tint::Dress;
 use crate::gfx::Align::{self, *};
 pub use music::Tune;
 pub use whole::PER_ROW;
@@ -115,6 +116,7 @@ mod i {
         TIMER 0xE916
         FLAG 0xE7C1
         REFRESH 0xE72C
+        UNDO 0xE7A7
         MINUS 0xE738
         SIGN_OUT 0xF3B1
         HIBERNATE 0xE823
@@ -304,10 +306,26 @@ impl Shell {
     pub fn name(&self, id: &str) -> String {
         self.apps.name(id).map(str::to_owned).or_else(|| self.called.get(id).cloned()).unwrap_or_else(|| stem(id))
     }
+    /// The icon of an app, in the look that was chosen for them.
     fn picture(&mut self, id: &str, r: Rect) {
+        let dress = self.dress();
+        if !self.icons.get(id).and_then(Option::as_ref).is_some_and(|k| self.g.dressed(k, r, dress)) {
+            self.letter(id, r);
+        }
+    }
+    /// The picture of a file is what it is, not a sign for a program: it stays as it is in every look.
+    fn file_picture(&mut self, id: &str, r: Rect) {
         if let Some(b) = self.icons.get(id).and_then(Option::as_ref).and_then(|k| self.g.kept(k)) {
             return self.g.image(b, r);
         }
+        self.letter(id, r);
+    }
+    /// What the icons wear now, what they wore before, and how far the one has turned into the other.
+    fn dress(&self) -> (Dress, Dress, f32) {
+        (self.icon_dress.0, self.icon_dress.1, self.tint.x)
+    }
+    /// For a program whose picture is not there: the first letter of its name.
+    fn letter(&mut self, id: &str, r: Rect) {
         let t = self.theme;
         self.g.fill(r, r.w * 0.28, t.higher);
         let first = self.name(id).chars().next().unwrap_or(' ').to_uppercase().to_string();

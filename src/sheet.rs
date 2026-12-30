@@ -5,7 +5,8 @@ use crate::base::shortcuts::{columns, found, without_taken, words, Found, TILING
 use crate::base::side::Side;
 use crate::motion::Spring;
 use crate::os::clip;
-use crate::shell::{Panel, Shell};
+use crate::os::keys::Key;
+use crate::shell::{Page, Panel, Shell};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// As wide as this where there is room for it, and never more than three columns.
@@ -28,6 +29,24 @@ pub const NAME: f32 = 30.0;
 pub const LINE: f32 = 28.0;
 pub const AFTER: f32 = 16.0;
 
+/// The lines that do what they say when they are clicked, like the help of a menu: the panels, all desktops and tiling. The keys are
+/// those of the line.
+const DEEDS: [(&str, Key); 9] = [
+    ("Win | Alt Space", Key::Search),
+    ("Win S | Win Q", Key::Search),
+    ("Ctrl Alt Space", Key::Search),
+    ("Win A", Key::Quick),
+    ("Win N", Key::News),
+    ("Win X", Key::Menu),
+    ("Win Tab", Key::Overview),
+    ("Win T", Key::Tiling),
+    // The last, for it is the one that is here already.
+    ("Win /", Key::Cancel),
+];
+pub fn deed(shortcut: &str) -> Option<Key> {
+    DEEDS.iter().find(|d| d.0 == shortcut).map(|d| d.1)
+}
+
 pub struct Sheet {
     pub query: Field,
     /// Which half, and which it was.
@@ -37,17 +56,42 @@ pub struct Sheet {
     pub coming: Spring,
     pub turn: Spring,
     pub scroll: Spring,
+    /// How far the half that is leaving was scrolled: it goes as it was.
+    pub was_up: f32,
     /// The keys are Windows' own just now.
     pub beside: bool,
 }
 impl Default for Sheet {
     fn default() -> Self {
         // It keeps step with the shape, as what is in the other panels does.
-        Self { query: Field::default(), part: 0, was: 0, coming: Spring::unit(0.0, 23.0), turn: Spring::unit(1.0, 20.0), scroll: Spring::px(0.0, 24.0), beside: false }
+        Self { query: Field::default(), part: 0, was: 0, coming: Spring::unit(0.0, 23.0), turn: Spring::unit(1.0, 20.0), scroll: Spring::px(0.0, 24.0), was_up: 0.0, beside: false }
     }
 }
 
 impl Shell {
+    /// What a click on this line would do here and now.
+    pub fn sheet_deed(&self, shortcut: &str) -> Option<Key> {
+        deed(shortcut).filter(|k| match k {
+            Key::Overview => self.has_desks(),
+            // Only where the windows are ours to tile.
+            Key::Tiling => self.whole.on,
+            _ => true,
+        })
+    }
+    /// The sheet makes way, and the line is done.
+    pub fn sheet_do(&mut self, shortcut: &str) {
+        let Some(key) = self.sheet_deed(shortcut) else { return };
+        match key {
+            // Quick settings and the menu of the bar come in its place by themselves.
+            Key::Quick => return self.quick(Page::Main),
+            Key::News => return self.quick(Page::News),
+            Key::Menu => {}
+            _ => self.show(None),
+        }
+        if key != Key::Cancel {
+            self.on_key(key);
+        }
+    }
     pub fn sheet_w(&self) -> f32 {
         (self.g.w - self.thick(Side::Left) - self.thick(Side::Right) - 80.0).clamp(NARROW, WIDE)
     }
@@ -93,7 +137,7 @@ impl Shell {
         pill - (pill - room).max(0.0) * (self.quick_d.x / 40.0).min(1.0)
     }
     pub fn sheet_scroll(&mut self, by: f32) {
-        let to = (self.sheet.scroll.goal + by).clamp(0.0, self.sheet_most());
+        let to = self.pushed(self.sheet.scroll.goal + by, self.sheet_most());
         self.sheet.scroll.go(to);
         self.touch();
     }
@@ -106,7 +150,13 @@ impl Shell {
     }
     /// One of the two names was chosen: that half, all of it.
     pub fn sheet_half(&mut self, part: usize) {
+        if part == self.sheet.part && self.sheet.query.is_empty() {
+            // It is up already: back to its start, gently.
+            self.sheet.scroll.go(0.0);
+            return self.touch();
+        }
         self.sheet.query = Field::default();
+        self.sheet.was_up = self.sheet.scroll.x;
         self.sheet.scroll.set(0.0);
         if part != self.sheet.part {
             (self.sheet.was, self.sheet.part) = (self.sheet.part, part);
@@ -164,5 +214,19 @@ impl Shell {
             _ => {}
         }
         self.touch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::shortcuts::SUAVE;
+    #[test]
+    fn every_line_that_does_something_is_on_the_sheet() {
+        let lines = || SUAVE.iter().filter(|g| g.name == "Panels" || g.name == "Dock and desktops").flat_map(|g| g.lines);
+        for (keys, _) in DEEDS {
+            assert_eq!(lines().filter(|l| l.0 == keys).count(), 1, "{keys}");
+        }
+        assert!(matches!(deed("Win A"), Some(Key::Quick)) && deed("Esc").is_none() && deed("Win 1-9").is_none());
     }
 }

@@ -1,8 +1,10 @@
 //! The settings: the list of their pages at the left, and the page that is up beside it. The list stays while the pages change.
 use super::shapes::{PICTURE, SHAPE_CARD};
 use super::*;
+use crate::base::tint::Dress;
 use crate::prefs::{
-    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, Layout, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place, Titles,
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockSpot, Engine, IconLook, Layout, Marks, Material, Mode, Music, MusicColour, MusicReach, MusicSize, Place,
+    Titles,
 };
 use crate::settings::{answer, stands, Opt, TURNS};
 use crate::shell::quick::*;
@@ -16,9 +18,9 @@ const BESIDE: f32 = 16.0;
 /// One name of the list, and from one to the next.
 const ITEM: f32 = 40.0;
 const PITCH: f32 = 42.0;
-/// The back button, the names, and the way to the settings of Windows below them.
-/// A look that is one click away.
+/// A look that is one click away, or one of the looks of the icons: as high, and so many of them in a row.
 const LOOK_CARD: f32 = 72.0;
+const IN_A_ROW: usize = 4;
 const BUTTON: f32 = 40.0;
 /// A line of small words below what it is about.
 const SAID: f32 = 24.0;
@@ -49,7 +51,7 @@ impl Shell {
     /// How long a page of the settings is, the list beside it counted.
     pub fn settings_h(&self, page: Page) -> f32 {
         let body = match page {
-            Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + NAME + SHAPE_CARD + NAME + 4.0 * SET + NAME + 6.0 * SET,
+            Page::Look => NAME + 2.0 * LOOK_CARD + 8.0 + 10.0 + BUTTON + SAID + 8.0 + NAME + SHAPE_CARD + NAME + 4.0 * SET + NAME + LOOK_CARD + NAME + 6.0 * SET,
             Page::Bar => {
                 // One more where there is a choice of screens.
                 (2.0 + self.many as u8 as f32) * SET
@@ -69,7 +71,7 @@ impl Shell {
             }
             Page::Calendar => self.calendar_h(),
             Page::Search => 3.0 * SET + NAME + 2.0 * CHIP_PITCH + if self.prefs.engine == Engine::Own { FIELD_H + 4.0 + SAID } else { 0.0 },
-            Page::Notes => 3.0 * SET + 2.0 * SAID + FOOT,
+            Page::Notes => 4.0 * SET + 2.0 * SAID + FOOT,
             Page::Desks => SET + SAID + 2.0 * SET + FOOT,
             Page::Titles => 7.0 * SET + 2.0 * AIR + 5.0 * SAID,
             Page::About => self.about_h(),
@@ -136,7 +138,8 @@ impl Shell {
         // What has gone up does not show over the name, and takes no clicks there.
         let under = y + HEAD - 6.0;
         if up > 0.5 {
-            self.g.clip(rect(x - 12.0, under, w + 24.0, self.g.h), 8.0);
+            // What goes under it fades on its way, rather than going behind a knife.
+            self.g.clip_faded(rect(x - 12.0, under, w + 24.0, self.g.h), 8.0, up.min(14.0), 0.0);
         }
         let spots = self.spots.len();
         let top = y - up + HEAD;
@@ -265,10 +268,12 @@ impl Shell {
     fn set_look(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         self.part(p, 1, FROM);
         y = self.group("Looks", "", x, y, w);
-        let wide = (w - 8.0 * 2.0) / 3.0;
+        let wide = (w - 8.0 * (IN_A_ROW - 1) as f32) / IN_A_ROW as f32;
+        let samples = self.icon_samples();
+        samples.iter().for_each(|id| self.want(id));
         for n in 0..prefs::PRESETS.len() {
-            let (column, row) = ((n % 3) as f32, (n / 3) as f32);
-            self.preset_card(n, rect(x + column * (wide + 8.0), y + row * (LOOK_CARD + 8.0), wide, LOOK_CARD));
+            let (column, row) = ((n % IN_A_ROW) as f32, (n / IN_A_ROW) as f32);
+            self.preset_card(n, &samples, rect(x + column * (wide + 8.0), y + row * (LOOK_CARD + 8.0), wide, LOOK_CARD));
         }
         y += 2.0 * LOOK_CARD + 8.0 + 10.0;
         let c = rect(x, y, w, BUTTON).split(2, 8.0);
@@ -277,7 +282,7 @@ impl Shell {
         self.muted(saved, |s| s.action(Id::LoadLook, c[1], i::LOAD, "Load saved look", 0.0));
         y += BUTTON;
         let said = self.settings.said.unwrap_or("A saved look is one file, look.toml, beside your settings");
-        y = self.said(said, x, y, w);
+        y = self.said(said, x, y + 8.0, w);
 
         self.part(p, 2, FROM);
         y = self.group("Shape", "", x, y, w);
@@ -291,6 +296,12 @@ impl Shell {
         y = self.switch_line(Opt::Evening, &format!("Night light from {} to {}", hours[0], hours[1]), self.prefs.evening, x, y, w);
 
         self.part(p, 3, FROM);
+        y = self.group("Icons", "Dock, search and switcher", x, y, w);
+        for n in 0..IconLook::ALL.len() {
+            self.icon_card(n, &samples, rect(x + n as f32 * (wide + 8.0), y, wide, LOOK_CARD));
+        }
+        y += LOOK_CARD;
+
         y = self.group("Glass and shape", "", x, y, w);
         y = self.choose(Opt::Material, "Material", Material::WORDS, x, y, w);
         y = self.pull_line(Opt::Clear, "Clearness", self.prefs.material == Material::Glass, x, y, w);
@@ -301,8 +312,46 @@ impl Shell {
         y = self.pull_line(Opt::Frame, if shape.floats() { "Gap around" } else { "Frame" }, shape != BarShape::Straight, x, y, w);
         self.pull_line(Opt::Pace, "Speed", true, x, y, w)
     }
+    /// Three apps of the dock, to show what the looks do to their icons; where it has fewer, some of the others.
+    fn icon_samples(&self) -> Vec<String> {
+        let mut all: Vec<String> = vec![];
+        for id in self.tasks.iter().map(|t| &t.id).chain(self.apps.apps.iter().map(|a| &a.id)) {
+            if all.len() == 3 {
+                break;
+            }
+            if !all.contains(id) {
+                all.push(id.clone());
+            }
+        }
+        all
+    }
+    /// The three side by side in `dress`, `size` large and `apart` from one to the next, around the middle `at`.
+    fn icons_shown(&mut self, samples: &[String], dress: Dress, at: (f32, f32), size: f32, apart: f32) {
+        let left = at.0 - (apart * (samples.len().max(1) - 1) as f32 + size) / 2.0;
+        for (k, app) in samples.iter().enumerate() {
+            let r = rect((left + k as f32 * apart).round(), (at.1 - size / 2.0).round(), size, size);
+            if !self.icons.get(app).and_then(Option::as_ref).is_some_and(|i| self.g.dressed(i, r, (dress, dress, 1.0))) {
+                self.g.fill(r, size * 0.28, self.theme.higher);
+            }
+        }
+    }
+    /// One of the looks of the icons, as it would be here and now.
+    fn icon_card(&mut self, n: usize, samples: &[String], r: Rect) {
+        let t = self.theme;
+        let id = Id::Set(Opt::IconsLook, n);
+        let (hot, down) = self.feel(&id);
+        let on = self.anim(&id, 2, (self.prefs.icons_look.at() == n) as u8 as f32, false);
+        let r = r.inset(down * 1.5, down * 1.5);
+        self.g.fill(r, 18.0, t.raised.mix(t.higher, hot).mix(t.held, on));
+        let face = rect(r.x + 6.0, r.y + 6.0, r.w - 12.0, 40.0);
+        self.g.fill(face, 12.0, t.body);
+        let (h, s) = self.colouring();
+        self.icons_shown(samples, Dress::new(IconLook::nth(n), self.dark, h, s), face.middle(), 22.0, 27.0);
+        self.g.text(IconLook::WORDS[n], rect(r.x, r.y + 49.0, r.w, 18.0), 13.0, 600, t.text.mix(t.on_held, on), Centre);
+        self.spot(&id, r);
+    }
     /// A small picture of what a look is like, and its name.
-    fn preset_card(&mut self, n: usize, r: Rect) {
+    fn preset_card(&mut self, n: usize, samples: &[String], r: Rect) {
         let t = self.theme;
         let look = self.prefs.preset(n);
         let id = Id::Preset(n);
@@ -322,8 +371,14 @@ impl Shell {
                 self.g.ring(face.inset(1.0, 1.0), round, 1.5, theirs.text.faint(0.35));
             }
             self.g.fill(rect(face.x + 9.0, face.y + 10.0, face.w - 18.0, 8.0), 4.0, theirs.higher);
-            self.g.fill(rect(face.x + 9.0, face.y + 23.0, 30.0, 8.0), 4.0, theirs.accent);
-            self.g.fill(rect(face.right() - 17.0, face.y + 23.0, 8.0, 8.0), 4.0, theirs.dim);
+            if look.icons_look == IconLook::Plain {
+                self.g.fill(rect(face.x + 9.0, face.y + 23.0, 30.0, 8.0), 4.0, theirs.accent);
+                self.g.fill(rect(face.right() - 17.0, face.y + 23.0, 8.0, 8.0), 4.0, theirs.dim);
+            } else {
+                // One that dresses the icons shows them so.
+                let dress = Dress::new(look.icons_look, dark, hue, strength * look.vivid);
+                self.icons_shown(samples, dress, (face.cx(), face.y + 28.0), 14.0, 19.0);
+            }
         } else {
             // One that brings a shape of its own shows it: a strip, or three pieces.
             self.g.fill(face, round, theirs.higher);
@@ -333,7 +388,7 @@ impl Shell {
                 self.g.unclip();
                 self.g.fill(rect(face.cx() - 14.0, face.y + 3.0, 28.0, 7.0), 3.5, theirs.accent);
             } else {
-                for (a, long) in [(6.0, 22.0), (face.w / 2.0 - 18.0, 36.0), (face.w - 34.0, 28.0)] {
+                for (a, long) in [(5.0, 20.0), (face.w / 2.0 - 16.0, 32.0), (face.w - 27.0, 22.0)] {
                     self.g.fill(rect(face.x + a, face.y + 6.0, long, 11.0), 5.5, theirs.body);
                 }
                 self.g.fill(rect(face.cx() - 9.0, face.y + 9.0, 18.0, 5.0), 2.5, theirs.accent);
@@ -574,6 +629,7 @@ impl Shell {
         let from = y;
         self.muted(banners, |s| _ = s.choose(Opt::Stays, "Each stays for", &["3 s", "5 s", "10 s", "20 s"], x, from, w));
         y += SET;
+        y = self.switch_line(Opt::Groups, "Group by app", self.prefs.group_news, x, y, w);
         self.part(p, 2, FROM);
         // Two lines of one sentence, closer than two of them would be.
         self.said("Which apps may say something, and when Windows is", x, y + 3.0, w);

@@ -233,7 +233,7 @@ impl Shell {
         let n = self.columns();
         let cw = w / n as f32;
         let place = |k: usize, up: f32| rect(view.x + (k % n) as f32 * cw, view.y + (k / n) as f32 * CELL - up, cw, CELL);
-        let up = self.scroll.x;
+        let up = self.scroll.x + self.stretch.x;
         // Relative to the scrolled page, so that it does not lag behind while scrolling.
         let to = self.sel.filter(|k| *k < self.hits.len()).map(|k| place(k, 0.0).inset(3.0, 2.0));
         self.place(0.0, -up);
@@ -276,7 +276,7 @@ impl Shell {
             let pic = rect(r.x + 14.0, r.cy() - 17.0, 34.0, 34.0);
             match &h.what {
                 What::App(id) => self.picture(id, pic),
-                What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.picture(id, pic),
+                What::File(id) if matches!(self.icons.get(id), Some(Some(_))) => self.file_picture(id, pic),
                 other => {
                     let g = match other {
                         What::Copy(_) => i::SUM,

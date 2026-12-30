@@ -18,12 +18,13 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 
 | Setting | Key | What it does | Values | As made |
 |---|---|---|---|---|
-| Looks | | Six looks, one click each | Suave, Glass, Ink, Bloom, Line, Isles | Suave |
+| Looks | | Eight looks, one click each | Suave, Glass, Ink, Bloom, Line, Isles, Crystal, Mono | Suave |
 | Save this look | | Writes the look to `look.toml` | | |
 | Load saved look | | Takes the look from that file | | |
 | Colour | `hue` | Every colour comes from one. From the wallpaper, or your own from the line | 0 to 359 degrees | From the wallpaper |
 | Strength | `vivid` | How strong the colour is | 20 to 170 % | 100 % |
 | Dark or light | `mode` | | As Windows, Dark, Light | As Windows |
+| Icons | `icons-look` | What the app icons look like, in the dock, the search, the switcher and wherever else they stand. See below | As they are, Dark, Tinted, Clear (`plain`, `dark`, `tinted`, `clear`) | As they are |
 | Night light from 20:00 to 7:00 | `night-light-by-itself` | The [night light](guide.md#night-light) comes on in the evening and goes in the morning | on, off | off |
 | Material | `material` | What the frame is made of | Solid, Glass | Solid |
 | Clearness | `clear` | Glass only: from tinted, dark and calm, to frosted liquid glass, bright and full of colour from 80 % up. At 100 % small grey words are harder to read over a white wallpaper | 0 to 100 % | 50 % |
@@ -37,10 +38,14 @@ The night light itself is a tile in [quick settings](guide.md#quick-settings); h
 Glass needs the transparency effects of Windows. It is solid while those are off, while energy saver is on and in a remote
 session.
 
-**The six looks** change colour, dark or light, material, shape and speed, and leave the bar, the dock and the search as you
-arranged them. *Suave* is
-as made. *Glass* is frosted liquid glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light, vivid and very round. *Line* and
-*Isles* show the straight bar and the three islands.
+**The eight looks** change colour, dark or light, material, shape, speed and the icons, and leave the bar, the dock and the search
+as you arranged them. *Suave* is as made. *Glass* is frosted liquid glass with round corners. *Ink* is dark, muted and tight. *Bloom* is light,
+vivid and very round. *Line* and *Isles* show the straight bar and the three islands. *Crystal* is clear glass with clear icons, and *Mono*
+tints the icons in the colour of everything else.
+
+**Icons** may stay as their makers drew them, or be made to fit. *Dark* turns white tiles dark and keeps the colours. *Tinted* draws
+every icon in shades of the one colour of Suave, keeping its shapes. *Clear* makes them pale and see-through, which suits glass.
+Pictures of files and the icons of the notification area stay as they are, for they say something.
 
 ## Bar
 
@@ -176,6 +181,7 @@ While an own address does not fit, Google is used.
 |---|---|---|---|---|
 | Show them as they arrive | `banners` | A new one hangs from the bar. Off, they wait in the list | on, off | on |
 | Each stays for | `stays` | | 3, 5, 10, 20 seconds | 5 |
+| Group by app | `notification-groups` | The notifications of one app lie as one stack in the list. A click spreads it out | on, off | on |
 
 "Do not disturb" and which apps may say something are chosen in Windows; the button on the page leads there.
 

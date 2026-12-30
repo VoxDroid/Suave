@@ -136,6 +136,10 @@ choice!(
 );
 choice!(Material, Solid { Solid = "Solid", Glass = "Glass" });
 choice!(
+    /// What the app icons are dressed in, in the dock, the search, the switcher and wherever else they stand.
+    IconLook, Plain { Plain = "As they are", Dark = "Dark", Tinted = "Tinted", Clear = "Clear" }
+);
+choice!(
     /// The side of the screen the bar stands at.
     Place, Top { Top = "Top", Bottom = "Bottom", Left = "Left", Right = "Right" }
 );
@@ -318,6 +322,7 @@ pub struct Prefs {
     // How it looks.
     pub material: Material,
     pub mode: Mode,
+    pub icons_look: IconLook,
     /// The hue of everything, in degrees. None: from the wallpaper.
     pub hue: Option<u16>,
     /// How strong that colour is: 1 as it was made, below it muted, above it vivid.
@@ -406,6 +411,8 @@ pub struct Prefs {
     pub own: String,
     // Notifications.
     pub banners: bool,
+    /// The notifications of one app lie as a stack in the list.
+    pub group_news: bool,
     /// Do not disturb: nothing comes down from the bar, all of it waits in the list.
     pub quiet: bool,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
@@ -505,10 +512,10 @@ macro_rules! settings {
     };
 }
 settings!(
-    material "material", mode "mode", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
+    material "material", mode "mode", icons_look "icons-look", hue "hue", vivid "vivid", clear "clear", round "round", shadow "shadow", frame "frame", pace "pace", mark "mark",
     desktops "desktops", title "title", date "date", dated "dated", seconds "seconds", clock "clock", meters "meters", memory "memory", load_percent "load-percent", graphics "graphics", traffic "network-speed", weather "weather", town "weather-town", degrees "degrees",
     network "network", sound "sound", bell "bell", music "music", lively "lively", dock "dock", icons "icons", magnify "magnify", swell "swell",
-    labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", stays "stays",
+    labels "labels", marks "marks", explorer "explorer", columns "columns", files "files", web "web", engine "engine", own "own", banners "banners", group_news "notification-groups", stays "stays",
     glide "glide", at_once "at-once", names "names", update_daily "update-daily", evening "night-light-by-itself", bar_side "bar-side", bar_height "bar-height", dock_side "dock-side",
     bar_shape "bar-shape", dock_shape "dock-shape", dock_round "dock-round", dock_gap "dock-gap", dock_air "dock-air", dock_space "dock-space",
     dock_long "dock-long", dock_spot "dock-place", dock_body "dock-body", dock_line "dock-line",
@@ -522,6 +529,7 @@ impl Default for Prefs {
         Self {
             material: Default::default(),
             mode: Default::default(),
+            icons_look: Default::default(),
             hue: None,
             vivid: 1.0,
             clear: 0.5,
@@ -582,6 +590,7 @@ impl Default for Prefs {
             engine: Default::default(),
             own: String::new(),
             banners: true,
+            group_news: true,
             quiet: false,
             snap_bar: false,
             screens: Default::default(),
@@ -636,11 +645,12 @@ pub const COLUMNS: (u8, u8) = (4, 7);
 /// How long a banner can be asked to stay, in seconds.
 pub const STAYS: [f32; 4] = [3.0, 5.2, 10.0, 20.0];
 /// What a look is made of: these go into a saved one, and nothing else comes out of it.
-pub const LOOK: [&str; 50] = [
+pub const LOOK: [&str; 51] = [
     "graphics",
     "network-speed",
     "material",
     "mode",
+    "icons-look",
     "hue",
     "vivid",
     "clear",
@@ -690,7 +700,7 @@ pub const LOOK: [&str; 50] = [
 ];
 /// Looks that are one click away. They leave what is in the bar and the dock, and where the two stand; their shape is part of
 /// the look.
-pub const PRESETS: [&str; 6] = ["Suave", "Glass", "Ink", "Bloom", "Line", "Isles"];
+pub const PRESETS: [&str; 8] = ["Suave", "Glass", "Ink", "Bloom", "Line", "Isles", "Crystal", "Mono"];
 
 /// Speeds were words once, and so were the sizes of the dock.
 fn once(key: &str, word: &str) -> Option<f32> {
@@ -772,6 +782,7 @@ impl Prefs {
         let plain = Prefs {
             material: usual.material,
             mode: usual.mode,
+            icons_look: usual.icons_look,
             hue: None,
             vivid: usual.vivid,
             clear: usual.clear,
@@ -796,6 +807,8 @@ impl Prefs {
             3 => Prefs { mode: Mode::Light, hue: Some(350), vivid: 1.5, round: 1.45, frame: 14.0, ..plain },
             4 => Prefs { bar_shape: BarShape::Straight, vivid: 0.55, round: 0.85, shadow: 0.7, ..plain },
             5 => Prefs { bar_shape: BarShape::Islands, material: Material::Glass, clear: 0.6, round: 1.25, ..plain },
+            6 => Prefs { material: Material::Glass, icons_look: IconLook::Clear, clear: 0.9, round: 1.45, shadow: 0.6, frame: 12.0, ..plain },
+            7 => Prefs { icons_look: IconLook::Tinted, vivid: 0.8, round: 1.15, shadow: 0.9, ..plain },
             _ => plain,
         }
     }

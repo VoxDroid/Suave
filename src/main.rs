@@ -229,7 +229,9 @@ fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Op
         }
         // The meters in the bar move now and then, and music or a dock that just stands there is no reason either: in all of that,
         // which can go on for hours, it is tidied up once, a while after the last thing that was more.
-        if !asleep && (s.open.is_some() || s.near || s.over.is_some() || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d, &s.switch_in].iter().any(|d| d.moving())) {
+        // What could not be tidied while it was up is, a while after it has closed, however it closed.
+        let owed = s.rest_owed && s.open.is_none() && !s.near && s.over.is_none() && std::mem::take(&mut s.rest_owed);
+        if !asleep && (owed || s.open.is_some() || s.near || s.over.is_some() || [&s.pill_d, &s.quick_d, &s.start_d, &s.dock_d, &s.switch_in].iter().any(|d| d.moving())) {
             tidy = Some(woke + LULL);
         } else if tidy.is_some_and(|t| woke >= t) && (asleep || !s.busy()) {
             tidy = None;

@@ -3,8 +3,8 @@
 use crate::base::field::{Field, To};
 use crate::os::clip;
 use crate::prefs::{
-    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach,
-    MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
+    self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, IconLook, Marks, Material, Mode, MonthSize, Music, MusicColour,
+    MusicReach, MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
 };
 use crate::shell::{Id, Page, Shell};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub enum Opt {
     Material,
     Mode,
+    IconsLook,
     Vivid,
     Clear,
     Round,
@@ -50,6 +51,7 @@ pub enum Opt {
     Web,
     Engine,
     Banners,
+    Groups,
     Stays,
     Turn,
     Names,
@@ -194,6 +196,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
     match o {
         Opt::Material => p.material = Material::nth(n),
         Opt::Mode => p.mode = Mode::nth(n),
+        Opt::IconsLook => p.icons_look = IconLook::nth(n),
         Opt::Mark => flip(&mut p.mark),
         Opt::Desktops => flip(&mut p.desktops),
         Opt::Title => flip(&mut p.title),
@@ -231,6 +234,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Web => flip(&mut p.web),
         Opt::Engine => p.engine = Engine::nth(n),
         Opt::Banners => flip(&mut p.banners),
+        Opt::Groups => flip(&mut p.group_news),
         Opt::Stays => p.stays = prefs::STAYS[n.min(prefs::STAYS.len() - 1)],
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
@@ -274,6 +278,7 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
     match o {
         Opt::Material => p.material.at(),
         Opt::Mode => p.mode.at(),
+        Opt::IconsLook => p.icons_look.at(),
         Opt::Clock => p.clock.at(),
         Opt::Dated => p.dated.at(),
         Opt::Music => p.music.at(),
@@ -344,11 +349,11 @@ impl Shell {
         if p.mode != was.mode {
             self.dark = self.wanted_dark();
         }
-        if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) {
+        if (p.hue, p.vivid, p.mode, p.icons_look) != (was.hue, was.vivid, was.mode, was.icons_look) {
             match self.down {
                 Some(Id::Hue | Id::Slide(_)) => self.follow(leap(was, &p)),
                 // A hand on another screen pulls at it.
-                _ if self.echo && p.mode == was.mode && !leap(was, &p) => {
+                _ if self.echo && (p.mode, p.icons_look) == (was.mode, was.icons_look) && !leap(was, &p) => {
                     self.follow(false);
                     self.told_windows = Some(Instant::now() + Duration::from_millis(300));
                 }
@@ -391,7 +396,11 @@ impl Shell {
             if !p.tile {
                 self.shifts.clear();
             }
-        } else if (p.tile_gap, p.tile_layout) != (was.tile_gap, was.tile_layout) {
+        } else if (p.tile_gap, p.tile_layout, p.pace) != (was.tile_gap, was.tile_layout, was.pace) {
+            // Each stage of the gliding tiles has the speed it was made with.
+            if p.pace != was.pace {
+                self.shifts.clear();
+            }
             self.tiles_now();
         }
         if (p.glide, p.tile) != (was.glide, was.tile) {
