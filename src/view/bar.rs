@@ -139,7 +139,7 @@ impl Shell {
                 }
             } else {
                 let waves = lerp(40.0, BESIDE + 36.0, if beside { self.music_in.x } else { 0.0 });
-                self.plate = self.strip(from, (c - self.island_w / 2.0 - end - waves).clamp(60.0, 420.0), self.lift(), high);
+                self.plate = self.strip(from, (c - self.island_w / 2.0 - end - waves).clamp(0.0, 420.0), self.lift(), high);
             }
             self.headline();
         }
@@ -174,6 +174,7 @@ impl Shell {
 
         // Is there still air on both sides of the middle?
         let half = self.island_w / 2.0 + super::super::shell::style::MIDDLE_AIR;
+        self.crowd.wants(self.wanted_in_bar());
         if self.crowd.see(c - half - end, status - (c + half)) {
             self.settle();
             self.touch();
@@ -230,6 +231,35 @@ impl Shell {
         self.spot(&Id::Logo, self.strip(from, a + 38.0 - from, 0.0, self.bar()));
     }
     /// Desktops, and one more that does not exist yet. The pill grows for a new one. Says where it ends.
+    /// All that how long the things in the bar are depends on, as one number.
+    fn wanted_in_bar(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let p = &self.prefs;
+        let mut h = DefaultHasher::new();
+        let on = [
+            p.mark,
+            p.desktops,
+            p.title,
+            p.date,
+            p.seconds,
+            p.meters,
+            p.memory,
+            p.load_percent,
+            p.graphics,
+            p.traffic,
+            p.weather,
+            p.network,
+            p.sound,
+            p.bell,
+            p.battery,
+            p.percent,
+            p.language,
+            p.mic,
+        ];
+        let more = (p.bar_shape as u8, p.dated as u8, self.clock24, self.bar_at as u8, p.bar_height.to_bits(), p.frame.to_bits(), self.desks.0);
+        (on, more, self.g.w.to_bits(), self.g.h.to_bits()).hash(&mut h);
+        h.finish()
+    }
     fn dots(&mut self, x: f32) -> f32 {
         let t = self.theme;
         const STEP: f32 = 28.0;
@@ -508,7 +538,7 @@ impl Shell {
             seats.push((Seat::Page(Page::Sound, self.speaker()), SEAT));
         }
         if let Some(b) = self.items.battery.filter(|_| self.prefs.battery) {
-            let long = self.battery_long(b);
+            let long = self.battery_long();
             seats.push((Seat::Battery(b), long));
         }
         // Being quiet is said whatever is chosen, or one would wonder why nothing comes.

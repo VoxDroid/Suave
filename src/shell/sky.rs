@@ -56,6 +56,12 @@ impl Weather {
         }
         self.next
     }
+    /// The internet is there again: what did not work without it is asked at once, and not in some minutes.
+    pub(super) fn reached(&mut self) {
+        if self.failed.is_some() {
+            self.next = Some(Instant::now());
+        }
+    }
     /// Another town, or none. What was told of it lately still counts.
     fn turn_to(&mut self, spot: Option<Spot>) {
         let fresh = |at: i64| (0..EVERY.as_secs() as i64).contains(&(greenwich() - at));

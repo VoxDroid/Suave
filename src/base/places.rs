@@ -52,7 +52,7 @@ pub struct Found {
 }
 /// The objects of the list, each without what stands in it in turn. A brace within a text is none.
 fn objects(json: &str) -> Vec<&str> {
-    let Some((_, list)) = json.split_once("\"results\":[") else { return vec![] };
+    let Some(list) = after(json, "results").and_then(|r| r.strip_prefix('[')) else { return vec![] };
     let (mut out, mut deep, mut from, mut text, mut escaped) = (vec![], 0u32, 0, false, false);
     for (k, c) in list.char_indices() {
         match c {
@@ -92,14 +92,18 @@ fn text(object: &str, name: &str) -> String {
         let c = match c {
             '\\' => match chars.next() {
                 // Letters come as they are; those that are spelled out all fit into four figures.
-                Some('u') => u32::from_str_radix(&chars.by_ref().take(4).collect::<String>(), 16).ok().and_then(char::from_u32).unwrap_or(' '),
+                Some('u') => {
+                    let four: String = chars.clone().take(4).take_while(char::is_ascii_hexdigit).collect();
+                    (0..four.len()).for_each(|_| _ = chars.next());
+                    u32::from_str_radix(&four, 16).ok().and_then(char::from_u32).unwrap_or(' ')
+                }
                 Some(c) => c,
                 None => break,
             },
             c => c,
         };
         out.push(if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { c });
-        if out.len() > 100 {
+        if out.len() > 4 * NAMED {
             break;
         }
     }
@@ -135,17 +139,17 @@ pub fn spots(all: &[Found], most: usize) -> Vec<Spot> {
     let mut out: Vec<Spot> = vec![];
     for f in all {
         let place = f.about[..3].iter().find(|a| !a.is_empty() && flat(a) != flat(&f.name));
-        let mut name = place.map_or(f.name.clone(), |p| format!("{}, {p}", f.name));
+        // Those in brackets would be taken for where it is.
+        let called = |p: Option<&String>| p.map_or(f.name.clone(), |p| format!("{}, {p}", f.name)).replace(['(', ')'], "");
+        let mut name = called(place);
         if out.iter().any(|s| s.name == name) {
             // Two of a name in one region.
-            let Some(within) = Some(&f.about[1]).filter(|a| !a.is_empty() && !name.contains(a.as_str())) else { continue };
-            name = format!("{}, {within}", f.name);
+            let Some(within) = Some(&f.about[1]).filter(|a| !a.is_empty() && Some(*a) != place) else { continue };
+            name = called(Some(within));
             if out.iter().any(|s| s.name == name) {
                 continue;
             }
         }
-        // These would be taken for where it is.
-        let name = name.replace(['(', ')'], "");
         out.push(Spot { name, north: tenth(f.north), east: tenth(f.east) });
         if out.len() >= most {
             break;
@@ -198,6 +202,11 @@ mod tests {
         let all = read(tricky);
         assert_eq!(all.len(), 1);
         assert_eq!(spots(&all, 9), [Spot { name: "A \"}{\" \u{e9}1, 2n".into(), north: 1.3, east: 2.0 }]);
+        let one = |name: &str| read(&format!("{{\"results\": [{{\"name\": \"{name}\", \"latitude\": 1, \"longitude\": 2}}]}}"));
+        assert_eq!((names(&one("A\\u1")), names(&one("A\\u")), names(&one("\\u00e9\\u0041b"))), (vec!["A".to_owned()], vec!["A".to_owned()], vec!["\u{e9}Ab".to_owned()]));
+        assert_eq!(names(&one(&"\u{4eac}".repeat(60)))[0].chars().count(), NAMED);
+        let twice = [one("Halle (Saale)"), one("Halle (Saale)")].concat();
+        assert_eq!(names(&twice), ["Halle Saale"], "said once");
         // Cut anywhere, it is still only read as far as it goes.
         (0..SPRINGFIELD.len()).for_each(|n| assert!(read(&SPRINGFIELD[..n]).len() <= 4));
     }

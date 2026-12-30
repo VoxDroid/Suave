@@ -28,12 +28,22 @@ pub struct Crowd {
     before: Option<(f32, f32)>,
     /// How much is left on either side now.
     pub left: (f32, f32),
+    /// What was wanted in the bar when that was seen.
+    wanted: u64,
 }
 impl Crowd {
     /// Has everything gone that can?
     #[cfg(feature = "tour")]
     pub fn all_gone(&self) -> bool {
         LAST.iter().chain(&FIRST).all(|s| self.without(*s))
+    }
+    /// Something else is wanted in the bar, or it is another bar: what each has given says little about now, so what has gone may try again.
+    /// If there is still no room it goes at once, and what it gives is known anew.
+    pub fn wants(&mut self, what: u64) {
+        if self.wanted != what {
+            self.wanted = what;
+            self.given.fill((0.0, 0.0));
+        }
     }
     pub fn without(&self, s: Step) -> bool {
         self.gone.contains(&s)
@@ -101,6 +111,31 @@ mod tests {
         }
         rest(&mut c, 1920.0);
         assert!(c.gone.is_empty() && c.given.is_empty(), "{c:?}");
+    }
+    #[test]
+    fn what_has_gone_comes_back_when_something_else_is_taken_out() {
+        // Processor and memory with their figures, the date and the weather; then only the processor, whose figure is small.
+        let left = |c: &Crowd, all: bool, long: f32| {
+            let has = |s: Step, w: f32| if c.without(s) { 0.0 } else { w };
+            let last = 210.0 + if all { 128.0 + has(Step::Figures, 190.0) } else { 32.0 + has(Step::Figures, 38.0) };
+            (long / 2.0 - 200.0, long / 2.0 - 50.0 - has(Step::Date, 45.0) - last)
+        };
+        let mut c = Crowd::default();
+        let mut rest = |all: bool| {
+            c.wants(all as u64);
+            let n = (0..40)
+                .position(|_| {
+                    let (f, l) = left(&c, all, 900.0);
+                    !c.see(f, l)
+                })
+                .expect("it comes to rest");
+            (n, c.gone.clone(), left(&c, all, 900.0).1)
+        };
+        assert_eq!(rest(true).1, [Step::Figures]);
+        assert_eq!(rest(false).1, []);
+        // Again, and where nothing has changed nothing is tried.
+        assert_eq!(rest(true).1, [Step::Figures]);
+        assert_eq!(rest(true).0, 0);
     }
     #[test]
     fn a_leap_from_one_screen_to_another_comes_to_rest_too() {

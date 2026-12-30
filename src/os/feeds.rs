@@ -202,6 +202,14 @@ mod tests {
         println!("{} bytes, {:?}, {} hours, {} days", b.len(), f.now, f.hours.len(), f.days.len());
         assert!(f.hours.len() >= 24 && f.days.len() == 6);
     }
+    #[test]
+    #[ignore = "asks the internet"]
+    fn the_service_knows_small_towns() {
+        let all = towns("Springfield Illinois").unwrap();
+        println!("{all:?}");
+        assert!(all[0].name == "Springfield, Illinois" && (all[0].north, all[0].east) == (39.8, -89.6));
+        assert_eq!(towns("Xqzzwv").unwrap(), []);
+    }
     use std::io::{Read, Write};
     use std::net::TcpListener;
 

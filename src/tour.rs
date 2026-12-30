@@ -1559,7 +1559,34 @@ fn tight() -> Vec<Do> {
             Wait(900),
         ]);
     }
-    all.extend([Now(|s| s.set(Opt::Side, 0)), Now(|s| wider(s, false)), Wait(1200)]);
+    all.extend([Now(|s| s.set(Opt::Side, 0)), Wait(1200)]);
+    // A notification and the switcher, with so many windows that they would meet.
+    fn body(s: &mut Shell) -> bool {
+        s.style.there.iter().skip(1).all(|t| t.goal == 1.0)
+    }
+    all.extend([
+        Part("meeting"),
+        Now(|s| s.message(Msg::Toast(Event::New(note(1, "Ana", "Are you coming to the lake on Sunday?"))))),
+        Wait(700),
+        Check("a notification is out", |s| s.news_in.goal == 1.0 && body(s)),
+        Now(|s| s.on_key(Key::Next)),
+        Now(|s| {
+            if let Some(w) = &mut s.whole.switch {
+                w.all = w.all.iter().cycle().take(15).cloned().collect();
+            }
+        }),
+        Wait(130),
+        Now(|s| s.on_key(Key::Next)),
+        Wait(700),
+        Check("it waits for a wide switcher, and that has its glass", |s| s.whole.seen().is_some() && s.news_in.goal == 0.0 && s.style.there[1].goal == 1.0),
+        Shot("hung-9-switcher"),
+        Now(|s| s.on_key(Key::Cancel)),
+        Wait(700),
+        Check("then it is back", |s| s.news_in.goal == 1.0 && body(s)),
+        Now(|s| s.whole.now = None),
+        Now(|s| wider(s, false)),
+        Wait(1200),
+    ]);
     all
 }
 /// What touches or does not fit on the screen as everything is chosen now, in words.

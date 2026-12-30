@@ -199,7 +199,7 @@ impl Shell {
             v.push(dock.rect(screen, mid - long / 2.0, long, from, deep - from));
         }
         let end = |w, h| to_far_end(bar, screen, bar.to_edge(screen, self.end_box(w, h)));
-        if self.whole.now.is_some() && self.open.is_none() {
+        if self.news_in.goal > 0.0 {
             v.push(end(self.hung(NEWS.0), NEWS.1));
         }
         if let Some(s) = self.whole.seen() {

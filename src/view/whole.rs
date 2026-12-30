@@ -148,7 +148,7 @@ impl Shell {
         let b = self.end_box(wide, NEWS.1);
         let r = rect(b.x + 6.0, b.y + self.pad(-4.0, 4.0), wide - 12.0, NEWS.1);
         self.toast(&n, r, 2);
-        let live = self.open.is_none() && self.whole.now.is_some();
+        let live = self.news_in.goal > 0.0;
         if live {
             self.spot(&Id::News, b);
         }

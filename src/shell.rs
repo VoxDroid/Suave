@@ -1710,12 +1710,14 @@ impl Shell {
         let (home, quick, start) = (is(Panel::Home), is(Panel::Quick), is(Panel::Start));
         let switch = self.whole.seen().map(|s| (s.all.clone(), s.at));
         let choosing = switch.is_some();
-        let news = self.whole.now.is_some() && self.open.is_none();
+        // On a small screen a notification and what hangs from the middle would lie over each other: it waits for the switcher, and the song for it.
+        let (wide, most) = (self.switch_w(self.whole.switch.as_ref().map_or(1, |s| s.all.len())).0, self.switch_h());
+        let news = self.whole.now.is_some() && self.open.is_none() && !(choosing && self.meets_news(wide, most));
         self.last_switch = switch.or(self.last_switch.take());
         self.last_news = self.whole.now.as_ref().map(|n| n.0.clone()).or(self.last_news.take());
         self.switch_in.go(choosing as u8 as f32);
         self.news_in.go(news as u8 as f32);
-        let song = self.song.is_some() && self.open.is_none() && !choosing;
+        let song = self.song.is_some() && self.open.is_none() && !choosing && !(news && self.meets_news(SONG.0, SONG.1));
         self.home_in.go(home);
         let sheet = is(Panel::Sheet);
         self.sheet.coming.go(sheet);
@@ -2742,6 +2744,8 @@ impl Shell {
                     self.recolour();
                 }
                 self.still = !os::wishes().motion;
+                // The degrees may be counted another way in Windows.
+                self.weather_now();
                 self.choose_glass();
                 if self.leads() {
                     self.paper_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
@@ -3858,6 +3862,9 @@ impl Shell {
                 self.settle();
             }
             Msg::Net(n) => {
+                if n.online && !self.net.online {
+                    self.weather.reached();
+                }
                 self.rows_keep(|s| s.net = n);
                 self.settle();
             }

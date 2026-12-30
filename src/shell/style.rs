@@ -211,6 +211,15 @@ impl Shell {
         let there = want.min(room);
         own + if there < crate::base::music::LEAST + 8.0 { 0.0 } else { 2.0 * there }
     }
+    /// Would what is so large and hangs over the middle of the bar reach a notification at its end?
+    pub(super) fn meets_news(&self, w: f32, h: f32) -> bool {
+        let (bar, len) = (self.bar_at, self.bar_at.length(self.screen()));
+        let mut far = bar.turn(self.hung(NEWS.0), NEWS.1).0;
+        if self.style.bar == BarShape::Islands {
+            far = far.max(self.style.status);
+        }
+        len / 2.0 + self.over_bar_size(w, h).0 / 2.0 > len - self.side.goal - far - APART
+    }
     /// Which of the three have to make way for what hangs on another one. Said when a panel is sent somewhere.
     pub(super) fn make_way(&mut self) {
         let (len, gap) = (self.bar_at.length(self.screen()), self.side.goal);
