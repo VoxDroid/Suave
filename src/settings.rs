@@ -1,6 +1,6 @@
 //! What happens when something is chosen in the settings: it counts at once. What there is to choose is in `prefs`, how it looks in
 //! `view/settings`.
-use crate::base::field::{Field, To};
+use crate::base::field::{Field, Take};
 use crate::os::clip;
 use crate::prefs::{
     self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach,
@@ -536,29 +536,10 @@ impl Shell {
         }
     }
     pub fn address_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
-        let q = &mut self.settings.address;
-        match k {
-            VK_RETURN => self.settings.typing = false,
-            VK_LEFT => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
-            VK_RIGHT => q.go(if ctrl { To::WordRight } else { To::Right }, shift),
-            VK_HOME => q.go(To::Start, shift),
-            VK_END => q.go(To::End, shift),
-            VK_BACK | VK_DELETE => q.delete(match (k, ctrl) {
-                (VK_BACK, false) => To::Left,
-                (VK_BACK, true) => To::WordLeft,
-                (_, false) => To::Right,
-                (_, true) => To::WordRight,
-            }),
-            VK_A if ctrl => q.all(),
-            VK_V if ctrl => {
-                if let Some(t) = clip::read() {
-                    q.insert(t.trim());
-                }
-            }
-            VK_C if ctrl && !q.selected().is_empty() => {
-                clip::write(q.selected());
-            }
-            _ => {}
+        if k == VK_RETURN {
+            self.settings.typing = false;
+        } else {
+            self.settings.address.key(k.0, ctrl, shift, Take::Trimmed, &mut clip::Shared);
         }
         self.address_changed();
     }

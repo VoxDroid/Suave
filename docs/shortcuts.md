@@ -122,7 +122,13 @@ While choosing a window:
 | <kbd>Ctrl</kbd>+<kbd>Backspace</kbd> | Delete a word |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Mark everything |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy |
+| <kbd>Ctrl</kbd>+<kbd>X</kbd> | Cut |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste |
+| <kbd>Esc</kbd> | Empty the field; with nothing in it, close |
+
+Every field has these keys for text: the search, the list of shortcuts, the calendar, the to-do list, and the fields of the
+settings. <kbd>Ctrl</kbd>+<kbd>Insert</kbd>, <kbd>Shift</kbd>+<kbd>Insert</kbd> and <kbd>Shift</kbd>+<kbd>Delete</kbd> copy,
+paste and cut as well.
 
 ## In the home panel
 
@@ -142,6 +148,7 @@ While choosing a window:
 | Keys | What they do |
 |---|---|
 | Letters | Type to find a shortcut |
+| <kbd>Esc</kbd> | Empty the field; with nothing in it, close |
 | <kbd>Tab</kbd> | Suave or Windows |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Scroll |
 | <kbd>PgUp</kbd> <kbd>PgDn</kbd> | Scroll a page |

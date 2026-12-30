@@ -104,12 +104,17 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl Back", "Delete a word"),
             ("Ctrl A", "Mark everything"),
             ("Ctrl C", "Copy"),
+            ("Ctrl X", "Cut"),
             ("Ctrl V", "Paste"),
+            ("Esc", "Empty the field, then close"),
         ],
     ),
     within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day")]),
     within("In the session screen", &[("LeftRight", "Choose, then Enter")]),
-    within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
+    within(
+        "In this list",
+        &[("Esc", "Empty the field, then close"), ("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")],
+    ),
 ];
 
 /// Those of the Windows half that Suave takes for itself while windows tile, so that they do not mean what is said there.
@@ -373,7 +378,18 @@ pub fn ways(keys: &'static str) -> impl Iterator<Item = std::str::Split<'static,
 /// What was typed, as the words that are looked for. "Win+S" is two of them.
 pub fn words(typed: &str) -> Vec<String> {
     let typed = typed.to_lowercase();
-    typed.split_whitespace().flat_map(|w| if w == "+" { vec![w] } else { w.split('+').filter(|p| !p.is_empty()).collect() }).map(str::to_owned).collect()
+    let all: Vec<&str> = typed.split_whitespace().collect();
+    // A "+" that stands between two words only joins them, as in "win + s"; anywhere else it is the key.
+    let joins = |i: usize| i > 0 && i + 1 < all.len();
+    all.iter()
+        .enumerate()
+        .flat_map(|(i, w)| match *w {
+            "+" if joins(i) => vec![],
+            "+" => vec![*w],
+            _ => w.split('+').filter(|p| !p.is_empty()).collect(),
+        })
+        .map(str::to_owned)
+        .collect()
 }
 /// Is this the key somebody means? A single letter has to be the whole name, more of them may be its beginning.
 pub fn meant(cap: Cap, word: &str) -> bool {
@@ -392,6 +408,8 @@ pub fn meant(cap: Cap, word: &str) -> bool {
         Cap::Word("PgDn") => &["pgdn", "page"],
         Cap::Word("+") => &["+", "plus"],
         Cap::Word("\u{2212}") => &["-", "minus"],
+        // Any one of the figures that the cap stands for.
+        Cap::Word("1 \u{2013} 9") => return matches!(word.as_bytes(), [b'1'..=b'9']) || word == "1-9",
         Cap::Word(w) => return w.eq_ignore_ascii_case(word) || word.len() > 1 && w.to_lowercase().starts_with(word),
     };
     names.iter().any(|n| *n == word || word.len() > 1 && n.starts_with(word))
@@ -685,6 +703,9 @@ mod tests {
     fn typing_finds() {
         let find = |q: &str| -> Vec<Line> { found(&words(q), 0).iter().flat_map(|f| f.lines.clone()).collect() };
         assert_eq!(find("win+s")[0], ("Win S | Win Q", "Search too"));
+        assert_eq!(find("win + s"), find("win+s"));
+        assert!(find("win 1").iter().any(|l| l.0 == "Win 1-9") && find("win 9").iter().any(|l| l.0 == "Win 1-9"));
+        assert!(!find("win 0").iter().any(|l| l.0 == "Win 1-9"));
         assert!(find("win shift s").contains(&("Win Shift S", "Snip to the clipboard")));
         assert!(!find("win s").iter().any(|l| l.0 == "Win E"), "one letter is a key, not a part of a word");
         assert!(find("maximise").iter().any(|l| l.0 == "Win Up"));
@@ -703,7 +724,9 @@ mod tests {
         assert_eq!(marks("Snap to one side", &w("snap side")), [(0, 4), (12, 16)]);
         assert_eq!(marks("Close the window", &w("win window")), [(10, 16)]);
         assert_eq!(marks("Close the window", &w("e")), []);
-        assert_eq!(words("  Win + S "), ["win", "+", "s"]);
+        assert_eq!(words("  Win + S "), ["win", "s"]);
+        assert_eq!(words("ctrl + +"), ["ctrl", "+"]);
+        assert_eq!(words("+"), ["+"]);
         assert_eq!(words("ctrl++"), ["ctrl"]);
     }
     #[test]

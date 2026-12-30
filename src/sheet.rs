@@ -1,6 +1,6 @@
 //! The sheet of shortcuts: how large it is, which half is up, what was typed and how far it is scrolled. What is on it is in
 //! `base/shortcuts`, how it looks in `view/sheet`.
-use crate::base::field::{Field, To};
+use crate::base::field::{Did, Field, Take};
 use crate::base::shortcuts::{columns, found, without_taken, words, Found, TILING};
 use crate::base::side::Side;
 use crate::motion::Spring;
@@ -116,7 +116,7 @@ impl Shell {
         self.touch();
         self.settle();
     }
-    fn sheet_typed(&mut self) {
+    pub(crate) fn sheet_typed(&mut self) {
         self.sheet.scroll.set(0.0);
         self.sheet.turn.set(1.0);
         self.touch();
@@ -131,37 +131,17 @@ impl Shell {
     /// Escape is seen to before. Enter does nothing: there is nothing to start here.
     pub fn sheet_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
         let page = self.sheet_h() - self.sheet_above() - END - LINE;
-        let q = &mut self.sheet.query;
         match k {
             VK_TAB => return self.sheet_half(1 - self.sheet.part),
             VK_UP => return self.sheet_scroll(-LINE * 3.0),
             VK_DOWN => return self.sheet_scroll(LINE * 3.0),
             VK_PRIOR => return self.sheet_scroll(-page),
             VK_NEXT => return self.sheet_scroll(page),
-            VK_LEFT => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
-            VK_RIGHT => q.go(if ctrl { To::WordRight } else { To::Right }, shift),
-            VK_HOME => q.go(To::Start, shift),
-            VK_END => q.go(To::End, shift),
-            VK_BACK | VK_DELETE => {
-                q.delete(match (k, ctrl) {
-                    (VK_BACK, false) => To::Left,
-                    (VK_BACK, true) => To::WordLeft,
-                    (_, false) => To::Right,
-                    (_, true) => To::WordRight,
-                });
-                return self.sheet_typed();
-            }
-            VK_A if ctrl => q.all(),
-            VK_V if ctrl => {
-                if let Some(t) = clip::read() {
-                    q.insert(&t);
+            _ => {
+                if self.sheet.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) == Some(Did::Changed) {
                     return self.sheet_typed();
                 }
             }
-            VK_C if ctrl && !q.selected().is_empty() => {
-                clip::write(q.selected());
-            }
-            _ => {}
         }
         self.touch();
     }

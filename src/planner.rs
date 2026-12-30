@@ -2,7 +2,7 @@
 //! they are is in `base`, how they look in `view/planner`. Nothing here runs on its own: the program is woken when what is shown
 //! changes, and when a timer ends.
 use crate::base::clockwork::{spoken, tenths, written, Stopwatch, Timer, LONGEST};
-use crate::base::field::{Field, To};
+use crate::base::field::{Field, Take};
 use crate::base::rect::Rect;
 use crate::base::todo::List;
 use crate::motion::Spring;
@@ -107,6 +107,8 @@ pub struct Planner {
     pub set: u32,
     /// Minutes being typed.
     typed: String,
+    /// The length before the first of them, in seconds: what is left when the last is taken back.
+    untyped: u32,
     /// How often the end has rung, and when it rings next.
     pub rung: u8,
     ring_at: Option<Instant>,
@@ -154,6 +156,7 @@ impl Default for Planner {
             stop: false,
             set: 600,
             typed: String::new(),
+            untyped: 0,
             rung: 0,
             ring_at: None,
             drawn: (None, String::new()),
@@ -761,6 +764,9 @@ impl Shell {
             self.planner.field.insert(&c.to_string());
             self.touch();
         } else if self.planner.page == TIMER && c.is_ascii_digit() && !self.planner.stop && self.planner.timer.is_none() && self.planner.typed.len() < 3 {
+            if self.planner.typed.is_empty() {
+                self.planner.untyped = self.planner.set;
+            }
             self.planner.typed.push(c);
             let m: u32 = self.planner.typed.parse().unwrap_or(0);
             if m == 0 {
@@ -778,31 +784,11 @@ impl Shell {
         match self.planner.page {
             MONTH => self.diary_key(k, ctrl, shift),
             TODO => {
-                let q = &mut self.planner.field;
                 match k {
                     VK_RETURN => return self.planner_act(&Id::NewTask),
-                    VK_LEFT => q.go(if ctrl { To::WordLeft } else { To::Left }, shift),
-                    VK_RIGHT => q.go(if ctrl { To::WordRight } else { To::Right }, shift),
-                    VK_HOME => q.go(To::Start, shift),
-                    VK_END => q.go(To::End, shift),
-                    VK_BACK | VK_DELETE => q.delete(match (k, ctrl) {
-                        (VK_BACK, false) => To::Left,
-                        (VK_BACK, true) => To::WordLeft,
-                        (_, false) => To::Right,
-                        (_, true) => To::WordRight,
-                    }),
-                    VK_A if ctrl => q.all(),
-                    VK_V if ctrl => {
-                        if let Some(t) = clip::read() {
-                            q.insert(t.lines().next().unwrap_or_default());
-                        }
-                    }
-                    VK_C if ctrl && !q.selected().is_empty() => {
-                        clip::write(q.selected());
-                    }
                     VK_UP => return self.planner_wheel(0.5, 0),
                     VK_DOWN => return self.planner_wheel(-0.5, 0),
-                    _ => {}
+                    _ => _ = self.planner.field.key(k.0, ctrl, shift, Take::Line, &mut clip::Shared),
                 }
                 self.touch();
             }
@@ -814,7 +800,7 @@ impl Shell {
                 VK_RIGHT => self.planner_act(&Id::Counting(true)),
                 VK_BACK => {
                     if self.planner.typed.pop().is_some() {
-                        self.planner.set = self.planner.typed.parse::<u32>().unwrap_or(1).max(1) * 60;
+                        self.planner.set = self.planner.typed.parse::<u32>().map_or(self.planner.untyped, |m| m.max(1) * 60);
                         self.touch();
                     }
                 }

@@ -273,7 +273,7 @@ fn installed() -> Result<Vec<App>> {
             apps.push(App { id, name, exe });
         }
     }
-    apps.sort_by_cached_key(|a| a.name.to_lowercase());
+    apps.sort_by_cached_key(|a| crate::base::find::folded(&a.name));
     Ok(apps)
 }
 /// The lists of item ids in the value "Favorites": each one after a zero and its length, 0xff at the end. Every length in it is

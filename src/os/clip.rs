@@ -109,6 +109,17 @@ pub fn write(s: &str) -> bool {
     put(s, &[])
 }
 
+/// The clipboard of Windows, for the keys of text fields.
+pub struct Shared;
+impl crate::base::field::Clipboard for Shared {
+    fn read(&mut self) -> Option<String> {
+        read()
+    }
+    fn write(&mut self, text: &str) -> bool {
+        write(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
