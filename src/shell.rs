@@ -3180,9 +3180,7 @@ impl Shell {
             Id::TownSeek => self.town_seek(),
             Id::More if self.page == Page::Load => {
                 window::allow();
-                os::spawn("open", || {
-                    os::open(&os::tool("taskmgr.exe"));
-                });
+                os::open_apart(os::tool("taskmgr.exe"));
                 self.show(None);
             }
             Id::Island => self.show(Some(Panel::Home)),
@@ -3313,7 +3311,8 @@ impl Shell {
                     *on = !*on;
                     let _ = self.sys.net.send(net::Cmd::Wifi(*on));
                 } else {
-                    os::open("ms-settings:network");
+                    window::allow();
+                    os::open_apart("ms-settings:network");
                 }
             }
             Id::Bluetooth => {
@@ -3321,7 +3320,8 @@ impl Shell {
                     *on = !*on;
                     let _ = self.sys.net.send(net::Cmd::Bluetooth(*on));
                 } else {
-                    os::open("ms-settings:bluetooth");
+                    window::allow();
+                    os::open_apart("ms-settings:bluetooth");
                 }
             }
             Id::Dark => {
@@ -3470,8 +3470,11 @@ impl Shell {
 
     pub(crate) fn settings(&mut self, what: &'static str) {
         self.turn(None, false);
-        window::allow();
-        os::open(what);
+        // A tour opens nothing of Windows.
+        if !self.discreet {
+            window::allow();
+            os::open_apart(what);
+        }
     }
     /// The glass as it is now: as clear and with as deep a shadow as was chosen.
     pub fn pane(&self) -> Pane {
