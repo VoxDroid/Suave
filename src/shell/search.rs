@@ -85,7 +85,7 @@ impl Shell {
             // So that the switch shows how it is.
             Verb::Set(Switch::Night, _) => {
                 if self.current.night.is_none() {
-                    self.sys.night(None, None, self.prefs.evening);
+                    self.sys.night(None, None, daylight::nightly(&self.prefs));
                 }
                 true
             }

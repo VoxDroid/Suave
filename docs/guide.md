@@ -119,6 +119,15 @@ the answer above.
 A right click on an app in the search turns the field into what can be done with it: *Pin to dock* or *Unpin*, and for a program
 in a file also *As administrator* and *Open folder*.
 
+### What you copied
+
+Press <kbd>Ctrl</kbd>+<kbd>H</kbd> in the search, or type `clip` and take *Clipboard history*. The last things you copied stand above the
+field, the newest next to it, texts and pictures. Type to find one; <kbd>Enter</kbd> or a click puts it back on the clipboard, for you to
+paste. A cross or <kbd>Del</kbd> forgets one, and *Clear all*, at the far end, forgets them all after a second click.
+
+This is the history Windows keeps (the one of <kbd>Win</kbd>+<kbd>V</kbd>), which has to be turned on in the settings of Windows. Suave
+keeps no list of its own and writes nothing of it down: it asks Windows when you open the history, and forgets it when the search closes.
+
 ## The dock
 
 ![The dock at the lower edge of the screen](images/dock.webp)
@@ -242,9 +251,9 @@ Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</k
 |---|---|
 | **Wi-Fi or network** | The round picture switches Wi-Fi; the rest of the tile opens the page |
 | **Bluetooth** | The same for Bluetooth |
-| **Dark** | Dark or light, for Windows and its programs too |
+| **Dark** | Dark or light, for Windows and its programs too. Where [they come by themselves](#light-by-day-dark-by-evening), a click holds until the next change |
 | **Night light** | [Warmer screens](#night-light). A slider for how warm comes out while it is on |
-| **Do not disturb** | Notifications and reminders wait in their list and show no banner |
+| **Do not disturb** | Notifications and reminders wait in their list and show no banner. A right click opens the list, where it can end by itself: in an hour, or in the morning at 7:00 |
 | **Keep awake** | While this is on, the screen does not go dark and the computer does not go to sleep by itself |
 | **Volume** | A slider; the arrow beside it opens the sound page |
 | **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
@@ -258,11 +267,18 @@ the same way.
 ### Night light
 
 It takes blue out of the light of your screens, which many find easier on the eyes in the evening. The slider says how much. To have it come on
-by itself at 20:00 and go at 7:00, turn on *Night light from 20:00 to 7:00* in [settings, *Look*](settings.md#look); if you switch it by hand,
-that counts until the next of the two.
+by itself at 20:00 and go at 7:00, choose that for *Night light* in [settings, *Look*](settings.md#look); if you switch it by hand,
+that counts until the next of the two. With a town chosen for [the weather](#the-weather), *At sunset* has it follow the sun
+there instead, from sunset to sunrise; when the sun rises and sets is worked out on your computer.
 
 It is Suave's own and not the night light of Windows, so use one of the two. A screen in HDR stays as it is. When Suave ends or is removed,
 every screen gets back what it had, a calibration too.
+
+### Light by day, dark by evening
+
+Choose *Auto* for *Dark or light* in [settings, *Look*](settings.md#look): Suave, Windows and its programs are then light by day and dark
+by evening, from sunrise to sunset in the town of [the weather](#the-weather), or without one from 7:00 to 19:00. A click on the *Dark*
+tile holds until the next change. While a film or a game fills the screen, Windows is left as it is until you are back.
 
 The pages:
 

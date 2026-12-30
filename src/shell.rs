@@ -1,5 +1,7 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod barmenu;
+pub mod clips;
+pub mod daylight;
 pub mod dock;
 pub mod heads;
 pub mod items;
@@ -171,6 +173,10 @@ impl Page {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
     Logo,
+    /// The cross of a row of the clipboard history, the way to its page in Windows, and emptying it.
+    ClipOff(usize),
+    ClipPage,
+    ClipClear,
     Desk(usize),
     NewDesk,
     Island,
@@ -342,6 +348,11 @@ pub enum What {
     Day(Date),
     /// What a clock shows elsewhere, to be copied.
     Time(String),
+    /// The line that leads to the clipboard history.
+    History,
+    /// One of that history, by its place in it and the name Windows has for it.
+    Clip(usize, String),
+    ClipClear,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -621,6 +632,8 @@ pub struct Shell {
     pub papers: Vec<(String, Kept)>,
     pub paper: String,
     pub papers_asked: bool,
+    /// The clipboard history, while the search shows it.
+    pub clips: Option<clips::Clips>,
 
     pub query: Field,
     pub hits: Vec<Hit>,
@@ -743,6 +756,7 @@ impl Shell {
         let windows_dark = os::wishes().dark;
         let dark = match prefs.mode {
             Mode::System => windows_dark,
+            Mode::Auto => daylight::dark_at(&prefs, os::now(), os::ahead()),
             mode => mode == Mode::Dark,
         };
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
@@ -934,6 +948,7 @@ impl Shell {
             papers: vec![],
             paper: String::new(),
             papers_asked: false,
+            clips: None,
             query: Field::default(),
             hits: vec![],
             grid: true,
@@ -1022,6 +1037,7 @@ impl Shell {
         // The others need not be waited for: this one is to be seen first.
         s.number = os::screen_number(s.monitor.id);
         s.heads_begin();
+        s.newer_started();
         Ok(s)
     }
 
@@ -1121,6 +1137,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.newer_tick(now);
+        self.daylight_tick();
         self.power_tick(now);
         self.dock_tick(now);
         self.planner_tick(now);
@@ -1682,7 +1699,7 @@ impl Shell {
                 Page::Power => self.power_deep(),
                 Page::Weather => self.weather_deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
-                Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
+                Page::News => HEAD + SET * if self.prefs.quiet { 2.0 } else { 1.0 } + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
             }
     }
@@ -1710,7 +1727,11 @@ impl Shell {
     }
     pub fn start_h(&self) -> f32 {
         // An empty list says so.
-        let list = if self.grid { (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL } else { self.hits.len().max(1) as f32 * ROW + 4.0 };
+        let list = match () {
+            _ if self.clips.is_some() => self.clips_h(),
+            _ if self.grid => (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL,
+            _ => self.hits.len().max(1) as f32 * ROW + 4.0,
+        };
         18.0 + list + FIELD
     }
     /// Send every part of the shape where it belongs now.
@@ -1916,6 +1937,7 @@ impl Shell {
         self.armed = None;
         match p {
             Some(Panel::Start) => {
+                self.clips = None;
                 self.query = Field::default();
                 self.scroll.set(0.0);
                 self.mark = None;
@@ -1931,7 +1953,7 @@ impl Shell {
                 let _ = self.sys.light.send(light::Cmd::Look);
                 // How long the battery lasts is new with every look at it.
                 self.power_changed();
-                self.sys.night(None, None, self.prefs.evening);
+                self.sys.night(None, None, daylight::nightly(&self.prefs));
                 if !self.papers_asked {
                     self.papers_asked = true;
                     self.sys.choices(4);
@@ -1977,8 +1999,10 @@ impl Shell {
         if p.setting().is_some() {
             self.settings_open();
         }
-        self.sys.watch_sound(p == Page::Sound);
-        self.sys.watch_net(matches!(p, Page::Net | Page::Blue | Page::Power));
+        // At once when a page is turned to, and not only with the next look at what can be seen.
+        let [_, _, net, sound] = watched(true, p);
+        self.sys.watch_sound(sound);
+        self.sys.watch_net(net);
         if p == Page::Load {
             self.vitals.begin();
         }
@@ -2376,6 +2400,9 @@ impl Shell {
         self.search += 1;
         // Other words, other answers: a question that stood is taken back.
         self.armed = None;
+        if self.clips.is_some() {
+            return self.clips_find();
+        }
         self.grid = q.is_empty();
         if self.grid {
             self.files.clear();
@@ -2446,6 +2473,7 @@ impl Shell {
         let (mut out, rest): (Vec<_>, Vec<_>) = found.into_iter().map(|f| f.1).partition(|a| !asked.is_empty() && fits(q, &a.name));
         let app = |a: &apps::App| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) };
         let mut out: Vec<Hit> = out.drain(..).map(app).chain(asked).chain(rest.into_iter().map(app)).collect();
+        Self::clips_offer(q, &mut out);
         out.extend(self.files.iter().take(6usize.saturating_sub(out.len())).cloned());
         let web = match address(q).filter(|_| self.prefs.web) {
             Some(u) => Some(Hit { title: q.into(), note: "Open".into(), what: What::Web(u) }),
@@ -2469,6 +2497,8 @@ impl Shell {
                 self.over_leave(None, None);
                 return self.open_calendar(Some(day));
             }
+            What::History => return self.clips_open(),
+            What::Clip(..) | What::ClipClear => return self.clip_pick(i),
             _ => {}
         }
         // Whatever is started may only come to the front while the keyboard is still ours to give.
@@ -2495,6 +2525,7 @@ impl Shell {
             What::Verb(_) | What::Day(_) => {}
             What::Timer(secs) => self.start_timer(secs),
             What::Stopwatch => self.start_stopwatch(),
+            What::History | What::Clip(..) | What::ClipClear => {}
             What::Event(text) => match self.add_event(&text) {
                 Some(said) => self.say("Calendar", agenda::ADDED, "Added to your calendar", &said, 4),
                 None => self.say("Calendar", agenda::ADDED, "Not added", "Give it a name: event dentist 15:00", 4),
@@ -2518,7 +2549,9 @@ impl Shell {
             self.armed = None;
         }
         self.sel = Some(i as usize);
-        if self.grid {
+        if self.clips.is_some() {
+            self.clips_show(i as usize);
+        } else if self.grid {
             let y = (i as usize / self.columns()) as f32 * CELL;
             let (top, room) = (self.scroll.goal, MOST_ROWS * CELL);
             self.scroll.go(if y < top {
@@ -2532,7 +2565,11 @@ impl Shell {
         self.dirty = true;
     }
     /// The first app that can be seen whole: in a grid that was rolled down it is not the first of all.
-    fn first_seen(&self) -> usize {
+    pub(crate) fn first_seen(&self) -> usize {
+        // In the history that was rolled towards the older ones it is the lowest that is seen whole.
+        if self.clips.is_some() {
+            return (((self.scroll.goal - 1.0) / clips::CLIP_ROW).ceil().max(0.0) as usize).min(self.hits.len().saturating_sub(1));
+        }
         if !self.grid || self.scroll.goal <= 0.0 {
             return 0;
         }
@@ -2651,6 +2688,8 @@ impl Shell {
                         (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
                         // Here a menu for the bar can take over: see `agenda::CLOCK_DEEDS`. Until then, a new event.
                         (Button::Right, Id::Island) => self.clock_deed(2),
+                        // How long nothing is to disturb is chosen where the notifications are.
+                        (Button::Right, Id::Set(Opt::Quiet, _)) => self.quick(Page::News),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -2712,6 +2751,12 @@ impl Shell {
                         self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
                     }
                     _ if self.open == Some(Panel::Sheet) => self.sheet_scroll(-part * 90.0),
+                    _ if self.open == Some(Panel::Start) && self.clips.is_some() => {
+                        // Towards the older ones, which are above.
+                        self.scroll.go((self.scroll.goal + d as f32 / 120.0 * clips::CLIP_ROW).clamp(0.0, self.clips_most()));
+                        self.sel = None;
+                        self.dirty = true;
+                    }
                     _ if self.open == Some(Panel::Start) && self.grid => {
                         self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
                         self.sel = None;
@@ -3152,6 +3197,16 @@ impl Shell {
             VK_RIGHT if self.grid => self.select(1),
             VK_TAB => self.select(if shift { -1 } else { 1 }),
             VK_RETURN => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
+            // Backspace in an empty field leads back to the apps.
+            VK_BACK if self.clips.is_some() && self.query.is_empty() => self.clips_close(),
+            // Delete with nothing behind the caret takes the chosen one out of the history.
+            VK_DELETE if !shift && self.clips.is_some() && self.query.caret == self.query.text.chars().count() && self.query.selected().is_empty() => {
+                if let Some(i) = self.sel {
+                    self.clip_remove(i);
+                }
+            }
+            VK_H if ctrl && self.clips.is_none() => self.clips_open(),
+            VK_H if ctrl => self.clips_close(),
             _ => {
                 if self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) == Some(Did::Changed) {
                     self.find();
@@ -3162,8 +3217,8 @@ impl Shell {
     }
 
     pub fn act(&mut self, id: Id) {
-        // What ends the session or empties the bin asks for a second click.
-        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset | Id::EmptyBin) {
+        // What ends the session or empties the bin or the history asks for a second click.
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset | Id::EmptyBin | Id::ClipClear) {
             match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
                 Sure::Ask => {
                     self.armed = Some((id, Instant::now() + ASKED));
@@ -3171,7 +3226,7 @@ impl Shell {
                 }
                 Sure::Wait => return,
                 // A tour must not end the day of the one who watches.
-                Sure::Yes if self.discreet && id != Id::Reset => return self.armed = None,
+                Sure::Yes if self.discreet && !matches!(id, Id::Reset | Id::ClipClear) => return self.armed = None,
                 Sure::Yes => self.armed = None,
             }
         }
@@ -3180,6 +3235,9 @@ impl Shell {
         };
         match id {
             Id::Logo => self.show(Some(Panel::Start)),
+            Id::ClipOff(i) => self.clip_remove(i),
+            Id::ClipClear => self.clips_clear(),
+            Id::ClipPage => self.settings("ms-settings:clipboard"),
             Id::Load => self.quick(Page::Load),
             Id::Weather => self.quick(Page::Weather),
             Id::TownField => self.diary.typing = Some(crate::agenda::Typing::Town),
@@ -3187,9 +3245,7 @@ impl Shell {
             Id::TownSeek => self.town_seek(),
             Id::More if self.page == Page::Load => {
                 window::allow();
-                os::spawn("open", || {
-                    os::open(&os::tool("taskmgr.exe"));
-                });
+                os::open_apart(os::tool("taskmgr.exe"));
                 self.show(None);
             }
             Id::Island => self.show(Some(Panel::Home)),
@@ -3320,7 +3376,8 @@ impl Shell {
                     *on = !*on;
                     let _ = self.sys.net.send(net::Cmd::Wifi(*on));
                 } else {
-                    os::open("ms-settings:network");
+                    window::allow();
+                    os::open_apart("ms-settings:network");
                 }
             }
             Id::Bluetooth => {
@@ -3328,16 +3385,25 @@ impl Shell {
                     *on = !*on;
                     let _ = self.sys.net.send(net::Cmd::Bluetooth(*on));
                 } else {
-                    os::open("ms-settings:bluetooth");
+                    window::allow();
+                    os::open_apart("ms-settings:bluetooth");
                 }
             }
             Id::Dark => {
                 self.dark = !self.dark;
                 self.windows_dark = self.dark;
-                // One that was chosen for Suave alone goes along.
-                if self.prefs.mode != Mode::System {
-                    self.prefs.mode = if self.dark { Mode::Dark } else { Mode::Light };
-                    self.kept_chosen();
+                // One that was chosen for Suave alone goes along. Where dark and light come by themselves, it holds until the next change.
+                match self.prefs.mode {
+                    Mode::System => {}
+                    Mode::Auto => {
+                        (self.prefs.held_since, self.prefs.held_dark) = (os::now(), self.dark);
+                        self.items.windows_set = Some(self.dark);
+                        self.kept_chosen();
+                    }
+                    Mode::Dark | Mode::Light => {
+                        self.prefs.mode = if self.dark { Mode::Dark } else { Mode::Light };
+                        self.kept_chosen();
+                    }
                 }
                 self.recolour();
                 ways::set_dark(self.dark);
@@ -3481,8 +3547,11 @@ impl Shell {
 
     pub(crate) fn settings(&mut self, what: &'static str) {
         self.turn(None, false);
-        window::allow();
-        os::open(what);
+        // A tour opens nothing of Windows.
+        if !self.discreet {
+            window::allow();
+            os::open_apart(what);
+        }
     }
     /// The glass as it is now: as clear and with as deep a shadow as was chosen.
     pub fn pane(&self) -> Pane {
@@ -3561,10 +3630,13 @@ impl Shell {
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         self.gauges_now();
-        // Nor is anything measured for a page while the screen is off.
+        // Nor is anything measured or looked for on behalf of a page while the screen is off.
         let seen = self.open == Some(Panel::Quick) && !self.hidden_or_unseen();
-        self.sys.watch_vitals(seen && self.page == Page::Load);
-        self.sys.watch_power(seen && self.page == Page::Power);
+        let [vitals, power, net, sound] = watched(seen, self.page);
+        self.sys.watch_vitals(vitals);
+        self.sys.watch_power(power);
+        self.sys.watch_net(net);
+        self.sys.watch_sound(sound);
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         let song = self.open == Some(Panel::Home) && !self.song_covered();
         let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || song || self.looks_shown());
@@ -3669,6 +3741,8 @@ impl Shell {
             }
             Msg::Asked(paths) => self.pin_asked(paths),
             Msg::Openers(endings, found) => self.openers_found(&endings, found),
+            Msg::Clips(history) => self.clips_told(history),
+            Msg::ClipPut(done) => self.clip_put(done),
             Msg::Icon(id, p) => {
                 self.icons.insert(id, p.and_then(Kept::new));
             }
@@ -3815,6 +3889,7 @@ impl Shell {
             Msg::Away(Some(t)) => self.put_away(&t),
             Msg::Away(None) => self.clear_news(),
             Msg::Seen => (self.whole.unseen, self.whole.now) = (0, None),
+            Msg::Counted => self.whole.unseen = 0,
             Msg::Awake(on) if self.leads() => self.stay_awake(on),
             Msg::Awake(on) => self.awake = on,
             Msg::Desks(d) => {
@@ -3823,6 +3898,8 @@ impl Shell {
                 self.begin_whole();
             }
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
+            Msg::Ask(Ask::Newer) => return self.newer_click(),
+            Msg::Setup(since) => self.on_setup(*since),
             Msg::Notes(text) => {
                 text.iter().for_each(|t| crate::sys::list_is(t));
                 self.list_read(text);
@@ -4029,6 +4106,7 @@ impl Shell {
         self.asked.clear();
         self.papers.clear();
         self.papers_asked = false;
+        self.clips = None;
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;
@@ -4105,9 +4183,29 @@ impl Shell {
     }
 }
 
+/// What is asked of the computer while a page can be seen: the processor and its like, the batteries, the networks and Bluetooth
+/// devices, and how loud each program is.
+fn watched(seen: bool, page: Page) -> [bool; 4] {
+    [page == Page::Load, page == Page::Power, matches!(page, Page::Net | Page::Blue | Page::Power), page == Page::Sound].map(|on| on && seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_page_asks_only_while_it_can_be_seen() {
+        for (page, wants) in [
+            (Page::Main, [false, false, false, false]),
+            (Page::Net, [false, false, true, false]),
+            (Page::Blue, [false, false, true, false]),
+            (Page::Power, [false, true, true, false]),
+            (Page::Sound, [false, false, false, true]),
+            (Page::Load, [true, false, false, false]),
+        ] {
+            assert_eq!(watched(true, page), wants);
+            assert_eq!(watched(false, page), [false; 4]);
+        }
+    }
     #[test]
     fn a_strip_on_any_side_leaves_the_rest() {
         let stage = (0, 0, 1920, 1080);

@@ -124,6 +124,8 @@ While choosing a window:
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy |
 | <kbd>Ctrl</kbd>+<kbd>X</kbd> | Cut |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste |
+| <kbd>Ctrl</kbd>+<kbd>H</kbd> | [Clipboard history](guide.md#what-you-copied), and back |
+| <kbd>Del</kbd> | In the history: forget the chosen one |
 | <kbd>Esc</kbd> | Empty the field; with nothing in it, close |
 
 Every field has these keys for text: the search, the list of shortcuts, the calendar, the to-do list, and the fields of the

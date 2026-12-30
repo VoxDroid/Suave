@@ -3,6 +3,7 @@
 //! at no cost, and which can be read back to see that it was taken. How a screen was before is written down first, so that it gets that
 //! back whatever happens to us, also a table that a calibration has put there.
 use super::Post;
+use crate::base::sun::Hours;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -245,18 +246,14 @@ impl<L: Lamp> Way<'_, L> {
     }
 }
 
-/// At this time it goes on by itself, and at this it goes off, in minutes from midnight, for who has chosen that.
+/// At this time it goes on by itself, and at this it goes off, in minutes from midnight, for who has chosen that and not the sun.
 pub const EVENING: i64 = 20 * 60;
 pub const MORNING: i64 = 7 * 60;
 /// What the evening or the morning asks for that has come between `since` and `now`. What somebody has chosen after it stays until the next one.
-fn turned(since: i64, now: i64) -> Option<bool> {
-    let last = |at: i64| {
-        let at = at * 60;
-        now - (now - at).rem_euclid(86_400)
-    };
-    let (evening, morning) = (last(EVENING), last(MORNING));
+fn turned(since: i64, now: i64, hours: Hours) -> Option<bool> {
+    let (at, dark) = hours.last(now, super::ahead());
     // A clock that was set back has not seen any of this. By a little it is only set right, or the summer is over.
-    (since > now + 7200 || evening.max(morning) > since).then_some(evening > morning)
+    (since > now + 7200 || at > since).then_some(dark)
 }
 
 /// What is still to be done, and whether somebody is at it. A hand on the slider asks faster than a driver can follow: only the last word
@@ -266,7 +263,7 @@ struct Asked {
     on: Option<bool>,
     warmth: Option<f32>,
     /// Look whether the screens are still as they should be, and whether the evening has come.
-    look: Option<bool>,
+    look: Option<Option<Hours>>,
     busy: bool,
 }
 static ASKED: Mutex<Asked> = Mutex::new(Asked { on: None, warmth: None, look: None, busy: false });
@@ -276,9 +273,9 @@ fn asked() -> std::sync::MutexGuard<'static, Asked> {
     ASKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Turn it on or off, choose the warmth, or only see to it that all is as it was chosen; `itself`: in the evening it goes on by itself. How it
-/// is then is posted; None where no screen takes it, and then a click leads to the settings of Windows.
-pub fn ask(on: Option<bool>, warmth: Option<f32>, itself: bool, post: Post<Option<Night>>) {
+/// Turn it on or off, choose the warmth, or only see to it that all is as it was chosen; `itself`: in the evening it goes on by itself, at
+/// these hours. How it is then is posted; None where no screen takes it, and then a click leads to the settings of Windows.
+pub fn ask(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>, post: Post<Option<Night>>) {
     let mut a = asked();
     (a.on, a.warmth, a.look) = (on.or(a.on), warmth.or(a.warmth), Some(itself));
     if std::mem::replace(&mut a.busy, true) {
@@ -296,14 +293,14 @@ pub fn ask(on: Option<bool>, warmth: Option<f32>, itself: bool, post: Post<Optio
         post(see_to(on, warmth, itself));
     });
 }
-fn see_to(on: Option<bool>, warmth: Option<f32>, itself: bool) -> Option<Night> {
+fn see_to(on: Option<bool>, warmth: Option<f32>, itself: Option<Hours>) -> Option<Night> {
     let _one = HAND.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = Kept::load();
     let was = kept.clone();
     let now = super::now();
     if let Some(on) = on {
         (kept.night.on, kept.since) = (on, now);
-    } else if let Some(on) = turned(kept.since, now).filter(|_| itself) {
+    } else if let Some(on) = itself.and_then(|hours| turned(kept.since, now, hours)) {
         (kept.night.on, kept.since) = (on, now);
     }
     if let Some(w) = warmth {
@@ -495,6 +492,8 @@ mod tests {
     fn the_evening_turns_it_on_and_the_morning_off() {
         // A day begins here.
         let day = 86_400 * 20_000;
+        let hours = Hours { morning: MORNING, evening: EVENING, place: None };
+        let turned = |since, now| turned(since, now, hours);
         let at = |h: i64, m: i64| day + h * 3600 + m * 60;
         assert_eq!(turned(at(12, 0), at(19, 59)), None);
         assert_eq!(turned(at(12, 0), at(20, 0)), Some(true));

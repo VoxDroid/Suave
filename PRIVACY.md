@@ -29,6 +29,7 @@ Suave keeps a few small files in `%LOCALAPPDATA%\Suave`, among them:
   whoever has it can read that calendar, so Suave never shows it whole; beside it
   lies a copy of what each of them said last
 - `night.txt`: whether the night light is on, how warm it is, and how your screens were before
+- `version`: which version ran here last, so that what is new is said once after an update
 - `falls.txt`: when Suave has ended unexpectedly, and what is known of why. Written
   so that a fault can be found; you may add it to a report yourself
 - small links to things you have dragged into the dock
@@ -53,6 +54,8 @@ following is written to a file or sent anywhere, except where it says so.
 - **Windows.** Titles, icons and small live pictures of your windows, for the
   dock, the switcher and the overview.
 - **Notifications.** Only if you allow it in Windows. They are shown and listed.
+- **What you copied.** Only when you open the clipboard history in the search: the list Windows keeps is asked for, shown, and
+  forgotten when the search closes.
 - **Files.** The search asks the index Windows keeps anyway. The menu of the
   dock shows the files an app has opened lately, as the taskbar does.
 - **Who uses the microphone or the camera.** Windows keeps that list for its own

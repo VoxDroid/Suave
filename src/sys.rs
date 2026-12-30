@@ -17,7 +17,19 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// What is asked of the clipboard history of Windows.
+pub enum Clipping {
+    List,
+    /// The one of this name back onto the clipboard.
+    Put(String),
+    Remove(String),
+    Clear,
+}
 pub enum Msg {
+    /// The clipboard history, as Windows has it.
+    Clips(crate::os::history::History),
+    /// Whether one of it is on the clipboard now.
+    ClipPut(bool),
     Windows(window::Change),
     Apps(apps::Catalogue),
     Icon(String, Option<Picture>),
@@ -62,6 +74,8 @@ pub enum Msg {
     Tiled(bool),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
+    /// After a start of the installed copy: what there is to say about the last time Suave was put in its place.
+    Setup(Box<crate::newer::Since>),
     /// The to-do list as it stands in its file; nothing if it could not be read just now.
     Notes(Option<String>),
     /// What the loupe found.
@@ -131,6 +145,8 @@ pub enum Msg {
     /// A notification is put away, or all of them; and those there are have been seen.
     Away(Option<Box<toast::Toast>>),
     Seen,
+    /// Somebody has watched one come in: nothing is unread, and what hangs there stays.
+    Counted,
     /// The computer is to stay awake, or no longer.
     Awake(bool),
     /// For the tour: look at another head, or have it do something.
@@ -144,6 +160,8 @@ pub struct Word(pub u32, pub u32);
 pub enum Ask {
     List,
     Diary,
+    /// The button of the About page. The one that leads looks and fetches, so that it is done once.
+    Newer,
 }
 impl Msg {
     /// The same for another head. None for what is only for the one that asked, or that leads.
@@ -174,6 +192,8 @@ impl Msg {
             Msg::Clocks(t, w) => Msg::Clocks(*t, w.clone()),
             Msg::Hush => Msg::Hush,
             Msg::Seen => Msg::Seen,
+            Msg::Counted => Msg::Counted,
+            Msg::Update(s, quiet) => Msg::Update(s.clone(), *quiet),
             Msg::Awake(on) => Msg::Awake(*on),
             _ => return None,
         })
@@ -695,8 +715,9 @@ impl Services {
             power::choose(mains, m, self.link.all().post(Msg::Power));
         }
     }
-    /// Turn the night light on or off, choose its warmth, or only see that it is as it was chosen; `itself`: it goes on in the evening.
-    pub fn night(&self, on: Option<bool>, warmth: Option<f32>, itself: bool) {
+    /// Turn the night light on or off, choose its warmth, or only see that it is as it was chosen; `itself`: it goes on in the evening,
+    /// at these hours.
+    pub fn night(&self, on: Option<bool>, warmth: Option<f32>, itself: Option<crate::base::sun::Hours>) {
         if !self.discreet {
             night::ask(on, warmth, itself, self.link.all().post(Msg::Night));
         }
@@ -796,6 +817,21 @@ impl Services {
     pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
         if !self.discreet {
             self.link.later("update", work);
+        }
+    }
+    /// The clipboard history. Never on a tour, and nowhere but to the one who asked.
+    pub fn clips(&self, what: Clipping) {
+        use crate::os::history;
+        if !self.discreet {
+            self.link.later("clips", move |l| {
+                match what {
+                    Clipping::List => {}
+                    Clipping::Put(id) => return l.tell(Msg::ClipPut(history::put_back(&id))),
+                    Clipping::Remove(id) => history::remove(&id),
+                    Clipping::Clear => history::clear(),
+                }
+                l.tell(Msg::Clips(history::list()));
+            });
         }
     }
     /// Never on a tour: what somebody had open lately is nobody's business.
@@ -1004,6 +1040,8 @@ mod tests {
             Msg::Desk(2, 1),
             Msg::Awake(true),
             Msg::Loud,
+            Msg::Counted,
+            Msg::Update(Step::Looking, false),
             Msg::Write(channel().0),
             Msg::Leave,
         ] {

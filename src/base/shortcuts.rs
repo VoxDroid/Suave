@@ -105,6 +105,7 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl A", "Mark everything"),
             ("Ctrl C | Ctrl X", "Copy, or cut"),
             ("Ctrl V", "Paste"),
+            ("Ctrl H", "Clipboard history"),
         ],
     ),
     within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day")]),

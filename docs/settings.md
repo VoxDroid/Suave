@@ -23,8 +23,8 @@ The list of pages also has *Windows settings*, which opens those of Windows.
 | Load saved look | | Takes the look from that file | | |
 | Colour | `hue` | Every colour comes from one. From the wallpaper, or your own from the line | 0 to 359 degrees | From the wallpaper |
 | Strength | `vivid` | How strong the colour is | 20 to 170 % | 100 % |
-| Dark or light | `mode` | | As Windows, Dark, Light | As Windows |
-| Night light from 20:00 to 7:00 | `night-light-by-itself` | The [night light](guide.md#night-light) comes on in the evening and goes in the morning | on, off | off |
+| Dark or light | `mode` | *Auto*: [light by day, dark by evening](guide.md#light-by-day-dark-by-evening) | As Windows, Dark, Light, Auto | As Windows |
+| Night light | `night-light-by-itself`, `night-light-by-the-sun` | Whether the [night light](guide.md#night-light) comes and goes by itself: from 20:00 to 7:00, or from sunset to sunrise in the town of the weather | Off, At 20:00, At sunset (with a town) | Off |
 | Material | `material` | What the frame is made of | Solid, Glass | Solid |
 | Clearness | `clear` | Glass only: from tinted, dark and calm, to frosted liquid glass, bright and full of colour from 80 % up. At 100 % small grey words are harder to read over a white wallpaper | 0 to 100 % | 50 % |
 | Round corners | `round` | How round the corners are | 55 to 145 % | 100 % |
@@ -196,7 +196,7 @@ While an own address does not fit, Google is used.
 
 | Setting | Key | What it does | As made |
 |---|---|---|---|
-| Look for a new version | | Asks github.com. When a newer one is out, the button updates the installed copy | |
+| Look for a new version | | Asks github.com. When a newer one is out, the button updates the installed copy. With several screens, all show the same | |
 | Look by itself once a day | `update-daily` | The same, at most once a day | off |
 | Project page | | Opens the project on GitHub | |
 | Back to how it was made | | Every setting as at first, after a second click. `look.toml` stays | |
@@ -244,7 +244,7 @@ its settings while you edit, and start it anew right after:
 | Key | Type | Values or limits | As made |
 |---|---|---|---|
 | `material` | word | `"solid"`, `"glass"` | `"solid"` |
-| `mode` | word | `"system"`, `"dark"`, `"light"` | `"system"` |
+| `mode` | word | `"system"`, `"dark"`, `"light"`, `"auto"` | `"system"` |
 | `hue` | whole number | degrees, taken round 360; no line: from the wallpaper | no line |
 | `vivid` | number | 0.2 to 1.7 | 1.0 |
 | `clear` | number | 0.0 to 1.0 | 0.5 |
@@ -284,6 +284,10 @@ its settings while you edit, and start it anew right after:
 | `names` | true or false | | true |
 | `update-daily` | true or false | | false |
 | `night-light-by-itself` | true or false | | false |
+| `night-light-by-the-sun` | true or false | | false |
+| `do-not-disturb` | true or false | | false |
+| `do-not-disturb-until` | whole number | seconds since 1970 by your clock; 0: until turned off | 0 |
+| `dark-by-hand-since`, `dark-by-hand` | a whole number, true or false | kept by Suave: a choice by hand while `mode` is `"auto"` | 0, false |
 
 A "number" may be written with or without a point; a "whole number" without one.
 

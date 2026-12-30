@@ -287,8 +287,12 @@ impl Shell {
         y += SET;
         y = self.pull_line(Opt::Vivid, "Strength", true, x, y, w);
         y = self.choose(Opt::Mode, "Dark or light", Mode::WORDS, x, y, w);
-        let hours = [crate::os::night::EVENING, crate::os::night::MORNING].map(|m| crate::base::date::clock(m * 60, self.clock24));
-        y = self.switch_line(Opt::Evening, &format!("Night light from {} to {}", hours[0], hours[1]), self.prefs.evening, x, y, w);
+        // Where the sun is and when it sets is worked out from the town of the weather: without one there is only the clock.
+        let evening = format!("At {}", crate::base::date::clock(crate::os::night::EVENING * 60, self.clock24));
+        let words: &[&str] = if crate::base::towns::find(&self.prefs.town).is_some() { &["Off", &evening, "At sunset"] } else { &["Off", &evening] };
+        self.word("Night light", x, y, w / 3.0);
+        self.segment(Opt::Evening, x + w, y, words, answer(&self.prefs, Opt::Evening).min(words.len() - 1));
+        y += SET;
 
         self.part(p, 3, FROM);
         y = self.group("Glass and shape", "", x, y, w);
@@ -310,7 +314,7 @@ impl Shell {
         let on = self.anim(&id, 2, (look == self.prefs) as u8 as f32, false);
         let r = r.inset(down * 1.5, down * 1.5);
         self.g.fill(r, 18.0, t.raised.mix(t.higher, hot).mix(t.held, on));
-        let dark = look.mode == Mode::Dark || look.mode == Mode::System && self.windows_dark;
+        let dark = look.mode == Mode::Dark || look.mode == Mode::System && self.windows_dark || look.mode == Mode::Auto && self.dark;
         let (hue, strength) = look.hue.map_or((self.hue, self.strength), |h| (h.into(), 1.0));
         let theirs = Theme::new(dark, hue, strength * look.vivid);
         // Its own corners, though all corners are as round as the present look says.
