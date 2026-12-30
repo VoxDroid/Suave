@@ -6,7 +6,7 @@ use crate::prefs::{
     self, BarShape, Buttons, Clock, Corners, Dated, Dock, DockPlace, DockShape, DockSpot, Engine, FirstDay, Marks, Material, Mode, MonthSize, Music, MusicColour, MusicReach,
     MusicSize, Place, Prefs, Reminding, Titles, OWN_LONGEST,
 };
-use crate::shell::{Id, Page, Shell};
+use crate::shell::{daylight, Id, Page, Shell};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -86,6 +86,7 @@ pub enum Opt {
     Language,
     Listening,
     Quiet,
+    QuietFor,
     SnapBar,
     Screens,
     Buttons,
@@ -193,7 +194,7 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
     let flip = |b: &mut bool| *b = !*b;
     match o {
         Opt::Material => p.material = Material::nth(n),
-        Opt::Mode => p.mode = Mode::nth(n),
+        Opt::Mode => (p.mode, p.held_since) = (Mode::nth(n), 0),
         Opt::Mark => flip(&mut p.mark),
         Opt::Desktops => flip(&mut p.desktops),
         Opt::Title => flip(&mut p.title),
@@ -213,7 +214,11 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Degrees => p.degrees = prefs::Degrees::nth(n + 1),
         Opt::Language => flip(&mut p.language),
         Opt::Listening => flip(&mut p.mic),
-        Opt::Quiet => flip(&mut p.quiet),
+        Opt::Quiet => {
+            flip(&mut p.quiet);
+            p.quiet_until = 0;
+        }
+        Opt::QuietFor => (p.quiet, p.quiet_until) = (true, daylight::quiet_until(n, crate::os::now())),
         Opt::Clock => p.clock = Clock::nth(n),
         Opt::Seconds => flip(&mut p.seconds),
         Opt::Dated => (p.dated, p.date) = (Dated::nth(n), true),
@@ -235,7 +240,8 @@ pub fn chosen(p: &mut Prefs, o: Opt, n: usize) {
         Opt::Turn => (p.glide, p.at_once) = (n < 2, n == 1),
         Opt::Names => flip(&mut p.names),
         Opt::Daily => flip(&mut p.update_daily),
-        Opt::Evening => flip(&mut p.evening),
+        // Left to the hand, at two hours of the clock, or with the sun.
+        Opt::Evening => (p.evening, p.by_sun) = (n > 0, n >= 2),
         Opt::SnapBar => flip(&mut p.snap_bar),
         Opt::Screens => p.screens = prefs::Screens::nth(n),
         Opt::Tile => flip(&mut p.tile),
@@ -274,6 +280,12 @@ pub fn answer(p: &Prefs, o: Opt) -> usize {
     match o {
         Opt::Material => p.material.at(),
         Opt::Mode => p.mode.at(),
+        Opt::QuietFor => daylight::quiet_way(p.quiet_until),
+        Opt::Evening => match (p.evening, p.by_sun) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        },
         Opt::Clock => p.clock.at(),
         Opt::Dated => p.dated.at(),
         Opt::Music => p.music.at(),
@@ -330,6 +342,7 @@ impl Shell {
             Mode::System => self.windows_dark,
             Mode::Dark => true,
             Mode::Light => false,
+            Mode::Auto => daylight::dark_at(&self.prefs, crate::os::now(), crate::os::ahead()),
         }
     }
     /// The colour of everything and how strong it is.
@@ -341,14 +354,20 @@ impl Shell {
     pub fn apply(&mut self, was: &Prefs) {
         self.prefs.kept();
         let p = self.prefs.clone();
-        if p.mode != was.mode {
+        // Another town has another evening, and another screen's head may have had the hand on its Dark tile.
+        let turned = p.mode == Mode::Auto && (p.held_since, &p.town) != (was.held_since, &was.town);
+        if p.mode != was.mode || turned {
             self.dark = self.wanted_dark();
+            if p.mode != was.mode {
+                self.items.windows_set = None;
+                self.windows_follow();
+            }
         }
-        if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) {
+        if (p.hue, p.vivid, p.mode) != (was.hue, was.vivid, was.mode) || turned {
             match self.down {
                 Some(Id::Hue | Id::Slide(_)) => self.follow(leap(was, &p)),
                 // A hand on another screen pulls at it.
-                _ if self.echo && p.mode == was.mode && !leap(was, &p) => {
+                _ if self.echo && p.mode == was.mode && !turned && !leap(was, &p) => {
                     self.follow(false);
                     self.told_windows = Some(Instant::now() + Duration::from_millis(300));
                 }
@@ -410,7 +429,7 @@ impl Shell {
         if p.update_daily != was.update_daily {
             self.newer_daily();
         }
-        if p.evening != was.evening {
+        if (p.evening, p.by_sun) != (was.evening, was.by_sun) || p.by_sun && p.town != was.town {
             self.night_look();
         }
         // A tour changes no registry.
@@ -632,8 +651,10 @@ mod tests {
     fn what_is_chosen_is_what_is_shown() {
         for (o, answers) in [
             (Opt::Material, 2),
-            (Opt::Mode, 3),
+            (Opt::Mode, 4),
             (Opt::Clock, 3),
+            (Opt::QuietFor, 3),
+            (Opt::Evening, 3),
             (Opt::Dated, 6),
             (Opt::Music, 3),
             (Opt::Dock, 3),
@@ -676,7 +697,6 @@ mod tests {
             Opt::Banners,
             Opt::Names,
             Opt::Daily,
-            Opt::Evening,
             Opt::DockLine,
             Opt::WeekNumbers,
             Opt::Weekend,

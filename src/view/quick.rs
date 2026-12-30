@@ -379,13 +379,15 @@ impl Shell {
 
         let word = |on: bool| if on { "On" } else { "Off" };
         let night = self.current.night.is_some_and(|n| n.on);
-        let hour = |m: i64| crate::base::date::clock(m * 60, self.clock24);
+        let [evening, morning] = crate::shell::daylight::night_times(&self.prefs, crate::os::now(), crate::os::ahead());
+        let clock24 = self.clock24;
+        let hour = |s: i64| crate::base::date::clock(s, clock24);
         let nightly = if !self.prefs.evening {
             word(night).into()
         } else if night {
-            format!("Until {}", hour(crate::os::night::MORNING))
+            format!("Until {}", hour(morning))
         } else {
-            format!("From {}", hour(crate::os::night::EVENING))
+            format!("From {}", hour(evening))
         };
         self.part(p, 1, FROM);
         let c = rect(x, y, w, 60.0).split(2, 8.0);
@@ -393,7 +395,11 @@ impl Shell {
         self.switch_tile(Id::Night, c[1], night, i::NIGHT, ("Night light", &nightly));
         y += 68.0;
         let c = rect(x, y, w, 60.0).split(2, 8.0);
-        self.switch_tile(Id::Set(Opt::Quiet, 0), c[0], self.prefs.quiet, i::QUIET, ("Do not disturb", word(self.prefs.quiet)));
+        let quiet = match self.prefs.quiet_until {
+            until if self.prefs.quiet && until != 0 => format!("Until {}", hour(until.rem_euclid(86_400))),
+            _ => word(self.prefs.quiet).into(),
+        };
+        self.switch_tile(Id::Set(Opt::Quiet, 0), c[0], self.prefs.quiet, i::QUIET, ("Do not disturb", &quiet));
         self.switch_tile(Id::Awake, c[1], self.awake, i::AWAKE, ("Keep awake", word(self.awake)));
         y += 72.0;
 

@@ -351,7 +351,8 @@ fn begins_in(what: &str) -> std::path::PathBuf {
     let own = if path.is_absolute() && path.extension().is_some() { path.parent() } else { None };
     own.map(Into::into).or_else(|| std::env::var_os("USERPROFILE").map(Into::into)).unwrap_or_default()
 }
-/// Open a file, a folder, an address or a page of the settings with whatever is meant for it.
+/// Open a file, a folder, an address or a page of the settings with whatever is meant for it. It comes back when that has been started,
+/// so that the thread that asks may end. Never on the thread that draws: see `open_apart`.
 pub fn open(what: &str) -> bool {
     apps::refresh_variables();
     let (file, begins) = (HSTRING::from(what), HSTRING::from(begins_in(what).as_path()));

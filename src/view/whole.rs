@@ -177,10 +177,20 @@ impl Shell {
         }
         // Where they come is also where they can be told to wait.
         self.part(p, 1, (0.0, -6.0));
-        self.g.fill(rect(x, y, w, SET), SET / 2.0, t.raised);
+        // Turned on, it says until when, and that can be chosen.
+        let quiet = self.prefs.quiet;
+        let high = SET * if quiet { 2.0 } else { 1.0 };
+        self.g.fill(rect(x, y, w, high), SET / 2.0, t.raised);
         self.g.icon(i::QUIET, (x + 24.0, y + SET / 2.0), 16.0, t.text);
-        self.switch_line(crate::settings::Opt::Quiet, "Do not disturb", self.prefs.quiet, x + 40.0, y, w - 48.0);
-        y += SET + 6.0;
+        self.switch_line(crate::settings::Opt::Quiet, "Do not disturb", quiet, x + 40.0, y, w - 48.0);
+        if quiet {
+            let until = self.prefs.quiet_until;
+            let words = if until == 0 { "How long".into() } else { format!("Until {}", crate::base::date::clock(until.rem_euclid(86_400), self.clock24)) };
+            self.g.text(&words, rect(x + 40.0, y + SET, 100.0, SET), 13.0, 500, t.dim, Left);
+            let way = crate::shell::daylight::quiet_way(until);
+            self.segment(crate::settings::Opt::QuietFor, x + w - 2.0, y + SET, &["No end", "1 hour", "Morning"], way);
+        }
+        y += high + 6.0;
         if all.is_empty() {
             let words = if self.whole.refused { "Windows does not let us see them" } else { "Nothing new" };
             self.g.icon(i::BELL, (x + w / 2.0, y + 28.0), 22.0, t.dim);

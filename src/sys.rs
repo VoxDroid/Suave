@@ -715,8 +715,9 @@ impl Services {
             power::choose(mains, m, self.link.all().post(Msg::Power));
         }
     }
-    /// Turn the night light on or off, choose its warmth, or only see that it is as it was chosen; `itself`: it goes on in the evening.
-    pub fn night(&self, on: Option<bool>, warmth: Option<f32>, itself: bool) {
+    /// Turn the night light on or off, choose its warmth, or only see that it is as it was chosen; `itself`: it goes on in the evening,
+    /// at these hours.
+    pub fn night(&self, on: Option<bool>, warmth: Option<f32>, itself: Option<crate::base::sun::Hours>) {
         if !self.discreet {
             night::ask(on, warmth, itself, self.link.all().post(Msg::Night));
         }

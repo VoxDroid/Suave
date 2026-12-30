@@ -47,6 +47,17 @@ impl Kind for u8 {
         Some(self.to_string())
     }
 }
+impl Kind for i64 {
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Whole(v) => Some(*v),
+            _ => None,
+        }
+    }
+    fn in_file(&self) -> Option<String> {
+        Some(self.to_string())
+    }
+}
 impl Kind for Option<u16> {
     fn of(v: &Value) -> Option<Self> {
         match v {
@@ -196,7 +207,7 @@ choice!(
 );
 choice!(
     /// Dark or light, or whatever Windows is.
-    Mode, System { System = "As Windows", Dark = "Dark", Light = "Light" }
+    Mode, System { System = "As Windows", Dark = "Dark", Light = "Light", Auto = "Auto" }
 );
 choice!(
     /// What the bar does while music plays.
@@ -408,6 +419,8 @@ pub struct Prefs {
     pub banners: bool,
     /// Do not disturb: nothing comes down from the bar, all of it waits in the list.
     pub quiet: bool,
+    /// Until when, in seconds as `os::now` counts them; 0: until it is turned off.
+    pub quiet_until: i64,
     /// Leave Windows its bar of snap layouts, which comes down from the upper edge while a window is dragged there.
     pub snap_bar: bool,
     pub screens: Screens,
@@ -448,6 +461,11 @@ pub struct Prefs {
     pub update_daily: bool,
     /// The night light goes on in the evening and off in the morning.
     pub evening: bool,
+    /// And then at sunset and sunrise of the weather's town, where one is chosen.
+    pub by_sun: bool,
+    /// What was chosen by hand while dark and light come by themselves, and when. 0: nothing. It holds until the next change.
+    pub held_since: i64,
+    pub held_dark: bool,
 }
 
 /// Every setting by the name it has in the file, so that none is read or written by hand.
@@ -515,7 +533,8 @@ settings!(
     music_colour "music-colour", music_reach "music-reach", music_size "music-size",
     first_day "first-day", month_size "month-size", week_numbers "week-numbers", weekend "weekend-apart", around "days-around", zone "second-zone",
     zone_name "second-zone-name", reminders "reminders", chime "reminder-sound", next_event "next-in-bar",
-    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_layout "tile-layout", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room"
+    battery "battery", percent "percent", language "language", mic "mic", quiet "do-not-disturb", snap_bar "snap-bar", screens "screens", tile "tile", tile_layout "tile-layout", tile_gap "tile-gap", buttons "window-buttons", corners "window-corners", window_line "window-line", titles "title-bars", dock_room "dock-room",
+    quiet_until "do-not-disturb-until", by_sun "night-light-by-the-sun", held_since "dark-by-hand-since", held_dark "dark-by-hand"
 );
 impl Default for Prefs {
     fn default() -> Self {
@@ -583,6 +602,7 @@ impl Default for Prefs {
             own: String::new(),
             banners: true,
             quiet: false,
+            quiet_until: 0,
             snap_bar: false,
             screens: Default::default(),
             tile: false,
@@ -609,6 +629,9 @@ impl Default for Prefs {
             next_event: false,
             update_daily: false,
             evening: false,
+            by_sun: false,
+            held_since: 0,
+            held_dark: false,
         }
     }
 }
@@ -956,6 +979,10 @@ mod tests {
             titles: Titles::Suave,
             dock_room: false,
             window_line: true,
+            quiet_until: 1_800_000_000,
+            by_sun: true,
+            held_since: 1_790_000_000,
+            held_dark: true,
             ..Default::default()
         }
     }

@@ -1,6 +1,7 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod barmenu;
 pub mod clips;
+pub mod daylight;
 pub mod dock;
 pub mod heads;
 pub mod items;
@@ -742,6 +743,7 @@ impl Shell {
         let windows_dark = os::wishes().dark;
         let dark = match prefs.mode {
             Mode::System => windows_dark,
+            Mode::Auto => daylight::dark_at(&prefs, os::now(), os::ahead()),
             mode => mode == Mode::Dark,
         };
         let theme = Theme::new(dark, prefs.hue.map_or(260.0, f32::from), if prefs.hue.is_some() { 1.0 } else { 0.35 } * prefs.vivid);
@@ -1120,6 +1122,7 @@ impl Shell {
         }
         self.whole_tick(now);
         self.newer_tick(now);
+        self.daylight_tick();
         self.power_tick(now);
         self.dock_tick(now);
         self.planner_tick(now);
@@ -1681,7 +1684,7 @@ impl Shell {
                 Page::Power => self.power_deep(),
                 Page::Weather => self.weather_deep(),
                 Page::Tray => HEAD + self.whole.icons(false).len().div_ceil(crate::view::PER_ROW).max(1) as f32 * 56.0 + TIP,
-                Page::News => HEAD + SET + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
+                Page::News => HEAD + SET * if self.prefs.quiet { 2.0 } else { 1.0 } + 6.0 + self.whole.news.len().clamp(1, MOST_NEWS) as f32 * NOTE,
                 Page::Look | Page::Bar | Page::Dock | Page::Calendar | Page::Search | Page::Notes | Page::Desks | Page::Titles | Page::About => self.settings_h(p),
             }
     }
@@ -1935,7 +1938,7 @@ impl Shell {
                 let _ = self.sys.light.send(light::Cmd::Look);
                 // How long the battery lasts is new with every look at it.
                 self.power_changed();
-                self.sys.night(None, None, self.prefs.evening);
+                self.sys.night(None, None, daylight::nightly(&self.prefs));
                 if !self.papers_asked {
                     self.papers_asked = true;
                     self.sys.choices(4);
@@ -2666,6 +2669,8 @@ impl Shell {
                         (Button::Right, Id::Dock(app)) => self.dock_menu(&app),
                         // Here a menu for the bar can take over: see `agenda::CLOCK_DEEDS`. Until then, a new event.
                         (Button::Right, Id::Island) => self.clock_deed(2),
+                        // How long nothing is to disturb is chosen where the notifications are.
+                        (Button::Right, Id::Set(Opt::Quiet, _)) => self.quick(Page::News),
                         // The middle button: one more window.
                         (_, Id::Dock(id)) => {
                             self.dock_done(&id);
@@ -3377,10 +3382,18 @@ impl Shell {
             Id::Dark => {
                 self.dark = !self.dark;
                 self.windows_dark = self.dark;
-                // One that was chosen for Suave alone goes along.
-                if self.prefs.mode != Mode::System {
-                    self.prefs.mode = if self.dark { Mode::Dark } else { Mode::Light };
-                    self.kept_chosen();
+                // One that was chosen for Suave alone goes along. Where dark and light come by themselves, it holds until the next change.
+                match self.prefs.mode {
+                    Mode::System => {}
+                    Mode::Auto => {
+                        (self.prefs.held_since, self.prefs.held_dark) = (os::now(), self.dark);
+                        self.items.windows_set = Some(self.dark);
+                        self.kept_chosen();
+                    }
+                    Mode::Dark | Mode::Light => {
+                        self.prefs.mode = if self.dark { Mode::Dark } else { Mode::Light };
+                        self.kept_chosen();
+                    }
                 }
                 self.recolour();
                 ways::set_dark(self.dark);

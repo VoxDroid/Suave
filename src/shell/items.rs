@@ -20,6 +20,9 @@ pub struct Items {
     pub mic: Vec<String>,
     pub camera: Vec<String>,
     watch: Option<consent::Watch>,
+    /// The minute in which the clock was last looked at, and what Windows was last told to be.
+    pub minute: i64,
+    pub windows_set: Option<bool>,
 }
 
 impl Shell {

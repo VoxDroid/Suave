@@ -34,6 +34,7 @@ use crate::win::{Button, Ev};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod day;
 mod glimpse;
 mod heads;
 mod keys;
@@ -5303,6 +5304,7 @@ impl Tour {
                 .into_iter()
                 .chain(shapes::shapes())
                 .chain(vitals::steps())
+                .chain(day::steps())
                 .chain(power::steps())
                 .chain(sky::steps())
                 .chain(glimpse::steps())
