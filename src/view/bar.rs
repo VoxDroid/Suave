@@ -554,8 +554,8 @@ impl Shell {
         let left = long - last - seats.iter().map(|s| s.1).sum::<f32>();
         // Where each begins along the bar.
         let starts: Vec<f32> = seats.iter().scan(left, |at, s| Some(std::mem::replace(at, *at + s.1))).collect();
-        // The light under them glides to the page that is open.
-        let on = self.quick_in.x;
+        // The light under them glides to the page that is open. The page behind the arrow has its own light on the arrow.
+        let on = self.quick_in.x * (1.0 - self.anim(&Id::Status(Page::Tray), 4, (self.page == Page::Tray) as u8 as f32, true));
         let here = seats.iter().position(|s| matches!(s.0, Seat::Page(p, _) if p == self.page)).unwrap_or(seats.len() - 1);
         let goal = starts[here] + SEAT / 2.0;
         if on < 0.02 {
@@ -690,8 +690,9 @@ impl Shell {
             self.g.text(&percent.to_string(), rect(x - 18.0, y - 7.5, 36.0, 15.0), 11.5, 600, ink, Centre);
         } else {
             let (x, y) = self.centre(a + 33.0);
-            let words = if percent < 100 { format!("{percent} %") } else { "100".into() };
-            self.g.text(&words, rect(x, y - 10.0, 34.0, 20.0), 12.5, 600, ink, Left);
+            // At a hundred the sign stands close, so that the figure needs no more room than the others.
+            let words = if percent < 100 { format!("{percent} %") } else { format!("{percent}%") };
+            self.g.text(&words, rect(x, y - 10.0, 36.0, 20.0), 12.5, 600, ink, Left);
         }
     }
     pub(super) fn meters(&mut self, x: f32) {

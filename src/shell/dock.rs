@@ -524,7 +524,7 @@ impl Shell {
         if self.pulled_away() {
             // The others stand as they did. Only a pin would be taken out, and only a pin gives up its place.
             let pinned = pins::has(&was.0, &app);
-            self.arrange(was.1, was.0);
+            self.arrange(as_they_stood(&was.1, &self.tasks), was.0);
             self.close_up(&app, pinned);
             self.touch();
             return self.settle();
@@ -535,10 +535,8 @@ impl Shell {
         let to = layout::drop_place(&others, x - grab);
         let shown: Vec<String> = was.1.iter().map(|t| t.id.clone()).collect();
         let (order, new) = pins::moved(&was.0, &shown, &app, to);
-        let tasks: Vec<App> = order.iter().filter_map(|id| self.tasks.iter().find(|t| t.id == *id).cloned()).collect();
-        if tasks.len() == self.tasks.len() {
-            self.arrange(tasks, new);
-        }
+        let order: Vec<App> = order.iter().filter_map(|id| self.tasks.iter().find(|t| t.id == *id).cloned()).collect();
+        self.arrange(as_they_stood(&order, &self.tasks), new);
         self.touch();
     }
     /// Another order, and the icons glide to it.
@@ -842,5 +840,26 @@ impl Shell {
         if n != self.dock.calls.len() {
             self.touch();
         }
+    }
+}
+
+/// The apps of `now` in the order of `order`, and at the end those that have come since it was made.
+fn as_they_stood(order: &[App], now: &[App]) -> Vec<App> {
+    let kept = order.iter().filter_map(|o| now.iter().find(|t| t.id == o.id));
+    let new = now.iter().filter(|t| !order.iter().any(|o| o.id == t.id));
+    kept.chain(new).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_app_that_comes_during_a_pull_is_not_lost() {
+        let app = |id: &str| App { id: id.into(), windows: vec![] };
+        let now = [app("a"), app("b"), app("c"), app("new")];
+        let ids = |v: Vec<App>| v.into_iter().map(|a| a.id).collect::<Vec<_>>();
+        assert_eq!(ids(as_they_stood(&[app("c"), app("a"), app("b")], &now)), ["c", "a", "b", "new"]);
+        // One that has gone in the meantime does not come back.
+        assert_eq!(ids(as_they_stood(&[app("gone"), app("b")], &now)), ["b", "a", "c", "new"]);
     }
 }
