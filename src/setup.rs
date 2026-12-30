@@ -171,7 +171,12 @@ pub fn answer(args: &[String]) -> Option<i32> {
         },
         _ => return None,
     };
-    Some(tell(&done, &said()))
+    let code = tell(&done, &said());
+    // Only what an installation could not do is told after the next start, as an update that did not work.
+    if args[1] != "--install" {
+        forget_why();
+    }
+    Some(code)
 }
 /// Says how it went, and returns the code to end with. Started by the updater there is no console, so whoever waits for us reads
 /// in `said` why it did not work.
