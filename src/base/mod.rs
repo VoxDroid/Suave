@@ -13,6 +13,7 @@ pub mod ical;
 pub mod music;
 pub mod phrase;
 pub mod pins;
+pub mod places;
 pub mod rect;
 pub mod recur;
 pub mod release;

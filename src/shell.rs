@@ -181,6 +181,7 @@ pub enum Id {
     Weather,
     TownField,
     TownPick(usize),
+    TownSeek,
     /// By whose it is and not by its place: that may be another's by the time the button comes up.
     Tray(Which),
     /// The notification that has just come, and the cross on it.
@@ -3169,6 +3170,7 @@ impl Shell {
             Id::Weather => self.quick(Page::Weather),
             Id::TownField => self.diary.typing = Some(crate::agenda::Typing::Town),
             Id::TownPick(n) => self.town_pick(n),
+            Id::TownSeek => self.town_seek(),
             Id::More if self.page == Page::Load => {
                 window::allow();
                 os::spawn("open", || {
@@ -3866,6 +3868,7 @@ impl Shell {
             Msg::Anew(d) => self.anew(d),
             Msg::Gauges(g) => self.gauges_told(g),
             Msg::Weather(about, at, got) => self.weather_told(about, at, got),
+            Msg::Towns(text, got) => self.towns_told(text, got),
             // It is the light of the main screen.
             Msg::Light(_) if !self.leads() => return,
             Msg::Light(l) => {

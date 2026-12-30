@@ -41,11 +41,13 @@ pub struct Weather {
     kept: Vec<(Spot, i64, Arc<Forecast>)>,
     /// What is typed to find a town.
     pub town: Field,
+    /// What was looked up last, and what came of it; nothing while the answer is on its way.
+    pub sought: Option<(String, Option<std::result::Result<Vec<Spot>, &'static str>>)>,
     pub fahrenheit: bool,
 }
 impl Weather {
     pub fn new() -> Weather {
-        Weather { spot: None, now: None, at: 0, failed: None, asking: vec![], next: None, kept: vec![], town: Field::default(), fahrenheit: false }
+        Weather { spot: None, now: None, at: 0, failed: None, asking: vec![], next: None, kept: vec![], town: Field::default(), sought: None, fahrenheit: false }
     }
     /// When to ask again. A clock that was put back makes what is known one from the future, which says nothing about now.
     fn due(&self) -> Option<Instant> {
@@ -91,8 +93,42 @@ impl Weather {
     pub fn degrees(&self) -> String {
         self.known().map_or_else(|| "\u{2013}\u{b0}".into(), |f| weather::degrees(f.now.warmth, self.fahrenheit))
     }
+    /// What was found for the words that stand in the field now.
+    fn found(&self) -> Option<&Option<std::result::Result<Vec<Spot>, &'static str>>> {
+        self.sought.as_ref().filter(|s| s.0 == self.town.text.trim()).map(|s| &s.1)
+    }
     pub fn answers(&self) -> Vec<Spot> {
-        towns::matching(&self.town.text, OFFERED)
+        match self.found() {
+            Some(Some(Ok(all))) if !all.is_empty() => all.clone(),
+            _ => towns::matching(&self.town.text, OFFERED),
+        }
+    }
+    /// So many towns stand side by side. One that was looked up says its region as well.
+    pub fn abreast(&self) -> usize {
+        if matches!(self.found(), Some(Some(Ok(all))) if !all.is_empty()) {
+            2
+        } else {
+            3
+        }
+    }
+    /// The line below the towns, and whether it can be pressed: one that is not in the list can be looked up, but only if somebody wants that,
+    /// for its name goes out then.
+    pub fn seek_line(&self) -> Option<(String, bool)> {
+        let text = self.town.text.trim();
+        match self.found() {
+            Some(None) => return Some(("Looking it up".into(), false)),
+            Some(Some(Ok(all))) if all.is_empty() => return Some(("Not found. Two numbers work as well, north and east".into(), false)),
+            Some(Some(Ok(_))) => return None,
+            Some(Some(Err(why))) => return Some(((*why).into(), true)),
+            None => {}
+        }
+        let exact = self.answers().first().is_some_and(|s| s.name.eq_ignore_ascii_case(text) || s.name.starts_with(|c: char| c.is_ascii_digit() || c == '-'));
+        let worth = !exact && text.chars().filter(|c| c.is_alphabetic()).count() >= crate::base::places::LEAST;
+        worth.then(|| (format!("Look up \u{201c}{text}\u{201d} online"), true))
+    }
+    /// How high all of that is.
+    fn offered(&self) -> f32 {
+        (self.answers().len().div_ceil(self.abreast()) + self.seek_line().is_some() as usize) as f32 * CHIPS
     }
 }
 /// Seconds since 1970, wherever one is.
@@ -148,19 +184,40 @@ impl Shell {
     }
     /// The page is opened: without a town it waits for one to be typed.
     pub(super) fn weather_page(&mut self) {
-        self.weather.town = Field::default();
+        (self.weather.town, self.weather.sought) = (Field::default(), None);
         self.diary.typing = self.weather.spot.is_none().then_some(Typing::Town);
     }
     /// One of the towns that are offered.
     pub(crate) fn town_pick(&mut self, n: usize) {
-        let Some(s) = self.weather.answers().into_iter().nth(n) else { return };
+        let Some(s) = self.weather.answers().into_iter().nth(n) else {
+            // Enter, and nothing in the list: then it is to be looked up.
+            return self.town_seek();
+        };
         let was = self.prefs.clone();
-        (self.prefs.town, self.prefs.weather) = (s.name, true);
+        (self.prefs.town, self.prefs.weather) = (s.kept(), true);
         self.weather.town = Field::default();
         self.diary.typing = None;
         self.apply(&was);
         self.settle();
         self.touch();
+    }
+    pub(crate) fn town_seek(&mut self) {
+        if !self.weather.seek_line().is_some_and(|l| l.1) {
+            return;
+        }
+        let text = self.weather.town.text.trim().to_owned();
+        self.weather.sought = Some((text.clone(), None));
+        self.sys.towns(text);
+        self.settle();
+        self.touch();
+    }
+    pub(crate) fn towns_told(&mut self, text: String, got: std::result::Result<Vec<Spot>, &'static str>) {
+        // Something else may have been asked for since then.
+        if let Some(s) = self.weather.sought.as_mut().filter(|s| s.0 == text) {
+            s.1 = Some(got);
+            self.settle();
+            self.touch();
+        }
     }
     /// How long the page is between its ends.
     pub(super) fn weather_deep(&self) -> f32 {
@@ -173,7 +230,7 @@ impl Shell {
             }
             None => NOTE,
         };
-        HEAD + told + NAME + UNITS + FIELD + self.weather.answers().len().div_ceil(3) as f32 * CHIPS + FOOT
+        HEAD + told + NAME + UNITS + FIELD + self.weather.offered() + FOOT
     }
 }
 

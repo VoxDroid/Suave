@@ -38,6 +38,8 @@ pub enum Msg {
     Gauges(gauges::Gauges),
     /// The weather there, when it was asked for, or why it is not known.
     Weather(Spot, i64, Result<Arc<Forecast>, &'static str>),
+    /// Towns that were looked up for these words.
+    Towns(String, Result<Vec<Spot>, &'static str>),
     /// The wallpaper: its file, and the colour that stands for it.
     Paper(String, Option<Colour>),
     /// One of the wallpapers to choose from.
@@ -678,6 +680,15 @@ impl Services {
             let got = feeds::weather(&weather::question(at.north, at.east)).and_then(read);
             l.tell(Msg::Weather(at, crate::shell::sky::greenwich(), got));
         });
+    }
+    /// Somebody wants a town looked up that is not in our list.
+    pub fn towns(&self, text: String) {
+        if !self.discreet {
+            self.link.later("towns", move |l| {
+                let got = feeds::towns(&text);
+                l.tell(Msg::Towns(text, got));
+            });
+        }
     }
     pub fn choose_mode(&self, mains: bool, m: power::Mode) {
         if !self.discreet {
