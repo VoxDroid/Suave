@@ -13,6 +13,7 @@ pub mod falls;
 pub mod feeds;
 pub mod files;
 pub mod gauges;
+pub mod history;
 pub mod jump;
 pub mod keys;
 pub mod light;

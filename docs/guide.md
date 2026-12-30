@@ -94,6 +94,15 @@ Files are not looked for inside Windows, the program folders, `AppData` and a fe
 A right click on an app in the search turns the field into what can be done with it: *Pin to dock* or *Unpin*, and for a program
 in a file also *As administrator* and *Open folder*.
 
+### What you copied
+
+Press <kbd>Ctrl</kbd>+<kbd>H</kbd> in the search, or type `clip` and take *Clipboard history*. The last things you copied stand above the
+field, the newest next to it, texts and pictures. Type to find one; <kbd>Enter</kbd> or a click puts it back on the clipboard, for you to
+paste. A cross or <kbd>Del</kbd> forgets one, and *Clear all*, at the far end, forgets them all after a second click.
+
+This is the history Windows keeps (the one of <kbd>Win</kbd>+<kbd>V</kbd>), which has to be turned on in the settings of Windows. Suave
+keeps no list of its own and writes nothing of it down: it asks Windows when you open the history, and forgets it when the search closes.
+
 ## The dock
 
 ![The dock at the lower edge of the screen](images/dock.webp)

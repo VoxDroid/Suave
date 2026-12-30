@@ -123,6 +123,8 @@ While choosing a window:
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Mark everything |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | Paste |
+| <kbd>Ctrl</kbd>+<kbd>H</kbd> | [Clipboard history](guide.md#what-you-copied), and back |
+| <kbd>Del</kbd> | In the history: forget the chosen one |
 
 ## In the home panel
 

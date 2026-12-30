@@ -145,6 +145,10 @@ impl Shell {
     pub(super) fn draw_start(&mut self) {
         let p = self.start_in.x;
         if p < 0.01 {
+            // Once it has flowed away, what was copied is forgotten.
+            if self.open != Some(Panel::Start) {
+                self.clips = None;
+            }
             return;
         }
         let t = self.theme;
@@ -174,7 +178,11 @@ impl Shell {
         // What is longer than the field moves along with the caret.
         let off = (caret - text.w + 4.0).max(0.0);
         if q.is_empty() {
-            let hint = if self.prefs.files { "Search apps and files, or type a sum" } else { "Search apps, or type a sum" };
+            let hint = match () {
+                _ if self.clips.is_some() => "Search what you copied",
+                _ if self.prefs.files => "Search apps and files, or type a sum",
+                _ => "Search apps, or type a sum",
+            };
             self.g.text(hint, text.moved(5.0, 0.0), 17.0, 500, t.dim, Left);
         } else {
             self.g.clip(Rect { x: text.x - 2.0, w: text.w + 4.0, ..text }, 0.0);
@@ -195,7 +203,9 @@ impl Shell {
         self.draw_deeds(field, smooth(deeds * 2.0 - 1.0));
 
         self.part(p, 1, from);
-        if self.grid {
+        if self.clips.is_some() {
+            self.draw_clips(x, w, field.y - 12.0);
+        } else if self.grid {
             self.app_grid(x, w, field.y - 16.0);
         } else {
             self.answers(x, w, field.y - 12.0);
@@ -280,6 +290,7 @@ impl Shell {
                 other => {
                     let g = match other {
                         What::Copy(_) => i::SUM,
+                        What::History => i::CLIPBOARD,
                         What::Web(_) => i::GLOBE,
                         What::Timer(_) | What::Stopwatch => i::TIMER,
                         What::Todo(_) => i::LIST,

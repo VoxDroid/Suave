@@ -17,7 +17,19 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// What is asked of the clipboard history of Windows.
+pub enum Clipping {
+    List,
+    /// The one of this name back onto the clipboard.
+    Put(String),
+    Remove(String),
+    Clear,
+}
 pub enum Msg {
+    /// The clipboard history, as Windows has it.
+    Clips(crate::os::history::History),
+    /// Whether one of it is on the clipboard now.
+    ClipPut(bool),
     Windows(window::Change),
     Apps(apps::Catalogue),
     Icon(String, Option<Picture>),
@@ -804,6 +816,21 @@ impl Services {
     pub fn update(&self, work: impl FnOnce(&Link) + Send + 'static) {
         if !self.discreet {
             self.link.later("update", work);
+        }
+    }
+    /// The clipboard history. Never on a tour, and nowhere but to the one who asked.
+    pub fn clips(&self, what: Clipping) {
+        use crate::os::history;
+        if !self.discreet {
+            self.link.later("clips", move |l| {
+                match what {
+                    Clipping::List => {}
+                    Clipping::Put(id) => return l.tell(Msg::ClipPut(history::put_back(&id))),
+                    Clipping::Remove(id) => history::remove(&id),
+                    Clipping::Clear => history::clear(),
+                }
+                l.tell(Msg::Clips(history::list()));
+            });
         }
     }
     /// Never on a tour: what somebody had open lately is nobody's business.

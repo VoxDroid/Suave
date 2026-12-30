@@ -4,6 +4,7 @@ mod bar;
 mod barmenu;
 mod calendar;
 mod carry;
+mod clips;
 pub mod crowd;
 mod day;
 mod dock;
@@ -108,6 +109,7 @@ mod i {
         SAVE 0xE74E
         LOAD 0xE8E5
         PIN 0xE718
+        CLIPBOARD 0xE77F
         UNPIN 0xE77A
         SHIELD 0xEA18
         CALENDAR 0xE787

@@ -54,6 +54,8 @@ following is written to a file or sent anywhere, except where it says so.
 - **Windows.** Titles, icons and small live pictures of your windows, for the
   dock, the switcher and the overview.
 - **Notifications.** Only if you allow it in Windows. They are shown and listed.
+- **What you copied.** Only when you open the clipboard history in the search: the list Windows keeps is asked for, shown, and
+  forgotten when the search closes.
 - **Files.** The search asks the index Windows keeps anyway. The menu of the
   dock shows the files an app has opened lately, as the taskbar does.
 - **Who uses the microphone or the camera.** Windows keeps that list for its own

@@ -1,5 +1,6 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod barmenu;
+pub mod clips;
 pub mod dock;
 pub mod heads;
 pub mod items;
@@ -170,6 +171,10 @@ impl Page {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
     Logo,
+    /// The cross of a row of the clipboard history, the way to its page in Windows, and emptying it.
+    ClipOff(usize),
+    ClipPage,
+    ClipClear,
     Desk(usize),
     NewDesk,
     Island,
@@ -333,6 +338,11 @@ pub enum What {
     Todo(String),
     /// The words of an event, as typed.
     Event(String),
+    /// The line that leads to the clipboard history.
+    History,
+    /// One of that history, by its place in it and the name Windows has for it.
+    Clip(usize, String),
+    ClipClear,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -612,6 +622,8 @@ pub struct Shell {
     pub papers: Vec<(String, Kept)>,
     pub paper: String,
     pub papers_asked: bool,
+    /// The clipboard history, while the search shows it.
+    pub clips: Option<clips::Clips>,
 
     pub query: Field,
     pub hits: Vec<Hit>,
@@ -921,6 +933,7 @@ impl Shell {
             papers: vec![],
             paper: String::new(),
             papers_asked: false,
+            clips: None,
             query: Field::default(),
             hits: vec![],
             grid: true,
@@ -1696,7 +1709,11 @@ impl Shell {
     }
     pub fn start_h(&self) -> f32 {
         // An empty list says so.
-        let list = if self.grid { (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL } else { self.hits.len().max(1) as f32 * ROW + 4.0 };
+        let list = match () {
+            _ if self.clips.is_some() => self.clips_h(),
+            _ if self.grid => (self.hits.len().div_ceil(self.columns()) as f32).min(MOST_ROWS) * CELL,
+            _ => self.hits.len().max(1) as f32 * ROW + 4.0,
+        };
         18.0 + list + FIELD
     }
     /// Send every part of the shape where it belongs now.
@@ -1902,6 +1919,7 @@ impl Shell {
         self.armed = None;
         match p {
             Some(Panel::Start) => {
+                self.clips = None;
                 self.query = Field::default();
                 self.scroll.set(0.0);
                 self.mark = None;
@@ -2361,6 +2379,9 @@ impl Shell {
     pub fn find(&mut self) {
         let q = self.query.text.trim().to_string();
         self.search += 1;
+        if self.clips.is_some() {
+            return self.clips_find();
+        }
         self.grid = q.is_empty();
         if self.grid {
             self.files.clear();
@@ -2444,6 +2465,7 @@ impl Shell {
         let mut found: Vec<(i32, &apps::App)> = self.apps.apps.iter().filter_map(|a| Some((score(q, &a.name)? + self.apps.pins.contains(&a.id) as i32 * 60, a))).collect();
         found.sort_by_key(|f| (-f.0, f.1.name.len()));
         out.extend(found.iter().take(5).map(|(_, a)| Hit { title: a.name.clone(), note: "App".into(), what: What::App(a.id.clone()) }));
+        Self::clips_offer(q, &mut out);
         out.extend(self.files.iter().take(6usize.saturating_sub(out.len())).cloned());
         let web = match address(q).filter(|_| self.prefs.web) {
             Some(u) => Some(Hit { title: q.into(), note: "Open".into(), what: What::Web(u) }),
@@ -2460,6 +2482,11 @@ impl Shell {
     }
     fn pick(&mut self, i: usize) {
         let Some(h) = self.hits.get(i).cloned() else { return };
+        match h.what {
+            What::History => return self.clips_open(),
+            What::Clip(..) | What::ClipClear => return self.clip_pick(i),
+            _ => {}
+        }
         // Whatever is started may only come to the front while the keyboard is still ours to give.
         let ours = matches!(h.what, What::Copy(_) | What::Timer(_) | What::Stopwatch | What::Todo(_) | What::Event(_));
         self.turn(None, ours);
@@ -2483,6 +2510,7 @@ impl Shell {
             }
             What::Timer(secs) => self.start_timer(secs),
             What::Stopwatch => self.start_stopwatch(),
+            What::History | What::Clip(..) | What::ClipClear => {}
             What::Event(text) => match self.add_event(&text) {
                 Some(said) => self.say("Calendar", agenda::ADDED, "Added to your calendar", &said, 4),
                 None => self.say("Calendar", agenda::ADDED, "Not added", "Give it a name: event dentist 15:00", 4),
@@ -2503,7 +2531,9 @@ impl Shell {
         }
         let i = self.sel.map_or_else(|| (self.first_seen() as i32).min(last), |s| (s as i32 + by).clamp(0, last));
         self.sel = Some(i as usize);
-        if self.grid {
+        if self.clips.is_some() {
+            self.clips_show(i as usize);
+        } else if self.grid {
             let y = (i as usize / self.columns()) as f32 * CELL;
             let (top, room) = (self.scroll.goal, MOST_ROWS * CELL);
             self.scroll.go(if y < top {
@@ -2697,6 +2727,12 @@ impl Shell {
                         self.go_to_desk((now as i32 - clicks).clamp(0, n as i32 - 1) as usize);
                     }
                     _ if self.open == Some(Panel::Sheet) => self.sheet_scroll(-part * 90.0),
+                    _ if self.open == Some(Panel::Start) && self.clips.is_some() => {
+                        // Towards the older ones, which are above.
+                        self.scroll.go((self.scroll.goal + d as f32 / 120.0 * clips::CLIP_ROW).clamp(0.0, self.clips_most()));
+                        self.sel = None;
+                        self.dirty = true;
+                    }
                     _ if self.open == Some(Panel::Start) && self.grid => {
                         self.scroll.go((self.scroll.goal - d as f32 / 120.0 * CELL).clamp(0.0, self.most_scroll()));
                         self.sel = None;
@@ -3131,6 +3167,14 @@ impl Shell {
             VK_RIGHT => self.query.go(if ctrl { To::WordRight } else { To::Right }, shift),
             VK_HOME => self.query.go(To::Start, shift),
             VK_END => self.query.go(To::End, shift),
+            // Backspace in an empty field leads back to the apps.
+            VK_BACK if self.clips.is_some() && self.query.is_empty() => self.clips_close(),
+            // Delete with nothing behind the caret takes the chosen one out of the history.
+            VK_DELETE if self.clips.is_some() && self.query.caret == self.query.text.chars().count() && self.query.selected().is_empty() => {
+                if let Some(i) = self.sel {
+                    self.clip_remove(i);
+                }
+            }
             VK_BACK | VK_DELETE => {
                 self.query.delete(match (k, ctrl) {
                     (VK_BACK, false) => To::Left,
@@ -3141,6 +3185,8 @@ impl Shell {
                 self.find();
             }
             VK_A if ctrl => self.query.all(),
+            VK_H if ctrl && self.clips.is_none() => self.clips_open(),
+            VK_H if ctrl => self.clips_close(),
             VK_V if ctrl => {
                 if let Some(t) = clip::read() {
                     self.query.insert(&t);
@@ -3157,7 +3203,7 @@ impl Shell {
 
     pub fn act(&mut self, id: Id) {
         // What ends the session asks for a second click.
-        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset) {
+        if matches!(id, Id::Restart | Id::Off | Id::Sleep | Id::SignOut | Id::Hibernate | Id::Reset | Id::ClipClear) {
             match sure(self.armed.as_ref().filter(|a| a.0 == id).map(|a| a.1), Instant::now()) {
                 Sure::Ask => {
                     self.armed = Some((id, Instant::now() + ASKED));
@@ -3165,7 +3211,7 @@ impl Shell {
                 }
                 Sure::Wait => return,
                 // A tour must not end the day of the one who watches.
-                Sure::Yes if self.discreet && id != Id::Reset => return self.armed = None,
+                Sure::Yes if self.discreet && !matches!(id, Id::Reset | Id::ClipClear) => return self.armed = None,
                 Sure::Yes => self.armed = None,
             }
         }
@@ -3174,6 +3220,9 @@ impl Shell {
         };
         match id {
             Id::Logo => self.show(Some(Panel::Start)),
+            Id::ClipOff(i) => self.clip_remove(i),
+            Id::ClipClear => self.clips_clear(),
+            Id::ClipPage => self.settings("ms-settings:clipboard"),
             Id::Load => self.quick(Page::Load),
             Id::Weather => self.quick(Page::Weather),
             Id::TownField => self.diary.typing = Some(crate::agenda::Typing::Town),
@@ -3665,6 +3714,8 @@ impl Shell {
             }
             Msg::Asked(paths) => self.pin_asked(paths),
             Msg::Openers(endings, found) => self.openers_found(&endings, found),
+            Msg::Clips(history) => self.clips_told(history),
+            Msg::ClipPut(done) => self.clip_put(done),
             Msg::Icon(id, p) => {
                 self.icons.insert(id, p.and_then(Kept::new));
             }
@@ -4023,6 +4074,7 @@ impl Shell {
         self.asked.clear();
         self.papers.clear();
         self.papers_asked = false;
+        self.clips = None;
         self.cover = self.track.as_ref().and_then(|t| t.cover.as_ref()).and_then(|c| g.bitmap(c));
         self.cover_was = None;
         self.slide = None;

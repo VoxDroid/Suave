@@ -88,7 +88,7 @@ impl Shell {
     }
 
     /// A small cross that only shows when it is needed.
-    fn cross(&mut self, id: Id, c: (f32, f32), seen: f32) {
+    pub(super) fn cross(&mut self, id: Id, c: (f32, f32), seen: f32) {
         let t = self.theme;
         let (hot, _) = self.feel(&id);
         let a = self.g.alpha;
