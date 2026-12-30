@@ -1007,6 +1007,7 @@ impl Shell {
         // The others need not be waited for: this one is to be seen first.
         s.number = os::screen_number(s.monitor.id);
         s.heads_begin();
+        s.newer_started();
         Ok(s)
     }
 
@@ -3810,6 +3811,7 @@ impl Shell {
             Msg::Away(Some(t)) => self.put_away(&t),
             Msg::Away(None) => self.clear_news(),
             Msg::Seen => (self.whole.unseen, self.whole.now) = (0, None),
+            Msg::Counted => self.whole.unseen = 0,
             Msg::Awake(on) if self.leads() => self.stay_awake(on),
             Msg::Awake(on) => self.awake = on,
             Msg::Desks(d) => {
@@ -3818,6 +3820,8 @@ impl Shell {
                 self.begin_whole();
             }
             Msg::Update(step, quiet) => return self.on_newer(step, quiet),
+            Msg::Ask(Ask::Newer) => return self.newer_click(),
+            Msg::Setup(since) => self.on_setup(*since),
             Msg::Notes(text) => {
                 text.iter().for_each(|t| crate::sys::list_is(t));
                 self.list_read(text);

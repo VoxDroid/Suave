@@ -326,6 +326,8 @@ impl Shell {
     fn arrived(&mut self, t: Toast) {
         self.sender(&t);
         if self.open == Some(Panel::Quick) && self.page == Page::News {
+            // Somebody sees it come in, so it is unread on no screen.
+            self.sys.tell_others(Msg::Counted);
             return;
         }
         self.whole.unseen += 1;
@@ -349,6 +351,8 @@ impl Shell {
             agenda::ADDED => self.open_calendar(None),
             crate::shell::items::RUNNING_LOW => self.quick(Page::Power),
             crate::shell::power::CROWDED => self.sys.explorer_anew(),
+            crate::newer::FAILED => self.quick(Page::About),
+            crate::newer::NEW => self.page_of_this_release(),
             planner::LISTED => {
                 if self.open != Some(Panel::Home) {
                     self.show(Some(Panel::Home));

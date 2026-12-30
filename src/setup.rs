@@ -45,6 +45,8 @@ struct Places {
     exe: PathBuf,
     /// The settings, if they may be deleted.
     home: Option<PathBuf>,
+    /// Where what went wrong is written for the copy that comes back, and beside it that another has taken its place.
+    said: PathBuf,
     /// The key for programs that start at sign-in.
     run: String,
     /// The task that does it better, and how it is taken away again.
@@ -70,6 +72,7 @@ impl Places {
             exe: place(),
             // A folder that somebody chose themselves may hold other things of theirs.
             home: std::env::var_os("SUAVE_HOME").is_none().then(os::home),
+            said: said(),
             run: RUN.into(),
             task: Some(NAME.into()),
             untask: not_at_sign_in,
@@ -183,8 +186,11 @@ fn tell(done: &Result<(), String>, said: &Path) -> i32 {
     i32::from(done.is_err())
 }
 /// Why the last installation did not work.
+pub const SAID: &str = "setup-said";
+/// Left by an installation that has put a new program over an old one.
+pub const REPLACED: &str = "setup-replaced";
 fn said() -> PathBuf {
-    os::home().join("setup-said")
+    os::home().join(SAID)
 }
 /// Before another try: what the last one said is not to be taken for its answer.
 pub fn forget_why() {
@@ -194,7 +200,7 @@ pub fn forget_why() {
 pub fn why_not() -> Option<String> {
     first_line(&said())
 }
-fn first_line(said: &Path) -> Option<String> {
+pub(crate) fn first_line(said: &Path) -> Option<String> {
     let all = std::fs::read_to_string(said).ok()?;
     let first = all.lines().map(str::trim).find(|l| !l.is_empty())?;
     Some(first.chars().take(120).collect())
@@ -328,6 +334,9 @@ fn install_from(from: &Path, p: &Places) -> Result<(), String> {
     if std::fs::remove_file(&old).is_err() && old.exists() {
         move_out(&old, [Some(std::env::temp_dir()), p.exe.parent().and_then(Path::parent).map(Path::to_owned)].into_iter().flatten());
     }
+    if was_there && moving {
+        let _ = p.said.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(p.said.with_file_name(REPLACED), ""));
+    }
     relay.map(Relay::finish);
     say("  Suave is ready.");
     Ok(())
@@ -357,6 +366,8 @@ fn go_back(p: &Places, was_there: bool, why: String) -> String {
             let _ = patiently(|| std::fs::rename(&old, &p.exe));
         }
         tidy(p, true);
+        // Before it starts: it may be the only one left to say why nothing has changed.
+        let _ = p.said.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&p.said, &why));
         if (p.start)(&p.exe).is_ok() {
             return as_before;
         }
@@ -775,6 +786,7 @@ mod tests {
             let places = Places {
                 exe: folder.join("Programs").join("suave.exe"),
                 home: Some(folder.join("home")),
+                said: folder.join("home").join(SAID),
                 run: key.clone(),
                 task: None,
                 untask: not_at_sign_in,
@@ -898,6 +910,12 @@ mod tests {
         assert_eq!(done(), ["stop", "start", "stop", "start"]);
         assert_eq!((t.there().as_deref(), t.run().is_some()), (Some("one"), true));
         t.clean();
+        // Why is written down before the old one starts again, for it to say.
+        assert_eq!(first_line(&t.places.said).as_deref(), Some("It does not start."));
+        assert!(!t.places.said.with_file_name(REPLACED).exists());
+        install_from(&t.from("two.exe"), &t.places).unwrap();
+        assert!(t.places.said.with_file_name(REPLACED).exists());
+        done();
     }
     #[test]
     fn interrupted_ones_can_be_repeated() {

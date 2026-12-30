@@ -29,6 +29,7 @@ Suave keeps a few small files in `%LOCALAPPDATA%\Suave`, among them:
   whoever has it can read that calendar, so Suave never shows it whole; beside it
   lies a copy of what each of them said last
 - `night.txt`: whether the night light is on, how warm it is, and how your screens were before
+- `version`: which version ran here last, so that what is new is said once after an update
 - `falls.txt`: when Suave has ended unexpectedly, and what is known of why. Written
   so that a fault can be found; you may add it to a report yourself
 - small links to things you have dragged into the dock

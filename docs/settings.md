@@ -196,7 +196,7 @@ While an own address does not fit, Google is used.
 
 | Setting | Key | What it does | As made |
 |---|---|---|---|
-| Look for a new version | | Asks github.com. When a newer one is out, the button updates the installed copy | |
+| Look for a new version | | Asks github.com. When a newer one is out, the button updates the installed copy. With several screens, all show the same | |
 | Look by itself once a day | `update-daily` | The same, at most once a day | off |
 | Project page | | Opens the project on GitHub | |
 | Back to how it was made | | Every setting as at first, after a second click. `look.toml` stays | |

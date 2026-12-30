@@ -62,6 +62,8 @@ pub enum Msg {
     Tiled(bool),
     /// How the look for a newer version goes, and whether nobody had asked for it just now.
     Update(Step, bool),
+    /// After a start of the installed copy: what there is to say about the last time Suave was put in its place.
+    Setup(Box<crate::newer::Since>),
     /// The to-do list as it stands in its file; nothing if it could not be read just now.
     Notes(Option<String>),
     /// What the loupe found.
@@ -131,6 +133,8 @@ pub enum Msg {
     /// A notification is put away, or all of them; and those there are have been seen.
     Away(Option<Box<toast::Toast>>),
     Seen,
+    /// Somebody has watched one come in: nothing is unread, and what hangs there stays.
+    Counted,
     /// The computer is to stay awake, or no longer.
     Awake(bool),
     /// For the tour: look at another head, or have it do something.
@@ -144,6 +148,8 @@ pub struct Word(pub u32, pub u32);
 pub enum Ask {
     List,
     Diary,
+    /// The button of the About page. The one that leads looks and fetches, so that it is done once.
+    Newer,
 }
 impl Msg {
     /// The same for another head. None for what is only for the one that asked, or that leads.
@@ -174,6 +180,8 @@ impl Msg {
             Msg::Clocks(t, w) => Msg::Clocks(*t, w.clone()),
             Msg::Hush => Msg::Hush,
             Msg::Seen => Msg::Seen,
+            Msg::Counted => Msg::Counted,
+            Msg::Update(s, quiet) => Msg::Update(s.clone(), *quiet),
             Msg::Awake(on) => Msg::Awake(*on),
             _ => return None,
         })
@@ -1004,6 +1012,8 @@ mod tests {
             Msg::Desk(2, 1),
             Msg::Awake(true),
             Msg::Loud,
+            Msg::Counted,
+            Msg::Update(Step::Looking, false),
             Msg::Write(channel().0),
             Msg::Leave,
         ] {
