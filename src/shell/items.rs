@@ -22,6 +22,16 @@ pub struct Items {
     watch: Option<consent::Watch>,
 }
 
+/// Each name once, in the order they come: one program may be written down in two ways.
+fn once(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for name in names {
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all
+}
 impl Shell {
     pub fn items_begin(&mut self) {
         if self.discreet {
@@ -158,9 +168,7 @@ impl Shell {
             if self.items.watch.is_none() {
                 return vec![];
             }
-            let mut names: Vec<String> = consent::at_it(consent::LIST, what).iter().map(|key| self.called_by(key)).collect();
-            names.dedup();
-            names
+            once(consent::at_it(consent::LIST, what).iter().map(|key| self.called_by(key)))
         });
         if (&mic, &camera) != (&self.items.mic, &self.items.camera) {
             (self.items.mic, self.items.camera) = (mic, camera);
@@ -175,5 +183,15 @@ impl Shell {
         }
         let app = self.apps.apps.iter().find(|a| a.id.split_once('!').is_some_and(|(family, _)| family.eq_ignore_ascii_case(key)));
         app.map_or_else(|| consent::plain(key), |a| a.name.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_program_is_named_once() {
+        let names = ["Camera", "Call", "Camera", "Call", "Recorder"].map(String::from);
+        assert_eq!(once(names.into_iter()), ["Camera", "Call", "Recorder"]);
     }
 }
