@@ -27,6 +27,7 @@ fn view(w: u32, h: u32, sky: [u8; 3], land: [u8; 3]) -> Picture {
     }
     Picture { w, h, bgra }
 }
+const NOTES: &str = "What to take to the lake on Sunday\n\n  Bread and the good butter\n  Two thermos flasks, one for tea\n  The blue blanket\n  A deck of cards\n\nAna brings the fruit. The train leaves at 9:40 from platform 3, so\nbe at the station a quarter of an hour before. If it rains, we meet\nat the little cafe behind the boat house instead.\n";
 /// Made-up files, the last written the newest; one is half fetched, one hidden and one only in the cloud.
 fn fill_folder() -> PathBuf {
     let at = made_up_folder("downloads-made-up");
@@ -55,7 +56,8 @@ fn fill_folder() -> PathBuf {
     text("Slides for Monday.pptx");
     text("Only in the cloud.pdf");
     picture("Map of Springfield.png", view(300, 520, [210, 200, 180], [110, 160, 90]));
-    text("Notes.txt");
+    let _ = std::fs::write(at.join("Notes.txt"), NOTES);
+    std::thread::sleep(Duration::from_millis(20));
     picture("Holiday photo.png", view(1200, 800, [235, 180, 100], [80, 130, 60]));
     for name in ["Still coming.crdownload", "Put away.txt"] {
         text(name);
@@ -152,6 +154,160 @@ macro_rules! sided {
             Wait(700),
         ]
     };
+}
+
+/// Is the whole card on the screen, and does it take its own clicks?
+fn card_in_sight(s: &mut Shell) -> bool {
+    let r = s.glance.card();
+    r.x >= 0.0 && r.y >= 0.0 && r.right() <= s.g.w && r.bottom() <= s.g.h && s.takes(r.cx(), r.cy()) && s.spots.iter().any(|p| p.0 == Id::Glance)
+}
+const SPACE: u16 = 0x20;
+const UP: u16 = 0x26;
+const DOWN: u16 = 0x28;
+
+/// Quick Look, in the stack and then in the search.
+fn glances() -> Vec<Do> {
+    vec![
+        Now(|s| click(s, STACK, Button::Left)),
+        Wait(900),
+        Now(|s| {
+            key(s, UP);
+            key(s, SPACE);
+        }),
+        Wait(40),
+        Shot("g-0-grows"),
+        Until(|s| s.glance.now.as_ref().is_some_and(|n| n.picture.is_some())),
+        Wait(700),
+        Shot("g-1-picture"),
+        Check("Space on a file of the fan lets its picture out", |s| s.glance.now.as_ref().is_some_and(|n| n.about.name == "Holiday photo.png") && card_in_sight(s)),
+        Check("a click on the card leaves it and the fan", |s| {
+            click_at(s, s.glance.card().middle(), Button::Left);
+            !s.glance.path.is_empty() && s.open == Some(Panel::Menu) && s.stack_out()
+        }),
+        Now(|s| key(s, UP)),
+        Wait(120),
+        Shot("g-2-turning"),
+        Until(|s| s.glance.now.as_ref().is_some_and(|n| !n.words.is_empty())),
+        Wait(700),
+        Shot("g-3-words"),
+        Check("the arrows turn it to the next file, with its first lines", |s| {
+            s.glance.now.as_ref().is_some_and(|n| n.about.name == "Notes.txt" && n.words[0].starts_with("What to take") && n.words.len() > 8) && card_in_sight(s)
+        }),
+        Check("and it keeps clear of the fan", |s| {
+            let card = s.glance.card();
+            s.dock.ends.laid.fan.tiles.iter().all(|t| card.right() <= t.x || card.x >= t.right() || card.bottom() <= t.y || card.y >= t.bottom())
+        }),
+        Now(|s| {
+            key(s, UP);
+            key(s, UP);
+        }),
+        Wait(1200),
+        Shot("g-4-cloud"),
+        Check("what lies only in the cloud is named but not opened", |s| {
+            s.glance.now.as_ref().is_some_and(|n| n.about.name == "Only in the cloud.pdf" && n.about.cloud && n.picture.is_none() && n.words.is_empty())
+        }),
+        Check("Space takes the card back and leaves the fan", |s| {
+            key(s, SPACE);
+            s.glance.path.is_empty() && s.dock.up && s.stack_out()
+        }),
+        Wait(700),
+        Until(|s| !s.glance.seen() && s.glance.now.is_none()),
+        Check("nothing of it is kept", |s| s.glance.now.is_none() && s.glance.was.is_none()),
+        Now(|s| key(s, SPACE)),
+        Wait(900),
+        Check("Escape takes the card first", |s| {
+            let out = !s.glance.path.is_empty();
+            key(s, ESCAPE);
+            out && s.glance.path.is_empty() && s.open == Some(Panel::Menu)
+        }),
+        Check("and then the fan, with the card if it is out", |s| {
+            key(s, SPACE);
+            key(s, ESCAPE);
+            key(s, ESCAPE);
+            s.open.is_none() && s.glance.path.is_empty()
+        }),
+        Wait(800),
+        // In the search.
+        Now(|s| {
+            s.prefs.files = true;
+            s.show(Some(Panel::Start));
+            ask(s, "lake");
+            let folder = made_up_folder("found-made-up");
+            let _ = std::fs::create_dir_all(&folder);
+            let file = |name: &str| folder.join(name).to_string_lossy().into_owned();
+            let _ = std::fs::write(file("lake notes.txt"), NOTES);
+            let _ = save(&folder.join("lake view.png"), &view(1600, 1000, [240, 190, 120], [120, 100, 40]));
+            let _ = std::fs::write(file("lake song.mp3"), [0u8; 64]);
+            let found = ["lake view.png", "lake notes.txt", "lake song.mp3"].map(|n| crate::os::files::File { name: n.into(), path: file(n), folder: false });
+            s.found(found.into());
+        }),
+        Wait(900),
+        Check("the search has the files", |s| found(s) >= 3),
+        Check("while something is typed a space is a space", |s| {
+            key(s, SPACE);
+            s.event(Ev::Char(' '));
+            s.query.text == "lake " && s.glance.path.is_empty()
+        }),
+        Wait(600),
+        Shot("g-5-before"),
+        // The best answer is chosen from the start; the arrows choose it in earnest, and go to the files.
+        Check("after a file is chosen with the arrows it is Quick Look", |s| {
+            key(s, DOWN);
+            for _ in 0..8 {
+                if s.sel.is_some_and(|i| matches!(&s.hits[i].what, What::File(p) if p.ends_with("lake view.png"))) {
+                    break;
+                }
+                key(s, UP);
+            }
+            s.rest();
+            let _ = s.draw();
+            let _ = s.g.end();
+            key(s, SPACE);
+            s.event(Ev::Char(' '));
+            s.query.text == "lake " && s.glance.path.ends_with("lake view.png")
+        }),
+        Until(|s| s.glance.now.as_ref().is_some_and(|n| n.picture.is_some())),
+        Wait(1500),
+        Shot("g-5-search"),
+        Check("the card stands clear of the search where there is room", |s| {
+            card_in_sight(s)
+                && s.panel_box(Panel::Start).is_some_and(|b| s.glance.card().bottom() <= b.y + 0.5 || s.glance.card().right() <= b.x + 0.5 || s.glance.card().x >= b.right() - 0.5)
+        }),
+        Now(|s| key(s, UP)),
+        Wait(1200),
+        Shot("g-6-search-next"),
+        Check("the arrows go on in the search, and the card goes with them", |s| {
+            !s.glance.path.is_empty() && s.sel.is_some_and(|i| matches!(&s.hits[i].what, What::File(p) if *p == s.glance.path))
+        }),
+        Check("Escape takes the card and leaves what was typed", |s| {
+            key(s, ESCAPE);
+            s.glance.path.is_empty() && s.query.text == "lake " && s.open == Some(Panel::Start)
+        }),
+        Check("chosen with the arrows and then written on, Space is a space again", |s| {
+            key(s, DOWN);
+            s.event(Ev::Char('s'));
+            key(s, SPACE);
+            s.event(Ev::Char(' '));
+            let typed = s.glance.path.is_empty() && s.query.text == "lake s ";
+            key(s, 0x08);
+            key(s, 0x08);
+            typed && s.query.text == "lake "
+        }),
+        Check("an arrow and Space bring it back, and writing puts it away", |s| {
+            key(s, DOWN);
+            key(s, UP);
+            s.rest();
+            let _ = s.draw();
+            let _ = s.g.end();
+            key(s, SPACE);
+            let out = !s.glance.path.is_empty();
+            key(s, 0x08);
+            out && s.glance.path.is_empty() && s.query.text == "lake"
+        }),
+        Now(|s| s.show(None)),
+        Wait(900),
+        Check("and nothing is left of any of it", |s| s.glance.now.is_none() && !s.glance.seen() && closed(s)),
+    ]
 }
 
 pub fn steps() -> Vec<Do> {
@@ -452,6 +608,7 @@ pub fn steps() -> Vec<Do> {
         s.g.exact.far = s.g.exact.before;
         ok
     }));
+    all.extend(glances());
     all.extend([
         // Nothing in the folder.
         Now(|s| {
@@ -475,7 +632,13 @@ pub fn steps() -> Vec<Do> {
         Now(|s| s.quick(Page::Dock)),
         Wait(1200),
         Shot("e-25-settings"),
-        Check("the settings of the dock have their lines", |s| s.spots.iter().any(|p| p.0 == Id::Set(Opt::Downloads, 0)) || s.page == Page::Dock),
+        // To the foot of the page.
+        Now(|s| s.event(Ev::Wheel(-6000, ((s.g.w - 200.0) * s.monitor.scale) as i32, (400.0 * s.monitor.scale) as i32))),
+        Wait(1200),
+        Shot("e-25-settings-foot"),
+        Check("the settings of the dock end with the two places and how the files come out", |s| {
+            [Id::Set(Opt::Downloads, 0), Id::Set(Opt::Stack, 1), Id::Set(Opt::Bin, 0)].iter().all(|id| s.spots.iter().any(|p| p.0 == *id && p.1.h > 0.0))
+        }),
         Now(|s| s.show(None)),
         Wait(600),
         Now(|s| s.set(Opt::Downloads, 0)),

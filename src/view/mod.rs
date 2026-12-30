@@ -8,6 +8,7 @@ pub mod crowd;
 mod day;
 mod dock;
 mod ending;
+mod glance;
 mod home;
 mod items;
 mod month;
@@ -160,7 +161,7 @@ impl Shell {
         let mut lines = outline(&self.shape());
         // The capsules of the fan are of the same stuff, and lie on it as whatever floats.
         let after = lines.len().min(1);
-        lines.splice(after..after, self.fan_loops());
+        lines.splice(after..after, self.fan_loops().into_iter().chain(self.glance_loops()));
         for l in lines {
             let mut bends = soften(&l.corners);
             if let (false, Some(first)) = (edge.is_empty(), bends.first_mut()) {
@@ -204,6 +205,7 @@ impl Shell {
         self.draw_start();
         self.draw_level();
         self.draw_bar_menu();
+        self.draw_glance();
         self.draw_carried();
         self.draw_tip();
         self.lend();

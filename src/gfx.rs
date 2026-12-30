@@ -537,6 +537,12 @@ impl Gfx {
     fn screen_area(&self) -> Area {
         Area { l: 0, t: 0, r: self.size.0, b: self.size.1 }
     }
+    /// Paint this box again with the next picture, whatever is drawn there. A large shape that floats throws its shadow a little
+    /// further than is looked after where the outline changes.
+    pub fn again(&mut self, r: Rect) {
+        let s = self.scale;
+        add(&mut self.loose, Area::over(r.x * s, r.y * s, r.right() * s, r.bottom() * s, 0.0));
+    }
     /// Where the list and the ground differ from those of the picture that is shown.
     fn changes(&self) -> Vec<Area> {
         let screen = self.screen_area();

@@ -219,6 +219,9 @@ impl Shell {
             }
             v.extend(self.fan_hits());
         }
+        if !self.glance.path.is_empty() {
+            v.push(self.glance.there());
+        }
         if self.over_up() {
             // Every click is for it, also beside the miniatures.
             v.push(Rect { x: 0.0, y: 0.0, w: screen.0, h: screen.1 });

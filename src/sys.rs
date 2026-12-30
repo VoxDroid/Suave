@@ -7,8 +7,8 @@ use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
 use crate::os::{
-    apps, asked, bin, downloads, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals,
-    window, Post,
+    apps, asked, bin, downloads, explorer, feeds, files, gauges, glance, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray,
+    vitals, window, Post,
 };
 use crate::{ear, win};
 use std::cell::Cell;
@@ -26,6 +26,8 @@ pub enum Msg {
     Downloads(downloads::Listing),
     Thumb(String, u64, Option<Picture>),
     Bin(bin::State),
+    /// What Quick Look shows of a file.
+    Glance(Box<glance::Look>),
     Sound(sound::Sound),
     Track(Option<media::Track>),
     Net(net::Net),
@@ -798,6 +800,15 @@ impl Services {
             for f in files.iter().filter(|f| downloads::has_thumb(f) && !have.iter().any(|h| h.0 == f.path && h.1 == f.at)) {
                 l.tell(Msg::Thumb(f.path.clone(), f.at, downloads::thumb(f, px)));
             }
+        });
+    }
+    /// What Quick Look shows of this file: first what it says of itself, then its picture or its first lines.
+    pub fn glance(&self, path: String, px: u32) {
+        self.link.later("glance", move |l| {
+            let about = glance::about(&path);
+            l.tell(Msg::Glance(Box::new(glance::Look { about: about.clone(), content: glance::Content::Waiting })));
+            let content = glance::content(&about, px);
+            l.tell(Msg::Glance(Box::new(glance::Look { about, content })));
         });
     }
     /// What is in the Recycle Bin. A tour does not look: what somebody has thrown away is nobody's business.

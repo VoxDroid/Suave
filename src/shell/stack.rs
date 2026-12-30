@@ -521,6 +521,7 @@ impl Shell {
             VK_RIGHT if !fanned => 1,
             VK_TAB if crate::win::held(VK_SHIFT) => -1,
             VK_TAB => 1,
+            VK_SPACE => return self.glance_piled(true),
             VK_RETURN => {
                 let at = self.dock.ends.sel.or_else(|| step(&items, None, 1));
                 if let Some(path) = at.and_then(|k| items.get(k)).and_then(Item::path).map(str::to_owned) {
@@ -533,6 +534,7 @@ impl Shell {
         // The first key lands on the newest, whichever it is.
         let at = self.dock.ends.sel;
         self.dock.ends.sel = step(&items, at, if at.is_none() { 1 } else { by });
+        self.glance_piled(false);
         self.touch();
     }
 }

@@ -100,7 +100,7 @@ Names of days and months are in English.
 | How much | `swell` | How much larger the icon under the pointer gets | 10 to 80 % | 42 % |
 | Names under the pointer | `labels` | The name of the app | on, off | on |
 | Open apps | `marks` | What marks an open app. Dots show up to three windows | Lines, Dots | Lines |
-| Downloads folder | `dock-downloads` | Your newest downloads as a stack at the end of the dock | on, off | off |
+| Downloads folder | `dock-downloads` | Your newest downloads as a stack at the end of the dock; at the foot of the page, under *At its end* | on, off | off |
 | Its files come out as | `stack-view` | A fan, or a grid; a grid also where there is no room for a fan | Fan, Grid | Fan |
 | Recycle Bin | `dock-bin` | The Recycle Bin at the end of the dock | on, off | off |
 

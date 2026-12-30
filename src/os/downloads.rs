@@ -75,6 +75,10 @@ fn unfinished(name: &str) -> bool {
     let name = name.to_lowercase();
     ENDINGS.iter().any(|e| name.ends_with(e)) || name.starts_with("~$") || name == "desktop.ini"
 }
+/// Do these attributes say that the file lies only in the cloud, or otherwise not here?
+pub fn away(attributes: u32) -> bool {
+    attributes & AWAY != 0
+}
 /// Is this one to be shown? `attributes`: as Windows has them.
 fn listed(name: &str, attributes: u32) -> bool {
     attributes & (HIDDEN | SYSTEM | DIRECTORY) == 0 && !unfinished(name)
@@ -103,7 +107,7 @@ pub fn list(folder: &Path) -> Listing {
             continue;
         }
         let at = about.creation_time().max(about.last_write_time());
-        all.push(File { name, path: entry.path().to_string_lossy().into_owned(), at, size: about.file_size(), cloud: attributes & AWAY != 0 });
+        all.push(File { name, path: entry.path().to_string_lossy().into_owned(), at, size: about.file_size(), cloud: away(attributes) });
         // A folder may hold many thousands.
         if all.len() >= 16 * MOST {
             all = newest(all, MOST);

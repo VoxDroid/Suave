@@ -97,6 +97,16 @@ could be read two ways, such as `1,000`, gets no answer rather than a wrong one.
 
 Files are not looked for inside Windows, the program folders, `AppData` and a few stores of packages.
 
+### Quick Look
+
+Choose a file with the arrows and press <kbd>Space</kbd>: a card grows out of its line with its picture, the first page of a
+document where Windows can draw one, or the first lines of a file of words, and below it the name, the kind, the size and when it
+was last written. The arrows go on to the next file, <kbd>Space</kbd> or <kbd>Esc</kbd> puts the card away, and <kbd>Enter</kbd>
+opens the file. While you type, <kbd>Space</kbd> is a space. It works the same in the [Downloads stack](#downloads-and-the-recycle-bin).
+
+A file that lies only in the cloud is not fetched: the card shows its icon and what is known of it. Explorer has no part in this,
+so Quick Look is not there.
+
 In units, `m` is metres, and minutes beside another time (`90 m in h`). Data is counted as the makers of disks do, so 1 GB is
 1000 MB, and 1 GiB is 1024 MiB. Gallons, pints and cups are those of the United States. `ton` could be two weights and gets no
 answer; `tonne` does.
@@ -165,7 +175,7 @@ options*). What you pin to the taskbar of Windows joins the dock too.
 ### Downloads and the Recycle Bin
 
 Two more places can stand at the end of the dock, beyond a thin line. Both are off as made: turn them on in the settings,
-*Dock*, under *At its end*.
+*Dock*, at the foot of the page under *At its end*.
 
 **Downloads** shows the newest file in your Downloads folder, lying on two sheets. A click lets the twelve newest files fan out
 of the icon, the newest nearest, with *Open folder* at the far end. Where there is no room for a fan, on a small screen for one,
@@ -173,7 +183,7 @@ they swell out as a grid instead, and you can choose the grid for good.
 
 - **Click** a file to open it, or *Open folder*. Another click on the icon, a click elsewhere or <kbd>Esc</kbd> puts them away.
 - **Right click** a file to open it, show it in its folder, or copy it, to paste it somewhere else.
-- The arrows or <kbd>Tab</kbd> choose a file, and <kbd>Enter</kbd> opens it.
+- The arrows or <kbd>Tab</kbd> choose a file, <kbd>Enter</kbd> opens it and <kbd>Space</kbd> shows it in [Quick Look](#quick-look).
 - A right click on the icon opens the folder or removes it from the dock; a middle click goes straight to the folder.
 
 Hidden files, and downloads that have not finished (`.crdownload`, `.part`, `.tmp` and the like), are left out. A file that lies

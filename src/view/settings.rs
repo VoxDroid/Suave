@@ -500,12 +500,6 @@ impl Shell {
             y = self.switch_line(Opt::DockLine, "Line around it", q.dock_line, x, y, w);
         }
         self.part(p, 3, FROM);
-        y = self.group("At its end", "", x, y, w);
-        y = self.switch_line(Opt::Downloads, "Downloads folder", q.downloads, x, y, w);
-        let from = y;
-        self.muted(q.downloads, |s| _ = s.choose(Opt::Stack, "Its files come out as", StackView::WORDS, x, from, w));
-        y += SET;
-        y = self.switch_line(Opt::Bin, "Recycle Bin", q.bin, x, y, w);
         y = self.group("The dock", "", x, y, w);
         y = self.choose(Opt::DockSide, "Side", DockPlace::WORDS, x, y, w);
         y = self.choose(Opt::Dock, "Shown", Dock::WORDS, x, y, w);
@@ -517,7 +511,14 @@ impl Shell {
         y = self.pull_line(Opt::Swell, "How much", q.magnify, x, y, w);
         y = self.switch_line(Opt::Labels, "Names under the pointer", q.labels, x, y, w);
         y = self.choose(Opt::Marks, "Open apps", Marks::WORDS, x, y, w);
-        self.switch_line(Opt::Explorer, "Pin in Explorer's menu", q.explorer, x, y, w)
+        y = self.switch_line(Opt::Explorer, "Pin in Explorer's menu", q.explorer, x, y, w);
+        // Last, so that the lines above stand where they always did.
+        y = self.group("At its end", "", x, y, w);
+        y = self.switch_line(Opt::Downloads, "Downloads folder", q.downloads, x, y, w);
+        let from = y;
+        self.muted(q.downloads, |s| _ = s.choose(Opt::Stack, "Its files come out as", StackView::WORDS, x, from, w));
+        y += SET;
+        self.switch_line(Opt::Bin, "Recycle Bin", q.bin, x, y, w)
     }
     fn set_search(&mut self, p: f32, x: f32, mut y: f32, w: f32) -> f32 {
         let q = self.prefs.clone();

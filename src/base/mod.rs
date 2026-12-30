@@ -10,6 +10,7 @@ pub mod fan;
 pub mod field;
 pub mod find;
 pub mod flat;
+pub mod glance;
 pub mod ical;
 pub mod music;
 pub mod phrase;

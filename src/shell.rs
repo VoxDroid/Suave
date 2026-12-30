@@ -1,6 +1,7 @@
 //! What the shell knows, and what happens when something happens. How it looks is in `view`.
 pub mod barmenu;
 pub mod dock;
+pub mod glance;
 pub mod heads;
 pub mod items;
 pub mod overview;
@@ -196,6 +197,8 @@ pub enum Id {
     Dock(String),
     /// A file of the Downloads stack, by its path; an empty one is the folder itself.
     Piled(String),
+    /// The card of Quick Look.
+    Glance,
     /// A window in what swells out of the dock, and the cross on it.
     Card(isize),
     CardClose(isize),
@@ -559,6 +562,8 @@ pub struct Shell {
     pub slots: Vec<Slot>,
     pub near: bool,
     pub dock: dock::Docking,
+    /// The card of Quick Look.
+    pub glance: glance::Glance,
     pub items: items::Items,
     pub menu: barmenu::BarMenu,
     region: Vec<(i32, i32, i32, i32)>,
@@ -885,6 +890,7 @@ impl Shell {
             slots: vec![],
             near: false,
             dock: Default::default(),
+            glance: Default::default(),
             items: Default::default(),
             menu: Default::default(),
             region: vec![],
@@ -1385,6 +1391,7 @@ impl Shell {
                 .into_iter()
                 .chain(self.dock.springs())
                 .chain(self.menu.springs())
+                .chain(self.glance.springs())
                 .chain(self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]))
                 .chain(self.style.springs())
                 .chain(self.swaps.iter().filter(|(k, _)| !alone(k)).map(|(_, s)| &s.t))
@@ -1413,6 +1420,7 @@ impl Shell {
             ("cpu or memory", self.cpu.moving() || self.memory.moving() || self.graphics.moving()),
             ("dock", self.dock.springs().into_iter().any(|s| s.moving())),
             ("menu", self.menu.springs().into_iter().any(|s| s.moving())),
+            ("glance", self.glance.springs().into_iter().any(|s| s.moving())),
             ("slots", self.slots.iter().flat_map(|s| [&s.there, &s.size, &s.shift]).any(|s| s.moving())),
             ("style", self.style.springs().into_iter().any(|s| s.moving())),
             ("music", self.music_in.moving()),
@@ -1562,6 +1570,7 @@ impl Shell {
             .chain(self.diary.springs_mut())
             .chain(self.dock.springs_mut())
             .chain(self.menu.springs_mut())
+            .chain(self.glance.springs_mut())
             .chain(self.slots.iter_mut().flat_map(|s| [&mut s.there, &mut s.size, &mut s.shift]))
             .chain(self.style.springs_mut())
             .chain(self.swaps.values_mut().map(|s| &mut s.t))
@@ -1571,6 +1580,7 @@ impl Shell {
         {
             s.step(dt * pace);
         }
+        self.glance.rest();
         // They set out one after another, and so are told the time themselves.
         self.ends_step(dt * pace);
         // Music keeps its own time.
@@ -1899,6 +1909,10 @@ impl Shell {
         if was == Some(Panel::Quick) && p != was {
             self.diary.typing = None;
         }
+        if p != was {
+            self.glance_close();
+        }
+        self.glance.aimed = false;
         self.open = p;
         // Nobody has used a key in it yet.
         (self.by_key, self.reach, self.reach_was) = (false, None, None);
@@ -2388,6 +2402,9 @@ impl Shell {
     // ---------------------------------------------------------------- search
 
     pub fn find(&mut self) {
+        // Something was written: Space is a space until a file is chosen with the arrows again.
+        self.glance.aimed = false;
+        self.glance_close();
         let q = self.query.text.trim().to_string();
         self.search += 1;
         // Other words, other answers: a question that stood is taken back.
@@ -2403,7 +2420,11 @@ impl Shell {
             self.mark = None;
         } else {
             if q.chars().count() >= 2 && self.prefs.files {
-                self.sys.find(self.search, &q);
+                // A tour asks the index nothing: the names of somebody's files are nobody's business, nor are they to come into
+                // its pictures.
+                if !self.discreet {
+                    self.sys.find(self.search, &q);
+                }
             } else {
                 self.files.clear();
             }
@@ -2645,7 +2666,8 @@ impl Shell {
                     return self.deeds(None);
                 }
                 // So does the menu of the dock, and then what was clicked is done. The dock sees to it itself.
-                if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_))) {
+                // The card of Quick Look stands beside the files it is of, and a click on it is not elsewhere.
+                if self.open == Some(Panel::Menu) && !self.on_bud() && !matches!(hit, Some(Id::Dock(_) | Id::Glance)) {
                     self.turn(None, true);
                 }
                 // And the menu of the bar. The click that opened it, made again, only closes it.
@@ -3104,6 +3126,9 @@ impl Shell {
         if k == VK_ESCAPE && self.dock.deeds.is_some() {
             return self.deeds(None);
         }
+        if k == VK_ESCAPE && self.glance_close() {
+            return;
+        }
         if k == VK_ESCAPE {
             // First what was typed into the list, then the panel.
             if self.open == Some(Panel::Home) && !self.planner.field.is_empty() {
@@ -3167,16 +3192,31 @@ impl Shell {
         let step = if self.grid { self.columns() as i32 } else { 1 };
         // In the list the best answer is at the bottom, next to the field.
         let down = if self.grid { step } else { -step };
-        match k {
-            VK_DOWN => self.select(down),
-            VK_UP => self.select(-down),
-            VK_LEFT if self.grid => self.select(-1),
-            VK_RIGHT if self.grid => self.select(1),
-            VK_TAB => self.select(if shift { -1 } else { 1 }),
-            VK_RETURN => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
+        let chosen = match k {
+            VK_DOWN => Some(down),
+            VK_UP => Some(-down),
+            VK_LEFT if self.grid => Some(-1),
+            VK_RIGHT if self.grid => Some(1),
+            VK_TAB => Some(if shift { -1 } else { 1 }),
+            _ => None,
+        };
+        match (chosen, k) {
+            (Some(by), _) => {
+                self.select(by);
+                self.glance.aimed = true;
+                self.glance_follow();
+            }
+            (None, VK_RETURN) => self.pick(self.sel.unwrap_or_else(|| self.first_seen())),
+            // On a file that the arrows chose it is Quick Look and no letter.
+            (None, VK_SPACE) if self.glance_space() => self.no_space = true,
             _ => {
-                if self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) == Some(Did::Changed) {
-                    self.find();
+                if let Some(did) = self.query.key(k.0, ctrl, shift, Take::All, &mut clip::Shared) {
+                    // Whoever moves in the field or writes means it again, and no file.
+                    self.glance.aimed = false;
+                    self.glance_close();
+                    if did == Did::Changed {
+                        self.find();
+                    }
                 }
             }
         }
@@ -3475,6 +3515,7 @@ impl Shell {
             | Id::Primary
             | Id::Zero
             | Id::Lap => self.planner_act(&id),
+            Id::Glance => {}
             Id::Volume | Id::Light | Id::Warmth | Id::Mic | Id::App(_) | Id::Slide(_) | Id::Hue | Id::Seek | Id::Field | Id::Over(_) | Id::Reach => {}
         }
         self.dirty = true;
@@ -3699,6 +3740,7 @@ impl Shell {
             Msg::Downloads(listing) => return self.downloads_told(listing),
             Msg::Thumb(path, at, p) => return self.thumb_told(path, at, p),
             Msg::Bin(state) => return self.bin_told(state),
+            Msg::Glance(look) => return self.glance_told(*look),
             Msg::Sound(mut s) => {
                 // While the hand is on it, the hand knows better than an answer that is on its way.
                 match self.down {
@@ -3961,6 +4003,7 @@ impl Shell {
                     self.files = v.into_iter().map(|f| Hit { note: if f.folder { "Folder" } else { "File" }.into(), title: f.name, what: What::File(f.path) }).collect();
                     let q = self.query.text.trim().to_string();
                     self.keeping(|s| s.rank(&q));
+                    self.glance_follow();
                     self.settle();
                 }
             }
@@ -4065,6 +4108,7 @@ impl Shell {
         self.fly = None;
         self.over = None;
         self.bud_drop();
+        self.glance = Default::default();
         self.barmenu_drop();
         self.whole.paint(&g);
         self.g = g;

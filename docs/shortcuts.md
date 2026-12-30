@@ -119,6 +119,7 @@ While choosing a window:
 | Arrows | Choose an answer |
 | <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next, previous |
 | <kbd>Enter</kbd> | Open it |
+| <kbd>Space</kbd> | [Quick Look](guide.md#quick-look) at a file that the arrows chose; while you type it is a space |
 | <kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | A word at a time |
 | <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Mark text |
 | <kbd>Ctrl</kbd>+<kbd>Backspace</kbd> | Delete a word |
@@ -164,7 +165,7 @@ These are not on the sheet.
 | Month | <kbd>←</kbd> <kbd>→</kbd> turn the months, <kbd>Home</kbd> returns to this one |
 | Timer | <kbd>Enter</kbd> or <kbd>Space</kbd> start and pause, <kbd>↑</kbd> <kbd>↓</kbd> a minute more or less, <kbd>←</kbd> <kbd>→</kbd> timer or stopwatch |
 | Menu of a dock app | Arrows or <kbd>Tab</kbd> choose, <kbd>Enter</kbd> does it |
-| Downloads stack | Arrows or <kbd>Tab</kbd> choose a file, <kbd>Enter</kbd> opens it, <kbd>Esc</kbd> closes it |
+| Downloads stack | Arrows or <kbd>Tab</kbd> choose a file, <kbd>Space</kbd> Quick Look, <kbd>Enter</kbd> opens it, <kbd>Esc</kbd> closes it |
 
 ## Keys of Windows that Suave takes
 

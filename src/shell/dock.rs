@@ -300,6 +300,7 @@ impl Shell {
         d.shown = Some(next);
         d.sel = None;
         d.up = true;
+        self.glance_close();
         // Only the title of the window in front is heard of as it changes; the others are asked for now.
         if !self.discreet {
             let windows = self.bud_windows(app);
@@ -317,6 +318,7 @@ impl Shell {
         }
         self.dock.up = false;
         self.dock.sel = None;
+        self.glance_close();
         self.touch();
         self.bud_aim();
         self.settle();
