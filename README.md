@@ -26,8 +26,8 @@
   for it, and flows back when you are done.
 - **Yours.** Liquid glass or solid, colours from your wallpaper, four shapes on any side of the screen, eight music visualizers.
 - **Complete.** It replaces the taskbar, the Start menu, quick settings, notifications and Alt+Tab, with one look and one set of keys.
-- **Safe to try.** One line installs it, one line removes it. No administrator rights, no system files changed, and if it ever fails, your
-  taskbar comes back by itself.
+- **Safe to try.** One line installs it, one line removes it. No administrator rights, no system files changed, and if it ever falls, it is
+  back in a moment. When you remove it, Windows is as it was.
 
 ## Install
 
@@ -101,14 +101,14 @@ its last minute. The battery has a page too, with watts, wear and the power mode
 line that is lit on the window in front. Off until you [turn it on](docs/settings.md#app-windows).
 
 **Windows can tile**, on every screen and every desktop: as a spiral, with one large beside the others, or on a ribbon that glides along.
-<kbd>Win</kbd>+<kbd>T</kbd> turns it on, and off again.
+Pull the edge of one and its neighbour follows your hand. <kbd>Win</kbd>+<kbd>T</kbd> turns it on, and off again.
 
 ![Three ways to tile: Spiral, Main and Ribbon](docs/images/layouts.webp)
 
 **And also:** every icon of the notification area with its own menu · battery, keyboard layout, and a dot while a program uses your
 microphone or camera · processor, memory and graphics card as rings, with
 figures if you like · network speed and the weather in the bar · a session screen that warns of unsaved work · a colour
-picker · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
+picker · a night light that can come on in the evening · a menu behind <kbd>Win</kbd>+<kbd>X</kbd> · every shortcut on one sheet.
 
 The [guide](docs/guide.md) goes through all of it.
 

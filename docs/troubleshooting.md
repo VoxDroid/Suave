@@ -10,6 +10,8 @@
 - [Notifications are missing](#notifications-are-missing)
 - [There are no music bars](#there-are-no-music-bars)
 - [The colours are wrong](#the-colours-are-wrong)
+- [The wallpaper is black](#the-wallpaper-is-black)
+- [The night light does nothing](#the-night-light-does-nothing)
 - [An app is missing in search](#an-app-is-missing-in-search)
 - [An icon of the notification area is missing or does nothing](#an-icon-of-the-notification-area-is-missing-or-does-nothing)
 - [Windows blocks Suave](#windows-blocks-suave)
@@ -127,6 +129,19 @@ Please [tell us](https://github.com/VoxDroid/Suave/issues) which program it was.
 - *Back to how it was made*, on the *About* page, resets every setting.
 - Glass turns solid while the transparency effects of Windows are off, while energy saver is on and in a remote session.
 - The high-contrast themes of Windows are not followed.
+
+## The wallpaper is black
+
+In some versions of Windows, Explorer slowly runs out of room for drawing, and then it can paint neither the wallpaper nor its menus. Suave takes care
+of that by itself since 0.8.0. If you see it all the same: open the Task Manager with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>, choose
+*Windows Explorer* and *Restart task*. Folder windows close by that, and copying stops. Signing out and in again does the same.
+
+## The night light does nothing
+
+- A screen that shows HDR is left as it is. Turn HDR off for that screen in the settings of Windows, *System*, *Display*.
+- Some graphics drivers, and most remote sessions, do not let a program change the colours of a screen. Then the tile opens the night light of
+  Windows instead.
+- If the screen is too warm, look whether the night light of Windows is on as well: the two add up.
 
 ## An app is missing in search
 

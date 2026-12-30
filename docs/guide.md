@@ -218,9 +218,11 @@ Click the sliders at the right end of the bar, or press <kbd>Win</kbd>+<kbd>A</k
 | **Volume** | A slider; the arrow beside it opens the sound page |
 | **Brightness** | A slider, shown when the main screen can be dimmed, a laptop panel or a monitor that takes it (DDC/CI) |
 | **Wallpapers** | Up to four: the present one, earlier ones and some of those on the computer. A click makes it the wallpaper of Windows |
-| **Lock, sleep, restart** | Sleep and restart ask for a second click |
-| **The last button** | The [session screen](#the-session-screen) |
-| The small buttons | Settings, [resources](#resources), [power modes](#power), [colour picker](#the-colour-picker), all [shortcuts](shortcuts.md); on the right, lock and the [session screen](#ending-the-session) with sleep, restart and shut down. Point at one and its name appears |
+| **The small buttons** | Settings, [resources](#resources), [power modes](#power), [colour picker](#the-colour-picker), all [shortcuts](shortcuts.md); on the right, lock and the [session screen](#the-session-screen) with sleep, restart and shut down. Point at one and its name appears |
+
+By the keyboard: <kbd>Tab</kbd> or the arrows go from one thing to the next, and a ring shows where you are. <kbd>Enter</kbd> or <kbd>Space</kbd>
+does what a click does, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Backspace</kbd> goes back to the first page. The settings work
+the same way.
 
 ### Night light
 
@@ -228,12 +230,8 @@ It takes blue out of the light of your screens, which many find easier on the ey
 by itself at 20:00 and go at 7:00, turn on *Night light from 20:00 to 7:00* in [settings, *Look*](settings.md#look); if you switch it by hand,
 that counts until the next of the two.
 
-It is Suave's own and not the night light of Windows, so use one of the two. A screen in HDR stays as it is. When you quit or remove Suave, every
-screen gets back what it had, a calibration too.
-
-By the keyboard: <kbd>Tab</kbd> or the arrows go from one thing to the next, and a ring shows where you are. <kbd>Enter</kbd> or <kbd>Space</kbd>
-does what a click does, <kbd>←</kbd> and <kbd>→</kbd> move a slider, and <kbd>Backspace</kbd> goes back to the first page. The settings work
-the same way.
+It is Suave's own and not the night light of Windows, so use one of the two. A screen in HDR stays as it is. When Suave ends or is removed,
+every screen gets back what it had, a calibration too.
 
 The pages:
 
