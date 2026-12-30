@@ -689,12 +689,30 @@ pub(crate) fn stop(exe: &Path) -> Result<(), String> {
     }
     Err("Suave is running with administrator rights and cannot be ended from here. Please sign out and in again, and then repeat this.".into())
 }
+/// A virus scanner may still hold the file that has just been copied, and then Windows makes no process of it: a few more tries. Not
+/// where it has been decided, nor where there is no program at all. One that was started and has ended is not started again.
+fn started<T>(mut start: impl FnMut() -> Result<T, i32>, wait: impl FnMut()) -> Option<T> {
+    // Not found, no such folder, and no program of this kind.
+    const NEVER: [i32; 4] = [2, 3, 193, 216];
+    let mut hopeless = false;
+    let done = os::update::patiently(
+        || match start() {
+            Err(n) if NEVER.contains(&n) => {
+                hopeless = true;
+                Ok(None)
+            }
+            done => done.map(Some),
+        },
+        wait,
+    );
+    done.ok().flatten().filter(|_| !hopeless)
+}
 /// Start it, and see whether it stands.
 fn start(exe: &Path) -> Result<(), String> {
     const WHILE: u32 = 1500;
     let failed = || "Suave does not start on this computer.".to_owned();
     if !with_rights() {
-        let p = taskbar::start(exe, "").ok_or_else(failed)?;
+        let p = started(|| taskbar::start_or(exe, ""), || unsafe { Sleep(500) }).ok_or_else(failed)?;
         return if unsafe { WaitForSingleObject(*p, WHILE) } == WAIT_TIMEOUT { Ok(()) } else { Err(failed()) };
     }
     // It must not have our rights, or everything that is started from it would have them too. Explorer passes on its own.
@@ -1165,6 +1183,26 @@ mod tests {
             assert!(owners(CLASS).is_empty());
             DestroyWindow(h).unwrap();
         }
+    }
+    #[test]
+    fn a_new_file_that_is_still_held_is_started_once_it_is_free() {
+        // What Windows says, one try after the other, and then what comes of it and how often it was asked.
+        let tried = |all: &[Result<u8, i32>]| {
+            let mut n = 0;
+            let done = super::started(
+                || {
+                    n += 1;
+                    all[(n - 1).min(all.len() - 1)]
+                },
+                || {},
+            );
+            (done, n)
+        };
+        assert_eq!(tried(&[Ok(1)]), (Some(1), 1));
+        assert_eq!(tried(&[Err(32), Err(5), Ok(2)]), (Some(2), 3), "held by a scanner for a moment");
+        assert_eq!(tried(&[Err(32)]), (None, 8), "not for ever");
+        assert_eq!(tried(&[Err(225), Ok(1)]), (None, 1), "the scanner has decided");
+        assert_eq!(tried(&[Err(2), Ok(1)]), (None, 1), "there is no such file");
     }
     #[test]
     fn a_program_that_is_not_there_does_not_start() {
