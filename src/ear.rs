@@ -103,6 +103,8 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
     let mut looked: Option<Instant> = None;
     // The output in use, and how many looks long it has said that it plays while nothing was heard.
     let (mut first, mut deaf) = (None, 0);
+    // It is another one that is listened to, for the one in use gives nothing.
+    let mut aside = false;
     // When Windows last delivered, up to when the meter has been given something, and when it last made a picture.
     let (mut heard, mut fed, mut made) = (Instant::now(), Instant::now(), Instant::now());
     loop {
@@ -116,7 +118,7 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
             if id != first || stream.is_none() {
                 // The old device is let go of before the next one is asked for.
                 drop(stream.take());
-                (first, deaf) = (id, 0);
+                (first, deaf, aside) = (id, 0, false);
                 stream = now.and_then(|(_, d)| Stream::open(&d, &ready).ok());
                 if let Some(s) = &stream {
                     meter.tune(s.format.rate);
@@ -125,7 +127,10 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
                 deaf = 0;
             } else if let Some((_, d)) = now {
                 deaf = if loudness(&d) > PLAYS { deaf + 1 } else { 0 };
-                if deaf >= PATIENT {
+                if deaf >= PATIENT && aside {
+                    // Nothing comes out there either, and the one in use may give something by now: from the beginning.
+                    stream = None;
+                } else if deaf >= PATIENT {
                     deaf = 0;
                     let others: Vec<_> = outputs(&devices).into_iter().filter(|o| Some(&o.0) != first.as_ref()).collect();
                     let loud: Vec<f32> = others.iter().map(|o| loudness(&o.1)).collect();
@@ -134,6 +139,7 @@ fn run(stop: &Handle, post: &Post<[f32; BANDS]>) -> Result<()> {
                         if let Ok(s) = Stream::open(&d, &ready) {
                             meter.tune(s.format.rate);
                             stream = Some(s);
+                            aside = true;
                         }
                     }
                 }

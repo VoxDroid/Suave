@@ -19,7 +19,7 @@ impl Shell {
             return vec![];
         }
         // Walked the other way round than the opening of the frame, as whatever floats.
-        let round = ROUND.min(r.h / 2.0) * self.prefs.round.clamp(0.3, 1.0);
+        let round = (ROUND * self.prefs.round).min(r.h / 2.0);
         let corners = [(r.x, r.y), (r.x, r.bottom()), (r.right(), r.bottom()), (r.right(), r.y)].map(|p| at(p.0, p.1, round));
         vec![Loop { corners: corners.to_vec(), island: true, own: false }]
     }
@@ -38,9 +38,11 @@ impl Shell {
             return;
         }
         let t = self.theme;
-        // It covers what it lies on.
-        self.g.alpha = smooth(come * 2.5);
-        self.g.fill(r, ROUND, t.body);
+        // It covers what it lies on. Of glass it is what its outline is made of, as everything else is, and has no ground of its own.
+        self.g.alpha = smooth(come * 2.5) * (1.0 - self.glass.x);
+        if self.g.alpha > 0.0 {
+            self.g.fill(r, ROUND, t.body);
+        }
         self.g.clip(r, ROUND);
         // Taken out of their places while they are drawn.
         let (was, now) = (self.glance.was.take(), self.glance.now.take());

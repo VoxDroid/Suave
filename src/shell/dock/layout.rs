@@ -120,7 +120,7 @@ pub struct Offer {
     /// It is a folder, a file or a shortcut: its place can be opened.
     pub place: bool,
 }
-pub const MENU: f32 = 300.0;
+pub const MENU: f32 = 310.0;
 const MOST_RECENT: usize = 6;
 const MOST_WINDOWS: usize = 8;
 const FEW: usize = 3;
@@ -166,18 +166,20 @@ pub fn menu(o: &Offer, deep: f32) -> Vec<Row> {
     }
 }
 pub fn tall(rows: &[Row]) -> f32 {
-    EDGE + rows.iter().map(|r| r.height()).sum::<f32>() + FOOT
+    EDGE + AIR + rows.iter().map(|r| r.height()).sum::<f32>() + FOOT + AIR / 2.0
 }
+/// Between the lines of a menu and its sides, and above the first: its corners are round, and nothing may come close to them.
+const AIR: f32 = 6.0;
 /// From the upper left corner of the bud.
 pub fn places(rows: &[Row]) -> Vec<Rect> {
     places_in(rows, MENU)
 }
 /// The same in a menu of another width.
 pub fn places_in(rows: &[Row], wide: f32) -> Vec<Rect> {
-    let mut y = EDGE;
+    let mut y = EDGE + AIR;
     rows.iter()
         .map(|r| {
-            let at = rect(EDGE - 2.0, y, wide - 2.0 * EDGE + 4.0, r.height());
+            let at = rect(EDGE - 2.0 + AIR, y, wide - 2.0 * (EDGE - 2.0 + AIR), r.height());
             y += r.height();
             at
         })
