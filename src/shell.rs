@@ -1962,8 +1962,10 @@ impl Shell {
         if p.setting().is_some() {
             self.settings_open();
         }
-        self.sys.watch_sound(p == Page::Sound);
-        self.sys.watch_net(matches!(p, Page::Net | Page::Blue | Page::Power));
+        // At once when a page is turned to, and not only with the next look at what can be seen.
+        let [_, _, net, sound] = watched(true, p);
+        self.sys.watch_sound(sound);
+        self.sys.watch_net(net);
         if p == Page::Load {
             self.vitals.begin();
         }
@@ -3548,10 +3550,13 @@ impl Shell {
     /// Listen to the sound only while its waves can be seen.
     fn hear(&mut self) {
         self.gauges_now();
-        // Nor is anything measured for a page while the screen is off.
+        // Nor is anything measured or looked for on behalf of a page while the screen is off.
         let seen = self.open == Some(Panel::Quick) && !self.hidden_or_unseen();
-        self.sys.watch_vitals(seen && self.page == Page::Load);
-        self.sys.watch_power(seen && self.page == Page::Power);
+        let [vitals, power, net, sound] = watched(seen, self.page);
+        self.sys.watch_vitals(vitals);
+        self.sys.watch_power(power);
+        self.sys.watch_net(net);
+        self.sys.watch_sound(sound);
         let playing = self.track.as_ref().is_some_and(|t| t.playing);
         let song = self.open == Some(Panel::Home) && !self.song_covered();
         let on = playing && !self.hidden && !self.unseen() && (self.prefs.music != Music::Off || song || self.looks_shown());
@@ -4087,9 +4092,29 @@ impl Shell {
     }
 }
 
+/// What is asked of the computer while a page can be seen: the processor and its like, the batteries, the networks and Bluetooth
+/// devices, and how loud each program is.
+fn watched(seen: bool, page: Page) -> [bool; 4] {
+    [page == Page::Load, page == Page::Power, matches!(page, Page::Net | Page::Blue | Page::Power), page == Page::Sound].map(|on| on && seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_page_asks_only_while_it_can_be_seen() {
+        for (page, wants) in [
+            (Page::Main, [false, false, false, false]),
+            (Page::Net, [false, false, true, false]),
+            (Page::Blue, [false, false, true, false]),
+            (Page::Power, [false, true, true, false]),
+            (Page::Sound, [false, false, false, true]),
+            (Page::Load, [true, false, false, false]),
+        ] {
+            assert_eq!(watched(true, page), wants);
+            assert_eq!(watched(false, page), [false; 4]);
+        }
+    }
     #[test]
     fn a_strip_on_any_side_leaves_the_rest() {
         let stage = (0, 0, 1920, 1080);
