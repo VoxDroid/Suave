@@ -111,7 +111,7 @@ impl Shell {
         }
         if now >= self.current.room {
             self.current.room = now + MINUTE * 10;
-            self.sys.explorer_full();
+            self.sys.explorer_full(self.asleep || self.locked);
         }
     }
     /// Said once of each Explorer, and never by itself done anything about: its folder windows would close.

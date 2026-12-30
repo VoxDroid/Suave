@@ -1,7 +1,7 @@
 //! The part of Explorer that paints the wallpaper. Windows allows every program 10,000 drawing objects, and there are versions of Windows whose
 //! Explorer keeps a few for every window and tab that was ever opened. After many hours there are none left: the wallpaper turns black and menus
 //! stay empty. Nobody but Explorer can give them back, by beginning anew. So we look now and then, and let it begin anew long before that, at a
-//! moment when nobody notices: nobody has touched the computer for a while, no folder is open and nothing is being copied. Only if there was
+//! moment when nobody notices: the screens are off or locked, no folder is open and nothing is being copied. Only if there was
 //! never such a moment it is said, and then it is for the person to choose.
 use super::reg::{self, Root};
 use std::time::{Duration, Instant};
@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// How much of what is allowed may be in use before something is said, and before it begins anew when nobody is there.
 const FULL: f32 = 0.9;
 const EARLY: f32 = 0.5;
-/// Nobody is there after so many ms without a key or the pointer.
-const AWAY: u32 = 10 * 60_000;
+/// Nobody is there after so many ms without a key or the pointer: longer than most films.
+const AWAY: u32 = 3 * 3_600_000;
 /// What Windows allows if nobody has changed it.
 const USUAL: u32 = 10_000;
 const QUOTAS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows";
@@ -64,9 +64,10 @@ fn nobody_there() -> bool {
     unsafe { GetLastInputInfo(&mut i).as_bool() && GetTickCount().wrapping_sub(i.dwTime) > AWAY }
 }
 /// See to it that it has room. The number of the one that is nearly full, where the person has to be asked.
-pub fn see_to() -> Option<u32> {
+/// `dark`: the screens are off or locked, so nobody sees it.
+pub fn see_to(dark: bool) -> Option<u32> {
     let (p, part) = used()?;
-    match need(part, || nobody_there() && !has(p, w!("OperationStatusWindow")) && !has(p, w!("CabinetWClass"))) {
+    match need(part, || (dark || nobody_there()) && !has(p, w!("OperationStatusWindow")) && !has(p, w!("CabinetWClass"))) {
         Need::Nothing => None,
         Need::Now => {
             let _ = anew();

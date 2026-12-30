@@ -691,10 +691,10 @@ impl Services {
         }
     }
     /// See to it that Explorer has room left for painting. Heard of only if somebody has to be asked.
-    pub fn explorer_full(&self) {
+    pub fn explorer_full(&self, dark: bool) {
         if !self.discreet {
-            self.link.later("room", |l| {
-                if let Some(p) = explorer::see_to() {
+            self.link.later("room", move |l| {
+                if let Some(p) = explorer::see_to(dark) {
                     l.tell(Msg::Crowded(p));
                 }
             });

@@ -381,7 +381,13 @@ impl Shell {
         let word = |on: bool| if on { "On" } else { "Off" };
         let night = self.current.night.is_some_and(|n| n.on);
         let hour = |m: i64| crate::base::date::clock(m * 60, self.clock24);
-        let nightly = if !self.prefs.evening { word(night).into() } else if night { format!("Until {}", hour(crate::os::night::MORNING)) } else { format!("From {}", hour(crate::os::night::EVENING)) };
+        let nightly = if !self.prefs.evening {
+            word(night).into()
+        } else if night {
+            format!("Until {}", hour(crate::os::night::MORNING))
+        } else {
+            format!("From {}", hour(crate::os::night::EVENING))
+        };
         self.part(p, 1, FROM);
         let c = rect(x, y, w, 60.0).split(2, 8.0);
         self.switch_tile(Id::Dark, c[0], self.dark, i::MOON, ("Dark", word(self.dark)));

@@ -11,7 +11,7 @@ use crate::os::dress;
 use crate::os::place::{self, answers, back, least, over, put, seen, there, under};
 use crate::os::window::{self, every};
 use crate::os::{self, hwnd, id};
-use crate::tile::{beside, Id, Kind, Laid, Place, Plan, Room, Way};
+use crate::tile::{beside, Id, Kind, Laid, Least, Place, Plan, Room, Seam, Way};
 use hint::Hint;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -146,6 +146,10 @@ const LAND: usize = 3;
 /// So often a window is asked before it is believed that it cannot; one that does not answer is asked for longer.
 const ASKED: u32 = 3;
 const PATIENT: u32 = 20;
+/// So often those beside a window follow while its edge is pulled.
+const FOLLOW: Duration = Duration::from_millis(30);
+/// One that goes from its place by itself more often than this in so long a time is let be.
+const STUBBORN: (u32, Duration) = (4, Duration::from_secs(10));
 
 /// The desktop of somebody who has only one, and whose Windows has no number for it.
 const ONLY: u128 = 1;
@@ -168,6 +172,24 @@ struct Floor {
 fn room_in((x, y, w, h): (i32, i32, i32, i32), gap: f32, scale: f32) -> Room {
     let gap = (gap * scale).round() as i32;
     Room { at: Place { x: x + gap, y: y + gap, w: w - 2 * gap, h: h - 2 * gap }, gap }
+}
+/// An edge of a window was pulled: `was` is its place among the others, `from` where it stood when that began, and `is` where it stands. Each
+/// edge that has moved takes its gap along.
+fn pulled(s: &mut Plan, (was, from, is): (Place, Place, Place), seams: &[Seam], room: Room, need: Least) {
+    let gap = room.gap;
+    let edges = [
+        (true, was.x, from.x, is.x, -gap),
+        (true, was.x + was.w, from.x + from.w, is.x + is.w, 0),
+        (false, was.y, from.y, is.y, -gap),
+        (false, was.y + was.h, from.y + from.h, is.y + is.h, 0),
+    ];
+    for (level, old, _, new, off) in edges.into_iter().filter(|e| e.2 != e.3) {
+        let along = |p: &Place| if level { p.y < was.y + was.h && was.y < p.y + p.h } else { p.x < was.x + was.w && was.x < p.x + p.w };
+        let seam = seams.iter().find(|s| s.level == level && (if level { s.at.x } else { s.at.y }) == old + off && along(&s.at));
+        if let Some(seam) = seam {
+            s.pull(seam, new + off, room, need);
+        }
+    }
 }
 /// Where one stands that is let float: in the middle and of a size that shows it.
 fn afloat(r: Place, least: (i32, i32)) -> Place {
@@ -194,6 +216,8 @@ struct Held {
     now: Option<u128>,
     floors: Vec<Floor>,
     hint: Option<Hint>,
+    /// When those beside it have followed the last time.
+    last: Instant,
 }
 struct Hall {
     wish: Wish,
@@ -218,7 +242,12 @@ struct Hall {
     fronts: HashMap<Hearth, Id>,
     /// Those that are maximised over their tile. Windows says nothing when they come back, unless it is asked.
     /// So are those that fill a ribbon: it may be their own button that makes them larger, and smaller. With whether they are maximised.
-    large: HashMap<Id, (HWINEVENTHOOK, bool)>,
+    large: HashMap<Id, bool>,
+    /// What tells of windows that move, for each thread that has some of those that have a place.
+    ears: HashMap<(u32, u32), HWINEVENTHOOK>,
+    /// Where each was sent, and how often it has gone from there by itself since then.
+    stands: HashMap<Id, Place>,
+    strays: HashMap<Id, (u32, Instant)>,
     /// What is seen while they go from one place to another. None: they just jump.
     show: Option<Show>,
     /// The next check is on its way.
@@ -365,6 +394,9 @@ impl Hall {
         self.away.retain(|(i, _), _| alive(*i));
         self.least.retain(|i, _| alive(*i));
         self.took.retain(|i, _| alive(*i));
+        self.strays.retain(|i, _| alive(*i));
+        let kept: HashSet<Id> = self.desks.values().flat_map(|s| s.ids()).collect();
+        self.stands.retain(|i, _| kept.contains(i));
         self.asked.retain(|i, _| alive(*i));
         self.fronts.retain(|_, i| alive(*i));
         self.desks.retain(|_, s| !s.ids().is_empty());
@@ -447,20 +479,47 @@ impl Hall {
     /// Hear when one that is maximised comes back: the others may have moved on below it.
     fn listen(&mut self) {
         let now: Vec<Id> = self.desks.values().flat_map(|s| s.ids().into_iter().filter(|i| zoomed(*i) || s.filled(*i))).collect();
-        self.large.retain(|i, ear| {
-            let still = now.contains(i);
+        self.large.retain(|i, _| now.contains(i));
+        for i in now {
+            self.large.entry(i).or_insert_with(|| zoomed(i));
+        }
+        // Many programs put their window where it stood the last time, some moments after it has opened. All windows of a thread share an ear.
+        let of = |i: Id| {
+            let mut pid = 0;
+            let thread = unsafe { GetWindowThreadProcessId(hwnd(i), Some(&mut pid)) };
+            (thread != 0).then_some((pid, thread))
+        };
+        let threads: HashSet<(u32, u32)> = self.desks.values().flat_map(|s| s.ids()).filter_map(of).collect();
+        self.ears.retain(|t, ear| {
+            let still = threads.contains(t);
             if !still {
-                let _ = unsafe { UnhookWinEvent(ear.0) };
+                let _ = unsafe { UnhookWinEvent(*ear) };
             }
             still
         });
-        for i in now {
-            self.large.entry(i).or_insert_with(|| unsafe {
-                let mut pid = 0;
-                let thread = GetWindowThreadProcessId(hwnd(i), Some(&mut pid));
-                (SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(told), pid, thread, WINEVENT_OUTOFCONTEXT), zoomed(i))
-            });
+        for t in threads {
+            let hear = || unsafe { SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(told), t.0, t.1, WINEVENT_OUTOFCONTEXT) };
+            self.ears.entry(t).or_insert_with(hear);
         }
+    }
+    /// One that has a place has moved. If nobody has asked it to, it goes back; but not for ever, for some insist.
+    fn strayed(&mut self, i: Id) {
+        let held = self.held.as_ref().is_some_and(|h| h.who == i);
+        let Some(p) = self.stands.get(&i).copied().filter(|_| !held && there(hwnd(i)) && !zoomed(i)) else { return };
+        let is = seen(hwnd(i));
+        // It is on its way there, or that is all it can.
+        let sent = self.asked.get(&i).is_some_and(|a| a.to == p && a.last.elapsed() < Duration::from_millis(AFTER as u64));
+        if is == p || sent || self.took.get(&i) == Some(&(p, is)) || window::fullscreen(i).is_some() {
+            return;
+        }
+        let (times, since) = self.strays.get(&i).copied().filter(|s| s.1.elapsed() < STUBBORN.1).unwrap_or((0, Instant::now()));
+        self.strays.insert(i, (times + 1, since));
+        if times >= STUBBORN.0 {
+            self.took.insert(i, (p, is));
+            return;
+        }
+        self.asked.remove(&i);
+        unsafe { SetTimer(Some(self.window), LOOK, LULL, None) };
     }
     fn laid(&self, k: Hearth, room: Room) -> Laid {
         self.desks.get(&k).map(|s| s.lay(room, &self.need())).unwrap_or_default()
@@ -482,10 +541,8 @@ impl Hall {
     }
     /// Send it there, and remember that. False: it cannot be sent.
     fn send(&mut self, i: Id, to: Place, on: Hearth) -> bool {
-        if let Some(ear) = self.large.remove(&i) {
-            // It is we who make it smaller, and not somebody who wants it so.
-            let _ = unsafe { UnhookWinEvent(ear.0) };
-        }
+        // It is we who make it smaller, and not somebody who wants it so.
+        self.large.remove(&i);
         let times = self.asked.get(&i).filter(|a| a.to == to).map_or(0, |a| a.times);
         self.asked.insert(i, Asked { to, on, times: times + 1, last: Instant::now() });
         put(hwnd(i), to)
@@ -537,6 +594,7 @@ impl Hall {
         for (i, p) in moves {
             self.send(i, p, k);
         }
+        self.stands.extend(laid.all());
         self.tuck(&laid);
         self.listen();
     }
@@ -702,20 +760,30 @@ impl Hall {
                 *s = to;
             }
         } else {
-            // Each edge that has moved takes its gap along.
-            let gap = room.gap;
-            let edges = [
-                (true, was.x, from.x, is.x, -gap),
-                (true, was.x + was.w, from.x + from.w, is.x + is.w, 0),
-                (false, was.y, from.y, is.y, -gap),
-                (false, was.y + was.h, from.y + from.h, is.y + is.h, 0),
-            ];
-            for (level, old, _, new, off) in edges.into_iter().filter(|e| e.2 != e.3) {
-                let along = |p: &Place| if level { p.y < was.y + was.h && was.y < p.y + p.h } else { p.x < was.x + was.w && was.x < p.x + p.w };
-                let seam = seams.iter().find(|s| s.level == level && (if level { s.at.x } else { s.at.y }) == old + off && along(&s.at));
-                if let Some(seam) = seam {
-                    s.pull(seam, new + off, room, &need);
-                }
+            pulled(s, (was, from, is), &seams, room, &need);
+        }
+    }
+    /// While somebody pulls at the edge of one, those beside it follow the hand. Their plan changes only when it lets go.
+    fn follow(&mut self) {
+        let need = self.need();
+        let Some(h) = self.held.as_mut().filter(|h| h.from.w > 0 && h.last.elapsed() >= FOLLOW) else { return };
+        let (who, from, is) = (h.who, h.from, seen(hwnd(h.who)));
+        if (is.w, is.h) == (from.w, from.h) || zoomed(who) || self.float.contains(&who) {
+            return;
+        }
+        let (Some(now), Some(f)) = (h.now, h.floors.iter().find(|f| f.id == screen_of(hwnd(who))).copied()) else { return };
+        h.last = Instant::now();
+        let Some(mut s) = self.desks.get(&(now, f.number)).cloned() else { return };
+        let Laid { places, seams, .. } = s.lay(f.room, &need);
+        let Some(was) = places.iter().find(|p| p.0 == who).map(|p| p.1) else { return };
+        pulled(&mut s, (was, from, is), &seams, f.room, &need);
+        for (i, p) in s.lay(f.room, &need).places.into_iter().filter(|p| p.0 != who) {
+            let (h, is) = (hwnd(i), seen(hwnd(i)));
+            // One that is slower than the hand gets the next place only when it has come to the last.
+            let arrived = self.stands.get(&i).is_none_or(|s| *s == is) || self.took.contains_key(&i);
+            if p != is && arrived && there(h) && !zoomed(i) && window::fullscreen(i).is_none() {
+                self.stands.insert(i, p);
+                put(h, p);
             }
         }
     }
@@ -735,6 +803,7 @@ impl Hall {
             }
             held.hint.iter().for_each(|h| h.show(place));
         }
+        self.follow();
         unsafe { SetTimer(Some(self.window), LAND, 16, None) };
     }
     fn landing(&self, held: &Held, screen: isize, p: POINT) -> Option<Place> {
@@ -818,7 +887,7 @@ impl Hall {
             EVENT_SYSTEM_MOVESIZESTART => {
                 let floors = self.floors();
                 let now = self.here(&floors).1;
-                self.held = Some(Held { who: i, from: if zoomed(i) { Place::default() } else { seen(h) }, now, floors, hint: None });
+                self.held = Some(Held { who: i, from: if zoomed(i) { Place::default() } else { seen(h) }, now, floors, hint: None, last: Instant::now() });
                 unsafe { SetTimer(Some(self.window), LAND, 16, None) };
             }
             EVENT_SYSTEM_MOVESIZEEND => {
@@ -832,9 +901,9 @@ impl Hall {
             // Only of those that were maximised, and only when they no longer are.
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let is = zoomed(i);
-                let Some(was) = self.large.get_mut(&i).map(|l| std::mem::replace(&mut l.1, is)) else { return };
-                if is || !was {
-                    return;
+                let was = self.large.get_mut(&i).map(|l| std::mem::replace(l, is));
+                if is || was != Some(true) {
+                    return self.strayed(i);
                 }
                 // Somebody has made it smaller again by its own button.
                 self.desks.values_mut().for_each(|s| _ = s.fill(i, false));
@@ -946,6 +1015,9 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
             beyond: HashMap::new(),
             fronts: HashMap::new(),
             large: HashMap::new(),
+            ears: HashMap::new(),
+            stands: HashMap::new(),
+            strays: HashMap::new(),
             show,
             checking: false,
             window,
@@ -967,7 +1039,7 @@ fn live(wish: Wish, show: Option<Show>, over: impl Fn() -> bool) {
         }
         HOME.store(0, SeqCst);
         let hall = HALL.with(|h| h.borrow_mut().take());
-        ears.into_iter().chain(hall.into_iter().flat_map(|h| h.large.into_values().map(|l| l.0))).for_each(|e| _ = UnhookWinEvent(e));
+        ears.into_iter().chain(hall.into_iter().flat_map(|h| h.ears.into_values())).for_each(|e| _ = UnhookWinEvent(e));
         PLACED.lock().unwrap_or_else(|e| e.into_inner()).clear();
         place::sweep(true);
         let _ = DestroyWindow(window);
@@ -1110,7 +1182,6 @@ pub fn fly(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tile::Least;
     const ROOM: Room = Room { at: Place { x: 0, y: 0, w: 1010, h: 500 }, gap: 10 };
     const LEAST: Least = &|_| (100, 100);
     fn said(p: &Plan, was: &mut HashMap<Id, Place>, moves: &[Id]) -> Vec<(Id, i32, Option<i32>, bool)> {
@@ -1160,6 +1231,9 @@ mod tests {
             beyond: HashMap::new(),
             fronts: HashMap::new(),
             large: HashMap::new(),
+            ears: HashMap::new(),
+            stands: HashMap::new(),
+            strays: HashMap::new(),
             show: None,
             checking: false,
             window: HWND::default(),
@@ -1307,7 +1381,7 @@ mod tests {
     }
     #[test]
     fn where_a_window_would_land_is_where_it_does() {
-        let held = |who, now| Held { who, from: Place::default(), now, floors: vec![FLOOR], hint: None };
+        let held = |who, now| Held { who, from: Place::default(), now, floors: vec![FLOOR], hint: None, last: Instant::now() };
         let mut a = tiled(Kind::Spiral, &[1, 2]);
         let [one, two] = places(&a)[..] else { panic!() };
         // Onto the other one: there. Onto nothing: where it was.
@@ -1331,7 +1405,7 @@ mod tests {
     #[test]
     fn one_that_fell_while_it_was_held_is_let_go_of() {
         let mut a = tiled(Kind::Spiral, &[1]);
-        a.held = Some(Held { who: 1, from: Place::default(), now: Some(ONLY), floors: vec![], hint: None });
+        a.held = Some(Held { who: 1, from: Place::default(), now: Some(ONLY), floors: vec![], hint: None, last: Instant::now() });
         a.land();
         assert!(a.held.is_none());
         a.land();
@@ -1349,10 +1423,10 @@ mod tests {
         assert!(a.desks.get_mut(&K).unwrap().fill(1, true));
         a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
         assert!(a.desks[&K].filled(1), "nobody listens to this one");
-        a.large.insert(1, (HWINEVENTHOOK::default(), false));
+        a.large.insert(1, false);
         a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
         assert!(a.desks[&K].filled(1));
-        a.large.insert(1, (HWINEVENTHOOK::default(), true));
+        a.large.insert(1, true);
         a.hear(EVENT_OBJECT_LOCATIONCHANGE, hwnd(1));
         assert!(!a.desks[&K].filled(1));
         // A menu that goes is nothing to us.

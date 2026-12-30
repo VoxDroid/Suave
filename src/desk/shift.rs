@@ -96,7 +96,19 @@ impl Shift {
     pub fn new(area: (i32, i32, i32, i32), scale: f32, speed: f32, gpu: &ID3D11Device) -> Result<Shift> {
         let (x, y, w, h) = area;
         let area_ = RECT { left: x, top: y, right: x + w, bottom: y + h };
-        Ok(Shift { area: area_, cards: vec![], paper: vec![], alpha: 1.0, up: false, rests: None, speed, back: None, below: 0, looked: Instant::now(), kit: Kit::new(area, scale, gpu, true)? })
+        Ok(Shift {
+            area: area_,
+            cards: vec![],
+            paper: vec![],
+            alpha: 1.0,
+            up: false,
+            rests: None,
+            speed,
+            back: None,
+            below: 0,
+            looked: Instant::now(),
+            kit: Kit::new(area, scale, gpu, true)?,
+        })
     }
     pub fn up(&self) -> bool {
         self.up
