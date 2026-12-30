@@ -312,4 +312,48 @@ mod tests {
         assert_eq!(rounded(1.23456789e12, Kind::Length), 1_234_567_890_000.0);
         assert_eq!(rounded(f64::MAX, Kind::Heat), f64::MAX);
     }
+    #[test]
+    fn whatever_is_asked_to_be_turned_into_another_unit_gives_a_number_or_nothing() {
+        use crate::base::chaos::Dice;
+        let parts = [
+            "5",
+            "0",
+            "-40",
+            "1e308",
+            "99999999999999999999",
+            "km",
+            "mi",
+            "in",
+            "to",
+            "c",
+            "f",
+            "k",
+            "kg",
+            "lb",
+            "ft",
+            "cm",
+            "l",
+            "gal",
+            "b",
+            "tb",
+            "s",
+            "h",
+            "mph",
+            "/",
+            "*",
+            "°",
+            "'",
+            "\"",
+            "as",
+            "per",
+        ];
+        let mut d = Dice::new(18);
+        for round in 0..20_000 {
+            let text = d.words(&parts, 6);
+            if let Some((shown, unit)) = convert(&text, round % 2 == 0) {
+                assert!(!shown.is_empty() && !unit.is_empty(), "{text:?}");
+                assert!(!shown.contains("inf") && !shown.contains("NaN"), "{text:?} gave {shown} {unit}");
+            }
+        }
+    }
 }

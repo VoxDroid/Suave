@@ -1217,4 +1217,33 @@ mod tests {
             assert_eq!(Prefs::read(&p.text()), p, "{text:?}");
         }
     }
+    /// Somebody writes the file by hand, another program spoils it, or it comes from a newer version.
+    #[test]
+    fn a_spoilt_settings_file_gives_settings_that_can_be_written_and_read_back_as_they_are() {
+        use crate::base::chaos::Dice;
+        let good = Prefs {
+            bar_side: Place::Left,
+            hue: Some(200),
+            town: "Lisbon, 38.7, -9.1".into(),
+            own: "https://example.org/?q=%s".into(),
+            zone_name: "Tokyo".into(),
+            ..Default::default()
+        }
+        .text();
+        let mut d = Dice::new(21);
+        for round in 0..1500 {
+            let text = String::from_utf8_lossy(&d.spoilt(good.as_bytes())).into_owned();
+            let p = Prefs::read(&text);
+            let written = p.text();
+            let again = Prefs::read(&written);
+            assert_eq!(again, p, "round {round}:\n{text}\nwritten as\n{written}");
+            // With a look from such a file laid on them they are as whole.
+            if let Some(look) = Prefs::default().with_look(&text) {
+                assert_eq!(Prefs::read(&look.text()), look, "round {round}");
+            }
+            // Whatever it says, what is drawn with stays within reason.
+            assert!(p.icons.is_finite() && p.icons > 0.0 && p.frame.is_finite() && p.pace.is_finite() && p.pace > 0.0, "{text}");
+            let _ = (p.web_for("a b"), p.preset(round % 7));
+        }
+    }
 }

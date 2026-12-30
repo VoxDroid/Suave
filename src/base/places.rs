@@ -211,4 +211,29 @@ mod tests {
         // Cut anywhere, it is still only read as far as it goes.
         (0..SPRINGFIELD.len()).for_each(|n| assert!(read(&SPRINGFIELD[..n]).len() <= 4));
     }
+    #[test]
+    fn a_spoilt_answer_about_towns_gives_only_places_that_exist() {
+        use crate::base::chaos::Dice;
+        let mut d = Dice::new(11);
+        let rest = vec!["Illinois".to_string()];
+        for _ in 0..4000 {
+            let text = String::from_utf8_lossy(&d.spoilt(SPRINGFIELD.as_bytes())).into_owned();
+            let all = read(&text);
+            assert!(all.len() <= 40);
+            for f in &all {
+                assert!(!f.name.is_empty() && f.name.chars().count() <= NAMED && !f.name.chars().any(char::is_control), "{:?}", f.name);
+                assert!(f.north.abs() <= 90.0 && f.east.abs() <= 180.0);
+            }
+            let found = spots(&fitting(all, &rest), 6);
+            assert!(found.len() <= 6 && found.iter().all(|s| !s.name.is_empty()));
+        }
+        // And whatever is typed gives names to ask for that are no longer than allowed.
+        for _ in 0..3000 {
+            let typed = d.words(&["Springfield", "new", ",", "Sa", "São", "de", "", "  ", "&", "#"], 12);
+            for (name, rest) in tries(&typed) {
+                assert!(name.chars().count() <= LONGEST && rest.len() <= LONGEST, "{typed:?}");
+                assert!(question(&name).is_ascii());
+            }
+        }
+    }
 }

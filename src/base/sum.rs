@@ -681,4 +681,65 @@ mod tests {
         }
         assert!(found > 100, "{found}");
     }
+    #[test]
+    fn whatever_is_typed_as_a_sum_is_answered_with_a_number_or_not_at_all() {
+        use crate::base::chaos::Dice;
+        let parts = [
+            "1",
+            "2",
+            "0",
+            "4",
+            "7",
+            "25",
+            "2+",
+            "3*",
+            "-1",
+            "3.5",
+            "1,000",
+            "99999999999",
+            "+",
+            "-",
+            "*",
+            "/",
+            "^",
+            "(",
+            ")",
+            "%",
+            "!",
+            "sqrt",
+            "pi",
+            "e",
+            "x",
+            "of",
+            "mod",
+            "=",
+            ".",
+            ",",
+            "k",
+            "°",
+            "÷",
+            "×",
+        ];
+        let mut d = Dice::new(17);
+        let mut answered = 0;
+        for round in 0..20_000 {
+            let text = d.words(&parts, 14);
+            let comma = round % 2 == 0;
+            let _ = value(&text, comma);
+            let Some(v) = super::eval(&text, comma) else { continue };
+            answered += 1;
+            assert!(v.is_finite(), "{text:?} gave {v}");
+            // What is shown can be typed again, and is what was meant to nine figures. Only the very large and the very small are
+            // shown with a power of ten, which is not typed.
+            if shown(v, comma).contains('e') {
+                assert!(v.abs() >= 1e12 || v.abs() < 1e-6, "{text:?}: {v} is shown as {:?}", shown(v, comma));
+                continue;
+            }
+            let again = value(&shown(v, comma), comma).unwrap_or_else(|| panic!("{text:?} gave {v}, shown as {:?}", shown(v, comma)));
+            assert!((again - v).abs() <= v.abs() * 1e-8 + 1e-9, "{text:?}: {v} came back as {again}");
+        }
+        assert!(answered > 100, "{answered}");
+        // Deep nesting is refused and does not overflow.
+        assert_eq!(super::eval(&("(".repeat(5000) + "1+1" + &")".repeat(5000)), false), None);
+    }
 }

@@ -272,4 +272,21 @@ mod tests {
             assert_eq!(asked(q), None, "{q}");
         }
     }
+    #[test]
+    fn whatever_the_file_of_the_list_says_nothing_of_it_is_lost_by_writing_it_again() {
+        use crate::base::chaos::Dice;
+        let words = ["- ", "* ", "[ ] ", "[x] ", "[X]", "buy", "milk", "-", "*", "[", "]", "3 jan", "\u{feff}", ""];
+        let mut d = Dice::new(12);
+        for _ in 0..3000 {
+            let text = d.words(&words, 40);
+            let once = List::read(&text);
+            let written = once.written();
+            let twice = List::read(&written);
+            let of = |l: &List| l.tasks.iter().map(|t| (t.done, t.text.clone())).collect::<Vec<_>>();
+            assert_eq!(of(&twice), of(&once), "{text:?} was written as {written:?}");
+            assert_eq!(twice.written(), written);
+            // Every line with something on it is still a line.
+            assert!(once.tasks.iter().all(|t| !t.text.trim().is_empty()));
+        }
+    }
 }

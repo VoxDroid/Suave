@@ -1288,4 +1288,27 @@ mod tests {
         assert!(p.ends_with(r":\windows\explorer.exe"), "{p}");
         assert_eq!(path(r"C:\{x}\a.exe"), r"C:\{x}\a.exe");
     }
+    /// Any program may send anything here.
+    #[test]
+    fn a_message_about_an_icon_that_is_spoilt_is_read_within_what_arrived() {
+        use crate::base::chaos::Dice;
+        let good = message(1, 0xff);
+        let mut d = Dice::new(19);
+        let mut read_some = 0;
+        for round in 0..20_000 {
+            let b = if round % 8 == 0 { (0..d.under(1200)).map(|_| d.next() as u8).collect() } else { d.spoilt(&good) };
+            if let Some(n) = read(&b) {
+                read_some += 1;
+                assert!(n.tip.encode_utf16().count() <= 128, "{n:?}");
+            }
+        }
+        assert!(read_some > 1000, "{read_some}");
+        // Cut at every length, also in the middle of a number or a letter.
+        (0..=good.len()).for_each(|k| _ = read(&good[..k]));
+        // The notes about icons that are written to a file are read back or passed over.
+        for _ in 0..5000 {
+            let line = d.words(&["0", "1", "ffffffff", "deadbeef", "g", "-1", "100000000000000000000000000000000", ""], 9);
+            let _ = Note::read(&line);
+        }
+    }
 }
