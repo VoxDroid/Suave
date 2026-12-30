@@ -2550,7 +2550,11 @@ impl Shell {
         self.dirty = true;
     }
     /// The first app that can be seen whole: in a grid that was rolled down it is not the first of all.
-    fn first_seen(&self) -> usize {
+    pub(crate) fn first_seen(&self) -> usize {
+        // In the history that was rolled towards the older ones it is the lowest that is seen whole.
+        if self.clips.is_some() {
+            return (((self.scroll.goal - 1.0) / clips::CLIP_ROW).ceil().max(0.0) as usize).min(self.hits.len().saturating_sub(1));
+        }
         if !self.grid || self.scroll.goal <= 0.0 {
             return 0;
         }

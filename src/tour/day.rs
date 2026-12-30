@@ -88,6 +88,10 @@ fn clips() -> Vec<Do> {
         }),
         Wait(900),
         Shot("63-far-end"),
+        Check("rolled there with the wheel, Enter takes what is seen and not the newest", |s| {
+            s.sel = None;
+            s.first_seen() == 3
+        }),
         Now(|s| type_words(s, "ana")),
         Wait(700),
         Check("typing filters", |s| rows(s) == 1 && s.sel == Some(0) && s.hits.len() == 1),
