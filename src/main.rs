@@ -239,6 +239,8 @@ fn beat(n: u32) {
 /// Everything that happens to a shell, one picture after the other, until it is to end. Each head has one of these.
 fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Option<Tour>) {
     let mut last: Option<Instant> = None;
+    // So many pictures in a row have not come out.
+    let mut failed = 0;
     let mut begun = false;
     // The first time when the icons have come.
     let mut tidy = Some(Instant::now() + 2 * LULL);
@@ -316,6 +318,7 @@ fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Op
         let shown = s.g.end();
         match drawn.and(shown) {
             Ok(sent) => {
+                failed = 0;
                 if let Some(t) = tour {
                     t.frame(last.map(|l| now - l), [heard.as_secs_f32() * 1000.0, painted.as_secs_f32() * 1000.0, sent[0], sent[1]]);
                 }
@@ -329,15 +332,21 @@ fn draw(s: &mut Shell, post: &std::sync::mpsc::Receiver<sys::Msg>, tour: &mut Op
                 }
             }
             Err(e) => {
-                last = None;
+                if let Some(t) = tour {
+                    t.spoilt(&e);
+                }
                 if s.g.lost() || gfx::gone(&e) {
+                    last = None;
                     s.rebuild_soon(100);
                 } else {
+                    // Time goes on: what moves is past the place where it could not be drawn, and does not creep through it.
+                    last = Some(now);
+                    failed += 1;
                     // What was to be shown has not been: all of it once more.
                     s.touch();
                     s.g.spoilt();
-                    // Not again at once, or a fault that stays would keep the processor busy.
-                    std::thread::sleep(Duration::from_millis(50));
+                    // Not again at once for ever, or a fault that stays would keep the processor busy.
+                    std::thread::sleep(Duration::from_millis(if failed > 3 { 50 } else { 4 }));
                 }
             }
         }

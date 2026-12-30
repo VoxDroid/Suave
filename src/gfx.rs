@@ -77,6 +77,18 @@ fn whole(p: &Picture) -> bool {
     (1..=MOST).contains(&p.w) && (1..=MOST).contains(&p.h) && p.bgra.len() as u64 >= p.w as u64 * p.h as u64 * 4
 }
 
+/// More than so many times smaller, Windows does not draw a picture in its best way: it gives up, and the whole picture of the screen with
+/// it. What grows out of a line or goes back into one is as small as that for a moment.
+const FINEST: f32 = 8.0;
+/// How a picture is made `down` times smaller.
+fn smoothly(down: f32) -> D2D1_INTERPOLATION_MODE {
+    if (0.99..=3.0).contains(&down) || down > FINEST {
+        D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
+    } else {
+        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+    }
+}
+
 /// One thing that is drawn. Two that are equal, in the same place of two pictures, give the same pixels.
 #[derive(PartialEq)]
 enum Op {
@@ -478,9 +490,10 @@ impl Gfx {
         self.ground = None;
         self.local = SAME;
     }
-    /// The last picture did not come out, so none is known to be right.
+    /// The last picture did not come out, so none is known to be right. The screen still waits for the one it has asked for: it does not ask
+    /// again, and waiting for that would only end when the patience does.
     pub fn spoilt(&mut self) {
-        (self.alike, self.known) = (0, false);
+        (self.alike, self.known, self.held) = (0, false, true);
     }
     /// Is every picture that takes a turn the same by now?
     pub fn settled(&self) -> bool {
@@ -967,7 +980,7 @@ impl Gfx {
                 Op::Image { b, r, a } => {
                     // Up to a third of its size, a few samples are as good to look at as the best there is, for a fraction of the work.
                     let down = b.GetPixelSize().width as f32 / (r.w * by * self.scale).max(1.0);
-                    let how = if (0.99..=3.0).contains(&down) { D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+                    let how = smoothly(down);
                     self.dc.DrawBitmap(b, Some(&quad(*r)), *a, how, None, None);
                 }
                 Op::Cover { b, r, q, a } => {
@@ -978,7 +991,11 @@ impl Gfx {
                         let how = D2D1_BITMAP_BRUSH_PROPERTIES1 {
                             extendModeX: D2D1_EXTEND_MODE_CLAMP,
                             extendModeY: D2D1_EXTEND_MODE_CLAMP,
-                            interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                            interpolationMode: if 1.0 / (k * self.scale * by) > FINEST {
+                                D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
+                            } else {
+                                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+                            },
                         };
                         let brush = self.dc.CreateBitmapBrush(b, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity: *a, transform: m }))?;
                         self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: quad(*r), radiusX: *q, radiusY: *q }, &brush);

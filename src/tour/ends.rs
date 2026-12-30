@@ -330,6 +330,12 @@ pub fn steps() -> Vec<Do> {
         Check("made as they are, neither is in the dock", |s| s.slots.iter().all(|x| !crate::shell::stack::is_end(&x.id))),
         Now(|s| {
             s.dock.ends.folder = Some(fill_folder());
+            if std::env::var_os("SUAVE_GLASS").is_some() {
+                // By hand: the same with islands of the clearest glass.
+                s.set(Opt::Shape, 3);
+                s.set(Opt::Material, 1);
+                s.prefs.clear = 1.0;
+            }
             s.set(Opt::Downloads, 0);
             s.set(Opt::Bin, 0);
             s.message(Msg::Bin(bin::State { items: 12, bytes: 3_600_000 }));

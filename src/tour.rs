@@ -5970,6 +5970,11 @@ impl Tour {
         let row = |r: u32| ((r * whole.w + x) * 4) as usize..((r * whole.w + x + side) * 4) as usize;
         Picture { w: side, h: side, bgra: (0..side).flat_map(|r| whole.bgra[row(r)].to_vec()).collect() }
     }
+    /// A picture could not be painted: that is a fault in every round, whatever was to be seen on it.
+    pub fn spoilt(&mut self, e: &windows::core::Error) {
+        println!("a picture did not come out in {}: {e:?}", self.part);
+        self.checks.push(("every picture came out", false));
+    }
     pub fn frame(&mut self, since: Option<Duration>, work: [f32; 4]) {
         self.frames.push((self.part, since, work));
     }
