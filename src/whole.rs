@@ -121,6 +121,9 @@ impl Shell {
                 tile: self.prefs.tile,
             });
             self.snap_now();
+            if !self.discreet {
+                crate::os::tabs::away();
+            }
             self.windows_now();
             self.tiles_now();
             crate::desk::fly::wear(Some(self.sys.small()));
@@ -140,6 +143,7 @@ impl Shell {
             tray::stop();
             toast::banners(true);
             crate::os::snap::away(false);
+            crate::os::tabs::back(false);
             crate::desk::fly::wear(None);
             crate::tiles::off();
             crate::beads::off();

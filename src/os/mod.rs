@@ -29,6 +29,7 @@ pub mod reg;
 pub mod session;
 pub mod snap;
 pub mod sound;
+pub mod tabs;
 pub mod taskbar;
 pub mod toast;
 pub mod tongue;

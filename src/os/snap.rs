@@ -41,10 +41,7 @@ fn wish(yes: bool, wait: bool) {
             turn(&switch(), WISH.load(SeqCst))
         };
         if changed {
-            // Whoever keeps the switch in mind looks at it again. Words can only be sent along by waiting for each window, and one that
-            // hangs is not waited for.
-            let words = LPARAM(w!("TraySettings").as_ptr() as isize);
-            let _ = unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), words, SMTO_ABORTIFHUNG, 100, None) };
+            say();
         }
     };
     // Never from the thread that draws: our own windows are told as well.
@@ -53,6 +50,12 @@ fn wish(yes: bool, wait: bool) {
     } else {
         let _ = std::thread::Builder::new().name("snap".into()).spawn(act).map(|t| t.join());
     }
+}
+/// Whoever keeps such a switch in mind looks at it again. Words can only be sent along by waiting for each window, and one that hangs is not
+/// waited for. Never from the thread that draws: our own windows are told as well.
+pub(super) fn say() {
+    let words = LPARAM(w!("TraySettings").as_ptr() as isize);
+    let _ = unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), words, SMTO_ABORTIFHUNG, 100, None) };
 }
 /// Is there anything to do about this wish? It is noted.
 fn asked(yes: bool, stays: &AtomicBool, wish: &AtomicBool) -> bool {

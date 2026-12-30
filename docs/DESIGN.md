@@ -130,9 +130,13 @@ read back to see that it was taken. How a screen was before is written down firs
 back as it was, also after a fall. Windows takes no table that keeps less than half of a colour, which is the limit to how warm it gets, and
 leaves open what one does in HDR, so screens in HDR are left alone.
 
-`os/explorer.rs` looks every ten minutes how many of its drawing objects Explorer uses. Versions of Windows are about whose Explorer keeps some
-for good, and with none left it paints no wallpaper. Past half of them it is ended at a moment when nobody sees it, and Windows starts a new
-one: the screens are off or locked, no folder is open, and nothing is being copied. Past nine tenths a banner asks.
+In some versions of Windows, Explorer keeps some five drawing objects of every browser tab that Windows lists in its Alt+Tab. That was
+measured: 540 tabs took 2,600 of the 10,000 there are, and from the moment the list was turned off none were lost. So `os/tabs.rs` turns
+it off while Suave runs.
+
+For whatever else may fill it, `os/explorer.rs` looks every ten minutes how many of its drawing objects Explorer uses. With none left it
+paints no wallpaper. Past half of them it is ended at a moment when nobody sees it, and Windows starts a new one: the screens are off or
+locked, no folder is open, and nothing is being copied. Past nine tenths a banner asks.
 
 The menu of the bar is one more bulge of the outline, out of the bar where it was asked for, with the lines of the dock's menu.
 

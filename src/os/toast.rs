@@ -531,6 +531,8 @@ pub(super) struct Switch {
     memory: PathBuf,
     key: String,
     name: &'static str,
+    /// What it is set to by us.
+    ours: u32,
 }
 impl Switch {
     fn real() -> Switch {
@@ -538,7 +540,11 @@ impl Switch {
     }
     /// `memory`: the file of ours that says what it was.
     pub(super) fn of(memory: &str, key: &str, name: &'static str) -> Switch {
-        Switch { memory: super::home().join(memory), key: key.to_owned(), name }
+        Switch { memory: super::home().join(memory), key: key.to_owned(), name, ours: 0 }
+    }
+    /// For one that is off with another number.
+    pub(super) fn to(self, ours: u32) -> Switch {
+        Switch { ours, ..self }
     }
     fn mark(&self) -> String {
         format!("{}.Suave", self.name)
@@ -557,7 +563,7 @@ impl Switch {
     /// Returns whether it is us who keep the banners away now. If the user does, it is not.
     pub(super) fn put_away(&self) -> bool {
         let now = self.now();
-        if now == Some(0) {
+        if now == Some(self.ours) {
             return self.was().is_some();
         }
         let was = now.map_or(NOTHING.to_owned(), |v| v.to_string());
@@ -571,7 +577,7 @@ impl Switch {
             drop(f);
             std::fs::rename(&half, &self.memory)
         });
-        let done = written.is_ok() && reg::set_text(&self.key, &self.mark(), &was).is_ok() && reg::set_number(&self.key, self.name, 0).is_ok();
+        let done = written.is_ok() && reg::set_text(&self.key, &self.mark(), &was).is_ok() && reg::set_number(&self.key, self.name, self.ours).is_ok();
         if !done {
             self.bring_back();
         }
@@ -580,7 +586,7 @@ impl Switch {
     pub(super) fn bring_back(&self) {
         let Some(was) = self.was() else { return };
         // Somebody else may have turned them on meanwhile, and then that is what counts.
-        if self.now() == Some(0) {
+        if self.now() == Some(self.ours) {
             match was {
                 Some(v) if reg::set_number(&self.key, self.name, v).is_err() => return,
                 Some(_) => (),
@@ -608,7 +614,7 @@ mod tests {
     impl Place {
         fn new(name: &str) -> Place {
             let own = format!("Suave.Test.{name}.{}", std::process::id());
-            Place(Switch { key: format!(r"Software\{own}"), memory: std::env::temp_dir().join(own).join("banners"), name: "V" })
+            Place(Switch { key: format!(r"Software\{own}"), memory: std::env::temp_dir().join(own).join("banners"), name: "V", ours: 0 })
         }
         fn set(&self, v: u32) {
             reg::set_number(&self.0.key, "V", v).unwrap();

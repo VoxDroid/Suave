@@ -836,6 +836,7 @@ pub fn session_ends() {
     super::toast::banners(true);
     let back = stands();
     super::snap::session_ends(back);
+    super::tabs::session_ends(back);
     if back {
         return stay(OVER);
     }

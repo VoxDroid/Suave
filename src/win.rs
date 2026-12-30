@@ -240,6 +240,7 @@ unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // We do not come back with the next session.
                 toast::banners(true);
                 crate::os::snap::away(false);
+                crate::os::tabs::back(false);
                 if taskbar::hidden() {
                     taskbar::restore();
                     taskbar::goodbye();

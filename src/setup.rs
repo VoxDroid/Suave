@@ -89,6 +89,7 @@ impl Places {
 pub(crate) fn give_back() -> Result<(), String> {
     os::toast::banners(true);
     os::snap::away(false);
+    os::tabs::back(true);
     os::place::sweep(false);
     let dressed = !os::dress::sweep(false, Duration::from_secs(3));
     if !taskbar::restore() {
@@ -101,6 +102,9 @@ pub(crate) fn give_back() -> Result<(), String> {
     }
     if os::snap::ours() {
         return Err("Windows does not let its bar of snap layouts be turned on again. Please repeat this.".into());
+    }
+    if os::tabs::ours() {
+        return Err("Windows does not let the tabs of browsers be shown in its Alt+Tab again. Please repeat this.".into());
     }
     if dressed && !os::dress::sweep(false, Duration::ZERO) {
         return Err("A window that fills the screen or does not answer still has no buttons. Please leave the full screen or close it, and then repeat this.".into());
@@ -601,6 +605,7 @@ fn running(folder: &Path) -> Vec<u32> {
 fn tidy_windows() {
     if !crate::relay::under_way() {
         os::snap::away(false);
+        os::tabs::back(true);
         os::place::sweep(false);
         os::dress::sweep(false, Duration::from_secs(3));
         os::night::put_back();

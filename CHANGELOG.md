@@ -10,8 +10,8 @@ Each version has its own section. It becomes the text of its release, and Suave 
 - **Tiles that glide are no longer cut off** when a menu, a tip or a window comes or goes meanwhile; they jumped to their end then
 - **A program that puts its window where it stood the last time** no longer lies across the tiles: it goes back to its place
 - **Pull the edge of a tile and its neighbour follows** the hand, not only when you let go
-- **The wallpaper no longer turns black** after many hours: some versions of Windows let Explorer run out of room for drawing. Suave has it begin
-  anew before that, while the screens are off or locked, and asks you if there was no such moment
+- **The wallpaper no longer turns black** after many hours: in some versions of Windows every browser tab in the Alt+Tab of Windows takes something
+  from Explorer for good. Suave turns those tabs off while it runs, and should Explorer run full all the same, has it begin anew in time
 - **Reminders of the calendar** keep quiet with do not disturb, and one that you missed waits in the list
 - **"tonight at 8", "tomorrow morning at 6", "3 to 5 jan"** and "on Mondays" are read as you mean them
 - **"This day" on an event that runs over midnight** takes the night you clicked, not the one before
