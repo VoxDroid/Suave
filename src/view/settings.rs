@@ -170,7 +170,8 @@ impl Shell {
     }
     pub(super) fn said(&mut self, words: &str, x: f32, y: f32, w: f32) -> f32 {
         let t = self.theme;
-        self.g.text(words, rect(x + 4.0, y, w - 8.0, SAID), 12.0, 500, t.dim, Left);
+        // Nearer to the line it is about than to the next one.
+        self.g.text(words, rect(x + 4.0, y - 5.0, w - 8.0, SAID), 12.0, 500, t.dim, Left);
         y + SAID
     }
     /// What draws nothing that can be clicked while it has no say, and is paler then.

@@ -5,7 +5,7 @@ use crate::agenda::Typing;
 use crate::base::weather::{self, Forecast, Sky};
 use crate::liquid::Bend;
 use crate::settings::Opt;
-use crate::shell::sky::{greenwich, CHIPS, DAY, FIELD, GAP, HOURS, NOTE, NOW};
+use crate::shell::sky::{greenwich, CHIPS, DAY, FIELD, GAP, HOURS, NOTE, NOW, UNITS};
 
 const FROM: (f32, f32) = (0.0, -6.0);
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -105,9 +105,10 @@ impl Shell {
             }
         }
         self.part(p, 4, FROM);
+        y += UNITS / 2.0;
         let below = self.group(if place.is_some() { "Another town" } else { "Town" }, "", x, y, w);
-        self.segment(Opt::Degrees, x + w, y - 9.0, &["\u{b0}C", "\u{b0}F"], usize::from(self.weather.fahrenheit));
-        y = below;
+        self.segment(Opt::Degrees, x + w, y + 1.0, &["\u{b0}C", "\u{b0}F"], usize::from(self.weather.fahrenheit));
+        y = below + UNITS / 2.0;
         let (field, typing) = (self.weather.town.clone(), self.diary.typing == Some(Typing::Town));
         self.entry_field(Id::TownField, rect(x, y, w, FIELD), &field, typing, "Type a town, or two numbers as 38.7, -9.1");
         y += FIELD;

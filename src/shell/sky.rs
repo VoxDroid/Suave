@@ -21,6 +21,8 @@ pub const NOW: f32 = 116.0;
 pub const HOURS: f32 = 128.0;
 pub const DAY: f32 = 38.0;
 pub const GAP: f32 = 8.0;
+/// What the choice of the degrees needs above and below the name of the town field, beside which it stands.
+pub const UNITS: f32 = 14.0;
 pub const FIELD: f32 = 36.0;
 pub const CHIPS: f32 = 44.0;
 pub const NOTE: f32 = 44.0;
@@ -171,7 +173,7 @@ impl Shell {
             }
             None => NOTE,
         };
-        HEAD + told + NAME + FIELD + self.weather.answers().len().div_ceil(3) as f32 * CHIPS + FOOT
+        HEAD + told + NAME + UNITS + FIELD + self.weather.answers().len().div_ceil(3) as f32 * CHIPS + FOOT
     }
 }
 

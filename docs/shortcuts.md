@@ -114,8 +114,8 @@ While choosing a window:
 
 | Keys | What they do |
 |---|---|
-| Arrows | Choose an answer or app |
-| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | The next, the one before |
+| Arrows | Choose an answer |
+| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next, previous |
 | <kbd>Enter</kbd> | Open it |
 | <kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> | A word at a time |
 | <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Mark text |

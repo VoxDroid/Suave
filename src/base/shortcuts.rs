@@ -85,7 +85,7 @@ pub const SUAVE: &[Group] = &[
             ("Wheel", "Desktop, on the dots"),
             ("Wheel", "Month, on the calendar"),
             ("Wheel", "Brightness, on its slider"),
-            ("RightClick", "Menu of a dock app, or the bar"),
+            ("RightClick", "Menu, on dock and bar"),
             ("RightClick", "All desktops, on the dots"),
             ("MiddleClick | Shift Click", "New window, on a dock app"),
             ("Click", "Minimise, on the app in front"),
@@ -96,8 +96,8 @@ pub const SUAVE: &[Group] = &[
     within(
         "In search",
         &[
-            ("Arrows", "Choose an answer or app"),
-            ("Tab | Shift Tab", "The next, the one before"),
+            ("Arrows", "Choose an answer"),
+            ("Tab | Shift Tab", "Next, previous"),
             ("Enter", "Open it"),
             ("Ctrl LeftRight", "A word at a time"),
             ("Shift LeftRight", "Mark text"),
@@ -107,7 +107,7 @@ pub const SUAVE: &[Group] = &[
             ("Ctrl V", "Paste"),
         ],
     ),
-    within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day or a month")]),
+    within("In the home panel", &[("Tab", "Month, to do or timer"), ("A-Z", "Type a task or an event"), ("Arrows | PageUpDown", "Choose a day")]),
     within("In the session screen", &[("LeftRight", "Choose, then Enter")]),
     within("In this list", &[("A-Z", "Type to find a shortcut"), ("Tab", "Suave or Windows"), ("UpDown", "Scroll"), ("PageUpDown", "Scroll a page")]),
 ];

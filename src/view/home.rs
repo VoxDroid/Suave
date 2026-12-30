@@ -60,7 +60,7 @@ impl Shell {
             let c = rect(r.x, y0 + tall - 48.0, r.w, 48.0).split(3, 8.0);
             let playing = track.as_ref().is_some_and(|t| t.playing);
             self.round_button(Id::Previous, c[0], i::PREVIOUS, 16.0, false, track.as_ref().is_some_and(|t| t.previous));
-            self.round_button(Id::Play, c[1], if playing { i::PAUSE } else { i::PLAY }, 17.0, true, track.is_some());
+            self.round_button(Id::Play, c[1], if playing { i::PAUSE } else { i::PLAY }, 17.0, track.is_some(), track.is_some());
             self.round_button(Id::Next, c[2], i::NEXT, 16.0, false, track.as_ref().is_some_and(|t| t.next));
         }
         self.veil = (1.0, 0.0);

@@ -252,7 +252,7 @@ impl Shell {
         let (hot, down) = self.feel(&id);
         let o = self.anim(&id, 2, on as u8 as f32, false);
         let r = rect(right - 50.0, y + (SET - 30.0) / 2.0, 50.0, 30.0);
-        self.g.fill(r, 15.0, t.raised.mix(t.higher, hot).mix(t.accent, o));
+        self.g.fill(r, 15.0, t.higher.mix(t.held, hot * 0.6).mix(t.accent, o));
         // The knob is a drop: it grows when it is on, and stretches while it is held.
         let s = lerp(14.0, 22.0, o);
         let wide = s + down * 5.0;
