@@ -3,7 +3,7 @@
 //! understood is the title, and nothing is made up: a number alone is no time, and words in quotes are only words.
 //!
 //! A day that the line does not name is the one the calendar has chosen (`base`). "Tomorrow" is always the day after today.
-use super::agenda::{hm, iso, lead_words, read_iso, unit_minutes, Entry, Remind, Repeat, MOST_LEAD};
+use super::agenda::{hm, iso, lead_words, read_iso, unit_minutes, Entry, Remind, Repeat, MORNING, MOST_LEAD};
 use super::date::{clock, month_length, Date, DAYS, DAYS_LONG, MONTHS};
 
 /// What the words are read against.
@@ -80,18 +80,19 @@ struct Line<'a> {
     when: When,
     /// The part of the day that was named: before noon or after it.
     part: Option<bool>,
+    /// "tonight": twelve and the small hours are those after it.
+    tonight: bool,
 }
 
 fn number(s: &str) -> Option<u32> {
     (!s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
-/// "a", "an", "one" or a number.
+/// "a", "an", a number written out up to twelve, or one in figures.
 fn count(s: &str) -> Option<u32> {
+    const WRITTEN: [&str; 12] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
     match s {
-        "a" | "an" | "one" => Some(1),
-        "two" => Some(2),
-        "three" => Some(3),
-        _ => number(s),
+        "a" | "an" => Some(1),
+        _ => WRITTEN.iter().position(|w| *w == s).map_or_else(|| number(s), |k| Some(k as u32 + 1)),
     }
 }
 /// "3", "3rd", "21st"
@@ -265,8 +266,34 @@ impl Line<'_> {
     fn low(&self, i: usize) -> &str {
         self.w.get(i).map_or("", |w| w.low.as_str())
     }
-    /// A number with its unit, in one word or two: "30m", "30 min". Says how many words.
+    /// A length of time: "30m", "30 min", "half an hour", "1h30", "an hour and a half", "1 hour and 30 minutes". The number, the
+    /// minutes of its unit, and how many words.
     fn length(&self, i: usize) -> Option<(u32, u32, usize)> {
+        if self.low(i) == "half" && matches!(self.low(i + 1), "a" | "an") && unit_minutes(self.low(i + 2)) == Some(60) {
+            return Some((30, 1, 3));
+        }
+        // "1h30", "1h30m"
+        if let Some((h, m)) = self.low(i).split_once('h') {
+            let m = m.strip_suffix("min").or_else(|| m.strip_suffix('m')).unwrap_or(m);
+            if let (Some(h), Some(m)) = (number(h), number(m).filter(|m| *m < 60)) {
+                return Some((h * 60 + m, 1, 1));
+            }
+        }
+        let (n, unit, used) = self.one_length(i)?;
+        if unit == 60 {
+            let and = (self.low(i + used) == "and") as usize;
+            let k = i + used + and;
+            if and == 1 && self.low(k) == "a" && self.low(k + 1) == "half" {
+                return Some((n * 60 + 30, 1, used + 3));
+            }
+            if let Some((m, 1, more)) = self.one_length(k).filter(|l| l.0 < 60) {
+                return Some((n * 60 + m, 1, used + and + more));
+            }
+        }
+        Some((n, unit, used))
+    }
+    /// A number with its unit, in one word or two.
+    fn one_length(&self, i: usize) -> Option<(u32, u32, usize)> {
         let s = self.low(i);
         let digits = s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         if digits > 0 && digits < s.len() {
@@ -321,7 +348,7 @@ impl Line<'_> {
             "week" | "weeks" => Some(Repeat::Weekly(n)),
             "month" | "months" => Some(Repeat::Monthly(n)),
             "year" | "years" => Some(Repeat::Yearly(n)),
-            "day" | "days" if n == 1 => Some(Repeat::Daily),
+            "day" | "days" => Some(if n == 1 { Repeat::Daily } else { Repeat::Days(n) }),
             _ => None,
         };
         let next = self.low(i + 1);
@@ -334,11 +361,13 @@ impl Line<'_> {
             }
             return Some((Said::Every(Repeat::Weekly(1), Some(day)), 2));
         }
-        if next == "other" {
-            return Some((Said::Every(of(self.low(i + 2), 2)?, None), 3));
-        }
-        if let Some(n) = number(next).filter(|n| *n > 0) {
-            return Some((Said::Every(of(self.low(i + 2), n.min(999) as u16)?, None), 3));
+        // "every other week", "every two fridays"
+        if let Some(n) = if next == "other" { Some(2) } else { count(next).filter(|n| *n > 0) } {
+            let n = n.min(999) as u16;
+            if let Some((day, _)) = weekday_word(self.low(i + 2)) {
+                return (!self.one_of_several(i + 2)).then_some((Said::Every(Repeat::Weekly(n), Some(day)), 3));
+            }
+            return Some((Said::Every(of(self.low(i + 2), n)?, None), 3));
         }
         Some((Said::Every(of(next, 1)?, None), 2))
     }
@@ -513,7 +542,10 @@ impl Line<'_> {
         }
         // "tonight at 8": the part of the day that was named says which half of it is meant.
         let half = |mut c: Clock| {
-            if let (Some(pm), None, false) = (self.part, c.pm, c.exact) {
+            if self.tonight && c.pm.is_none() && !c.exact && (c.h == 12 || (1..=4).contains(&c.h)) {
+                // Twelve is midnight, and one is the hour after it.
+                c.pm = Some(false);
+            } else if let (Some(pm), None, false) = (self.part, c.pm, c.exact) {
                 c.pm = (1..=12).contains(&c.h).then_some(pm);
             }
             c
@@ -645,7 +677,8 @@ struct Have {
 
 pub fn read(text: &str, when: &When) -> Phrase {
     let w = words(text);
-    let mut line = Line { w: &w, when: *when, part: None };
+    let tonight = w.iter().any(|w| w.low == "tonight");
+    let mut line = Line { w: &w, when: *when, part: None, tonight };
     line.part = (0..w.len()).find_map(|i| if line.low(i) == "tonight" { Some(true) } else { line.part_at(i).map(|p| p.0) });
     let p = understand(&line, when);
     if p.time.is_some() || line.part.is_none() {
@@ -659,6 +692,8 @@ fn understand(line: &Line, when: &When) -> Phrase {
     let w = line.w;
     let mut have = Have::default();
     let (mut day, mut last, mut time, mut repeat, mut weekday) = (None, None, None, Repeat::Never, None);
+    // The day is the next one of a name, as in "on Monday".
+    let mut named = false;
     let (mut until, mut days, mut minutes, mut remind) = (None, None, None, Remind::Usual);
     // Where "for 10 minutes" stood among the words that are left.
     let mut for_at = None;
@@ -677,7 +712,11 @@ fn understand(line: &Line, when: &When) -> Phrase {
             continue;
         };
         match said {
-            Said::Day(a, b) => (day, last, have.day) = (Some(a), b, true),
+            Said::Day(a, b) => {
+                let by_name = |k: usize| weekday_word(line.low(k)).is_some();
+                named = (i..i + used).any(by_name) && (i..i + used).all(|k| by_name(k) || matches!(line.low(k), "on" | "this"));
+                (day, last, have.day) = (Some(a), b, true);
+            }
             Said::Time(a, b) => (time, have.time) = (Some((a, b)), true),
             Said::Then(d, m) => (day, time, have.day, have.time) = (Some(d), Some((m, None)), true, true),
             Said::Every(r, d) => (repeat, weekday, have.every) = (r, d, true),
@@ -693,9 +732,28 @@ fn understand(line: &Line, when: &When) -> Phrase {
     if let (None, Some((at, i, used))) = (time, for_at) {
         left.splice(at..at, &w[i..i + used]);
     }
-    // To be reminded today of something that is over helps nobody.
-    let over = asked_to && when.base == when.today && time.is_some_and(|t| t.0 <= when.now);
-    let date = day.or_else(|| weekday.map(|d| next_weekday(when.base, d))).unwrap_or(when.base.plus(over as i64));
+    let mut date = day.or_else(|| weekday.map(|d| next_weekday(when.base, d))).unwrap_or(when.base);
+    // "tonight at midnight" is the night after today.
+    if line.tonight && day == Some(when.today) && time.is_some_and(|t| t.0 < 5 * 60) {
+        date = date.plus(1);
+        last = last.map(|l| l.plus(1));
+    }
+    // To be reminded of something that is over helps nobody.
+    if asked_to && date == when.today {
+        let at = time.map_or(MORNING, |t| t.0);
+        let unsaid = day.is_none() && weekday.is_none() && when.base == when.today;
+        if at > when.now {
+        } else if unsaid {
+            date = date.plus(1);
+        } else if named && repeat == Repeat::Never {
+            date = date.plus(7);
+        } else if day.is_some() && time.is_none() {
+            // "today", with nine o'clock gone by: the next full hour, or the evening for "tonight".
+            let next = (when.now / 60 + 1) * 60;
+            let next = if line.tonight { next.max(20 * 60) } else { next };
+            time = Some((next.min(1439), None));
+        }
+    }
     // The last day counts from the first.
     let until = until.and_then(|at| match line.day(at, date, true) {
         Some((Said::Day(d, _), _)) => Some(d.max(date)),
@@ -731,6 +789,24 @@ fn understand(line: &Line, when: &When) -> Phrase {
     Phrase { title, date, last, time, repeat, until, remind }
 }
 
+/// The day that is asked about in the search: "25 dec", "next friday", "days until 3 jan". Nothing but the day may be there.
+pub fn day_asked(typed: &str, when: &When) -> Option<Date> {
+    const ASKS: [&str; 7] = ["days until ", "days till ", "days to ", "how many days until ", "how long until ", "when is ", "what day is "];
+    let t = typed.trim().trim_end_matches('?').trim_end();
+    let asked = ASKS.iter().find_map(|a| t.get(..a.len()).filter(|h| h.eq_ignore_ascii_case(a)).map(|_| &t[a.len()..]));
+    let w = words(asked.unwrap_or(t));
+    // Without one of those words "fri" or "mon" is rather the beginning of a name.
+    if asked.is_none() && matches!(&w[..], [one] if weekday_word(&one.low).is_some_and(|d| d.1)) {
+        return None;
+    }
+    let line = Line { w: &w, when: *when, part: None, tonight: false };
+    // Without one of those words, "sat" and "3/4" alone are read with care.
+    match line.day(0, when.today, asked.is_some()) {
+        Some((Said::Day(d, None), used)) if used == w.len() && w.iter().all(|w| !w.quoted) => Some(d),
+        _ => None,
+    }
+}
+
 /// What was typed in the search, if it says itself that it is for the calendar: "event dentist tomorrow 15:00", "remind me to
 /// call Ana at 5". Nothing is guessed at without such a first word.
 pub fn asked(typed: &str) -> Option<&str> {
@@ -763,6 +839,7 @@ pub fn typed(e: &Entry) -> String {
     rest += &match e.repeat {
         Repeat::Never => String::new(),
         Repeat::Daily => " every day".into(),
+        Repeat::Days(n) => every(n, "day"),
         Repeat::Weekdays => " every weekday".into(),
         Repeat::Weekly(n) => every(n, "week"),
         Repeat::Monthly(n) => every(n, "month"),
@@ -804,6 +881,7 @@ pub fn said(p: &Phrase, today: Date, h24: bool, usual: Option<u32>) -> String {
     match p.repeat {
         Repeat::Never => {}
         Repeat::Daily => all.push("every day".into()),
+        Repeat::Days(n) => all.push(every(n, "day")),
         Repeat::Weekdays => all.push("on weekdays".into()),
         Repeat::Weekly(n) => all.push(every(n, "week")),
         Repeat::Monthly(n) => all.push(every(n, "month")),
@@ -837,9 +915,12 @@ pub fn named_day(text: &str) -> Option<(Option<i32>, u8, u8)> {
         let next = w.get(i + 1).map_or("", |w| w.low.as_str());
         let pair = month_word(next).zip(day_number(&word.low)).or_else(|| month_word(&word.low).zip(day_number(next)));
         if let Some((m, (d, _))) = pair {
-            // A leap year, so that the 29th of February is a day.
-            if Date::new(2028, m, d).is_some() {
-                return Some((None, m, d));
+            // "3 jan 2028": that year and no other.
+            let year = w.get(i + 2).map(|w| w.low.as_str()).filter(|y| y.len() == 4);
+            let year = year.and_then(number).map(|y| y as i32).filter(|y| (1900..=9999).contains(y));
+            // Without one, a leap year, so that the 29th of February is a day.
+            if Date::new(year.unwrap_or(2028), m, d).is_some() {
+                return Some((year, m, d));
             }
         }
     }
@@ -983,6 +1064,117 @@ mod tests {
         assert_eq!(today("remind me to call Ana at 5"), d(2026, 12, 27));
         assert_eq!(today("call Ana at 1"), d(2026, 12, 27), "an event may be noted down afterwards");
     }
+    /// Sunday afternoon, with today chosen.
+    fn now_at(now: u16) -> When {
+        When { base: when().today, now, ..when() }
+    }
+    #[test]
+    fn a_reminder_without_a_time_is_not_set_for_an_hour_that_is_gone() {
+        let at_half_past_two = |text: &str| read(text, &now_at(14 * 60 + 30));
+        // Nine o'clock is gone: tomorrow, when no day is named.
+        let x = at_half_past_two("remind me to buy milk");
+        assert_eq!((x.title.as_str(), x.date, x.last, x.time), ("buy milk", d(2026, 12, 28), d(2026, 12, 28), None));
+        let x = at_half_past_two("remind me daily to water");
+        assert_eq!((x.date, x.repeat), (d(2026, 12, 28), Repeat::Daily));
+        // Today is named: the next full hour, or the evening.
+        for (text, time) in [("remind me today to buy milk", at(15, 0)), ("remind me tonight to buy milk", at(20, 0))] {
+            let x = at_half_past_two(text);
+            assert_eq!((x.title.as_str(), x.date, x.time), ("buy milk", d(2026, 12, 27), time), "{text}");
+        }
+        assert_eq!(read("remind me today to x", &now_at(23 * 60 + 30)).time, at(23, 59));
+        // Before nine it is today at nine, and a day to come is as said.
+        let x = read("remind me to buy milk", &now_at(8 * 60 + 59));
+        assert_eq!((x.date, x.time), (d(2026, 12, 27), None));
+        assert_eq!(read("remind me to buy milk", &now_at(MORNING)).date, d(2026, 12, 28));
+        assert_eq!(at_half_past_two("remind me tomorrow to x").time, None);
+        assert_eq!(p("remind me to x").date, d(2026, 12, 28), "the day chosen in the calendar");
+        // An event of today is noted down as it is.
+        assert_eq!(at_half_past_two("buy milk").date, d(2026, 12, 27));
+    }
+    #[test]
+    fn a_weekday_that_is_today_and_gone_is_next_week() {
+        // A Monday afternoon.
+        let monday = When { base: d(2026, 12, 28), today: d(2026, 12, 28), now: 14 * 60, month_first: false };
+        for (text, date) in [
+            ("remind me on monday at 9 to call Ana", d(2027, 1, 4)),
+            ("remind me monday at 9 to call Ana", d(2027, 1, 4)),
+            ("remind me this monday at 9 to call Ana", d(2027, 1, 4)),
+            ("remind me on monday to call Ana", d(2027, 1, 4)),
+            ("remind me monday at 15 to call Ana", d(2026, 12, 28)),
+            ("remind me friday at 9 to call Ana", d(2027, 1, 1)),
+            // A date that is written counts.
+            ("remind me monday 28 december at 9 to call Ana", d(2026, 12, 28)),
+            ("call Ana monday at 9", d(2026, 12, 28)),
+        ] {
+            let x = read(text, &monday);
+            assert_eq!((x.title.as_str(), x.date), ("call Ana", date), "{text}");
+        }
+        // One that repeats begins where it is said to.
+        assert_eq!(read("remind me every monday at 9 to x", &monday).date, d(2026, 12, 28));
+    }
+    #[test]
+    fn lengths_as_they_are_spoken() {
+        for (text, title, time) in [
+            ("remind me in half an hour to call", "call", at(15, 0)),
+            ("remind me in 1h30 to check", "check", at(16, 0)),
+            ("remind me in 1h30m to check", "check", at(16, 0)),
+            ("remind me in 1 hour 30 minutes to check the oven", "check the oven", at(16, 0)),
+            ("remind me in 1 hour and 30 minutes to check the oven", "check the oven", at(16, 0)),
+            ("remind me in an hour and a half to check", "check", at(16, 0)),
+            ("x in five minutes", "x", at(14, 35)),
+            ("x in twelve min", "x", at(14, 42)),
+            ("x in 2 hours and more", "x and more", at(16, 30)),
+            ("x in 1 hour 90 minutes", "x 90 minutes", at(15, 30)),
+        ] {
+            let x = p(text);
+            assert_eq!((x.title.as_str(), x.time), (title, time), "{text}");
+        }
+        assert_eq!(p("x 15:00 for an hour and a half").time, Some((900, Some(990))));
+        assert_eq!(p("x 15:00 remind 1h30").remind, Remind::Before(90));
+        assert_eq!(p("x 2 hours 30 min before").remind, Remind::Before(150));
+        assert_eq!(p("x in 4 days").date, d(2026, 12, 31));
+        // A half of something else is only words.
+        assert_eq!(p("x in half a day").title, "x in half a day");
+        assert_eq!(p("x in 1h75").title, "x in 1h75");
+    }
+    #[test]
+    fn every_other_one_and_every_two_days() {
+        for (text, title, repeat, date) in [
+            ("gym every other friday", "gym", Repeat::Weekly(2), d(2027, 1, 1)),
+            ("gym every two fridays", "gym", Repeat::Weekly(2), d(2027, 1, 1)),
+            ("gym every three weeks", "gym", Repeat::Weekly(3), d(2026, 12, 28)),
+            ("water plants every 2 days", "water plants", Repeat::Days(2), d(2026, 12, 28)),
+            ("water plants every other day", "water plants", Repeat::Days(2), d(2026, 12, 28)),
+            ("water plants every ten days", "water plants", Repeat::Days(10), d(2026, 12, 28)),
+            ("x every one day", "x", Repeat::Daily, d(2026, 12, 28)),
+            ("x every 5000 days", "x", Repeat::Days(999), d(2026, 12, 28)),
+        ] {
+            let x = p(text);
+            assert_eq!((x.title.as_str(), x.repeat, x.date), (title, repeat, date), "{text}");
+        }
+        assert_eq!(p("gym every other monday and friday").repeat, Repeat::Never);
+        assert!(said(&p("x every 2 days"), d(2026, 12, 27), true, None).contains("every 2 days"));
+    }
+    #[test]
+    fn twelve_tonight_is_the_night_after_today() {
+        for (text, time) in [
+            ("fireworks tonight at midnight", at(0, 0)),
+            ("fireworks tonight at 12", at(0, 0)),
+            ("fireworks tonight at 12 midnight", at(0, 0)),
+            ("fireworks tonight at 1", at(1, 0)),
+            ("fireworks tonight at 00:30", at(0, 30)),
+            ("fireworks tonight 12-1", Some((0, Some(60)))),
+        ] {
+            let x = p(text);
+            assert_eq!((x.title.as_str(), x.date, x.last, x.time), ("fireworks", d(2026, 12, 28), d(2026, 12, 28), time), "{text}");
+        }
+        assert_eq!(p("x tonight at 8").date, d(2026, 12, 27));
+        assert_eq!(p("x today at midnight").date, d(2026, 12, 27));
+        assert_eq!(p("x tomorrow at 12").time, at(12, 0));
+        // On the last day of a year it is the next year's first.
+        let eve = When { base: d(2026, 12, 31), today: d(2026, 12, 31), now: 20 * 60, month_first: false };
+        assert_eq!(read("remind me tonight at midnight to cheer", &eve).date, d(2027, 1, 1));
+    }
     #[test]
     fn days() {
         for (text, date) in [
@@ -1088,7 +1280,6 @@ mod tests {
             "1/2 marathon training",
             "version 3.5 release",
             "room 1205",
-            "every other day",
             "gym every monday and thursday",
             "chapter 7",
             "until it is done",
@@ -1126,6 +1317,31 @@ mod tests {
             "é🙂 é-é",
         ] {
             let _ = p(text);
+        }
+    }
+    #[test]
+    fn a_day_asked_about() {
+        for (typed, date) in [
+            ("25 dec", d(2027, 12, 25)),
+            ("3 jan", d(2027, 1, 3)),
+            ("January 3rd 2028", d(2028, 1, 3)),
+            ("days until 3 jan", d(2027, 1, 3)),
+            ("how many days until 31 december?", d(2026, 12, 31)),
+            ("when is next friday", d(2027, 1, 1)),
+            ("what day is 2027-03-01", d(2027, 3, 1)),
+            ("friday", d(2027, 1, 1)),
+            ("today", d(2026, 12, 27)),
+            ("tomorrow", d(2026, 12, 28)),
+            ("in 3 weeks", d(2027, 1, 17)),
+            ("the 15th", d(2027, 1, 15)),
+            ("days until sat", d(2027, 1, 2)),
+        ] {
+            assert_eq!(day_asked(typed, &when()), Some(date), "{typed}");
+        }
+        for typed in
+            ["", "25", "may", "sun", "mon", "fri", "dentist friday", "friday 15:00", "3 jan to 5 jan", "3-5 jan", "days until", "days until christmas", "every day", "\"friday\""]
+        {
+            assert_eq!(day_asked(typed, &when()), None, "{typed}");
         }
     }
     #[test]
@@ -1175,6 +1391,10 @@ mod tests {
         assert_eq!(named_day("call Ana (2027-01-03)"), Some((Some(2027), 1, 3)));
         assert_eq!(named_day("call Ana 3 jan"), Some((None, 1, 3)));
         assert_eq!(named_day("March 3rd: taxes"), Some((None, 3, 3)));
+        assert_eq!(named_day("renew passport 3 jan 2028"), Some((Some(2028), 1, 3)));
+        assert_eq!(named_day("renew passport jan 3, 2028"), Some((Some(2028), 1, 3)));
+        assert_eq!(named_day("29 feb 2027"), None);
+        assert_eq!(named_day("3 jan 500 people"), Some((None, 1, 3)));
         for t in ["buy milk", "1/2 marathon", "call at 5", "march on", "30 february"] {
             assert_eq!(named_day(t), None, "{t}");
         }
@@ -1360,7 +1580,8 @@ mod tests {
             let title: Vec<&str> = (0..1 + r.n(4)).map(|_| r.pick(&WORDS)).filter(|w| *w != "\"").collect();
             let Some(title) = super::super::agenda::tidy(&title.join(" ")) else { continue };
             let mut e = Entry::new(&title, date);
-            e.repeat = [Repeat::Never, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly(1), Repeat::Weekly(3), Repeat::Monthly(2), Repeat::Yearly(1)][r.n(7) as usize];
+            e.repeat =
+                [Repeat::Never, Repeat::Daily, Repeat::Days(3), Repeat::Weekdays, Repeat::Weekly(1), Repeat::Weekly(3), Repeat::Monthly(2), Repeat::Yearly(1)][r.n(8) as usize];
             if r.n(3) == 0 {
                 e.last = date.plus(r.n(10) as i64);
             }

@@ -895,6 +895,12 @@ pub mod tests {
         }
     }
     #[test]
+    fn every_second_day_of_another_calendar() {
+        let text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20270104T100000\nRRULE:FREQ=DAILY;INTERVAL=2\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n";
+        let days: Vec<u8> = of(text, d(2027, 1, 1), d(2027, 1, 10)).iter().map(|h| h.2).collect();
+        assert_eq!(days, [4, 6, 8, 10]);
+    }
+    #[test]
     fn so_many_zones_and_no_more() {
         let mut zones = vec![];
         for n in 0..300 {

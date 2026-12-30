@@ -24,6 +24,8 @@ pub enum Repeat {
     #[default]
     Never,
     Daily,
+    /// Every so many days, two or more.
+    Days(u16),
     /// Monday to Friday.
     Weekdays,
     Weekly(u16),
@@ -72,6 +74,7 @@ impl Entry {
         let (freq, interval) = match self.repeat {
             Repeat::Never => return None,
             Repeat::Daily => (Freq::Daily, 1),
+            Repeat::Days(n) => (Freq::Daily, n),
             Repeat::Weekdays => (Freq::Weekly, 1),
             Repeat::Weekly(n) => (Freq::Weekly, n),
             Repeat::Monthly(n) => (Freq::Monthly, n),
@@ -132,6 +135,7 @@ impl Entry {
         let repeat = match self.repeat {
             Repeat::Never => None,
             Repeat::Daily => Some("every day".into()),
+            Repeat::Days(n) => Some(every(n, "day")),
             Repeat::Weekdays => Some("every weekday".into()),
             Repeat::Weekly(n) => Some(every(n, "week")),
             Repeat::Monthly(n) => Some(every(n, "month")),
@@ -200,6 +204,8 @@ impl Entry {
             ["every", n, unit] => {
                 let Some(n) = n.parse::<u16>().ok().filter(|n| *n > 0) else { return false };
                 self.repeat = match unit {
+                    "days" | "day" if n == 1 => Repeat::Daily,
+                    "days" => Repeat::Days(n),
                     "weeks" => Repeat::Weekly(n),
                     "months" => Repeat::Monthly(n),
                     "years" => Repeat::Yearly(n),
@@ -462,6 +468,18 @@ impl Happening {
         Some((at - i64::from(before)) * 60)
     }
 }
+/// Is all of this said on time? What is more than five minutes late was missed, and is told as that.
+pub fn on_time(due: &[(i64, Happening)], now: i64) -> bool {
+    due.iter().all(|d| now - d.0 < 300)
+}
+/// What stands over reminders that are told together: `many` of them, one alone only if it was missed.
+pub fn reminders_title(many: usize, on_time: bool) -> String {
+    match (many, on_time) {
+        (1, _) => "Missed while you were away".into(),
+        (n, true) => format!("{n} reminders"),
+        (n, false) => format!("{n} reminders while you were away"),
+    }
+}
 /// The ones that have to be said after `after` and no later than `now`, the earliest first, each with its moment.
 pub fn due(all: &[Happening], usual: Option<u32>, after: i64, now: i64) -> Vec<(i64, &Happening)> {
     let mut out: Vec<(i64, &Happening)> = all.iter().filter_map(|h| Some((h.reminder(usual)?, h))).filter(|r| r.0 > after && r.0 <= now).collect();
@@ -504,6 +522,16 @@ pub fn far(day: Date, today: Date) -> String {
         format!("in {many} {word}{s}")
     } else {
         format!("{many} {word}{s} ago")
+    }
+}
+/// The same by days alone, within a sentence: "today", "in 360 days", "12 days ago".
+pub fn days_away(day: Date, today: Date) -> String {
+    match day.number() - today.number() {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        -1 => "yesterday".into(),
+        n if n > 0 => format!("in {n} days"),
+        n => format!("{} days ago", -n),
     }
 }
 /// Of the days from `a` to `b`, both counted: how many there are, how many are Monday to Friday, and the same in weeks and days.
@@ -551,9 +579,20 @@ mod tests {
     fn what_is_written_is_read_the_same() {
         let mut b = Book::default();
         let mut all = vec![];
-        for (k, repeat) in [Repeat::Never, Repeat::Daily, Repeat::Weekdays, Repeat::Weekly(1), Repeat::Weekly(2), Repeat::Monthly(1), Repeat::Monthly(6), Repeat::Yearly(1)]
-            .into_iter()
-            .enumerate()
+        for (k, repeat) in [
+            Repeat::Never,
+            Repeat::Daily,
+            Repeat::Days(2),
+            Repeat::Days(90),
+            Repeat::Weekdays,
+            Repeat::Weekly(1),
+            Repeat::Weekly(2),
+            Repeat::Monthly(1),
+            Repeat::Monthly(6),
+            Repeat::Yearly(1),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut e = Entry::new(&format!("thing {k} [x] #1"), d(2027, 1, 5));
             e.repeat = repeat;
@@ -594,6 +633,16 @@ mod tests {
         assert!(h.occurrences(d(2027, 1, 4), d(2027, 2, 1)).is_empty());
         h.repeat = Repeat::Yearly(1);
         assert_eq!(h.occurrences(d(2028, 1, 1), d(2028, 1, 1)), [(d(2027, 12, 30), d(2028, 1, 3))]);
+    }
+    #[test]
+    fn every_so_many_days() {
+        let mut e = Entry::new("water plants", d(2027, 1, 30));
+        e.repeat = Repeat::Days(3);
+        let days: Vec<(u8, u8)> = e.occurrences(d(2027, 2, 1), d(2027, 2, 9)).iter().map(|o| (o.0.m, o.0.d)).collect();
+        assert_eq!(days, [(2, 2), (2, 5), (2, 8)]);
+        assert_eq!(e.line(), "2027-01-30 water plants [every 3 days]");
+        assert_eq!(Book::read(&e.line()).entries().next().unwrap().repeat, Repeat::Days(3));
+        assert_eq!(Book::read("2027-01-30 x [every 1 days]").entries().next().unwrap().repeat, Repeat::Daily);
     }
     #[test]
     fn what_was_changed_in_the_file_by_hand_counts() {
@@ -646,6 +695,16 @@ mod tests {
         assert_eq!(soon(&all, at(5, 15, 5)), None);
     }
     #[test]
+    fn two_at_one_moment_are_on_time() {
+        let h = |title: &str| Happening::of(&Entry::new(title, d(2027, 1, 5)), d(2027, 1, 5), d(2027, 1, 5));
+        let due = |a: i64, b: i64| [(a, h("a")), (b, h("b"))];
+        assert!(on_time(&due(1000, 1000), 1000) && on_time(&due(1000, 1200), 1299));
+        assert!(!on_time(&due(1000, 1200), 1300), "the older of them was missed");
+        assert_eq!(reminders_title(2, true), "2 reminders");
+        assert_eq!(reminders_title(3, false), "3 reminders while you were away");
+        assert_eq!(reminders_title(1, false), "Missed while you were away");
+    }
+    #[test]
     fn words_about_days() {
         let today = d(2026, 12, 27);
         for (n, words) in [
@@ -669,6 +728,9 @@ mod tests {
             assert_eq!(span(a, b).1, (0..=n).filter(|k| a.plus(*k).weekday() < 5).count() as i64);
         }
         assert_eq!(long_day(d(2026, 12, 28), today), "Monday 28 December");
+        for (n, words) in [(0, "today"), (1, "tomorrow"), (-1, "yesterday"), (360, "in 360 days"), (-12, "12 days ago")] {
+            assert_eq!(days_away(today.plus(n), today), words);
+        }
         assert_eq!((short_day(d(2027, 1, 3), today), lead_words(2880), lead_words(90), lead_words(120)), ("3 Jan 2027".into(), "2 days".into(), "90 min".into(), "2 h".into()));
     }
     #[test]
