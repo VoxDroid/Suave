@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Suave: a fast, lightweight desktop shell for Windows 11, written in Rust</title>
-<meta name="description" content="Suave is a fast, lightweight desktop shell for Windows 11, written in Rust. It replaces the taskbar, Start menu, quick settings, notifications and Alt+Tab. One 2.9 MB file, free and open source.">
+<meta name="description" content="Suave is a fast, lightweight desktop shell for Windows 11, written in Rust. It replaces the taskbar, Start menu, quick settings, notifications and Alt+Tab. One 3.0 MB file, free and open source.">
 <link rel="canonical" href="https://voxdroid.github.io/Suave/">
 <meta name="theme-color" content="#1c1210">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Suave">
 <meta property="og:url" content="https://voxdroid.github.io/Suave/">
 <meta property="og:title" content="Suave: a fast, lightweight shell for Windows 11">
-<meta property="og:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.9 MB file. Written in Rust, free and open source.">
+<meta property="og:description" content="Bar, dock, launcher, notifications and music visualizer in one 3.0 MB file. Written in Rust, free and open source.">
 <meta property="og:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Suave: the home panel flowing out of the bar over an evening in the dunes">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Suave: a fast, lightweight shell for Windows 11">
-<meta name="twitter:description" content="Bar, dock, launcher, notifications and music visualizer in one 2.9 MB file. Written in Rust, free and open source.">
+<meta name="twitter:description" content="Bar, dock, launcher, notifications and music visualizer in one 3.0 MB file. Written in Rust, free and open source.">
 <meta name="twitter:image" content="https://voxdroid.github.io/Suave/social-preview.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
@@ -35,7 +35,7 @@
   "applicationCategory": "DesktopEnhancementApplication",
   "operatingSystem": "Windows 11",
   "processorRequirements": "x64",
-  "softwareVersion": "0.7.1",
+  "softwareVersion": "0.8.0",
   "url": "https://voxdroid.github.io/Suave/",
   "downloadUrl": "https://github.com/VoxDroid/Suave/releases",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -158,7 +158,7 @@
   <svg class="slabshape onlyjs" id="slabshape" aria-hidden="true"><path class="shade s1"/><path class="shade s2"/><path class="shade s3"/><path class="body" fill-rule="evenodd"/></svg>
   <div class="slab" id="slab">
     <h1><img class="logo" src="icon.svg" width="100" height="100" alt="">Suave</h1>
-    <p class="lead">A fast, lightweight desktop shell for Windows 11, written in Rust. Bar, dock, launcher, notifications and music visualizer in one 2.9 MB file.</p>
+    <p class="lead">A fast, lightweight desktop shell for Windows 11, written in Rust. Bar, dock, launcher, notifications and music visualizer in one 3.0 MB file.</p>
     <div class="install">
       <p class="label" id="l-install">Paste this into PowerShell</p>
       <div class="cmd">
@@ -197,7 +197,7 @@
   </figure>
   <div class="pair uneven">
     <figure>
-      <img src="img/quick.webp" width="680" height="600" loading="lazy" decoding="async" alt="Quick settings flowing out of the right end of the bar, with network, ten named buttons, volume and four wallpapers">
+      <img src="img/quick.webp" width="680" height="600" loading="lazy" decoding="async" alt="Quick settings flowing out of the right end of the bar, with six tiles for network, dark mode, night light and more, plain sliders and four wallpapers">
       <figcaption><b>Quick settings.</b> Network, Bluetooth, dark mode, keep awake, do not disturb, volume, brightness where the main screen can be dimmed, and up to four of your wallpapers. The arrow beside the volume leads to outputs, the microphone and a volume for up to five programs that make a sound.</figcaption>
     </figure>
     <figure>
@@ -393,6 +393,7 @@
   <dl class="also">
     <div><dt>Alt+Tab</dt><dd>Large icons. A quick press changes the window without showing anything.</dd></div>
     <div><dt>Session screen</dt><dd>Behind the power button: lock, sleep, sign out, hibernate where the computer can, restart, shut down. All but lock ask for a second press. It says which programs mark unsaved work in their title or ask Windows to wait.</dd></div>
+    <div><dt>Night light</dt><dd>Warmer screens with one click, as warm as you like, and by itself in the evening if you want it to.</dd></div>
     <div><dt>Colour picker</dt><dd>In quick settings: a loupe follows the pointer on every screen, and a click copies the pixel as <code>#RRGGBB</code>.</dd></div>
     <div><dt>Updates</dt><dd>From the About page or <code>suave.exe --update</code>. What is fetched is checked against the SHA-256 of the release before it is started.</dd></div>
   </dl>
@@ -404,7 +405,7 @@
     <p>Measured on a Ryzen 5 5600G with a GeForce RTX 5060 Ti, one screen of 1920 &#215; 1080 at 180 Hz. One computer and one screen: yours will differ. No browser engine, no service, no account. <a href="https://github.com/VoxDroid/Suave/blob/main/docs/performance.md">What was measured, and with which version</a>.</p>
   </div>
   <dl class="numbers">
-    <div class="n1"><dt>2.9 MB</dt><dd>The program, one file.</dd></div>
+    <div class="n1"><dt>3.0 MB</dt><dd>The program, one file.</dd></div>
     <div class="n2"><dt>4 MB</dt><dd>Memory in use at rest. 10 to 20 MB while music plays, up to 100 MB with everything open.</dd></div>
     <div class="n3"><dt>0.1 %</dt><dd>About this much of one processor core while nothing happens, most of it a thread of the graphics driver.</dd></div>
     <div class="n4"><dt>1 %</dt><dd>About this much of one core while music plays in the bar. Silk takes 2.5 %, and the liquid, which is painted, about 13 %.</dd></div>
@@ -480,7 +481,7 @@
 <section class="block next" id="next" data-title="What comes next">
   <h2>What comes next</h2>
   <p class="large">Not there yet: the tasks that programs put into their taskbar list, other languages, and names for screen readers.</p>
-  <p>Coming next: a switch for the night light. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
+  <p>Coming next: other languages, and names for screen readers. If you like it, <a href="https://github.com/VoxDroid/Suave">a star on GitHub</a> helps others find it.</p>
 </section>
 
 </main>
