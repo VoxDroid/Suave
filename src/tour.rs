@@ -2086,6 +2086,8 @@ impl Tour {
             Film("quick-out", |s| s.show(None), (1440, 0, 480, 520)),
             Film("search", |s| s.show(Some(Panel::Start)), (560, 560, 800, 472)),
             Now(|s| s.show(None)),
+            Film("sheet", |s| s.show(Some(Panel::Sheet)), (300, 0, 1320, 800)),
+            Film("sheet-out", |s| s.show(None), (300, 0, 1320, 800)),
             Round("hands"),
             Now(|s| s.sys.measure(false)),
             Until(|s| !s.apps.apps.is_empty()),

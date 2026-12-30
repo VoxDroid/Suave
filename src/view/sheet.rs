@@ -36,8 +36,9 @@ impl Shell {
             self.g.text("Suave only runs beside the taskbar just now: of its own keys, only Alt Space works.", rect(x, y - 8.0, w, 20.0), 13.0, 500, t.dim, Left);
             y += NOTE;
         }
-        // The lists end where the panel ends, also while it is on its way.
-        let shown = self.hanging(now, 0.0).bottom() - END;
+        // The lists end where the panel ends, also while it is on its way and they are drawn as small as it is.
+        let (from, k) = self.fit;
+        let shown = from.1 + (self.hanging(now, 0.0).bottom() - from.1) / k - END;
         let end = if self.bar_at == Side::Top { shown } else { shown.min(goal.bottom() - self.pad(END, TOP)) };
         let view = rect(x - 8.0, y, w + 16.0, (end - y).max(0.0));
         let (up, most) = (self.sheet.scroll.x, self.sheet_most());

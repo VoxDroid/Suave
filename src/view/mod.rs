@@ -267,10 +267,10 @@ impl Shell {
         let down = self.down.as_ref() == Some(id);
         (self.anim(id, 0, hot as u8 as f32, true), self.anim(id, 1, down as u8 as f32, true))
     }
-    /// The `n`th thing in a panel that is `p` open: they follow each other closely. The panel comes first and what is
-    /// in it second; on the way back what is in it goes first.
+    /// The `n`th thing in a panel that is `p` open: they follow each other closely. What is in it grows with the panel and is seen from the
+    /// beginning, so that nobody waits before an empty box; on the way back it is gone a little earlier.
     fn part(&mut self, p: f32, n: usize, from: (f32, f32)) {
-        let a = smooth((p - 0.5 - (n as f32 * 0.03).min(0.15)) / 0.33);
+        let a = smooth((p - 0.06 - (n as f32 * 0.015).min(0.075)) / 0.42);
         self.g.alpha = a * self.veil.0;
         self.place(from.0 * (1.0 - a) + self.veil.1, from.1 * (1.0 - a));
     }
@@ -280,9 +280,9 @@ impl Shell {
         self.g.shifted(c, k, (x * k, y * k));
     }
     /// What is in a panel grows with it, out of the edge the panel hangs on. Otherwise the edge would cut through it on
-    /// the way.
+    /// the way. One that is wide from the beginning uncovers it as well, or it would be a stamp in the middle of an empty box.
     fn grown(&mut self, from: (f32, f32), now: f32, whole: f32, p: f32) {
-        self.fit = (from, if p >= 1.0 && now >= whole { 1.0 } else { (now / whole).min(p).clamp(0.2, 1.0) });
+        self.fit = (from, if p >= 1.0 && now >= whole { 1.0 } else { (now / whole).min(lerp(0.55, 1.0, p)).clamp(0.2, 1.0) });
     }
     /// The same for what lies over the bar itself, and so grows out of the edge of the screen: the song and the switcher. Beside an
     /// upright bar it grows out of the bar like everything else.
