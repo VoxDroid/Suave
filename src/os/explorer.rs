@@ -1,16 +1,22 @@
 //! The part of Explorer that paints the wallpaper. Windows allows every program 10,000 drawing objects, and there are versions of Windows whose
 //! Explorer keeps a few for every window and tab that was ever opened. After many hours there are none left: the wallpaper turns black and menus
-//! stay empty. Nobody but Explorer can give them back, by beginning anew. So we look now and then, and say so before it is full. It only ends
-//! when somebody asks for it: folder windows may be in the same process.
+//! stay empty. Nobody but Explorer can give them back, by beginning anew. So we look now and then, and let it begin anew long before that, at a
+//! moment when nobody notices: nobody has touched the computer for a while, no folder is open and nothing is being copied. Only if there was
+//! never such a moment it is said, and then it is for the person to choose.
 use super::reg::{self, Root};
 use std::time::{Duration, Instant};
-use windows::core::{w, Owned, BOOL};
+use windows::core::{w, Owned, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// How much of what is allowed may be in use before something is said.
+/// How much of what is allowed may be in use before something is said, and before it begins anew when nobody is there.
 const FULL: f32 = 0.9;
+const EARLY: f32 = 0.5;
+/// Nobody is there after so many ms without a key or the pointer.
+const AWAY: u32 = 10 * 60_000;
 /// What Windows allows if nobody has changed it.
 const USUAL: u32 = 10_000;
 const QUOTAS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows";
@@ -28,31 +34,62 @@ fn part(used: [u32; 2], allowed: [Option<u32>; 2]) -> f32 {
     let one = |k: usize| used[k] as f32 / allowed[k].filter(|q| *q >= 256).unwrap_or(USUAL) as f32;
     one(0).max(one(1))
 }
-/// The Explorer that has nearly no room left for drawing. Takes some µs.
-pub fn full() -> Option<u32> {
+/// The Explorer of the desktop, and how much of its room for drawing it uses. Takes some µs.
+fn used() -> Option<(u32, f32)> {
     let p = desktop()?;
     let used = unsafe {
         let h = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, p).ok()?);
         [GetGuiResources(*h, GR_GDIOBJECTS), GetGuiResources(*h, GR_USEROBJECTS)]
     };
     let allowed = ["GDIProcessHandleQuota", "USERProcessHandleQuota"].map(|n| reg::number(Root::Machine, QUOTAS, n));
-    (part(used, allowed) >= FULL).then_some(p)
+    Some((p, part(used, allowed)))
 }
-/// Is it copying, moving or deleting something right now? That would stop in the middle.
-fn at_work(p: u32) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Need {
+    Nothing,
+    /// It can begin anew now, and nobody will know.
+    Now,
+    Say,
+}
+fn need(part: f32, unseen: impl FnOnce() -> bool) -> Need {
+    match part {
+        p if p < EARLY => Need::Nothing,
+        _ if unseen() => Need::Now,
+        p if p >= FULL => Need::Say,
+        _ => Need::Nothing,
+    }
+}
+fn nobody_there() -> bool {
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { GetLastInputInfo(&mut i).as_bool() && GetTickCount().wrapping_sub(i.dwTime) > AWAY }
+}
+/// See to it that it has room. The number of the one that is nearly full, where the person has to be asked.
+pub fn see_to() -> Option<u32> {
+    let (p, part) = used()?;
+    match need(part, || nobody_there() && !has(p, w!("OperationStatusWindow")) && !has(p, w!("CabinetWClass"))) {
+        Need::Nothing => None,
+        Need::Now => {
+            let _ = anew();
+            None
+        }
+        Need::Say => Some(p),
+    }
+}
+/// Has it a window of this kind that can be seen? That of a copy means that it copies, moves or deletes something right now, which would stop in
+/// the middle.
+fn has(p: u32, class: PCWSTR) -> bool {
     unsafe extern "system" fn one(h: HWND, l: LPARAM) -> BOOL {
-        let (p, found) = unsafe { &mut *(l.0 as *mut (u32, bool)) };
+        let (p, class, found) = unsafe { &mut *(l.0 as *mut (u32, PCWSTR, bool)) };
         let mut name = [0u16; 40];
         let n = unsafe { GetClassNameW(h, &mut name) }.max(0) as usize;
-        // The window of a copy.
-        if &name[..n] == unsafe { w!("OperationStatusWindow").as_wide() } && pid(h) == *p && unsafe { IsWindowVisible(h) }.as_bool() {
+        if &name[..n] == unsafe { class.as_wide() } && pid(h) == *p && unsafe { IsWindowVisible(h) }.as_bool() {
             *found = true;
         }
         (!*found).into()
     }
-    let mut what = (p, false);
+    let mut what = (p, class, false);
     let _ = unsafe { EnumWindows(Some(one), LPARAM(&mut what as *mut _ as isize)) };
-    what.1
+    what.2
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Done {
@@ -64,7 +101,7 @@ pub enum Done {
 /// End it and have a new one, which Windows starts by itself. Takes some seconds.
 pub fn anew() -> Done {
     let Some(old) = desktop() else { return Done::Failed };
-    if at_work(old) {
+    if has(old, w!("OperationStatusWindow")) {
         return Done::AtWork;
     }
     unsafe {
@@ -106,11 +143,17 @@ mod tests {
     }
     #[test]
     fn nobody_is_at_work_in_a_process_that_is_not_there() {
-        assert!(!at_work(u32::MAX));
+        assert!(!has(u32::MAX, w!("OperationStatusWindow")));
+    }
+    #[test]
+    fn it_begins_anew_early_if_nobody_sees_it_and_is_only_said_late() {
+        assert_eq!(need(0.4, || panic!("not even looked")), Need::Nothing);
+        assert_eq!((need(0.6, || true), need(0.6, || false)), (Need::Now, Need::Nothing));
+        assert_eq!((need(0.95, || true), need(0.95, || false)), (Need::Now, Need::Say));
     }
     #[test]
     #[ignore = "looks at the Explorer of this computer"]
     fn how_full_it_is() {
-        println!("{:?} {:?}", desktop(), full());
+        println!("{:?}, nobody there: {}", used(), nobody_there());
     }
 }

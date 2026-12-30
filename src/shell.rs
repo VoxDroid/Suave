@@ -87,10 +87,8 @@ pub mod quick {
     /// The name of a group.
     pub const NAME: f32 = 38.0;
     pub const SLIDE: f32 = 46.0;
-    /// A picture with its name below it: the part that is pressed, all of it, and the air between two rows.
-    pub const FACE: f32 = 44.0;
-    pub const TILE: f32 = 66.0;
-    pub const ROWS: f32 = 10.0;
+    /// One of the small buttons at the foot of quick settings.
+    pub const TOOL: f32 = 40.0;
     /// The line about the battery.
     pub const POWER: f32 = 32.0;
     pub const FOOT: f32 = 56.0;
@@ -211,7 +209,6 @@ pub enum Id {
     Go(Page),
     Back,
     Dark,
-    Glass,
     Awake,
     Mute,
     Volume,
@@ -1657,7 +1654,7 @@ impl Shell {
                     let papers = if self.papers.is_empty() { 0.0 } else { 80.0 };
                     let power = if self.items.battery.is_some() { POWER } else { 0.0 };
                     let warmth = self.current.warming.goal * (SLIDE + 8.0);
-                    60.0 + 8.0 + 2.0 * TILE + ROWS + 12.0 + SLIDE + light + warmth + power + papers + 12.0 + 46.0
+                    68.0 * 3.0 + 4.0 + SLIDE + light + warmth + power + papers + 12.0 + TOOL
                 }
                 Page::Sound => {
                     let mic = if self.sound.mic.device.is_empty() { 0.0 } else { NAME + SLIDE };
@@ -3331,7 +3328,6 @@ impl Shell {
             }
             Id::Night => self.night_click(),
             Id::PowerMode(mains, m) => self.power_mode(mains, m),
-            Id::Glass => self.set(Opt::Material, 1 - self.prefs.material.at()),
             Id::Awake => {
                 self.stay_awake(!self.awake);
             }

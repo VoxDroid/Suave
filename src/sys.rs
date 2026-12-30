@@ -6,7 +6,9 @@ use crate::desk::shift::Move;
 use crate::desk::Desks;
 use crate::newer::Step;
 use crate::os::picture::{self, Picture};
-use crate::os::{apps, asked, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post};
+use crate::os::{
+    apps, asked, explorer, feeds, files, gauges, jump, keys, light, media, net, night, paper, pick, power, session, sound, spawn, toast, tongue, tray, vitals, window, Post,
+};
 use crate::{ear, win};
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -688,11 +690,11 @@ impl Services {
             night::ask(on, warmth, itself, self.link.all().post(Msg::Night));
         }
     }
-    /// Has Explorer room left for painting? Heard of only if it has not.
+    /// See to it that Explorer has room left for painting. Heard of only if somebody has to be asked.
     pub fn explorer_full(&self) {
         if !self.discreet {
             self.link.later("room", |l| {
-                if let Some(p) = explorer::full() {
+                if let Some(p) = explorer::see_to() {
                     l.tell(Msg::Crowded(p));
                 }
             });

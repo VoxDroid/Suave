@@ -1,8 +1,8 @@
 //! The page about power, and the night light: what is known of both, and what a click does.
 use super::*;
+use crate::os::explorer::Done;
 use crate::os::night::Night;
 use crate::os::power::{Mode, Power};
-use crate::os::explorer::Done;
 use std::sync::Arc;
 
 const MINUTE: Duration = Duration::from_secs(60);

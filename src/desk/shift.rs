@@ -37,10 +37,22 @@ pub struct Shift {
     /// Since when nothing moves any more on it; the windows below may need a little longer.
     rests: Option<Instant>,
     speed: f32,
+    /// What is behind all of them, and the window that stays in front, 0 for none.
+    back: Option<IDCompositionVisual2>,
+    below: isize,
+    /// When it was seen last who belongs on it.
+    looked: Instant,
     /// Last, so that the pictures are gone before the window is.
     kit: Kit,
 }
 
+/// So often it is looked who has come or gone while windows glide.
+const AGAIN: Duration = Duration::from_millis(50);
+
+/// Can this one still be seen?
+fn alive(h: HWND) -> bool {
+    unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }
+}
 fn outer(h: isize) -> RECT {
     let mut r = RECT::default();
     let _ = unsafe { GetWindowRect(hwnd(h), &mut r) };
@@ -84,7 +96,7 @@ impl Shift {
     pub fn new(area: (i32, i32, i32, i32), scale: f32, speed: f32, gpu: &ID3D11Device) -> Result<Shift> {
         let (x, y, w, h) = area;
         let area_ = RECT { left: x, top: y, right: x + w, bottom: y + h };
-        Ok(Shift { area: area_, cards: vec![], paper: vec![], alpha: 1.0, up: false, rests: None, speed, kit: Kit::new(area, scale, gpu, true)? })
+        Ok(Shift { area: area_, cards: vec![], paper: vec![], alpha: 1.0, up: false, rests: None, speed, back: None, below: 0, looked: Instant::now(), kit: Kit::new(area, scale, gpu, true)? })
     }
     pub fn up(&self) -> bool {
         self.up
@@ -92,12 +104,11 @@ impl Shift {
     /// Show everything as it is, and begin to move these. Only when this has come back, and one more picture has been shown, may the windows
     /// themselves be moved. `below`: the window that stays in front of it, 0 for none. False if there is no stage to be had.
     pub fn go(&mut self, moves: &[Move], below: isize, behind: Option<&ID3D11Texture2D>) -> bool {
-        if self.up && moves.iter().any(|m| !self.cards.iter().any(|c| c.h == m.h)) {
-            // One has come since then that is not on it.
-            self.lower();
-        }
+        // Whoever is on its way goes on from where it is seen, also when others have come since then.
+        let before: Vec<isize> = self.cards.iter().map(|c| c.h).collect();
         let new = !self.up;
-        if new && self.raise(below, behind).is_err() {
+        let there = if new { self.raise(below, behind) } else { self.renew() };
+        if there.is_err() {
             self.lower();
             return false;
         }
@@ -105,7 +116,7 @@ impl Shift {
         for m in moves {
             if let Some(c) = self.cards.iter_mut().find(|c| c.h == m.h) {
                 c.leaves = m.leaves;
-                if let Some(from) = m.from.filter(|_| new) {
+                if let Some(from) = m.from.filter(|_| !before.contains(&m.h)) {
                     c.at.iter_mut().zip(self::parts(&from, &self.area)).for_each(|(s, v)| s.set(v));
                 }
                 for (s, v) in c.at.iter_mut().zip(self::parts(&m.to, &self.area)) {
@@ -116,29 +127,9 @@ impl Shift {
         self.put().is_ok()
     }
     fn raise(&mut self, below: isize, behind: Option<&ID3D11Texture2D>) -> Result<()> {
-        unsafe {
-            let back = self.kit.behind(&self.area, behind, &mut self.paper)?;
-            self.kit.root.AddVisual(&back, false, None)?;
-        }
-        let front = id(unsafe { GetForegroundWindow() });
-        let all: Vec<HWND> = all_windows().into_iter().skip_while(|h| below != 0 && id(*h) != below).collect();
-        for h in all.into_iter().rev() {
-            if beads(h) {
-                // They stand right above their window, and go with it.
-                if let (Some(c), Some(at)) = (self.cards.last_mut(), frame(id(h))) {
-                    c.beads = self
-                        .kit
-                        .pin(id(h), &c.root)
-                        .ok()
-                        .map(|(v, live)| (v, live, c.at[0].x + c.at[2].x - (at.left - self.area.left) as f32, (at.top - self.area.top) as f32 - c.at[1].x));
-                }
-                continue;
-            }
-            if let Some(c) = self.shown(h).and_then(|(at, round)| self.card(id(h), at, round, id(h) == front).ok()) {
-                unsafe { self.kit.root.AddVisual(&c.root, false, None)? };
-                self.cards.push(c);
-            }
-        }
+        self.back = Some(self.kit.behind(&self.area, behind, &mut self.paper)?);
+        self.below = below;
+        self.renew()?;
         self.up = true;
         self.put()?;
         if below != 0 {
@@ -146,6 +137,51 @@ impl Shift {
         } else {
             unsafe {
                 let _ = SetWindowPos(self.kit.win, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+            }
+        }
+        Ok(())
+    }
+    /// All that belongs on the stage, from the lowest to the highest: with those that are on it already, wherever their windows are by now.
+    fn cast(&self) -> Vec<HWND> {
+        let all = all_windows().into_iter().skip_while(|h| self.below != 0 && id(*h) != self.below);
+        let mut all: Vec<HWND> = all.filter(|h| if self.cards.iter().any(|c| c.h == id(*h)) { alive(*h) } else { beads(*h) || self.shown(*h).is_some() }).collect();
+        all.reverse();
+        all
+    }
+    /// Take in who has come since, let go who has gone, and put them as the windows lie. Nobody who is on the way notices any of it, and all of
+    /// it is seen at once.
+    fn renew(&mut self) -> Result<()> {
+        self.looked = Instant::now();
+        let cast = self.cast();
+        let now: Vec<isize> = cast.iter().filter(|h| !beads(**h)).map(|h| id(*h)).collect();
+        if self.up && now.iter().eq(self.cards.iter().map(|c| &c.h)) {
+            return Ok(());
+        }
+        let front = id(unsafe { GetForegroundWindow() });
+        let mut old = std::mem::take(&mut self.cards);
+        unsafe {
+            self.kit.root.RemoveAllVisuals()?;
+            let back = self.back.as_ref().ok_or(E_POINTER)?;
+            self.kit.root.AddVisual(back, false, None)?;
+        }
+        for h in cast {
+            if beads(h) {
+                // They stand right above their window, and go with it.
+                if let (Some(c), Some(at)) = (self.cards.last_mut().filter(|c| c.beads.is_none()), frame(id(h))) {
+                    // Counted from where the window itself stands, which its picture may not have reached yet.
+                    let its = frame(c.h).map(|r| parts(&r, &self.area)).unwrap_or(c.at.map(|s| s.x));
+                    let (right, top) = (its[0] + its[2] - (at.left - self.area.left) as f32, (at.top - self.area.top) as f32 - its[1]);
+                    c.beads = self.kit.pin(id(h), &c.root).ok().map(|(v, live)| (v, live, right, top));
+                }
+                continue;
+            }
+            let card = match old.iter().position(|c| c.h == id(h)) {
+                Some(n) => Some(old.swap_remove(n)),
+                None => self.shown(h).and_then(|(at, round)| self.card(id(h), at, round, id(h) == front).ok()),
+            };
+            if let Some(c) = card {
+                unsafe { self.kit.root.AddVisual(&c.root, false, None)? };
+                self.cards.push(c);
             }
         }
         Ok(())
@@ -217,9 +253,10 @@ impl Shift {
         if !self.up {
             return false;
         }
-        // One that has gone down or closed would stay on it, and nobody would see what is below.
-        let gone = |c: &Card| unsafe { IsIconic(hwnd(c.h)).as_bool() || !IsWindowVisible(hwnd(c.h)).as_bool() };
-        if self.cards.iter().any(gone) {
+        // One that has gone down or closed would stay on it, and one that has come would be behind it. A tip or a menu does that all the time,
+        // and is no reason for the others to jump.
+        let gone = |c: &Card| !alive(hwnd(c.h));
+        if (self.looked.elapsed() > AGAIN || self.cards.iter().any(gone)) && self.renew().is_err() {
             self.lower();
             return false;
         }
@@ -296,6 +333,7 @@ impl Shift {
             let _ = self.kit.root.RemoveAllVisuals();
             self.cards.clear();
             self.paper.clear();
+            self.back = None;
             let _ = self.kit.dev.Commit();
         }
         self.up = false;
@@ -390,11 +428,28 @@ mod tests {
         let begun = Instant::now();
         run(&mut jump);
         assert!(begun.elapsed() < Duration::from_millis(2000));
-        // One that goes down while it is on the stage takes the stage with it.
-        assert!(stage.go(&[go], 0, Some(&behind)));
+        // What comes and goes while they glide, as a tip or a menu does, does not disturb them.
+        assert!(stage.go(&[Move { h: id(one), to: r(500, 300, 900, 600), from: None, leaves: false }], 0, Some(&behind)));
+        (0..3).for_each(|_| _ = stage.step(0.016));
+        let x = |s: &Shift| s.cards.iter().find(|c| c.h == id(one)).map(|c| c.at[0].x);
+        let half = x(&stage).unwrap();
+        assert!(half > 45.0 && half < 495.0, "{half}");
+        let tip = window(w!("SuaveShiftTest"), WS_OVERLAPPEDWINDOW, 100, 400, 200, 150);
+        pump(60);
+        assert!(stage.step(0.0) && stage.cards.iter().any(|c| c.h == id(tip)), "it is seen above them at once");
+        assert!((x(&stage).unwrap() - half).abs() < 1.0);
+        let _ = unsafe { DestroyWindow(tip) };
+        assert!(stage.step(0.0) && !stage.cards.iter().any(|c| c.h == id(tip)));
+        assert!((x(&stage).unwrap() - half).abs() < 1.0);
+        // Another order for one that has come in between: the first goes on from where it is seen.
+        assert!(stage.go(&[Move { h: id(two), to: r(40, 40, 340, 340), from: None, leaves: false }], 0, Some(&behind)));
+        assert!((x(&stage).unwrap() - half).abs() < 1.0);
+        // One that goes down leaves alone.
         let _ = unsafe { ShowWindow(one, SW_MINIMIZE) };
         pump(100);
-        assert!(!stage.step(0.016) && !stage.up());
+        assert!(stage.step(0.016) && x(&stage).is_none() && stage.cards.iter().any(|c| c.h == id(two)));
+        run(&mut stage);
+        let _ = unsafe { ShowWindow(one, SW_SHOWNOACTIVATE) };
         let win = stage.kit.win;
         drop(stage);
         pump(30);

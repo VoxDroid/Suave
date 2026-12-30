@@ -62,7 +62,6 @@ mod i {
         GLOBE 0xE774
         GEAR 0xE713
         SLIDERS 0xE9E9
-        GLASS 0xE7B3
         AWAKE 0xEC32
         MOON 0xE708
         SUN 0xE706

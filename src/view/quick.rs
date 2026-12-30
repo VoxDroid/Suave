@@ -1,9 +1,11 @@
 //! Quick settings: one page with everything at a glance, and a page for each thing that has more to it.
 use super::*;
-use crate::prefs::Material;
 use crate::settings::Opt;
 use crate::shell::quick::*;
 use crate::shell::reach::{in_line, Stop};
+
+/// How round a tile is, and how large one of the tools.
+const TILE_ROUND: f32 = 22.0;
 
 /// Where the pages lie beside each other; the way they slide follows from that. Those of the settings come last, in their order.
 fn rank(p: Page) -> i32 {
@@ -195,24 +197,18 @@ impl Shell {
     }
     fn slider(&mut self, id: Id, r: Rect, v: f32, glyph: char) {
         let t = self.theme;
-        let (_, down) = self.feel(&id);
-        let (a, b) = (r.x + 24.0, r.right() - 24.0);
+        let (hot, down) = self.feel(&id);
+        let slab = r.inset(0.0, 2.0 + down);
+        let half = slab.h / 2.0;
+        // The end of what is filled is round as well, so even at nothing there is room for the picture in it.
+        let (a, b) = (r.x + half, r.right() - half);
         let x = lerp(a, b, v.clamp(0.0, 1.0));
-        let gap = lerp(6.0, 4.5, down);
-        let slab = r.inset(0.0, 2.0);
-        self.g.fill(rect(r.x, slab.y, x - gap - r.x, slab.h), 14.0, t.accent);
-        self.g.fill(rect(x + gap, slab.y, r.right() - x - gap, slab.h), 14.0, t.raised);
-        let bar = lerp(4.0, 2.5, down);
-        self.g.fill(rect(x - bar / 2.0, r.y - 2.0, bar, r.h + 4.0), 2.0, t.accent);
-        // The picture sits on whichever side has room for it.
-        if v > 0.09 {
-            self.g.icon(glyph, (r.x + 24.0, r.cy()), 18.0, t.on_accent);
-        } else {
-            self.g.icon(glyph, (x + gap + 24.0, r.cy()), 18.0, t.text);
-        }
-        if v < 0.8 {
-            self.g.text(&format!("{}", (v * 100.0).round()), rect(r.right() - 64.0, r.y, 48.0, r.h), 13.5, 600, t.dim, Right);
-        }
+        self.g.fill(slab, half, t.raised.mix(t.higher, hot * 0.5));
+        self.g.fill(rect(slab.x, slab.y, x + half - slab.x, slab.h), half, t.accent);
+        self.g.icon(glyph, (r.x + 24.0, r.cy()), 18.0, t.on_accent);
+        // Where the number stands, the filled part may be below it.
+        let over = ((x + half - (r.right() - 48.0)) / 32.0).clamp(0.0, 1.0);
+        self.g.text(&format!("{}", (v * 100.0).round()), rect(r.right() - 66.0, r.y, 48.0, r.h), 13.5, 600, t.dim.mix(t.on_accent, over), Right);
         self.spot(&id, r.inset(0.0, -4.0));
         self.tracks.push((id, a, b));
     }
@@ -273,14 +269,11 @@ impl Shell {
         let (warm, held) = self.feel(&Id::Go(more));
         let o = self.anim(&id, 2, on as u8 as f32, false);
         let squeeze = down.max(held);
-        self.g.fill(r.inset(squeeze * 1.5, squeeze * 1.5), lerp(lerp(r.h / 2.0, 20.0, o), 15.0, squeeze), t.raised.mix(t.higher, warm.max(hot) * 0.7).mix(t.accent, o));
+        self.g.fill(r.inset(squeeze * 1.5, squeeze * 1.5), lerp(TILE_ROUND, 15.0, squeeze), t.raised.mix(t.higher, warm.max(hot) * 0.7).mix(t.accent, o));
         let ink = t.text.mix(t.on_accent, o);
-        let c = (r.x + 30.0, r.cy());
-        self.g.fill(rect(c.0 - 20.0, c.1 - 20.0, 40.0, 40.0), 20.0, ink.faint(0.12 * hot.max(0.0)));
-        self.g.icon(glyph, c, 19.0, ink);
-        let w = r.w - 58.0 - 30.0;
-        self.g.text(words.0, rect(r.x + 56.0, r.y + 12.0, w, 18.0), 14.0, 600, ink, Left);
-        self.g.text(words.1, rect(r.x + 56.0, r.y + 31.0, w, 16.0), 12.0, 500, t.dim.mix(t.on_accent, o), Left);
+        // The picture alone turns it on and off.
+        self.g.fill(rect(r.x + 10.0, r.cy() - 20.0, 40.0, 40.0), 20.0, ink.faint(0.12 * hot.max(0.0)));
+        self.tile_words(r, glyph, words, o, 32.0);
         self.g.icon(i::RIGHT, (r.right() - 18.0 + warm * 2.0, r.cy()), 11.0, t.dim.mix(t.on_accent, o));
         self.spot(&Id::Go(more), r);
         self.spot(&id, rect(r.x, r.y, 54.0, r.h));
@@ -297,13 +290,61 @@ impl Shell {
     fn warming(&self) -> f32 {
         Some(self.current.warming.x.clamp(0.0, 1.0)).filter(|x| *x > 0.01).unwrap_or(0.0)
     }
-    /// The same with its name below, where a long one has room and no round corner cuts into it.
-    fn named_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
+    /// Something that is on or off: as large as a tile that leads somewhere, and all of it is the switch.
+    fn switch_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, words: (&str, &str)) {
         let t = self.theme;
-        let face = rect(r.x, r.y, r.w, FACE);
-        self.small_tile(id.clone(), face, on, glyph);
-        self.g.text(word, rect(r.x - 3.0, face.bottom() + 5.0, r.w + 6.0, 16.0), 12.0, 500, t.text, Centre);
-        self.spot(&id, rect(r.x, face.bottom(), r.w, r.h - FACE));
+        let (hot, down) = self.feel(&id);
+        let o = self.anim(&id, 2, on as u8 as f32, false);
+        self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(TILE_ROUND, 15.0, down), t.raised.mix(t.higher, hot * 0.7).mix(t.accent, o));
+        self.tile_words(r, glyph, words, o, 22.0);
+        self.spot(&id, r);
+    }
+    /// The picture, the name and how it is, in the same place on every tile. `end`: what is kept free on the right.
+    fn tile_words(&mut self, r: Rect, glyph: char, words: (&str, &str), on: f32, end: f32) {
+        let t = self.theme;
+        let ink = t.text.mix(t.on_accent, on);
+        self.g.icon(glyph, (r.x + 30.0, r.cy()), 19.0, ink);
+        let w = r.w - 56.0 - end;
+        self.g.text(words.0, rect(r.x + 56.0, r.y + 12.0, w, 18.0), 14.0, 600, ink, Left);
+        self.g.text(words.1, rect(r.x + 56.0, r.y + 31.0, w, 16.0), 12.0, 500, t.dim.mix(t.on_accent, on), Left);
+    }
+    /// The ways to more, small and in one row: the tools on the left, and what ends the work on the right. The name of the one under the
+    /// pointer or the keyboard stands above it.
+    fn tools(&mut self, x: f32, y: f32, w: f32) {
+        let t = self.theme;
+        let left = [
+            (Id::Go(Page::Look), i::GEAR, "Settings"),
+            (Id::Go(Page::Load), i::MONITOR, "Resources"),
+            (Id::Go(Page::Power), i::SPEED, "Power modes"),
+            (Id::Pick, i::PICKER, "Pick a colour"),
+            (Id::Sheet, i::KEYBOARD, "Shortcuts"),
+        ];
+        // The last one opens the session screen, where the rest of the ways to stop are.
+        let right = [(Id::Lock, i::LOCK, "Lock"), (Id::Power, i::POWER, "Sleep, restart, shut down")];
+        let step = TOOL + 6.0;
+        let from = x + w + 6.0 - right.len() as f32 * step;
+        let places: Vec<f32> = (0..left.len()).map(|k| x + k as f32 * step).chain((0..right.len()).map(|k| from + k as f32 * step)).collect();
+        let mut named = None;
+        for ((id, glyph, name), at) in left.into_iter().chain(right).zip(places) {
+            let r = rect(at, y, TOOL, TOOL);
+            let (hot, down) = self.feel(&id);
+            self.g.fill(r.inset(down * 1.5, down * 1.5), TOOL / 2.0, t.raised.mix(t.higher, hot));
+            self.g.icon(glyph, r.middle(), 16.0, t.text);
+            self.spot(&id, r);
+            if hot > named.map_or(0.02, |n: (f32, f32, &str)| n.0) {
+                named = Some((hot, r.cx(), name));
+            }
+        }
+        self.news_dot((x + TOOL / 2.0 + 9.0, y + TOOL / 2.0 - 9.0));
+        if let Some((hot, cx, name)) = named {
+            let wide = self.g.width(name, 12.5, 600).ceil() + 24.0;
+            let b = rect((cx - wide / 2.0).clamp(x, x + w - wide).round(), y - 34.0 + (1.0 - hot) * 4.0, wide, 28.0);
+            let was = self.g.alpha;
+            self.g.alpha = was * hot;
+            self.g.fill(b, 14.0, t.held);
+            self.g.text(name, b, 12.5, 600, t.on_held, Centre);
+            self.g.alpha = was;
+        }
     }
     /// A picture and a word below it, both within the tile.
     pub(super) fn word_tile(&mut self, id: Id, r: Rect, on: bool, glyph: char, word: &str) {
@@ -337,23 +378,19 @@ impl Shell {
         self.tile(Id::Bluetooth, Page::Blue, c[1], n.bluetooth == Some(true), i::BLUETOOTH, ("Bluetooth", sub));
         y += 68.0;
 
+        let word = |on: bool| if on { "On" } else { "Off" };
+        let night = self.current.night.is_some_and(|n| n.on);
+        let hour = |m: i64| crate::base::date::clock(m * 60, self.clock24);
+        let nightly = if !self.prefs.evening { word(night).into() } else if night { format!("Until {}", hour(crate::os::night::MORNING)) } else { format!("From {}", hour(crate::os::night::EVENING)) };
         self.part(p, 1, FROM);
-        // What is on or off, and below it the ways to more.
-        let c = rect(x, y, w, TILE).split(5, 8.0);
-        self.named_tile(Id::Dark, c[0], self.dark, i::MOON, "Dark");
-        self.named_tile(Id::Night, c[1], self.current.night.is_some_and(|n| n.on), i::NIGHT, "Night light");
-        self.named_tile(Id::Awake, c[2], self.awake, i::AWAKE, "Awake");
-        self.named_tile(Id::Set(Opt::Quiet, 0), c[3], self.prefs.quiet, i::QUIET, "Quiet");
-        self.named_tile(Id::Glass, c[4], self.prefs.material == Material::Glass, i::GLASS, "Glass");
-        y += TILE + ROWS;
-        let c = rect(x, y, w, TILE).split(5, 8.0);
-        self.named_tile(Id::Go(Page::Load), c[0], false, i::MONITOR, "Resources");
-        self.named_tile(Id::Go(Page::Power), c[1], false, i::SPEED, "Power");
-        self.named_tile(Id::Pick, c[2], false, i::PICKER, "Pick colour");
-        self.named_tile(Id::Sheet, c[3], false, i::KEYBOARD, "Shortcuts");
-        self.named_tile(Id::Go(Page::Look), c[4], false, i::GEAR, "Settings");
-        self.news_dot((c[4].cx() + 11.0, c[4].y + FACE / 2.0 - 9.0));
-        y += TILE + 12.0;
+        let c = rect(x, y, w, 60.0).split(2, 8.0);
+        self.switch_tile(Id::Dark, c[0], self.dark, i::MOON, ("Dark", word(self.dark)));
+        self.switch_tile(Id::Night, c[1], night, i::NIGHT, ("Night light", &nightly));
+        y += 68.0;
+        let c = rect(x, y, w, 60.0).split(2, 8.0);
+        self.switch_tile(Id::Set(Opt::Quiet, 0), c[0], self.prefs.quiet, i::QUIET, ("Do not disturb", word(self.prefs.quiet)));
+        self.switch_tile(Id::Awake, c[1], self.awake, i::AWAKE, ("Keep awake", word(self.awake)));
+        y += 72.0;
 
         self.part(p, 2, FROM);
         self.slider(Id::Volume, rect(x, y, w - 54.0, SLIDE), self.shown_volume.x, self.speaker());
@@ -410,26 +447,8 @@ impl Shell {
         y += 12.0;
 
         self.part(p, 5, FROM);
-        // The last one opens the session screen, where the rest of the ways to stop are.
-        let all = [(Id::Lock, i::LOCK, "Lock"), (Id::Sleep, i::SLEEP, "Sleep?"), (Id::Restart, i::RESTART, "Restart?"), (Id::Power, i::POWER, "")];
-        let sure: Vec<f32> = all.iter().map(|a| self.armed.as_ref().is_some_and(|b| b.0 == a.0) as u8 as f32).collect();
-        let grow: Vec<f32> = all.iter().zip(&sure).map(|(a, s)| self.anim(&a.0, 3, *s, false)).collect();
-        let unit = (w - 8.0 * 3.0) / grow.iter().map(|g| 1.0 + g * 1.4).sum::<f32>();
-        let mut at = x;
-        for ((id, glyph, word), g) in all.into_iter().zip(grow) {
-            let r = rect(at, y, unit * (1.0 + g * 1.4), 46.0);
-            let (hot, down) = self.feel(&id);
-            self.g.fill(r.inset(down * 1.5, down * 1.5), lerp(23.0, 14.0, g.max(down)), t.raised.mix(t.higher, hot).mix(t.accent, g));
-            let ink = t.text.mix(t.on_accent, g);
-            let was = self.g.alpha;
-            self.g.icon(glyph, (lerp(r.cx(), r.x + 24.0, g), r.cy()), 16.0, ink);
-            self.g.alpha = was * smooth(g * 1.6 - 0.6);
-            self.g.text(word, rect(r.x + 42.0, r.y, (r.w - 50.0).max(1.0), r.h), 13.5, 600, ink, Left);
-            self.g.alpha = was;
-            self.spot(&id, r);
-            at += r.w + 8.0;
-        }
-        y + 46.0
+        self.tools(x, y, w);
+        y + TOOL
     }
     fn paper_on(&mut self, k: usize) -> f32 {
         let on = self.papers[k].0.eq_ignore_ascii_case(&self.paper);

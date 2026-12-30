@@ -398,7 +398,7 @@ impl Diary {
         (a != b).then(|| (a.min(b), a.max(b)))
     }
     /// One's own events from `from` to `to`.
-    fn own(&self, from: Date, to: Date) -> Vec<Happening> {
+    pub(crate) fn own(&self, from: Date, to: Date) -> Vec<Happening> {
         self.book.entries().flat_map(|e| e.occurrences(from, to).into_iter().map(move |(a, b)| Happening::of(e, a, b))).collect()
     }
     fn others(&mut self, from: Date, to: Date) -> Vec<Happening> {
@@ -1002,7 +1002,7 @@ impl Shell {
         self.diary.told = now.max(self.diary.told);
         if !due.is_empty() {
             self.keep_told();
-                        // Suave's own switches count as well: nothing hangs from the bar while they are off.
+            // Suave's own switches count as well: nothing hangs from the bar while they are off.
             let quiet = quiet || self.prefs.quiet || !self.prefs.banners || self.hidden_or_unseen();
             self.say_reminders(due, quiet);
         }
